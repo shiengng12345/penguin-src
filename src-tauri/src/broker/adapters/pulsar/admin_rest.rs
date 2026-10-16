@@ -362,19 +362,6 @@ impl PulsarAdminRest {
         })
     }
 
-    /// Checks the non-persistent partitioned-topic registry without exposing
-    /// a raw path to callers. This is used only by the Phase C send preflight.
-    pub(crate) async fn list_non_persistent_partitioned_topics(
-        &self,
-        tenant: &str,
-        namespace: &str,
-    ) -> Result<Vec<String>, BrokerError> {
-        self.get_json(AdminRequest::list_non_persistent_partitioned_topics(
-            tenant, namespace,
-        )?)
-        .await
-    }
-
     /// The path + query string `get_topic_stats` requests. Pulled out as its
     /// own function (Task 1, spec §12.3) so the exact query parameters can
     /// be pinned by a test without a live HTTP call: Pulsar v4.0.0's REST
@@ -455,6 +442,17 @@ impl BrokerAdmin for PulsarAdminRest {
     ) -> Result<Vec<String>, BrokerError> {
         self.get_json(AdminRequest::list_non_persistent_topics(tenant, namespace)?)
             .await
+    }
+
+    async fn list_non_persistent_partitioned_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        self.get_json(AdminRequest::list_non_persistent_partitioned_topics(
+            tenant, namespace,
+        )?)
+        .await
     }
 
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {

@@ -124,6 +124,15 @@ pub trait BrokerAdmin: Send + Sync {
         tenant: &str,
         namespace: &str,
     ) -> Result<Vec<String>, BrokerError>;
+    /// Logical non-persistent partitioned topics; the non-persistent
+    /// counterpart of `list_partitioned_topics` (non-loading list).
+    async fn list_non_persistent_partitioned_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        Err(port_not_implemented("listNonPersistentPartitionedTopics"))
+    }
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError>;
     async fn get_topic_internal_stats(
         &self,

@@ -412,33 +412,25 @@ fn encoding_name(encoding: PayloadEncoding) -> String {
     .to_string()
 }
 
+/// List-only existence, the same rule as the Send target chooser
+/// (`summaries::find_topic_in_lists`, Invariant 9): never a loading read.
 async fn topic_exists(
     row: &ConnectionRow,
     topic: &SendTopic,
     token: Option<String>,
 ) -> Result<bool, BrokerError> {
     let admin = super::admin_for_row(row, token)?;
-    let full_name = topic.full_name();
-    if topic.persistent {
-        let topics = admin.list_topics(&topic.tenant, &topic.namespace).await?;
-        if topics.iter().any(|candidate| candidate == &full_name) {
-            return Ok(true);
-        }
-        let partitioned = admin
-            .list_partitioned_topics(&topic.tenant, &topic.namespace)
-            .await?;
-        Ok(partitioned.iter().any(|candidate| candidate == &full_name))
-    } else {
-        let topics = admin
-            .list_non_persistent_topics(&topic.tenant, &topic.namespace)
-            .await?;
-        if topics.iter().any(|candidate| candidate == &full_name) {
-            return Ok(true);
-        }
-        let partitioned = admin
-            .list_non_persistent_partitioned_topics(&topic.tenant, &topic.namespace)
-            .await?;
-        Ok(partitioned.iter().any(|candidate| candidate == &full_name))
+    super::find_topic_in_lists(&admin, &send_topic_ref(topic))
+        .await
+        .map(|found| found.exists)
+}
+
+fn send_topic_ref(topic: &SendTopic) -> TopicRef {
+    TopicRef {
+        tenant: topic.tenant.clone(),
+        namespace: topic.namespace.clone(),
+        topic: topic.topic.clone(),
+        persistent: topic.persistent,
     }
 }
 
@@ -464,12 +456,7 @@ async fn verify_raw_payload_schema(
             false,
         )
     })?;
-    let topic_ref = TopicRef {
-        tenant: topic.tenant.clone(),
-        namespace: topic.namespace.clone(),
-        topic: topic.topic.clone(),
-        persistent: topic.persistent,
-    };
+    let topic_ref = send_topic_ref(topic);
     match admin.get_latest_schema(&topic_ref).await {
         Ok(schema) if schema_allows_raw_payload(&schema) => Ok(()),
         Ok(_) => Err(error(
@@ -1960,10 +1947,15 @@ mod tests {
             "http://{}",
             listener.local_addr().expect("listener address")
         );
-        let server = tokio::spawn(serve_json(
+        let server = tokio::spawn(serve_json_sequence(
             listener,
-            "/admin/v2/persistent/public/default",
-            r#"["persistent://public/default/orders"]"#,
+            vec![
+                (
+                    "/admin/v2/persistent/public/default",
+                    r#"["persistent://public/default/orders"]"#,
+                ),
+                ("/admin/v2/persistent/public/default/partitioned", "[]"),
+            ],
         ));
 
         let exists = topic_exists(&test_row(admin_url), &topic(true), None)
@@ -1989,6 +1981,7 @@ mod tests {
                     "/admin/v2/persistent/public/default",
                     r#"["persistent://public/default/orders"]"#,
                 ),
+                ("/admin/v2/persistent/public/default/partitioned", "[]"),
                 (
                     "/admin/v2/schemas/public/default/orders/schema",
                     r#"{"type":"NONE"}"#,
@@ -2081,10 +2074,15 @@ mod tests {
             "http://{}",
             listener.local_addr().expect("listener address")
         );
-        let server = tokio::spawn(serve_json(
+        let server = tokio::spawn(serve_json_sequence(
             listener,
-            "/admin/v2/non-persistent/public/default",
-            r#"["non-persistent://public/default/orders"]"#,
+            vec![
+                (
+                    "/admin/v2/non-persistent/public/default",
+                    r#"["non-persistent://public/default/orders"]"#,
+                ),
+                ("/admin/v2/non-persistent/public/default/partitioned", "[]"),
+            ],
         ));
 
         let exists = topic_exists(&test_row(admin_url), &topic(false), None)

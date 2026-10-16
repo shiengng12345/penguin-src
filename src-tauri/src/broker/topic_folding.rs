@@ -53,7 +53,7 @@ pub struct PageDto<T> {
 /// after it to be one or more ASCII digits. Because the match must reach the
 /// end of the string either way, this converges on the same substring the
 /// anchored regex would (see the worked cases in the Rust test module).
-fn partition_suffix(name: &str) -> Option<(&str, u64)> {
+pub(crate) fn partition_suffix(name: &str) -> Option<(&str, u64)> {
     let (parent, digits) = name.rsplit_once("-partition-")?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

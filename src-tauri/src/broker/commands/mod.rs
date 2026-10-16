@@ -33,6 +33,7 @@ mod cache_read;
 mod connection;
 mod developer;
 mod send;
+mod summaries;
 mod topic;
 mod topic_detail;
 mod topology;
@@ -50,6 +51,7 @@ mod topology;
 pub use connection::*;
 pub use developer::*;
 pub use send::*;
+pub use summaries::*;
 pub use topic::*;
 pub use topic_detail::*;
 pub use topology::*;
@@ -107,6 +109,34 @@ pub(crate) fn admin_for_row(
     .with_pool(crate::broker::admin_pool::connection_admin_pool(&row.id)))
 }
 
+/// The command preamble shared by every connection-scoped read: the stored
+/// row, its secret resolved in-process, and the pooled Admin adapter. The
+/// row is returned too for commands that read stored connection metadata.
+pub(crate) fn admin_for_connection(
+    connection_id: &str,
+) -> Result<(ConnectionRow, PulsarAdminRest), String> {
+    let row = load_row(connection_id)?;
+    let token = resolve_secret(row.secret_handle_id.as_deref())?;
+    let admin = admin_for_row(&row, token).map_err(|e| e.message)?;
+    Ok((row, admin))
+}
+
+/// The runtime settings captured by the last capability probe (spec §6.1:
+/// read with the probe and on reconnect, not per refresh). `None` when the
+/// connection was never probed after Phase 1 or the stored JSON is unreadable.
+pub(crate) fn stored_runtime_settings(
+    row: &ConnectionRow,
+) -> Option<
+    crate::broker::observe::ObserveValue<crate::broker::runtime_settings::BrokerRuntimeSettings>,
+> {
+    row.capabilities_json
+        .as_deref()
+        .and_then(|json| {
+            serde_json::from_str::<crate::broker::capability::CapabilitySnapshot>(json).ok()
+        })
+        .and_then(|snapshot| snapshot.broker_settings)
+}
+
 #[cfg(test)]
 mod admin_pool_routing_tests {
     /// Review M4: no command builds an unpooled adapter. Every constructor
@@ -118,6 +148,7 @@ mod admin_pool_routing_tests {
             ("topic_detail.rs", include_str!("topic_detail.rs")),
             ("topology.rs", include_str!("topology.rs")),
             ("send.rs", include_str!("send.rs")),
+            ("summaries.rs", include_str!("summaries.rs")),
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap();
             assert!(
