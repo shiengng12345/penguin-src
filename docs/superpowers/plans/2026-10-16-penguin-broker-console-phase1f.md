@@ -28,13 +28,13 @@ Phase 1 is too large for one plan. It is split into six plans; each one ends wit
 
 These apply to every task in every Phase 1 plan (1a–1f).
 
-- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule.
+- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule. The one named exception (Ruling F6, spec §7) is the Send prepare step's `latestSchema` read: it is part of the explicit send action, issued only when the user asks for the preview after the drawer has shown the §4.6 consequence sentence.
 - **A read not proven non-loading by V6c is treated as loading** (spec §6.1). In this plan set that classifies `topicPartitions`, `latestSchema` and `schemaVersion` as loading too.
 - **Invariant 7:** the admin allowlist contains exactly one write verb (`PUT`, create topic). Tests assert the full allowlist. **Invariant 8:** no `subscription/*/position/*` route is ever registered.
 - **Invariant 6:** unknown is never rendered as zero; partial coverage is never presented as complete. A measured `0` renders `0`; unavailable renders `—` plus an ⓘ reason.
 - **Backlog wording (spec §3.2, §6.1):** the broker's `msgBacklog` is labelled "Backlog" with an ⓘ tooltip saying it counts entries for batched topics; never "messages". A non-zero backlog renders with `≈`; a broker-reported `0` renders `0` without `≈`.
 - **Rates (spec §6.1, Phase 0 V1b):** rates are periodic broker averages over `statsUpdateFrequencyInSecs` (60 s locally, 60 s assumed and shown as assumed when unreadable); the rate series is never sampled faster than that.
-- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`; the full response is never logged, cached or exported.
+- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`, `topicLevelPoliciesEnabled` (seven keys; the seventh is Ruling F5, spec §4.2); the full response is never logged, cached or exported.
 - **Concurrency:** at most **4** in-flight Admin requests per connection, enforced in Rust (`ADMIN_MAX_IN_FLIGHT_PER_CONNECTION = 4`).
 - **Redirects:** the adapter never follows a 3xx (existing allowlist policy); a 307 is `READ_ONLY_BLOCKED`.
 - **Source-scan rule (existing test `tests/broker-phase-b-docs.test.mjs`):** `observe.rs`, `adapters/pulsar/admin_rest.rs`, `ports.rs`, `commands/topic_detail.rs`, `commands/cache_read.rs` and `capability.rs` must contain no `.post(`/`.put(`/`.delete(`/`.patch(` call and no standalone `consumer` token (so no identifier such as `consumer_count` in those six files; `consumers` is allowed). New write code lives only in `adapters/pulsar/admin_write.rs` (Plan 1b).
@@ -3419,7 +3419,8 @@ with
   observeOperations: [{operationId:"listNonPersistentTopics",supported:true},{operationId:"latestSchema",supported:true},{operationId:"schemaVersion",supported:true}],
   brokerSettings: { status: "known", freshness: "live", observedAt: "2026-09-18T00:00:00.000Z", value: {
     statsUpdateFrequencySecs: 60, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions",
-    deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false } },
+    deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false,
+    topicLevelPoliciesEnabled: true } },
 ```
 
 Replace the `page` helper
@@ -3437,7 +3438,7 @@ with
 ```ts
 // Console fixtures (Plan 1f). One loaded topic (orders); every other topic is
 // idle, as on a real broker where most topics are not loaded. Fixture-only.
-const fixturePolicy: EffectiveInactivePolicy = { deletes: true, mode: "delete_when_no_subscriptions", maxInactiveSeconds: 60, checkFrequencySeconds: 60, source: "broker", partitionedMetadataDeleted: false };
+const fixturePolicy: EffectiveInactivePolicy = { deletes: true, mode: "delete_when_no_subscriptions", maxInactiveSeconds: 60, checkFrequencySeconds: 60, source: "broker", partitionedMetadataDeleted: false, topicPolicyMayDiffer: true };
 const LOADED = new Set(["persistent://public/default/orders"]);
 let topicSessions = 0;
 const notRequested = { status: "notRequested" as const, reason: "Section was not requested by this fixture command" };
@@ -4083,7 +4084,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `completedNormalTopicsView(snapshot: unknown, expected: NormalQuery, capturedIdentity: string): boolean` (replaces `completedNormalExplorerQuery`; same rules: active, a ready/stale/empty state, an observation time, completed key equal to the requested key and to the expected namespace/persistence/search/page, the expected total, and exactly the first `min(limit, total)` names, all under `persistent://public/default/`).
   - Normal-App descriptor `phase-e-normal-App-measurement-v3` and native descriptor `phase-e-native-measurement-mode-v3` (the measured UI changed, so evidence from the Explorer generation can never be mixed with console evidence); action `cachedPageSwitch` is Connections → Topics with `expected.destination: "topics"`.
   - The measured workload is unchanged in size: the 1000 persistent topics of `public/default` (Persistence = Persistent), the page switch Connections → Topics, and the filter `persistent://public/default/orders` → 1 row → cleared.
-  - The owned loopback fixture also answers `broker-stats/topics` (`{}`: every topic idle), `non-persistent/public/default/partitioned` (`[]`) and `brokers/configuration/runtime` (the six keys), so the console's summary read completes without warnings.
+  - The owned loopback fixture also answers `broker-stats/topics` (`{}`: every topic idle), `non-persistent/public/default/partitioned` (`[]`) and `brokers/configuration/runtime` (the seven keys, incl. `topicLevelPoliciesEnabled`, Ruling F5), so the console's summary read completes without warnings.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -4551,11 +4552,11 @@ with
 ```js
     ['/admin/v2/clusters',['owned-fixture']],['/admin/v2/brokers/version','4.2.4'],
     // Console reads (Phase 1): an empty snapshot (every topic idle), no
-    // non-persistent partitioned topics, and the six runtime keys the
+    // non-persistent partitioned topics, and the seven runtime keys the
     // console reduces the configuration to.
     ['/admin/v2/broker-stats/topics',{}],
     ['/admin/v2/non-persistent/public/default/partitioned',[]],
-    ['/admin/v2/brokers/configuration/runtime',{statsUpdateFrequencyInSecs:'60',brokerDeleteInactiveTopicsEnabled:'true',brokerDeleteInactiveTopicsMode:'delete_when_no_subscriptions',brokerDeleteInactiveTopicsFrequencySeconds:'60',brokerDeleteInactiveTopicsMaxInactiveDurationSeconds:'60',brokerDeleteInactivePartitionedTopicMetadataEnabled:'false'}],
+    ['/admin/v2/brokers/configuration/runtime',{statsUpdateFrequencyInSecs:'60',brokerDeleteInactiveTopicsEnabled:'true',brokerDeleteInactiveTopicsMode:'delete_when_no_subscriptions',brokerDeleteInactiveTopicsFrequencySeconds:'60',brokerDeleteInactiveTopicsMaxInactiveDurationSeconds:'60',brokerDeleteInactivePartitionedTopicMetadataEnabled:'false',topicLevelPoliciesEnabled:'true'}],
 ```
 
 - [ ] **Step 6: Document the retarget**

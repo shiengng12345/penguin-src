@@ -28,13 +28,13 @@ Phase 1 is too large for one plan. It is split into six plans; each one ends wit
 
 These apply to every task in every Phase 1 plan (1a–1f).
 
-- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule.
+- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule. The one named exception (Ruling F6, spec §7) is the Send prepare step's `latestSchema` read: it is part of the explicit send action, issued only when the user asks for the preview after the drawer has shown the §4.6 consequence sentence.
 - **A read not proven non-loading by V6c is treated as loading** (spec §6.1). In this plan set that classifies `topicPartitions`, `latestSchema` and `schemaVersion` as loading too.
 - **Invariant 7:** the admin allowlist contains exactly one write verb (`PUT`, create topic). Tests assert the full allowlist. **Invariant 8:** no `subscription/*/position/*` route is ever registered.
 - **Invariant 6:** unknown is never rendered as zero; partial coverage is never presented as complete. A measured `0` renders `0`; unavailable renders `—` plus an ⓘ reason.
 - **Backlog wording (spec §3.2, §6.1):** the broker's `msgBacklog` is labelled "Backlog" with an ⓘ tooltip saying it counts entries for batched topics; never "messages". A non-zero backlog renders with `≈`; a broker-reported `0` renders `0` without `≈`.
 - **Rates (spec §6.1, Phase 0 V1b):** rates are periodic broker averages over `statsUpdateFrequencyInSecs` (60 s locally, 60 s assumed and shown as assumed when unreadable); the rate series is never sampled faster than that.
-- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`; the full response is never logged, cached or exported.
+- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`, `topicLevelPoliciesEnabled` (seven keys; the seventh is Ruling F5, spec §4.2); the full response is never logged, cached or exported.
 - **Concurrency:** at most **4** in-flight Admin requests per connection, enforced in Rust (`ADMIN_MAX_IN_FLIGHT_PER_CONNECTION = 4`).
 - **Redirects:** the adapter never follows a 3xx (existing allowlist policy); a 307 is `READ_ONLY_BLOCKED`.
 - **Source-scan rule (existing test `tests/broker-phase-b-docs.test.mjs`):** `observe.rs`, `adapters/pulsar/admin_rest.rs`, `ports.rs`, `commands/topic_detail.rs`, `commands/cache_read.rs` and `capability.rs` must contain no `.post(`/`.put(`/`.delete(`/`.patch(` call and no standalone `consumer` token (so no identifier such as `consumer_count` in those six files; `consumers` is allowed). New write code lives only in `adapters/pulsar/admin_write.rs` (Plan 1b).
@@ -86,6 +86,7 @@ These apply to every task in every Phase 1 plan (1a–1f).
   - `appendRatePoint(points: RatePoint[], sample: { at: number; rateIn: number | null; rateOut: number | null }, frequencyMs: number): RatePoint[]` — the first known sample is `initial`; a later sample adds a `change` point only when either rate differs from the last known point and, if the last point was itself a `change`, at least `frequencyMs − RATE_DETECTION_TOLERANCE_MS` later; an unknown sample adds one `gap` point after a known one.
   - `appendSeriesPoint(points: BacklogSample[], sample: BacklogSample, maxPoints?: number): BacklogSample[]` — every refresh, deduplicated by `at`.
   - `frequencyMsFor(seconds: number | null | undefined): { ms: number; assumed: boolean }` (`null` → 60 000 assumed).
+  - `storedStatsFrequencySecs(settings: ObserveValue<BrokerRuntimeSettings> | undefined): number | null` — `capabilities.brokerSettings` reaches the webview inside `ConnectionDto` with no parser on that path, so it is run through `parseBrokerRuntimeSettings` here before use (Ruling F4); a missing, non-known or malformed observation is `null` (→ assumed 60 s), never a guessed value.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -93,7 +94,7 @@ Create `src/lib/broker-console/__tests__/series.test.ts`:
 
 ```ts
 import { describe, expect, it } from "vitest";
-import { RATE_DETECTION_TOLERANCE_MS, appendRatePoint, appendSeriesPoint, frequencyMsFor, type RatePoint } from "../series";
+import { RATE_DETECTION_TOLERANCE_MS, appendRatePoint, appendSeriesPoint, frequencyMsFor, storedStatsFrequencySecs, type RatePoint } from "../series";
 
 const feed = (samples: Array<[number, number | null]>, frequencyMs = 60_000) =>
   samples.reduce<RatePoint[]>((points, [at, rate]) => appendRatePoint(points, { at, rateIn: rate, rateOut: rate === null ? null : 0 }, frequencyMs), []);
@@ -118,6 +119,21 @@ describe("rate step series (spec §4.2, §6.1; Phase 0 V1b)", () => {
   it("assumes 60 s when the broker setting is unreadable", () => {
     expect(frequencyMsFor(30)).toEqual({ ms: 30_000, assumed: false });
     expect(frequencyMsFor(null)).toEqual({ ms: 60_000, assumed: true });
+  });
+
+  it("reads the stored stats frequency only through the strict settings parser (Ruling F4)", () => {
+    const value = {
+      statsUpdateFrequencySecs: 30, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions" as const,
+      deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false,
+      topicLevelPoliciesEnabled: true,
+    };
+    const known = { status: "known" as const, freshness: "live" as const, observedAt: "2026-10-16T08:00:00Z" };
+    expect(storedStatsFrequencySecs({ ...known, value })).toBe(30);
+    expect(storedStatsFrequencySecs(undefined)).toBeNull();
+    expect(storedStatsFrequencySecs({ status: "forbidden", reason: "superuser required" })).toBeNull();
+    const { topicLevelPoliciesEnabled: _missing, ...sixKeys } = value;
+    expect(storedStatsFrequencySecs({ ...known, value: sixKeys as typeof value })).toBeNull();
+    expect(storedStatsFrequencySecs({ ...known, value: { ...value, statsUpdateFrequencySecs: "30" as unknown as number } })).toBeNull();
   });
 });
 
@@ -148,6 +164,7 @@ Create `src/lib/broker-console/series.ts`:
 // series is a step series: a point only when the average changes, never two
 // change points closer than one interval. Backlog is live and is sampled at
 // every workspace refresh. Unknown reads are gaps, never zeros.
+import { parseBrokerRuntimeSettings, type BrokerRuntimeSettings, type ObserveValue } from "@penguin/broker-contracts";
 import type { BacklogSample } from "./topics-view";
 
 export type RatePointKind = "initial" | "change" | "gap";
@@ -179,12 +196,23 @@ export function appendSeriesPoint(points: BacklogSample[], sample: BacklogSample
 export function frequencyMsFor(seconds: number | null | undefined): { ms: number; assumed: boolean } {
   return seconds && seconds > 0 ? { ms: seconds * 1000, assumed: false } : { ms: ASSUMED_FREQUENCY_MS, assumed: true };
 }
+
+/** `capabilities.brokerSettings` is not parsed where connections load, so it
+ *  is validated here before use (Ruling F4). Anything unreadable is `null`. */
+export function storedStatsFrequencySecs(settings: ObserveValue<BrokerRuntimeSettings> | undefined): number | null {
+  if (settings?.status !== "known") return null;
+  try {
+    return parseBrokerRuntimeSettings(settings.value).statsUpdateFrequencySecs;
+  } catch {
+    return null;
+  }
+}
 ```
 
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/lib/broker-console/__tests__/series.test.ts`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 4: Commit**
 
@@ -204,7 +232,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `src/hooks/__tests__/useTopicWorkspace.test.tsx`
 
 **Interfaces:**
-- Consumes: `getTopicWorkspace` (1c Task 1); `withBrokerRead`, `brokerReadKey`, `BrokerReadSupersededError`; `pollingDirective`, `pollingDelayMs`; `usePageActivity`; `appendRatePoint`, `appendSeriesPoint`, `frequencyMsFor` (Task 1); `goneSentence` (1c Task 2); `ConsoleTabView`, `UseConsoleWorkspaceResult` (1c Task 8).
+- Consumes: `getTopicWorkspace` (1c Task 1); `withBrokerRead`, `brokerReadKey`, `BrokerReadSupersededError`; `pollingDirective`, `pollingDelayMs`; `usePageActivity`; `appendRatePoint`, `appendSeriesPoint`, `frequencyMsFor`, `storedStatsFrequencySecs` (Task 1); `goneSentence` (1c Task 2); `ConsoleTabView`, `UseConsoleWorkspaceResult` (1c Task 8).
 - Produces:
   - `useConsoleWorkspace(...).markRestored(key: string): void` — returns a tab to name-only after the backend refused its session.
   - `WORKSPACE_CADENCE_MS: readonly [5_000, 10_000]`.
@@ -379,7 +407,7 @@ import { getTopicWorkspace } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
 import { pollingDelayMs, pollingDirective } from "@/lib/broker-polling";
 import { goneSentence } from "@/lib/broker-console/inactive-policy-copy";
-import { appendRatePoint, appendSeriesPoint, frequencyMsFor, type RatePoint } from "@/lib/broker-console/series";
+import { appendRatePoint, appendSeriesPoint, frequencyMsFor, storedStatsFrequencySecs, type RatePoint } from "@/lib/broker-console/series";
 import type { BacklogSample } from "@/lib/broker-console/topics-view";
 import type { ConsoleTabView, UseConsoleWorkspaceResult } from "./useConsoleWorkspace";
 import { usePageActivity } from "./usePageActivity";
@@ -429,7 +457,7 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
   const halted = useRef(false);
   const inFlight = useRef(false);
   const { connection, sessionId } = controls;
-  const frequency = frequencyMsFor(connection?.capabilities?.brokerSettings?.status === "known" ? connection.capabilities.brokerSettings.value.statsUpdateFrequencySecs : null);
+  const frequency = frequencyMsFor(storedStatsFrequencySecs(connection?.capabilities?.brokerSettings));
   const enabled = !!tab && tab.status.state === "opened" && !!connection && !!sessionId;
   const needsKey = `${needs.ledger}|${needs.config}|${needs.partitions}`;
 
@@ -2196,7 +2224,7 @@ import summariesGolden from "../src-tauri/tests/fixtures/broker/console-p1/topic
 import workspaceGolden from "../src-tauri/tests/fixtures/broker/console-p1/topic-workspace.wire.json";
 import confirmGolden from "../src-tauri/tests/fixtures/broker/console-p1/open-topic-confirm.wire.json";
 import policyGolden from "../src-tauri/tests/fixtures/broker/console-p1/effective-inactive-policy.wire.json";
-import type { BrokerConnection, TopicSummaries, TopicSummaryRow } from "@penguin/broker-contracts";
+import { parseBrokerRuntimeSettings, type BrokerConnection, type TopicSummaries, type TopicSummaryRow } from "@penguin/broker-contracts";
 
 export type Scenario = "default" | "namesOnly" | "readOnly" | "empty" | "noConnection" | "stale" | "denied" | "failure" | "loading" | "long" | "large" | "confirm" | "gone";
 type Args = Record<string, unknown>;
@@ -2223,7 +2251,7 @@ function connection(readOnly: boolean): BrokerConnection {
       },
       canPeek: true, peekRequiresSubscription: true, peekOnPartitionedAllowed: false, batchFrameSeen: false, binaryProtocolReachable: true,
       webSocketEnabled: false, canProduce: false, canProduceProbed: false, canWrite: false, canWriteProbed: false, hasMetrics: true, warnings: [], source: "pulsar-admin-rest",
-      brokerSettings: { status: "known", freshness: "live", observedAt: OBSERVED_AT, value: { statsUpdateFrequencySecs: 60, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions", deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false } },
+      brokerSettings: { status: "known", freshness: "live", observedAt: OBSERVED_AT, value: parseBrokerRuntimeSettings({ statsUpdateFrequencySecs: 60, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions", deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false, topicLevelPoliciesEnabled: true }) },
     },
   };
 }
@@ -2236,7 +2264,7 @@ function withRows(rows: TopicSummaryRow[], base: TopicSummaries): TopicSummaries
 function summaries(scenario: Scenario): TopicSummaries {
   const base = { ...clone(summariesGolden), snapshot: { state: "available", observedAt: OBSERVED_AT, scope: "connectionBroker" } } as TopicSummaries;
   if (scenario === "namesOnly" || scenario === "stale") {
-    const snapshot = scenario === "stale" ? { state: "available" as const, observedAt: new Date(Date.now() - 300_000).toISOString(), scope: "connectionBroker" as const } : { state: "unavailable" as const, status: "forbidden" as const, reason: "Broker stats snapshot unavailable (Forbidden): superuser required" };
+    const snapshot = scenario === "stale" ? { state: "available" as const, observedAt: new Date(Date.now() - 300_000).toISOString(), scope: "connectionBroker" as const } : { state: "unavailable" as const, status: "forbidden" as const, code: "FORBIDDEN" as const, reason: "Broker stats snapshot unavailable (Forbidden): superuser required" };
     const rows = scenario === "stale" ? base.rows : base.rows.map((row) => (row.loadState === "partitionsDeleted" ? row : { ...row, loadState: "unknown" as const, metrics: null, unknownReasons: { metrics: "Broker stats snapshot unavailable" } }));
     return withRows(rows, { ...base, snapshot });
   }

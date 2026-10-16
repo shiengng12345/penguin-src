@@ -379,6 +379,6 @@ read V6c did not prove non-loading is classified loading. The golden list is
 | Operation ID | Method | Path template | Query profile | Load class |
 |---|---|---|---|---|
 | `brokerStatsTopics` | GET | `/admin/v2/broker-stats/topics` | none | non-loading (V6c) |
-| `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to six named keys, never logged, cached or exported | non-loading |
+| `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to seven named keys (the seventh, `topicLevelPoliciesEnabled`, is Ruling F5), never logged, cached or exported | non-loading |
 | `namespaceInactiveTopicPolicies` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies` | none; 200 with an empty body means unset | non-loading |
 | `topicInactiveTopicPoliciesApplied` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies` | `applied=true` | loading (unprobed) |

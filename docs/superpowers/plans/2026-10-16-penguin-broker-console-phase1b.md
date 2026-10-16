@@ -28,13 +28,13 @@ Phase 1 is too large for one plan. It is split into six plans; each one ends wit
 
 These apply to every task in every Phase 1 plan (1a–1f).
 
-- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule.
+- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule. The one named exception (Ruling F6, spec §7) is the Send prepare step's `latestSchema` read: it is part of the explicit send action, issued only when the user asks for the preview after the drawer has shown the §4.6 consequence sentence.
 - **A read not proven non-loading by V6c is treated as loading** (spec §6.1). In this plan set that classifies `topicPartitions`, `latestSchema` and `schemaVersion` as loading too.
 - **Invariant 7:** the admin allowlist contains exactly one write verb (`PUT`, create topic). Tests assert the full allowlist. **Invariant 8:** no `subscription/*/position/*` route is ever registered.
 - **Invariant 6:** unknown is never rendered as zero; partial coverage is never presented as complete. A measured `0` renders `0`; unavailable renders `—` plus an ⓘ reason.
 - **Backlog wording (spec §3.2, §6.1):** the broker's `msgBacklog` is labelled "Backlog" with an ⓘ tooltip saying it counts entries for batched topics; never "messages". A non-zero backlog renders with `≈`; a broker-reported `0` renders `0` without `≈`.
 - **Rates (spec §6.1, Phase 0 V1b):** rates are periodic broker averages over `statsUpdateFrequencyInSecs` (60 s locally, 60 s assumed and shown as assumed when unreadable); the rate series is never sampled faster than that.
-- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`; the full response is never logged, cached or exported.
+- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`, `topicLevelPoliciesEnabled` (seven keys; the seventh is Ruling F5, spec §4.2); the full response is never logged, cached or exported.
 - **Concurrency:** at most **4** in-flight Admin requests per connection, enforced in Rust (`ADMIN_MAX_IN_FLIGHT_PER_CONNECTION = 4`).
 - **Redirects:** the adapter never follows a 3xx (existing allowlist policy); a 307 is `READ_ONLY_BLOCKED`.
 - **Source-scan rule (existing test `tests/broker-phase-b-docs.test.mjs`):** `observe.rs`, `adapters/pulsar/admin_rest.rs`, `ports.rs`, `commands/topic_detail.rs`, `commands/cache_read.rs` and `capability.rs` must contain no `.post(`/`.put(`/`.delete(`/`.patch(` call and no standalone `consumer` token (so no identifier such as `consumer_count` in those six files; `consumers` is allowed). New write code lives only in `adapters/pulsar/admin_write.rs` (Plan 1b).
@@ -89,6 +89,7 @@ These apply to every task in every Phase 1 plan (1a–1f).
 - Modify: `src-tauri/src/broker/anomaly.rs` (doc of `effective_backlog_age` only), `src-tauri/src/broker/commands/topic_detail_overview_tests.rs:563-568` (comment only)
 - Create: `src-tauri/src/broker/backlog_age.rs`; Modify: `src-tauri/src/broker/mod.rs`
 - Modify: `src-tauri/tests/fixtures/broker/shipped-stats-request-scope.json`, `src-tauri/tests/fixtures/broker/admin-operation-registry.json` (`topicPartitionedStats` template), `tests/broker-phase-b-b1-docs.test.mjs:32`, `docs/api-allowlist.md` (§1 rows 25/58/59, §3 block ~320 and row ~331, row ~353), `src/test/broker-scope-fixtures.ts`, `src/components/broker/__tests__/TopicDetailPanel.test.tsx:140-155`
+- **Coupled edit (Ruling F4, 1a final review mismatch 7):** the `{domain}` route change in `AdminOperationId::spec`, the `topicPartitionedStats` row of `admin-operation-registry.json` and the `docs/api-allowlist.md` rows land in **one commit** (Step 6 stages all three). 1a's parity tests pin them against each other — Rust `registry_matches_the_checked_in_operation_fixture` reads the JSON, `tests/broker-console-registry.test.mjs` checks the TS ids and load classes against it, and `tests/broker-phase-b-docs.test.mjs` / `tests/broker-phase-b-b1-docs.test.mjs` read the allowlist doc — so a commit carrying only one side fails them. The TS id and load class (`loading`) do not change.
 
 **Interfaces:**
 - Consumes: `AdminRequest::build`, `TopicRef::rest_path`, `parse_topic_stats`.
@@ -1492,13 +1493,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `src-tauri/tests/broker_console_p1_workspace.rs`
 
 **Interfaces:**
-- Consumes: `TopicSessionRegistry`, `stale_session_error` (Task 3); `classify_row`, `TopicLoadState` (1a Task 6); `parse_namespace_snapshot` (1a Task 5); `parse_inactive_topic_policies`, `resolve_before_open`, `EffectiveInactivePolicy` (1a Task 4); `admin_for_row`, `stored_runtime_settings` (1a); `RecordingBroker`, `Reply`, `Route` (1a Task 7).
+- Consumes: `TopicSessionRegistry`, `stale_session_error` (Task 3); `classify_row`, `TopicLoadState` (1a Task 6); `parse_namespace_snapshot` (1a Task 5); `parse_inactive_topic_policies`, `resolve_before_open`, `EffectiveInactivePolicy` (incl. `topic_policy_may_differ`, Ruling F5) (1a Task 4 + final fix wave); `admin_for_connection`, `stored_runtime_settings`, the private `ListedTopics { all, parents }` and `lists_for` in `summaries.rs`, `topic_folding::partition_suffix` (1a); `RecordingBroker`, `Reply`, `Route` (1a Task 7).
 - Produces:
-  - `open_rule.rs`: `pub fn confirm_required(load: TopicLoadState, policy: &ObserveValue<EffectiveInactivePolicy>) -> bool` — true iff load is `Idle | Partial | Unknown` and the policy is not a known non-deleting policy.
+  - `open_rule.rs`: `pub fn confirm_required(load: TopicLoadState, policy: &ObserveValue<EffectiveInactivePolicy>) -> bool` — true iff load is `Idle | Partial | Unknown` and the policy is not a known non-deleting policy **with `topic_policy_may_differ == false`** (Ruling F5: a topic-level policy the app cannot read before open may still delete; only a broker reporting `topicLevelPoliciesEnabled=false` rules it out).
   - `summaries.rs`: `pub async fn find_topic_with_partitions(admin: &dyn BrokerAdmin, topic: &TopicRef) -> Result<(TopicExistenceDto, Vec<String>), BrokerError>` (partition names sorted by index); `find_topic_in_lists` delegates to it.
   - `workspace_dto.rs`: `pub enum OpenTopicResultDto { Opened { full_name, load_state: TopicLoadState, policy: ObserveValue<EffectiveInactivePolicy>, partitioned: bool, partitions_listed: u32 }, ConfirmRequired { same fields }, NotFound { full_name } }` (wire tag `state`: `"opened" | "confirmRequired" | "notFound"`, fields camelCase).
   - `workspace.rs`: `pub struct OpenTopicRequest { pub session_id: String, pub connection_id: String, pub config_version: i64, pub topic: TopicRef, pub confirmed: bool }`; `pub async fn open_topic_with(admin: &dyn BrokerAdmin, registry: &TopicSessionRegistry, request: &OpenTopicRequest, settings: Option<&ObserveValue<BrokerRuntimeSettings>>) -> Result<OpenTopicResultDto, BrokerError>`; command `broker_open_topic(connection_id: String, session_id: String, tenant: String, namespace: String, topic: String, persistent: bool, confirmed: bool) -> Result<ResultEnvelope<OpenTopicResultDto>, String>`.
-  - Test support `console_fixture.rs`: `pub const MEASURED_QUERY`, `NO_AGE_QUERY`, `AGGREGATE_MEASURED_QUERY`, `AGGREGATE_NO_AGE_QUERY: &str`; `pub fn console_route(overrides: Vec<(&'static str, Reply)>) -> Route` (keys `"METHOD target"`); `pub fn v6b_settings() -> ObserveValue<BrokerRuntimeSettings>`; `pub fn topic(name: &str) -> TopicRef` (public/p1, persistent); `pub fn assert_non_loading(requests: &[String])`; `pub fn loading_targets(requests: &[String]) -> Vec<String>`.
+  - Test support `console_fixture.rs`: `pub const MEASURED_QUERY`, `NO_AGE_QUERY`, `AGGREGATE_MEASURED_QUERY`, `AGGREGATE_NO_AGE_QUERY: &str`; `pub fn console_route(overrides: Vec<(&'static str, Reply)>) -> Route` (keys `"METHOD target"`); `pub fn v6b_settings() -> ObserveValue<BrokerRuntimeSettings>` (`topicLevelPoliciesEnabled` `"true"`, as local Pulsar 4.2.4 reports); `pub fn settings_without_topic_policies() -> ObserveValue<BrokerRuntimeSettings>` (the same with `"false"`); `pub fn topic(name: &str) -> TopicRef` (public/p1, persistent); `pub fn assert_non_loading(requests: &[String])`; `pub fn loading_targets(requests: &[String]) -> Vec<String>`.
 
 - [ ] **Step 1: Write the pure decision tests**
 
@@ -1522,10 +1523,19 @@ mod tests {
                 check_frequency_seconds: Some(60),
                 source: InactivePolicySource::Broker,
                 partitioned_metadata_deleted: Some(false),
+                topic_policy_may_differ: false,
             },
             ObserveFreshness::Live,
             "2026-10-16T08:00:00Z",
         )
+    }
+
+    /// A non-deleting namespace/broker policy on a broker whose topics may
+    /// carry their own policy (`topicLevelPoliciesEnabled` true or unknown).
+    fn non_deleting_but_topic_may_differ() -> ObserveValue<EffectiveInactivePolicy> {
+        let mut value = policy(false);
+        value.value.as_mut().unwrap().topic_policy_may_differ = true;
+        value
     }
 
     #[test]
@@ -1534,7 +1544,15 @@ mod tests {
             assert!(confirm_required(load, &policy(true)), "{load:?} + deleting");
             assert!(confirm_required(load, &ObserveValue::unknown("unreadable")), "{load:?} + unknown");
             assert!(confirm_required(load, &ObserveValue::forbidden("denied")), "{load:?} + forbidden");
-            assert!(!confirm_required(load, &policy(false)), "{load:?} + non-deleting");
+            assert!(!confirm_required(load, &policy(false)), "{load:?} + non-deleting, no topic policies");
+        }
+    }
+
+    #[test]
+    fn a_topic_level_policy_that_may_differ_still_needs_a_confirm() {
+        // Ruling F5: the topic's own policy is unread before open.
+        for load in [Idle, Partial, Unknown] {
+            assert!(confirm_required(load, &non_deleting_but_topic_may_differ()), "{load:?}");
         }
     }
 
@@ -1543,6 +1561,7 @@ mod tests {
         for load in [Loaded, PartitionsDeleted] {
             assert!(!confirm_required(load, &policy(true)), "{load:?}");
             assert!(!confirm_required(load, &ObserveValue::unknown("unreadable")), "{load:?}");
+            assert!(!confirm_required(load, &non_deleting_but_topic_may_differ()), "{load:?}");
         }
     }
 }
@@ -1550,6 +1569,8 @@ mod tests {
 
 Run: `cd src-tauri && rtk proxy cargo test --lib broker::open_rule 2>&1 | tail -4`
 Expected: compile error `cannot find function 'confirm_required'`.
+
+Mutation check after Step 2 (Ruling F5 is safety-relevant): change `policy.deletes || policy.topic_policy_may_differ` to `policy.deletes` and re-run — `a_topic_level_policy_that_may_differ_still_needs_a_confirm` must fail; restore it.
 
 - [ ] **Step 2: Implement the decision**
 
@@ -1559,7 +1580,9 @@ Prepend to `open_rule.rs`:
 //! Spec §4.2: opening a topic starts loading reads. When the topic's load
 //! state is idle, partial or unknown (no snapshot access, or a snapshot older
 //! than one `statsUpdateFrequencyInSecs`) and its effective inactive-topic
-//! policy deletes topics or cannot be read, the user confirms first; no read
+//! policy deletes topics or cannot be read — or does not delete but a
+//! topic-level policy the app cannot read before open may override it
+//! (`topic_policy_may_differ`, Ruling F5) — the user confirms first; no read
 //! of the topic is issued before that choice. A loaded topic, or a
 //! partitioned topic whose partitions are already deleted (opening it cannot
 //! recreate them, Phase 0 V6b), opens directly.
@@ -1573,13 +1596,13 @@ pub fn confirm_required(load: TopicLoadState, policy: &ObserveValue<EffectiveIna
         return false;
     }
     match (policy.status, policy.value.as_ref()) {
-        (ObserveStatus::Known, Some(policy)) => policy.deletes,
+        (ObserveStatus::Known, Some(policy)) => policy.deletes || policy.topic_policy_may_differ,
         _ => true,
     }
 }
 ```
 
-Run: `cd src-tauri && rtk proxy cargo test --lib broker::open_rule 2>&1 | tail -3` → `test result: ok. 2 passed`.
+Run: `cd src-tauri && rtk proxy cargo test --lib broker::open_rule 2>&1 | tail -3` → `test result: ok. 3 passed`.
 
 - [ ] **Step 3: Write the shared offline fixture**
 
@@ -1678,10 +1701,20 @@ pub fn v6b_settings() -> ObserveValue<BrokerRuntimeSettings> {
         "brokerDeleteInactiveTopicsMode": "delete_when_no_subscriptions",
         "brokerDeleteInactiveTopicsFrequencySeconds": "60",
         "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "",
-        "brokerDeleteInactivePartitionedTopicMetadataEnabled": "false"
+        "brokerDeleteInactivePartitionedTopicMetadataEnabled": "false",
+        "topicLevelPoliciesEnabled": "true"
     }))
     .expect("V6b settings reduce");
     ObserveValue::known(settings, ObserveFreshness::Live, "2026-10-16T08:00:00Z")
+}
+
+/// `v6b_settings` on a broker with topic-level policies off (Ruling F5): the
+/// only settings under which a non-deleting namespace/broker policy opens an
+/// idle topic without a confirm.
+pub fn settings_without_topic_policies() -> ObserveValue<BrokerRuntimeSettings> {
+    let mut settings = v6b_settings();
+    settings.value.as_mut().expect("known").topic_level_policies_enabled = Some(false);
+    settings
 }
 
 pub fn topic(name: &str) -> TopicRef {
@@ -1723,7 +1756,9 @@ use penguin_lib::broker::commands::{open_topic_with, OpenTopicRequest, OpenTopic
 use penguin_lib::broker::observe::ObserveStatus;
 use penguin_lib::broker::topic_session::TopicSessionRegistry;
 use penguin_lib::broker::topic_summary::TopicLoadState;
-use support::console_fixture::{assert_non_loading, console_route, topic, v6b_settings};
+use penguin_lib::broker::observe::ObserveValue;
+use penguin_lib::broker::runtime_settings::BrokerRuntimeSettings;
+use support::console_fixture::{assert_non_loading, console_route, settings_without_topic_policies, topic, v6b_settings};
 use support::recording_broker::{RecordingBroker, Reply};
 
 async fn open(
@@ -1733,6 +1768,17 @@ async fn open(
     name: &str,
     confirmed: bool,
 ) -> OpenTopicResultDto {
+    open_with(broker, registry, session, name, confirmed, &v6b_settings()).await
+}
+
+async fn open_with(
+    broker: &RecordingBroker,
+    registry: &TopicSessionRegistry,
+    session: &str,
+    name: &str,
+    confirmed: bool,
+    settings: &ObserveValue<BrokerRuntimeSettings>,
+) -> OpenTopicResultDto {
     let admin = PulsarAdminRest::new(broker.url.clone(), 2_000, true, None).unwrap();
     let request = OpenTopicRequest {
         session_id: session.into(),
@@ -1741,7 +1787,7 @@ async fn open(
         topic: topic(name),
         confirmed,
     };
-    open_topic_with(&admin, registry, &request, Some(&v6b_settings())).await.expect("open")
+    open_topic_with(&admin, registry, &request, Some(settings)).await.expect("open")
 }
 
 #[tokio::test]
@@ -1789,16 +1835,45 @@ async fn a_loaded_topic_and_a_partitions_deleted_topic_open_directly() {
     }
 }
 
+const KEEPING_NAMESPACE_POLICY: &str = r#"{"inactiveTopicDeleteMode":"delete_when_no_subscriptions","maxInactiveDurationSeconds":60,"deleteWhileInactive":false}"#;
+
 #[tokio::test]
-async fn a_namespace_policy_that_keeps_topics_opens_an_idle_topic_directly() {
+async fn a_namespace_policy_that_keeps_topics_opens_an_idle_topic_directly_when_topic_policies_are_off() {
     let broker = RecordingBroker::canned(console_route(vec![(
         "GET /admin/v2/namespaces/public/p1/inactiveTopicPolicies",
-        Reply::json(200, r#"{"inactiveTopicDeleteMode":"delete_when_no_subscriptions","maxInactiveDurationSeconds":60,"deleteWhileInactive":false}"#),
+        Reply::json(200, KEEPING_NAMESPACE_POLICY),
     )]))
     .await;
     let registry = TopicSessionRegistry::new();
     let session = registry.begin("c1", 1);
-    assert!(matches!(open(&broker, &registry, &session, "idle", false).await, OpenTopicResultDto::Opened { .. }));
+    let settings = settings_without_topic_policies();
+    assert!(matches!(
+        open_with(&broker, &registry, &session, "idle", false, &settings).await,
+        OpenTopicResultDto::Opened { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_keeping_namespace_policy_still_needs_a_confirm_when_the_topic_may_have_its_own() {
+    // Ruling F5: with topicLevelPoliciesEnabled=true (local Pulsar 4.2.4) the
+    // idle topic's own policy is unread and may delete it.
+    let broker = RecordingBroker::canned(console_route(vec![(
+        "GET /admin/v2/namespaces/public/p1/inactiveTopicPolicies",
+        Reply::json(200, KEEPING_NAMESPACE_POLICY),
+    )]))
+    .await;
+    let registry = TopicSessionRegistry::new();
+    let session = registry.begin("c1", 1);
+    match open(&broker, &registry, &session, "idle", false).await {
+        OpenTopicResultDto::ConfirmRequired { policy, .. } => {
+            let value = policy.value.unwrap();
+            assert!(!value.deletes);
+            assert!(value.topic_policy_may_differ);
+        }
+        other => panic!("expected confirm, got {other:?}"),
+    }
+    assert!(registry.opened(&session).is_empty());
+    assert_non_loading(&broker.requests());
 }
 
 #[tokio::test]
@@ -1846,24 +1921,23 @@ Expected: compile errors `cannot find function 'open_topic_with'`, `cannot find 
 
 - [ ] **Step 5: Implement**
 
-In `summaries.rs`, replace `find_topic_in_lists` with:
+In `summaries.rs`, replace `find_topic_in_lists` with the following. 1a's `lists_for` returns the private `ListedTopics { all, parents }` struct (not a tuple), and the `-partition-N` parsing reuses `topic_folding::partition_suffix` (already imported by `summaries.rs`) instead of re-implementing it (Ruling F4):
 
 ```rust
 pub async fn find_topic_with_partitions(
     admin: &dyn BrokerAdmin,
     topic: &TopicRef,
 ) -> Result<(TopicExistenceDto, Vec<String>), BrokerError> {
-    let (all, parents) = lists_for(admin, &topic.tenant, &topic.namespace, topic.persistent).await?;
+    let ListedTopics { all, parents } =
+        lists_for(admin, &topic.tenant, &topic.namespace, topic.persistent).await?;
     let full_name = full_topic_name(topic);
     let partitioned = parents.iter().any(|name| name == &full_name);
-    let prefix = format!("{full_name}-partition-");
     let mut partitions: Vec<(u64, String)> = if partitioned {
         all.iter()
             .filter_map(|name| {
-                let digits = name.strip_prefix(&prefix)?;
-                (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| digits.parse::<u64>().ok().map(|index| (index, name.clone())))
-                    .flatten()
+                partition_suffix(name)
+                    .filter(|(parent, _)| *parent == full_name)
+                    .map(|(_, index)| (index, name.clone()))
             })
             .collect()
     } else {
@@ -1933,7 +2007,7 @@ pub enum OpenTopicResultDto {
 Add `mod workspace_dto; pub use workspace_dto::*;` to `commands/mod.rs`. Append to `workspace.rs` (and extend its `use` lines):
 
 ```rust
-use super::{admin_for_row, find_topic_with_partitions, resolve_secret, stored_runtime_settings, OpenTopicResultDto};
+use super::{admin_for_connection, find_topic_with_partitions, stored_runtime_settings, OpenTopicResultDto};
 use crate::broker::envelope::{BrokerError, BrokerSource, ResultEnvelope};
 use crate::broker::inactive_policy::{parse_inactive_topic_policies, resolve_before_open};
 use crate::broker::observe::ObserveValue;
@@ -2008,9 +2082,8 @@ pub async fn broker_open_topic(
     persistent: bool,
     confirmed: bool,
 ) -> Result<ResultEnvelope<OpenTopicResultDto>, String> {
-    let row = load_row(&connection_id)?;
-    let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = admin_for_row(&row, token).map_err(|e| e.message)?;
+    // 1a's shared preamble (load_row → resolve_secret → pooled admin_for_row).
+    let (row, admin) = admin_for_connection(&connection_id)?;
     let settings = stored_runtime_settings(&row);
     let request = OpenTopicRequest {
         session_id,
@@ -2031,7 +2104,7 @@ Register `broker::commands::broker_open_topic,` in `lib.rs` after `broker_close_
 - [ ] **Step 6: Run to verify pass**
 
 Run: `cd src-tauri && rtk proxy cargo test --test broker_console_p1_workspace 2>&1 | tail -3 && rtk proxy cargo test --test broker_console_p1_summaries 2>&1 | tail -3`
-Expected: `test result: ok. 6 passed` and the 1a summaries suite still `ok`.
+Expected: `test result: ok. 7 passed` and the 1a summaries suite still `ok`.
 
 - [ ] **Step 7: Commit**
 
@@ -2497,7 +2570,9 @@ pub async fn broker_get_topic_workspace(
     partitioned: bool,
     request: WorkspaceRequestDto,
 ) -> Result<ResultEnvelope<TopicWorkspaceDto>, String> {
-    let row = load_row(&connection_id)?;
+    // 1a's shared preamble (Ruling F4); building the pooled adapter issues no
+    // request, so the not-opened gate below still precedes every broker read.
+    let (row, admin) = admin_for_connection(&connection_id)?;
     let gate = WorkspaceGate {
         session_id,
         connection_id: row.id.clone(),
@@ -2509,8 +2584,6 @@ pub async fn broker_get_topic_workspace(
     if !registry.is_opened(&gate.session_id, &gate.connection_id, gate.config_version, &full_topic_name(&gate.topic)) {
         return Ok(ResultEnvelope::failed(not_opened_error(&full_topic_name(&gate.topic)), BrokerSource::AdminRest));
     }
-    let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = admin_for_row(&row, token).map_err(|e| e.message)?;
     let settings = stored_runtime_settings(&row);
     Ok(build_topic_workspace(&admin, registry, &gate, &request, settings.as_ref()).await)
 }
@@ -3081,6 +3154,8 @@ mod golden {
                 check_frequency_seconds: Some(60),
                 source: InactivePolicySource::Broker,
                 partitioned_metadata_deleted: Some(false),
+                // Ruling F5: local Pulsar 4.2.4 reports topicLevelPoliciesEnabled=true.
+                topic_policy_may_differ: true,
             },
             ObserveFreshness::Live,
             AT,
@@ -3168,7 +3243,7 @@ mod golden {
 Run: `cd src-tauri && rtk proxy cargo test --lib -- golden 2>&1 | tail -5` → FAIL (missing goldens).
 Run: `cd src-tauri && PENGUIN_UPDATE_GOLDEN=1 rtk proxy cargo test --lib -- golden 2>&1 | tail -3 && rtk proxy cargo test --lib -- golden 2>&1 | tail -3` → both `ok`.
 
-Review the generated files: `open-topic-confirm.wire.json` has `"state": "confirmRequired"`, `"loadState": "idle"`, `policy.status "known"`; `topic-workspace.wire.json` has `"state": "observed"`, `"ageScope": "measured"`, `subscriptionAges[1].age == {"state":"clockSkew","earliestPublishMs":1792160400000}`, `stats.statsRequestScope.earliestTimeInBacklog == true`; `create-topic-results.wire.json` has `"outcome": "created"` then two `"outcome": "failed"` entries with codes `alreadyExists`, `invalidPartitions`.
+Review the generated files: `open-topic-confirm.wire.json` has `"state": "confirmRequired"`, `"loadState": "idle"`, `policy.status "known"`, `policy.value.topicPolicyMayDiffer == true`; `topic-workspace.wire.json` has `"state": "observed"`, `"ageScope": "measured"`, `subscriptionAges[1].age == {"state":"clockSkew","earliestPublishMs":1792160400000}`, `stats.statsRequestScope.earliestTimeInBacklog == true`; `create-topic-results.wire.json` has `"outcome": "created"` then two `"outcome": "failed"` entries with codes `alreadyExists`, `invalidPartitions`.
 
 - [ ] **Step 2: Write the failing TS tests**
 

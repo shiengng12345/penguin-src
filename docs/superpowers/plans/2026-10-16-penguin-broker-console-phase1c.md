@@ -28,13 +28,13 @@ Phase 1 is too large for one plan. It is split into six plans; each one ends wit
 
 These apply to every task in every Phase 1 plan (1a–1f).
 
-- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule.
+- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule. The one named exception (Ruling F6, spec §7) is the Send prepare step's `latestSchema` read: it is part of the explicit send action, issued only when the user asks for the preview after the drawer has shown the §4.6 consequence sentence.
 - **A read not proven non-loading by V6c is treated as loading** (spec §6.1). In this plan set that classifies `topicPartitions`, `latestSchema` and `schemaVersion` as loading too.
 - **Invariant 7:** the admin allowlist contains exactly one write verb (`PUT`, create topic). Tests assert the full allowlist. **Invariant 8:** no `subscription/*/position/*` route is ever registered.
 - **Invariant 6:** unknown is never rendered as zero; partial coverage is never presented as complete. A measured `0` renders `0`; unavailable renders `—` plus an ⓘ reason.
 - **Backlog wording (spec §3.2, §6.1):** the broker's `msgBacklog` is labelled "Backlog" with an ⓘ tooltip saying it counts entries for batched topics; never "messages". A non-zero backlog renders with `≈`; a broker-reported `0` renders `0` without `≈`.
 - **Rates (spec §6.1, Phase 0 V1b):** rates are periodic broker averages over `statsUpdateFrequencyInSecs` (60 s locally, 60 s assumed and shown as assumed when unreadable); the rate series is never sampled faster than that.
-- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`; the full response is never logged, cached or exported.
+- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`, `topicLevelPoliciesEnabled` (seven keys; the seventh is Ruling F5, spec §4.2); the full response is never logged, cached or exported.
 - **Concurrency:** at most **4** in-flight Admin requests per connection, enforced in Rust (`ADMIN_MAX_IN_FLIGHT_PER_CONNECTION = 4`).
 - **Redirects:** the adapter never follows a 3xx (existing allowlist policy); a 307 is `READ_ONLY_BLOCKED`.
 - **Source-scan rule (existing test `tests/broker-phase-b-docs.test.mjs`):** `observe.rs`, `adapters/pulsar/admin_rest.rs`, `ports.rs`, `commands/topic_detail.rs`, `commands/cache_read.rs` and `capability.rs` must contain no `.post(`/`.put(`/`.delete(`/`.patch(` call and no standalone `consumer` token (so no identifier such as `consumer_count` in those six files; `consumers` is allowed). New write code lives only in `adapters/pulsar/admin_write.rs` (Plan 1b).
@@ -83,7 +83,7 @@ These apply to every task in every Phase 1 plan (1a–1f).
 - Consumes: TS contracts and parsers from Plans 1a/1b (`parseTopicSummaries`, `parseTopicExistence`, `parseTopicNames`, `parseOpenTopicResult`, `parseTopicWorkspace`, `parseCreateTopicResult`, `parseEffectiveInactivePolicy`, `parseObserveValue`); commands registered in `src-tauri/src/lib.rs`.
 - Produces:
   - `export interface ConsoleTopicRef { tenant: string; namespace: string; topic: string; persistent: boolean }`
-  - `getTopicSummaries(connectionId: string, tenant: string, namespace: string, includeNonPersistent: boolean): Promise<ResultEnvelope<TopicSummaries>>`
+  - `getTopicSummaries(connectionId: string, tenant: string, namespace: string, includeNonPersistent: boolean, includeSnapshot = true): Promise<ResultEnvelope<TopicSummaries>>` — `includeSnapshot: false` skips the `broker-stats/topics` read (snapshot state `notRequested`; Ruling F1, used by 1d after a snapshot 401/403)
   - `findTopic(connectionId: string, ref: ConsoleTopicRef): Promise<ResultEnvelope<TopicExistence>>`
   - `listTopicNames(connectionId: string, tenant: string, namespace: string, includeNonPersistent: boolean): Promise<ResultEnvelope<TopicName[]>>`
   - `beginTopicSession(connectionId: string): Promise<string>`
@@ -103,7 +103,7 @@ Create `src/test/console-fixtures.ts`:
 // Shared Phase 1 console fixtures. Data comes from the Rust golden files so
 // the UI tests render exactly what the backend serializes.
 import {
-  parseOpenTopicResult, parseTopicSummaries, parseTopicWorkspace,
+  parseBrokerRuntimeSettings, parseOpenTopicResult, parseTopicSummaries, parseTopicWorkspace,
   type BrokerConnection, type CapabilitySnapshot, type EffectiveInactivePolicy, type ObserveValue,
   type OpenTopicResult, type ResultEnvelope, type TopicSummaries, type TopicWorkspace,
 } from "@penguin/broker-contracts";
@@ -133,10 +133,13 @@ export const CAPABILITIES: CapabilitySnapshot = {
   canWrite: false, canWriteProbed: false, discoveryStatus: "healthy", hasMetrics: true, warnings: [], source: "pulsar-admin-rest",
   brokerSettings: {
     status: "known", freshness: "live", observedAt: "2026-10-16T07:59:30Z",
-    value: {
+    // Parsed (Ruling F4), so this fixture fails loudly if it drifts from the
+    // seven-key Rust shape instead of feeding the UI a shape Rust never sends.
+    value: parseBrokerRuntimeSettings({
       statsUpdateFrequencySecs: 60, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions",
       deleteInactiveTopicsFrequencySecs: 60, deleteInactiveTopicsMaxInactiveDurationSecs: 60, deleteInactivePartitionedTopicMetadataEnabled: false,
-    },
+      topicLevelPoliciesEnabled: true,
+    }),
   },
 };
 
@@ -199,7 +202,10 @@ describe("broker-console-client", () => {
   it("sends the exact command names and camelCase arguments", async () => {
     invokeMock.mockResolvedValueOnce(envelope(SUMMARIES));
     await client.getTopicSummaries("c1", "public", "p1", true);
-    expect(invokeMock).toHaveBeenLastCalledWith("broker_get_topic_summaries", { connectionId: "c1", tenant: "public", namespace: "p1", includeNonPersistent: true });
+    expect(invokeMock).toHaveBeenLastCalledWith("broker_get_topic_summaries", { connectionId: "c1", tenant: "public", namespace: "p1", includeNonPersistent: true, includeSnapshot: true });
+    invokeMock.mockResolvedValueOnce(envelope(SUMMARIES));
+    await client.getTopicSummaries("c1", "public", "p1", true, false);
+    expect(invokeMock).toHaveBeenLastCalledWith("broker_get_topic_summaries", { connectionId: "c1", tenant: "public", namespace: "p1", includeNonPersistent: true, includeSnapshot: false });
     invokeMock.mockResolvedValueOnce(envelope({ state: "notFound", fullName: "persistent://public/p1/x" }));
     await client.openTopic("c1", "s-1", { tenant: "public", namespace: "p1", topic: "x", persistent: true }, false);
     expect(invokeMock).toHaveBeenLastCalledWith("broker_open_topic", { connectionId: "c1", sessionId: "s-1", tenant: "public", namespace: "p1", topic: "x", persistent: true, confirmed: false });
@@ -297,8 +303,10 @@ function parsePolicyObservation(value: unknown): ObserveValue<EffectiveInactiveP
   return observation;
 }
 
-export async function getTopicSummaries(connectionId: string, tenant: string, namespace: string, includeNonPersistent: boolean): Promise<ResultEnvelope<TopicSummaries>> {
-  return parsed(await invoke<ResultEnvelope<unknown>>("broker_get_topic_summaries", { connectionId, tenant, namespace, includeNonPersistent }), parseTopicSummaries);
+/** `includeSnapshot: false` lists names only and issues no `broker-stats/topics`
+ *  read (Ruling F1: a poller stops repeating a snapshot read that got 401/403). */
+export async function getTopicSummaries(connectionId: string, tenant: string, namespace: string, includeNonPersistent: boolean, includeSnapshot = true): Promise<ResultEnvelope<TopicSummaries>> {
+  return parsed(await invoke<ResultEnvelope<unknown>>("broker_get_topic_summaries", { connectionId, tenant, namespace, includeNonPersistent, includeSnapshot }), parseTopicSummaries);
 }
 
 export async function findTopic(connectionId: string, ref: ConsoleTopicRef): Promise<ResultEnvelope<TopicExistence>> {
@@ -407,7 +415,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Produces:
   - `formatDurationRange(lowSeconds: number, highSeconds: number): string` (`"about 1–2 min"`, `"about 30–60 s"`, `"about 2 h"`).
   - `gcWindow(policy: EffectiveInactivePolicy): string | null` — `maxInactiveSeconds … maxInactiveSeconds + checkFrequencySeconds`; `null` when either is unknown.
-  - `openConfirmSentence(input: { loadState: TopicLoadState; policy: ObserveValue<EffectiveInactivePolicy>; partitioned: boolean }): string`.
+  - `openConfirmSentence(input: { loadState: TopicLoadState; policy: ObserveValue<EffectiveInactivePolicy>; partitioned: boolean }): string` — also covers the Ruling F5 confirm (a known non-deleting policy with `topicPolicyMayDiffer`): "…the namespace and broker policies do not delete it, but the topic's own policy may differ."
   - `type ConsequenceCopy = { sentence: string; tone: "amber" | "grey"; reason?: string } | null`; `createConsequence(policy: ObserveValue<EffectiveInactivePolicy> | null, partitions: number): ConsequenceCopy`.
   - `sendConsequence(input: { loadState: TopicLoadState | null; policy: ObserveValue<EffectiveInactivePolicy> | null; partitioned: boolean }): string | null`.
   - `inactiveBadge(policy: ObserveValue<EffectiveInactivePolicy>, subscriptionCount: number | null, partitioned: boolean): { label: "Deleted when inactive"; detail: string } | null`.
@@ -424,7 +432,7 @@ import { createConsequence, formatDurationRange, gcWindow, goneSentence, inactiv
 
 const base: EffectiveInactivePolicy = {
   deletes: true, mode: "delete_when_no_subscriptions", maxInactiveSeconds: 60, checkFrequencySeconds: 60,
-  source: "broker", partitionedMetadataDeleted: false,
+  source: "broker", partitionedMetadataDeleted: false, topicPolicyMayDiffer: true,
 };
 const known = (overrides: Partial<EffectiveInactivePolicy> = {}): ObserveValue<EffectiveInactivePolicy> =>
   ({ status: "known", freshness: "live", observedAt: "2026-10-16T08:00:00Z", value: { ...base, ...overrides } });
@@ -457,6 +465,15 @@ describe("open confirm (spec §4.2)", () => {
     expect(openConfirmSentence({ loadState: "unknown", policy: known(), partitioned: false })).toMatch(/^This topic may be idle on the broker\. /);
     expect(openConfirmSentence({ loadState: "idle", policy: unknown, partitioned: false })).toBe(
       "This topic is idle on the broker. Opening it loads it; the broker may then delete it, with any messages it holds, if its inactive-topic policy deletes inactive topics (policy unknown).",
+    );
+  });
+
+  it("says the topic's own policy may differ when only the namespace/broker policy is known not to delete (Ruling F5)", () => {
+    expect(openConfirmSentence({ loadState: "idle", policy: known({ deletes: false, source: "namespace" }), partitioned: false })).toBe(
+      "This topic is idle on the broker. Opening it loads it; the namespace and broker policies do not delete it, but the topic's own policy may differ.",
+    );
+    expect(openConfirmSentence({ loadState: "unknown", policy: known({ deletes: false }), partitioned: true })).toBe(
+      "This topic may be idle on the broker. Opening it loads it; the namespace and broker policies do not delete its partitions, but the topic's own policy may differ.",
     );
   });
 
@@ -573,6 +590,9 @@ export function openConfirmSentence(input: { loadState: TopicLoadState; policy: 
   const what = input.partitioned ? "its partitions, with any messages they hold" : "it, with any messages it holds";
   const policy = knownPolicy(input.policy);
   if (!policy) return `${lead} Opening it loads it; the broker may then delete ${what}, if its inactive-topic policy deletes inactive topics (policy unknown).`;
+  // Ruling F5: the confirm also appears for a non-deleting namespace/broker
+  // policy when a topic-level policy (unread before open) may override it.
+  if (!policy.deletes) return `${lead} Opening it loads it; the namespace and broker policies do not delete ${input.partitioned ? "its partitions" : "it"}, but the topic's own policy may differ.`;
   const window = gcWindow(policy);
   const when = window ? ` at its next check (${window})` : " at its next check";
   const name = input.partitioned && policy.partitionedMetadataDeleted !== true ? "; the name stays taken" : "";
@@ -724,7 +744,8 @@ describe("a_snapshot_older_than_one_stats_interval_makes_rows_unknown", () => {
     expect(effectiveLoadState(loaded, SUMMARIES.snapshot, frequency, observedAt + 59_000)).toBe("loaded");
     expect(effectiveLoadState(loaded, SUMMARIES.snapshot, frequency, observedAt + 61_000)).toBe("unknown");
     expect(effectiveLoadState(deleted, SUMMARIES.snapshot, frequency, observedAt + 600_000)).toBe("partitionsDeleted");
-    expect(effectiveLoadState(loaded, { state: "unavailable", status: "forbidden", reason: "x" }, frequency, observedAt)).toBe("unknown");
+    expect(effectiveLoadState(loaded, { state: "unavailable", status: "forbidden", code: "FORBIDDEN", reason: "x" }, frequency, observedAt)).toBe("unknown");
+    expect(effectiveLoadState(loaded, { state: "notRequested", reason: "x" }, frequency, observedAt)).toBe("unknown");
     expect(carriesMetrics("loaded") && carriesMetrics("partial") && !carriesMetrics("idle") && !carriesMetrics("unknown")).toBe(true);
   });
 });

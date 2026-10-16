@@ -28,13 +28,13 @@ Phase 1 is too large for one plan. It is split into six plans; each one ends wit
 
 These apply to every task in every Phase 1 plan (1a–1f).
 
-- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule.
+- **Invariant 9 (spec §9):** "A background read never loads a topic the user has not opened in this session." Table, summary row, Subscriptions page, ⌘K, Send target chooser and every periodic refresh outside an opened topic's workspace use only the namespace topic lists and `broker-stats/topics`. Loading reads (`/stats`, `partitioned-stats`, `internalStats`, `examinemessage`, `messageid`, `ledger/…`, `inactiveTopicPolicies?applied=true`, and any read not proven non-loading by Phase 0 V6c) are issued only for a topic opened in this session through the §4.2 rule. The one named exception (Ruling F6, spec §7) is the Send prepare step's `latestSchema` read: it is part of the explicit send action, issued only when the user asks for the preview after the drawer has shown the §4.6 consequence sentence.
 - **A read not proven non-loading by V6c is treated as loading** (spec §6.1). In this plan set that classifies `topicPartitions`, `latestSchema` and `schemaVersion` as loading too.
 - **Invariant 7:** the admin allowlist contains exactly one write verb (`PUT`, create topic). Tests assert the full allowlist. **Invariant 8:** no `subscription/*/position/*` route is ever registered.
 - **Invariant 6:** unknown is never rendered as zero; partial coverage is never presented as complete. A measured `0` renders `0`; unavailable renders `—` plus an ⓘ reason.
 - **Backlog wording (spec §3.2, §6.1):** the broker's `msgBacklog` is labelled "Backlog" with an ⓘ tooltip saying it counts entries for batched topics; never "messages". A non-zero backlog renders with `≈`; a broker-reported `0` renders `0` without `≈`.
 - **Rates (spec §6.1, Phase 0 V1b):** rates are periodic broker averages over `statsUpdateFrequencyInSecs` (60 s locally, 60 s assumed and shown as assumed when unreadable); the rate series is never sampled faster than that.
-- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`; the full response is never logged, cached or exported.
+- **Runtime configuration (spec §6.1):** `GET /admin/v2/brokers/configuration/runtime` is reduced in Rust to exactly `statsUpdateFrequencyInSecs`, `brokerDeleteInactiveTopicsEnabled`, `brokerDeleteInactiveTopicsMode`, `brokerDeleteInactiveTopicsFrequencySeconds`, `brokerDeleteInactiveTopicsMaxInactiveDurationSeconds`, `brokerDeleteInactivePartitionedTopicMetadataEnabled`, `topicLevelPoliciesEnabled` (seven keys; the seventh is Ruling F5, spec §4.2); the full response is never logged, cached or exported.
 - **Concurrency:** at most **4** in-flight Admin requests per connection, enforced in Rust (`ADMIN_MAX_IN_FLIGHT_PER_CONNECTION = 4`).
 - **Redirects:** the adapter never follows a 3xx (existing allowlist policy); a 307 is `READ_ONLY_BLOCKED`.
 - **Source-scan rule (existing test `tests/broker-phase-b-docs.test.mjs`):** `observe.rs`, `adapters/pulsar/admin_rest.rs`, `ports.rs`, `commands/topic_detail.rs`, `commands/cache_read.rs` and `capability.rs` must contain no `.post(`/`.put(`/`.delete(`/`.patch(` call and no standalone `consumer` token (so no identifier such as `consumer_count` in those six files; `consumers` is allowed). New write code lives only in `adapters/pulsar/admin_write.rs` (Plan 1b).
@@ -83,7 +83,8 @@ These apply to every task in every Phase 1 plan (1a–1f).
   - `topics-view.ts`: `export interface BacklogSample { at: number; value: number | null }`; `export const subscriptionSampleKey(fullName: string, subscription: string): string` (a pure key helper lives in the pure module, so `subscription-ranking.ts` never imports the Tauri-backed hook — review 1d M4).
   - `SUMMARY_CADENCE_MS: readonly [15_000, 30_000]`, `MAX_SESSION_SAMPLES = 60`; the hook re-exports `subscriptionSampleKey`.
   - `type AutoRefresh = "running" | "pausedInactive" | "stoppedAuth"`.
-  - `interface TopicSummariesState { data: TopicSummaries | null; state: "idle" | "loading" | "ready" | "error"; error: string | null; errorCode: BrokerErrorCode | null; warnings: string[]; refreshing: boolean; observedAtMs: number | null; rateChangedAtMs: number | null; topicSamples: ReadonlyMap<string, BacklogSample[]>; subscriptionSamples: ReadonlyMap<string, BacklogSample[]>; autoRefresh: AutoRefresh }`.
+  - `interface TopicSummariesState { data: TopicSummaries | null; state: "idle" | "loading" | "ready" | "error"; error: string | null; errorCode: BrokerErrorCode | null; warnings: string[]; refreshing: boolean; observedAtMs: number | null; rateChangedAtMs: number | null; topicSamples: ReadonlyMap<string, BacklogSample[]>; subscriptionSamples: ReadonlyMap<string, BacklogSample[]>; autoRefresh: AutoRefresh; snapshotStopped: boolean }`.
+  - **Snapshot-level failures (spec §6.1, Ruling F1):** a failed `broker-stats/topics` read arrives in a *successful* envelope as `data.snapshot = { state: "unavailable", status, code, reason }`, so the hook applies `pollingDirective` to `data.snapshot.code` as well as to `result.error?.code`. `stop` (AUTHENTICATION_FAILED/FORBIDDEN) sets `snapshotStopped`: later ticks keep refreshing the lists with `getTopicSummaries(…, true, false)` (no snapshot read), and the hook keeps showing the stopping `unavailable` status in place of the `notRequested` one, so the pages' names-only sentence stays; a manual `refresh()` or a new connection/scope asks for the snapshot again. `backoff` (RATE_LIMITED, SOURCE_UNAVAILABLE, TIMEOUT) backs the cadence off like an envelope failure while still applying the refreshed rows. The adapter does not capture `Retry-After`; the back-off is `pollingDelayMs`.
   - `useTopicSummaries(connection: BrokerConnection | null, scope: { tenant: string; namespace: string } | null, options?: { cadenceMs?: readonly [number, number]; random?: () => number; now?: () => number }): TopicSummariesState & { refresh(): void }`; `type UseTopicSummariesResult = ReturnType<typeof useTopicSummaries>`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -101,7 +102,7 @@ Create `src/hooks/__tests__/useTopicSummaries.test.tsx`:
 ```tsx
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { TopicSummaries } from "@penguin/broker-contracts";
+import type { SnapshotStatus, TopicSummaries } from "@penguin/broker-contracts";
 import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 import { ipcLoadClass } from "@/lib/broker-console/ipc-classes";
 import { CONNECTION, SUMMARIES, envelope } from "@/test/console-fixtures";
@@ -121,6 +122,15 @@ const withRates = (rateIn: number): TopicSummaries => {
   return copy;
 };
 const summaryCalls = () => ipc.calls.filter((call) => call.command === "broker_get_topic_summaries").length;
+const lastSummaryArgs = () => ipc.calls.filter((call) => call.command === "broker_get_topic_summaries").at(-1)?.args;
+/** Names-only summaries (every non-deleted row unknown) with the given snapshot status. */
+const namesOnly = (snapshot: SnapshotStatus): TopicSummaries => ({
+  ...structuredClone(SUMMARIES),
+  snapshot,
+  rows: SUMMARIES.rows.map((row) => (row.loadState === "partitionsDeleted" ? row : { ...row, loadState: "unknown" as const, metrics: null })),
+  coverage: { total: 7, loaded: 0, partial: 0, idle: 0, unknown: 6, partitionsDeleted: 1 },
+});
+const SNAPSHOT_FORBIDDEN: SnapshotStatus = { state: "unavailable", status: "forbidden", code: "FORBIDDEN", reason: "Broker stats snapshot unavailable (Forbidden: superuser required)." };
 async function flush(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 
 beforeEach(() => {
@@ -188,6 +198,41 @@ describe("useTopicSummaries (spec §6.1 cadence)", () => {
     expect(result.current.error).toBeNull();
   });
 
+  it("a_forbidden_snapshot_stops_snapshot_reads_but_keeps_refreshing_names", async () => {
+    // Ruling F1: the denied read is not repeated every tick; the lists are.
+    ipc.respond = (args) => envelope(namesOnly(args.includeSnapshot === false ? { state: "notRequested", reason: "Broker stats snapshot not requested for this refresh." } : SNAPSHOT_FORBIDDEN));
+    const { result } = renderHook(() => useTopicSummaries(CONNECTION, scope, { random: () => 0, now }));
+    await flush();
+    expect(lastSummaryArgs()).toMatchObject({ includeSnapshot: true });
+    expect(result.current.snapshotStopped).toBe(true);
+    await flush(15_000);
+    expect(summaryCalls()).toBe(2);
+    expect(lastSummaryArgs()).toMatchObject({ includeSnapshot: false });
+    expect(result.current.autoRefresh).toBe("running");
+    expect(result.current.data?.snapshot).toEqual(SNAPSHOT_FORBIDDEN);
+    await flush(15_000);
+    expect(summaryCalls()).toBe(3);
+    expect(lastSummaryArgs()).toMatchObject({ includeSnapshot: false });
+    ipc.respond = () => envelope(structuredClone(SUMMARIES));
+    await act(async () => { result.current.refresh(); await vi.advanceTimersByTimeAsync(0); });
+    expect(lastSummaryArgs()).toMatchObject({ includeSnapshot: true });
+    expect(result.current.snapshotStopped).toBe(false);
+    expect(result.current.data?.snapshot.state).toBe("available");
+  });
+
+  it("a_rate_limited_snapshot_backs_off_while_still_showing_the_lists", async () => {
+    ipc.respond = () => envelope(namesOnly({ state: "unavailable", status: "unknown", code: "RATE_LIMITED", reason: "Broker stats snapshot unavailable (RateLimited: Too Many Requests)." }));
+    const { result } = renderHook(() => useTopicSummaries(CONNECTION, scope, { random: () => 0, now }));
+    await flush();
+    expect(result.current.data?.rows).toHaveLength(7);
+    expect(result.current.snapshotStopped).toBe(false);
+    await flush(15_000);
+    expect(summaryCalls()).toBe(1);
+    await flush(15_000);
+    expect(summaryCalls()).toBe(2);
+    expect(lastSummaryArgs()).toMatchObject({ includeSnapshot: true });
+  });
+
   it("rate_change_age_tracks_the_last_change_not_the_last_refresh", async () => {
     ipc.respond = () => envelope(withRates(2.5));
     const { result } = renderHook(() => useTopicSummaries(CONNECTION, scope, { random: () => 0, now }));
@@ -248,10 +293,12 @@ Create `src/hooks/useTopicSummaries.ts`:
 // One summary source per console (spec §4.1, §4.5, §6.1): the non-loading
 // `broker_get_topic_summaries` every 15–30 s with jitter, paused while the
 // window is hidden or offline, stopped after 401/403 until a manual refresh,
-// backed off on 429/unavailable. It keeps per-session backlog samples for
+// backed off on 429/unavailable — for the envelope and, separately, for the
+// snapshot read inside a successful envelope (Ruling F1: a snapshot 401/403
+// keeps the lists refreshing with `includeSnapshot: false`). It keeps per-session backlog samples for
 // trends and records when the broker's (60 s averaged) rate last changed.
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BrokerConnection, BrokerErrorCode, TopicSummaries } from "@penguin/broker-contracts";
+import type { BrokerConnection, BrokerErrorCode, SnapshotStatus, TopicSummaries } from "@penguin/broker-contracts";
 import { getTopicSummaries } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
 import { pollingDelayMs, pollingDirective } from "@/lib/broker-polling";
@@ -275,11 +322,15 @@ export interface TopicSummariesState {
   topicSamples: ReadonlyMap<string, BacklogSample[]>;
   subscriptionSamples: ReadonlyMap<string, BacklogSample[]>;
   autoRefresh: AutoRefresh;
+  /** Ruling F1: the snapshot read got 401/403; ticks list names only until a manual refresh. */
+  snapshotStopped: boolean;
 }
+
+type UnavailableSnapshot = Extract<SnapshotStatus, { state: "unavailable" }>;
 
 const EMPTY: TopicSummariesState = {
   data: null, state: "idle", error: null, errorCode: null, warnings: [], refreshing: false, observedAtMs: null,
-  rateChangedAtMs: null, topicSamples: new Map(), subscriptionSamples: new Map(), autoRefresh: "running",
+  rateChangedAtMs: null, topicSamples: new Map(), subscriptionSamples: new Map(), autoRefresh: "running", snapshotStopped: false,
 };
 
 function append(map: Map<string, BacklogSample[]>, key: string, sample: BacklogSample) {
@@ -311,6 +362,7 @@ export function useTopicSummaries(
   const generation = useRef(0);
   const attempt = useRef(0);
   const authStopped = useRef(false);
+  const snapshotStopped = useRef<UnavailableSnapshot | null>(null);
   const samples = useRef({ topics: new Map<string, BacklogSample[]>(), subs: new Map<string, BacklogSample[]>() });
   const lastTotals = useRef<string | null>(null);
   const identity = connection && scope
@@ -323,7 +375,7 @@ export function useTopicSummaries(
     try {
       const result = await withBrokerRead(
         brokerReadKey("broker_get_topic_summaries", { connectionId: connection.id, configVersion: connection.configVersion, environmentFingerprint: connection.environmentFingerprint }, scope),
-        () => getTopicSummaries(connection.id, scope.tenant, scope.namespace, true),
+        () => getTopicSummaries(connection.id, scope.tenant, scope.namespace, true, snapshotStopped.current === null),
         { eligible: () => generation.current === gen },
       );
       if (generation.current !== gen) return;
@@ -340,7 +392,14 @@ export function useTopicSummaries(
         }));
         return;
       }
-      attempt.current = 0;
+      // Spec §6.1 / Ruling F1: a snapshot-level failure travels in a successful
+      // envelope, so its code gets the same stop/back-off rules.
+      const snapshotDirective = pollingDirective(data.snapshot.state === "unavailable" ? data.snapshot.code : undefined);
+      if (snapshotDirective === "stop" && data.snapshot.state === "unavailable") snapshotStopped.current = data.snapshot;
+      attempt.current = snapshotDirective === "backoff" ? attempt.current + 1 : 0;
+      // While stopped, keep showing why the snapshot is missing instead of "not requested".
+      const shown: TopicSummaries = data.snapshot.state === "notRequested" && snapshotStopped.current
+        ? { ...data, snapshot: snapshotStopped.current } : data;
       const at = now();
       for (const row of data.rows) {
         append(samples.current.topics, row.fullName, { at, value: row.metrics?.maxBacklog?.msgBacklog ?? null });
@@ -350,7 +409,8 @@ export function useTopicSummaries(
       const changed = lastTotals.current !== totals;
       lastTotals.current = totals;
       setState((current) => ({
-        ...current, data, state: "ready", error: null, errorCode: null, warnings: result.warnings, refreshing: false,
+        ...current, data: shown, state: "ready", error: null, errorCode: null, warnings: result.warnings, refreshing: false,
+        snapshotStopped: snapshotStopped.current !== null,
         observedAtMs: at, rateChangedAtMs: changed ? at : current.rateChangedAtMs,
         topicSamples: new Map(samples.current.topics), subscriptionSamples: new Map(samples.current.subs),
       }));
@@ -367,6 +427,7 @@ export function useTopicSummaries(
     generation.current += 1;
     attempt.current = 0;
     authStopped.current = false;
+    snapshotStopped.current = null;
     samples.current = { topics: new Map(), subs: new Map() };
     lastTotals.current = null;
     setState(EMPTY);
@@ -390,8 +451,9 @@ export function useTopicSummaries(
 
   const refresh = useCallback(() => {
     authStopped.current = false;
+    snapshotStopped.current = null;
     attempt.current = 0;
-    setState((current) => ({ ...current, autoRefresh: "running" }));
+    setState((current) => ({ ...current, autoRefresh: "running", snapshotStopped: false }));
     void load();
   }, [load]);
 
@@ -404,7 +466,7 @@ export type UseTopicSummariesResult = ReturnType<typeof useTopicSummaries>;
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/hooks/__tests__/useTopicSummaries.test.tsx`
-Expected: PASS (8 tests).
+Expected: PASS (10 tests).
 
 - [ ] **Step 4: Commit**
 
@@ -1081,6 +1143,11 @@ describe("TopicsTable (spec §4.1)", () => {
     expect(rowFor("persistent://public/p1/ghost")).toHaveTextContent("partitions deleted");
     const noPublishers = rowFor("persistent://public/p1/no-publishers");
     expect(within(noPublishers).getAllByText("—").length).toBeGreaterThan(0);
+    // Ruling F3: a loaded topic with zero subscriptions is a measured state
+    // (1a sends the maxBacklog reason "No subscriptions"), never "— Unknown".
+    const live = rowFor("non-persistent://public/p1/live");
+    expect(within(live).getByText("No subscriptions")).toHaveAttribute("data-value-state", "noSubscriptions");
+    expect(live).not.toHaveTextContent("Unknown");
     expect(screen.getByRole("columnheader", { name: /Backlog/ })).toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /messages/i })).toBeNull();
   });
@@ -1234,7 +1301,13 @@ export function TopicsTable({ views, sort, onSort, onOpen, onToggleFavorite, row
     { id: "partitions", label: "Partitions", width: "84px", align: "right", sortKey: "partitions",
       render: (view) => (view.row.partitioned && view.loadState !== "partitionsDeleted" ? <span className="bc-num">{view.row.partitionsListed}</span> : null) },
     { id: "backlog", label: "Backlog", width: "104px", align: "right", sortKey: "backlog", info: BACKLOG_INFO,
-      render: (view) => (metricsOf(view) ? <MetricValue label="Backlog" value={backlogValue(view.backlog, reason(view, "maxBacklog"))} /> : null) },
+      render: (view) => {
+        const m = metricsOf(view);
+        if (!m) return null;
+        // Ruling F3: zero subscriptions is measured, not an unknown backlog.
+        if (m.subscriptions?.length === 0) return <span className="bc-num" data-value-state="noSubscriptions">No subscriptions</span>;
+        return <MetricValue label="Backlog" value={backlogValue(view.backlog, reason(view, "maxBacklog"))} />;
+      } },
     { id: "trend", label: "Trend", width: "84px", render: (view) => (metricsOf(view) ? <Sparkline label="Backlog trend" samples={view.samples} /> : null) },
     { id: "rateIn", label: "In msg/s", width: "88px", align: "right", sortKey: "rateIn",
       render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="In msg/s" value={rateValue(m.msgRateIn, reason(view, "msgRateIn"))} /> : null; } },
@@ -1338,7 +1411,7 @@ function Harness() {
 async function flush(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 const namesOnly: TopicSummaries = {
   ...structuredClone(SUMMARIES),
-  snapshot: { state: "unavailable", status: "forbidden", reason: "Broker stats snapshot unavailable (Forbidden): superuser required" },
+  snapshot: { state: "unavailable", status: "forbidden", code: "FORBIDDEN", reason: "Broker stats snapshot unavailable (Forbidden): superuser required" },
   rows: SUMMARIES.rows.map((row) => (row.loadState === "partitionsDeleted" ? row : { ...row, loadState: "unknown" as const, metrics: null })),
   coverage: { total: 7, loaded: 0, partial: 0, idle: 0, unknown: 6, partitionsDeleted: 1 },
 };
@@ -1690,7 +1763,7 @@ describe("SubscriptionsPage (spec §4.5)", () => {
   it("subscriptions_page_ranks_only_loaded_topics_and_says_so", async () => {
     const namesOnly: TopicSummaries = {
       ...structuredClone(SUMMARIES),
-      snapshot: { state: "unavailable", status: "forbidden", reason: "superuser required" },
+      snapshot: { state: "unavailable", status: "forbidden", code: "FORBIDDEN", reason: "superuser required" },
       rows: SUMMARIES.rows.map((row) => (row.loadState === "partitionsDeleted" ? row : { ...row, loadState: "unknown" as const, metrics: null })),
       coverage: { total: 7, loaded: 0, partial: 0, idle: 0, unknown: 6, partitionsDeleted: 1 },
     };
