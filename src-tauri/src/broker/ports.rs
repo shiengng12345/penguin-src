@@ -84,8 +84,25 @@ pub enum PartitionedStatsMode {
     PerPartition,
 }
 
+/// Fail-closed default for port methods an adapter (or a test double) does
+/// not implement. It is never a silent empty success.
+pub fn port_not_implemented(operation: &str) -> BrokerError {
+    BrokerError {
+        code: crate::broker::envelope::BrokerErrorCode::NotSupportedHere,
+        message: format!("{operation} is not implemented by this Broker adapter"),
+        retryable: false,
+    }
+}
+
 #[async_trait::async_trait]
 pub trait BrokerAdmin: Send + Sync {
+    /// Reduced to the six Phase 1 keys before it returns; the full runtime
+    /// configuration never leaves the adapter.
+    async fn get_broker_runtime_settings(
+        &self,
+    ) -> Result<crate::broker::runtime_settings::BrokerRuntimeSettings, BrokerError> {
+        Err(port_not_implemented("brokerRuntimeConfiguration"))
+    }
     async fn broker_version(&self) -> Result<String, BrokerError>;
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError>;
     async fn list_tenants(&self) -> Result<Vec<String>, BrokerError>;

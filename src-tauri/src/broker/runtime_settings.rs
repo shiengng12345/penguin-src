@@ -1,0 +1,199 @@
+//! The six broker runtime-configuration keys Phase 1 reads (spec §6.1,
+//! "Broker settings read"). `GET /admin/v2/brokers/configuration/runtime`
+//! returns every runtime key, some of them secrets; this module keeps only
+//! the named keys and the raw response never leaves the adapter call that
+//! reduced it. It needs superuser on secured clusters, so 401/403 is an
+//! expected outcome that dependent values must show as assumed or unknown.
+
+use crate::broker::envelope::{BrokerError, BrokerErrorCode};
+use crate::broker::observe::{observe_error_value, ObserveFreshness, ObserveValue};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InactiveTopicDeleteMode {
+    #[serde(rename = "delete_when_no_subscriptions")]
+    DeleteWhenNoSubscriptions,
+    #[serde(rename = "delete_when_subscriptions_caught_up")]
+    DeleteWhenSubscriptionsCaughtUp,
+}
+
+impl InactiveTopicDeleteMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim() {
+            "delete_when_no_subscriptions" => Some(Self::DeleteWhenNoSubscriptions),
+            "delete_when_subscriptions_caught_up" => Some(Self::DeleteWhenSubscriptionsCaughtUp),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BrokerRuntimeSettings {
+    pub stats_update_frequency_secs: Option<u64>,
+    pub delete_inactive_topics_enabled: Option<bool>,
+    pub delete_inactive_topics_mode: Option<InactiveTopicDeleteMode>,
+    pub delete_inactive_topics_frequency_secs: Option<u64>,
+    pub delete_inactive_topics_max_inactive_duration_secs: Option<u64>,
+    pub delete_inactive_partitioned_topic_metadata_enabled: Option<bool>,
+}
+
+fn scalar_text(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
+    let text = match object.get(key)? {
+        Value::String(value) => value.trim().to_string(),
+        Value::Number(value) => value.to_string(),
+        Value::Bool(value) => value.to_string(),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+pub fn reduce_runtime_configuration(raw: &Value) -> Result<BrokerRuntimeSettings, BrokerError> {
+    let object = raw.as_object().ok_or_else(|| BrokerError {
+        code: BrokerErrorCode::MalformedResponse,
+        message: "broker runtime configuration must be a JSON object".to_string(),
+        retryable: false,
+    })?;
+    let number = |key: &str| scalar_text(object, key).and_then(|text| text.parse::<u64>().ok());
+    let flag = |key: &str| match scalar_text(object, key).as_deref() {
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        _ => None,
+    };
+    let frequency = number("brokerDeleteInactiveTopicsFrequencySeconds");
+    Ok(BrokerRuntimeSettings {
+        stats_update_frequency_secs: number("statsUpdateFrequencyInSecs"),
+        delete_inactive_topics_enabled: flag("brokerDeleteInactiveTopicsEnabled"),
+        delete_inactive_topics_mode: scalar_text(object, "brokerDeleteInactiveTopicsMode")
+            .and_then(|text| InactiveTopicDeleteMode::parse(&text)),
+        delete_inactive_topics_frequency_secs: frequency,
+        delete_inactive_topics_max_inactive_duration_secs: number(
+            "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds",
+        )
+        .or(frequency),
+        delete_inactive_partitioned_topic_metadata_enabled: flag(
+            "brokerDeleteInactivePartitionedTopicMetadataEnabled",
+        ),
+    })
+}
+
+pub fn settings_observation(
+    result: Result<BrokerRuntimeSettings, BrokerError>,
+) -> ObserveValue<BrokerRuntimeSettings> {
+    match result {
+        Ok(settings) => ObserveValue::known(
+            settings,
+            ObserveFreshness::Live,
+            chrono::Utc::now().to_rfc3339(),
+        ),
+        Err(error) => observe_error_value(&error, false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::envelope::BrokerErrorCode;
+    use crate::broker::observe::ObserveStatus;
+    use serde_json::json;
+
+    /// The broker policy Phase 0 V6b recorded, plus keys that must be dropped.
+    fn v6b_runtime() -> serde_json::Value {
+        json!({
+            "statsUpdateFrequencyInSecs": "60",
+            "brokerDeleteInactiveTopicsEnabled": "true",
+            "brokerDeleteInactiveTopicsMode": "delete_when_no_subscriptions",
+            "brokerDeleteInactiveTopicsFrequencySeconds": "60",
+            "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "",
+            "brokerDeleteInactivePartitionedTopicMetadataEnabled": "false",
+            "tokenSecretKey": "data:SECRET-RUNTIME-VALUE",
+            "superUserRoles": "admin"
+        })
+    }
+
+    #[test]
+    fn reduces_exactly_the_six_named_keys() {
+        let settings = reduce_runtime_configuration(&v6b_runtime()).expect("reduces");
+        assert_eq!(settings.stats_update_frequency_secs, Some(60));
+        assert_eq!(settings.delete_inactive_topics_enabled, Some(true));
+        assert_eq!(
+            settings.delete_inactive_topics_mode,
+            Some(InactiveTopicDeleteMode::DeleteWhenNoSubscriptions)
+        );
+        assert_eq!(settings.delete_inactive_topics_frequency_secs, Some(60));
+        assert_eq!(
+            settings.delete_inactive_partitioned_topic_metadata_enabled,
+            Some(false)
+        );
+        let wire = serde_json::to_value(&settings).expect("serializes");
+        assert_eq!(wire.as_object().map(|o| o.len()), Some(6));
+        let printed = format!("{settings:?} {wire}");
+        assert!(!printed.contains("SECRET-RUNTIME-VALUE"));
+        assert!(!printed.contains("superUserRoles"));
+    }
+
+    #[test]
+    fn an_unset_max_inactive_duration_falls_back_to_the_check_frequency() {
+        // Pulsar's fallback; Phase 0 V6b read `maxInactiveDurationSeconds: 60`
+        // through `?applied=true` with this key empty and frequency 60.
+        let settings = reduce_runtime_configuration(&v6b_runtime()).unwrap();
+        assert_eq!(
+            settings.delete_inactive_topics_max_inactive_duration_secs,
+            Some(60)
+        );
+        let explicit = reduce_runtime_configuration(&json!({
+            "brokerDeleteInactiveTopicsFrequencySeconds": "60",
+            "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "300"
+        }))
+        .unwrap();
+        assert_eq!(
+            explicit.delete_inactive_topics_max_inactive_duration_secs,
+            Some(300)
+        );
+    }
+
+    #[test]
+    fn unreadable_values_stay_unknown_instead_of_becoming_defaults() {
+        let settings = reduce_runtime_configuration(&json!({
+            "statsUpdateFrequencyInSecs": "sixty",
+            "brokerDeleteInactiveTopicsEnabled": "yes",
+            "brokerDeleteInactiveTopicsMode": "delete_sometimes"
+        }))
+        .unwrap();
+        assert_eq!(settings.stats_update_frequency_secs, None);
+        assert_eq!(settings.delete_inactive_topics_enabled, None);
+        assert_eq!(settings.delete_inactive_topics_mode, None);
+        assert_eq!(settings.delete_inactive_topics_frequency_secs, None);
+        assert_eq!(
+            settings.delete_inactive_topics_max_inactive_duration_secs,
+            None
+        );
+    }
+
+    #[test]
+    fn a_non_object_runtime_configuration_is_malformed() {
+        let error = reduce_runtime_configuration(&json!(["a"])).unwrap_err();
+        assert_eq!(error.code, BrokerErrorCode::MalformedResponse);
+    }
+
+    #[test]
+    fn settings_observation_keeps_401_and_403_distinct() {
+        let denied = |code| BrokerError {
+            code,
+            message: "denied".into(),
+            retryable: false,
+        };
+        assert_eq!(
+            settings_observation(Err(denied(BrokerErrorCode::AuthenticationFailed))).status,
+            ObserveStatus::Unauthorized
+        );
+        assert_eq!(
+            settings_observation(Err(denied(BrokerErrorCode::Forbidden))).status,
+            ObserveStatus::Forbidden
+        );
+        let known = settings_observation(reduce_runtime_configuration(&v6b_runtime()));
+        assert_eq!(known.status, ObserveStatus::Known);
+        known.validate().expect("valid observation");
+    }
+}

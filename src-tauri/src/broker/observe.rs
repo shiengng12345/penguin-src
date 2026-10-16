@@ -315,6 +315,23 @@ pub fn observe_status_for_error(
     }
 }
 
+/// The single mapping from a broker error to a non-known observation. 401 and
+/// 403 stay distinct; every other failure is unknown unless it is a proven
+/// unsupported capability.
+pub fn observe_error_value<T>(
+    error: &BrokerError,
+    capability_known_unsupported: bool,
+) -> ObserveValue<T> {
+    let reason = format!("{:?}: {}", error.code, error.message);
+    match observe_status_for_error(error, capability_known_unsupported) {
+        ObserveStatus::Unauthorized => ObserveValue::unauthorized(reason),
+        ObserveStatus::Forbidden => ObserveValue::forbidden(reason),
+        ObserveStatus::Unsupported => ObserveValue::unsupported(reason, None, None),
+        ObserveStatus::NotRequested => ObserveValue::not_requested(reason),
+        ObserveStatus::Known | ObserveStatus::Unknown => ObserveValue::unknown(reason),
+    }
+}
+
 pub const ADMIN_OPERATION_TIMEOUT_MS: u64 = 10_000;
 pub const ADMIN_RESPONSE_BODY_LIMIT_BYTES: u64 = 16 * 1024 * 1024;
 

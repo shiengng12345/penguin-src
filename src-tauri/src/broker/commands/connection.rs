@@ -791,6 +791,7 @@ mod tests {
             can_write_probed: false,
             has_metrics: true,
             warnings: vec![],
+            broker_settings: None,
             source: BrokerSource::AdminRest,
         };
         assert_eq!(status_for_snapshot(&snapshot), "tls_error");
@@ -857,6 +858,7 @@ mod tests {
             can_write_probed: false,
             has_metrics: false,
             warnings: vec![],
+            broker_settings: None,
             source: BrokerSource::AdminRest,
         };
 

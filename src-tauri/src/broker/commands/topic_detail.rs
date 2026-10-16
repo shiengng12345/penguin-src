@@ -66,9 +66,9 @@
 use crate::broker::anomaly::{self, Anomaly, AnomalyKind, IndeterminateCheck};
 use crate::broker::envelope::{BrokerError, BrokerErrorCode, BrokerSource, ResultEnvelope};
 use crate::broker::internal_stats::{self, InternalStats};
-use crate::broker::observe::{
-    observe_status_for_error, ObserveFreshness, ObserveStatus, ObserveValue,
-};
+#[cfg(test)]
+use crate::broker::observe::ObserveStatus;
+use crate::broker::observe::{ObserveFreshness, ObserveValue};
 use crate::broker::ports::{BrokerAdmin, PartitionedStatsMode, TopicRef};
 use crate::broker::stats::{self, TopicStats};
 use crate::broker::store::ConnectionRow;
@@ -267,19 +267,7 @@ pub(crate) fn known_observation<T>(value: T) -> ObserveValue<T> {
     ObserveValue::known(value, ObserveFreshness::Live, observation_now())
 }
 
-pub(crate) fn observe_error_value<T>(
-    error: &BrokerError,
-    capability_known_unsupported: bool,
-) -> ObserveValue<T> {
-    let reason = format!("{:?}: {}", error.code, error.message);
-    match observe_status_for_error(error, capability_known_unsupported) {
-        ObserveStatus::Unauthorized => ObserveValue::unauthorized(reason),
-        ObserveStatus::Forbidden => ObserveValue::forbidden(reason),
-        ObserveStatus::Unsupported => ObserveValue::unsupported(reason, None, None),
-        ObserveStatus::NotRequested => ObserveValue::not_requested(reason),
-        ObserveStatus::Known | ObserveStatus::Unknown => ObserveValue::unknown(reason),
-    }
-}
+pub(crate) use crate::broker::observe::observe_error_value;
 
 fn malformed_observation<T>(error: BrokerError) -> ObserveValue<T> {
     observe_error_value(&error, false)

@@ -9,3 +9,4 @@ export * from "./topic-detail.js";
 export * from "./observe.js";
 export * from "./diagnostic.js";
 export * from "./send.js";
+export * from "./console.js";

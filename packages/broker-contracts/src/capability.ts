@@ -1,5 +1,7 @@
 // packages/broker-contracts/src/capability.ts
 import type { BrokerSource } from "./envelope.js";
+import type { ObserveValue } from "./observe.js";
+import type { BrokerRuntimeSettings } from "./console.js";
 
 export interface EndpointProbe {
   path: string;
@@ -58,6 +60,10 @@ export interface CapabilitySnapshot {
   discoveryStatus: DiscoveryStatus;
   hasMetrics: boolean;
   warnings: string[];
+  /** Spec §6.1: the six runtime keys, read with the probe and on reconnect.
+   *  Absent on snapshots persisted before Phase 1. 401/403 are expected on
+   *  secured clusters; dependent values are then assumed or unknown. */
+  brokerSettings?: ObserveValue<BrokerRuntimeSettings>;
   source: BrokerSource;
   /**
    * Phase B records operation-level Observe probes here when available. The

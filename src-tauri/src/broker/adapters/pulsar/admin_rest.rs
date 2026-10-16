@@ -479,6 +479,15 @@ impl BrokerAdmin for PulsarAdminRest {
             .await
     }
 
+    async fn get_broker_runtime_settings(
+        &self,
+    ) -> Result<crate::broker::runtime_settings::BrokerRuntimeSettings, BrokerError> {
+        let raw: serde_json::Value = self
+            .get_json(AdminRequest::broker_runtime_configuration()?)
+            .await?;
+        crate::broker::runtime_settings::reduce_runtime_configuration(&raw)
+    }
+
     async fn get_namespace_retention(
         &self,
         tenant: &str,

@@ -128,6 +128,15 @@ pub struct CapabilitySnapshot {
     pub can_write_probed: bool,
     pub has_metrics: bool,
     pub warnings: Vec<String>,
+    /// The six runtime keys Phase 1 needs (spec §6.1), read with this probe
+    /// and on reconnect, never per refresh. `None` on snapshots written
+    /// before Phase 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broker_settings: Option<
+        crate::broker::observe::ObserveValue<
+            crate::broker::runtime_settings::BrokerRuntimeSettings,
+        >,
+    >,
     pub source: BrokerSource,
 }
 
@@ -311,6 +320,7 @@ pub async fn discover_with_config_pooled(
     let mut endpoints: HashMap<String, EndpointProbe> = HashMap::new();
     let mut broker_version = None;
     let mut clusters = Vec::new();
+    let mut broker_settings = None;
     let mut clusters_result: Result<Vec<String>, BrokerError> = Err(BrokerError {
         code: BrokerErrorCode::SourceUnavailable,
         message: "Admin REST was not measured".to_string(),
@@ -410,6 +420,9 @@ pub async fn discover_with_config_pooled(
                         .map(|e| broker_error_classification(e).to_string()),
                 },
             );
+            broker_settings = Some(crate::broker::runtime_settings::settings_observation(
+                admin.get_broker_runtime_settings().await,
+            ));
         }
     }
 
@@ -515,6 +528,7 @@ pub async fn discover_with_config_pooled(
         can_write_probed,
         has_metrics,
         warnings,
+        broker_settings,
         source: BrokerSource::AdminRest,
     })
 }

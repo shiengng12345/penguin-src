@@ -1176,3 +1176,42 @@ async fn waiting_for_a_permit_is_bounded_by_the_admin_timeout() {
         crate::broker::envelope::BrokerErrorCode::Timeout
     );
 }
+
+#[tokio::test]
+async fn runtime_settings_are_reduced_inside_the_adapter() {
+    let body = br#"{"statsUpdateFrequencyInSecs":"60","brokerDeleteInactiveTopicsEnabled":"true","tokenSecretKey":"data:SECRET-RUNTIME-VALUE"}"#;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = local_http_url(&listener);
+    let task = tokio::spawn(serve_once(
+        listener,
+        response("200 OK", "Content-Type: application/json\r\n", body),
+    ));
+    let adapter = PulsarAdminRest::new(url, 1_000, true, None).expect("adapter");
+    let settings = adapter
+        .get_broker_runtime_settings()
+        .await
+        .expect("settings");
+    let request = task.await.expect("server");
+    assert_exact_request_line(&request, "/admin/v2/brokers/configuration/runtime");
+    assert_eq!(settings.stats_update_frequency_secs, Some(60));
+    assert!(!format!("{settings:?}").contains("SECRET-RUNTIME-VALUE"));
+}
+
+#[tokio::test]
+async fn a_denied_runtime_configuration_keeps_its_http_classification() {
+    for (status, code) in [
+        ("401 Unauthorized", BrokerErrorCode::AuthenticationFailed),
+        ("403 Forbidden", BrokerErrorCode::Forbidden),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = local_http_url(&listener);
+        let task = tokio::spawn(serve_once(
+            listener,
+            response(status, "", br#"{"reason":"superuser required"}"#),
+        ));
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).expect("adapter");
+        let error = adapter.get_broker_runtime_settings().await.unwrap_err();
+        task.await.expect("server");
+        assert_eq!(error.code, code, "{status}");
+    }
+}
