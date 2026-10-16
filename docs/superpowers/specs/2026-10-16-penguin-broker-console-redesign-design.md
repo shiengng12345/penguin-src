@@ -382,7 +382,7 @@ A ⛔ result changes the affected phase's design **before** that phase starts. P
   - all four viewports × dark/light/inherited palettes
   - screenshots inspected
   - no page-level horizontal scroll and no nested page scroll
-- **Native:** build the ordinary app bundle and walk the five core flows in the real app on local Pulsar using only scratch topics. The flows are: choose topic → send → locate; view backlog; create topic; switch connection; read-only lock.
+- **Native:** build the ordinary app bundle and walk the five core flows in the real app on local Pulsar using only scratch topics. The flows are: choose topic → send → locate; view backlog; create topic; switch connection; read-only lock. In Phase 1, "locate" is verified by the receipt's message ID plus the opened topic's `msgInCounter` delta (never by the In msg/s rate, V1b); the **Locate this message** action itself ships in Phase 2 (§4.3) and the walkthrough repeats the step through it then (Ruling P2).
 - **Review:** each phase ends with independent Spec + Quality review, one consolidated fix wave, and scoped re-review.
 
 ## 12. Reviewer input incorporated
