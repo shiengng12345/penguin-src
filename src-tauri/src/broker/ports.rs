@@ -103,6 +103,11 @@ pub trait BrokerAdmin: Send + Sync {
     ) -> Result<crate::broker::runtime_settings::BrokerRuntimeSettings, BrokerError> {
         Err(port_not_implemented("brokerRuntimeConfiguration"))
     }
+    /// Non-loading per-broker snapshot (Phase 0 V3/V6c); the raw response
+    /// for the whole broker, parsed per namespace by `stats_snapshot`.
+    async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("brokerStatsTopics"))
+    }
     async fn broker_version(&self) -> Result<String, BrokerError>;
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError>;
     async fn list_tenants(&self) -> Result<Vec<String>, BrokerError>;

@@ -517,6 +517,10 @@ impl BrokerAdmin for PulsarAdminRest {
             .await
     }
 
+    async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::broker_stats_topics()?).await
+    }
+
     async fn get_broker_runtime_settings(
         &self,
     ) -> Result<crate::broker::runtime_settings::BrokerRuntimeSettings, BrokerError> {

@@ -22,6 +22,7 @@ pub mod security;
 pub mod send;
 pub mod stats;
 mod stats_sentinels;
+pub mod stats_snapshot;
 mod stats_wire;
 pub mod store;
 pub mod topic_folding;

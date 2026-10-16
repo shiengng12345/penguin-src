@@ -1261,3 +1261,19 @@ async fn inactive_policy_reads_use_exact_get_paths_and_treat_an_empty_body_as_un
         "/admin/v2/persistent/public/p1/orders/inactiveTopicPolicies?applied=true",
     );
 }
+
+#[tokio::test]
+async fn broker_stats_topics_is_one_exact_get() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = local_http_url(&listener);
+    let task = tokio::spawn(serve_once(listener, response("200 OK", "", b"{}")));
+    let adapter = PulsarAdminRest::new(url, 1_000, true, None).expect("adapter");
+    assert_eq!(
+        adapter.get_broker_stats_topics().await.expect("ok"),
+        serde_json::json!({})
+    );
+    assert_exact_request_line(
+        &task.await.expect("server"),
+        "/admin/v2/broker-stats/topics",
+    );
+}

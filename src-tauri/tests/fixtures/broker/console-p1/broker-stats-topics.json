@@ -1,0 +1,44 @@
+{
+  "public/other": {
+    "0x00000000_0xffffffff": {
+      "persistent": {
+        "persistent://public/other/elsewhere": {"msgRateIn": 9.0, "msgRateOut": 9.0, "storageSize": 9, "backlogSize": 9, "publishers": [], "subscriptions": {}}
+      }
+    }
+  },
+  "public/p1": {
+    "0x00000000_0x80000000": {
+      "persistent": {
+        "persistent://public/p1/orders": {
+          "msgRateIn": 2.5, "msgRateOut": 1.0, "storageSize": 4096, "backlogSize": 1400,
+          "publishers": [{"producerName": "p-1"}],
+          "subscriptions": {
+            "billing": {"msgBacklog": 14, "msgRateOut": 1.0, "type": "Shared", "consumers": []},
+            "audit": {"msgBacklog": 6, "msgRateOut": 0.0, "type": "None", "consumers": [{"consumerName": "c-1"}]}
+          }
+        },
+        "persistent://public/p1/events-partition-0": {
+          "msgRateIn": 1.0, "msgRateOut": 0.5, "storageSize": 100, "backlogSize": 10,
+          "publishers": [{"producerName": "e-0"}],
+          "subscriptions": {"s": {"msgBacklog": 3, "msgRateOut": 0.5, "type": "Failover", "consumers": [{"consumerName": "c-a"}]}}
+        }
+      }
+    },
+    "0x80000000_0xffffffff": {
+      "persistent": {
+        "persistent://public/p1/events-partition-1": {
+          "msgRateIn": 2.0, "msgRateOut": 1.5, "storageSize": 200, "backlogSize": 20,
+          "publishers": [],
+          "subscriptions": {"s": {"msgBacklog": 4, "msgRateOut": 1.5, "type": "Failover", "consumers": [{"consumerName": "c-b"}]}}
+        },
+        "persistent://public/p1/no-publishers": {
+          "msgRateIn": 0.0, "msgRateOut": 0.0, "storageSize": 0, "backlogSize": 0,
+          "subscriptions": {"x": {"msgBacklog": 5, "msgRateOut": 0.0, "type": "Shared"}}
+        }
+      },
+      "non-persistent": {
+        "non-persistent://public/p1/live": {"msgRateIn": 3.0, "msgRateOut": 3.0, "publishers": [{"producerName": "n"}], "subscriptions": {}}
+      }
+    }
+  }
+}
