@@ -11,6 +11,7 @@
 
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::observe::{observe_error_value, ObserveFreshness, ObserveStatus, ObserveValue};
+use crate::broker::ports::BrokerAdmin;
 use crate::broker::runtime_settings::{BrokerRuntimeSettings, InactiveTopicDeleteMode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -232,4 +233,33 @@ pub fn resolve_applied(
             .and_then(|s| s.delete_inactive_partitioned_topic_metadata_enabled),
         topic_policy_may_differ: false,
     })
+}
+
+/// The namespace's inactive-topic policy, read and parsed (non-loading,
+/// Phase 0 V6c). The one read+parse sequence shared by the open rule, the
+/// workspace query (with `resolve_applied`) and the create dialog (Ruling B10).
+pub async fn read_namespace_inactive_policy(
+    admin: &dyn BrokerAdmin,
+    tenant: &str,
+    namespace: &str,
+) -> Result<Option<InactiveTopicPolicies>, BrokerError> {
+    admin
+        .get_namespace_inactive_topic_policies(tenant, namespace)
+        .await
+        .and_then(|body| parse_inactive_topic_policies(body.as_ref()))
+}
+
+/// The effective policy from non-loading sources only — the namespace
+/// policy and the stored broker keys — as the open rule and the create
+/// dialog need it before any topic read (spec §4.2, §4.6; Ruling B10).
+pub async fn read_policy_before_open(
+    admin: &dyn BrokerAdmin,
+    tenant: &str,
+    namespace: &str,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+) -> ObserveValue<EffectiveInactivePolicy> {
+    resolve_before_open(
+        &read_namespace_inactive_policy(admin, tenant, namespace).await,
+        settings,
+    )
 }

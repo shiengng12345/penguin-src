@@ -204,24 +204,42 @@ pub async fn find_topic_in_lists(
     admin: &dyn BrokerAdmin,
     topic: &TopicRef,
 ) -> Result<TopicExistenceDto, BrokerError> {
-    let lists = lists_for(admin, &topic.tenant, &topic.namespace, topic.persistent).await?;
+    find_topic_with_partitions(admin, topic)
+        .await
+        .map(|(existence, _)| existence)
+}
+
+/// `find_topic_in_lists` plus the listed partition names, sorted by index
+/// (the open rule looks each one up in the snapshot, spec §4.2).
+pub async fn find_topic_with_partitions(
+    admin: &dyn BrokerAdmin,
+    topic: &TopicRef,
+) -> Result<(TopicExistenceDto, Vec<String>), BrokerError> {
+    let ListedTopics { all, parents } =
+        lists_for(admin, &topic.tenant, &topic.namespace, topic.persistent).await?;
     let full_name = full_topic_name(topic);
-    let partitioned = lists.parents.iter().any(|name| name == &full_name);
-    let partitions_listed = if partitioned {
-        lists
-            .all
-            .iter()
-            .filter(|name| partition_suffix(name).is_some_and(|(parent, _)| parent == full_name))
-            .count() as u32
+    let partitioned = parents.iter().any(|name| name == &full_name);
+    let mut partitions: Vec<(u64, String)> = if partitioned {
+        all.iter()
+            .filter_map(|name| {
+                partition_suffix(name)
+                    .filter(|(parent, _)| *parent == full_name)
+                    .map(|(_, index)| (index, name.clone()))
+            })
+            .collect()
     } else {
-        0
+        Vec::new()
     };
-    Ok(TopicExistenceDto {
-        exists: partitioned || lists.all.iter().any(|name| name == &full_name),
+    partitions.sort();
+    partitions.dedup();
+    let names: Vec<String> = partitions.into_iter().map(|(_, name)| name).collect();
+    let existence = TopicExistenceDto {
+        exists: partitioned || all.iter().any(|name| name == &full_name),
         partitioned,
-        partitions_listed,
+        partitions_listed: names.len() as u32,
         full_name,
-    })
+    };
+    Ok((existence, names))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

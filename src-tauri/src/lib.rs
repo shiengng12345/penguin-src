@@ -489,6 +489,7 @@ pub fn run() {
             broker::commands::broker_list_topic_names,
             broker::commands::broker_begin_topic_session,
             broker::commands::broker_close_topic,
+            broker::commands::broker_open_topic,
             broker::commands::broker_get_topic_detail,
             broker::commands::broker_get_topic_detail_observe,
             broker::commands::broker_get_overview,

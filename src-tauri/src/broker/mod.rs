@@ -15,6 +15,7 @@ pub mod internal_stats;
 pub mod observe;
 #[cfg(test)]
 mod observe_tests;
+pub mod open_rule;
 #[cfg(feature = "phase-e-native-harness")]
 pub mod phase_e_native;
 pub mod ports;

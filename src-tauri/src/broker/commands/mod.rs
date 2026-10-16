@@ -40,6 +40,7 @@ mod topic;
 mod topic_detail;
 mod topology;
 mod workspace;
+mod workspace_dto;
 
 // Glob re-exports, deliberately: `#[tauri::command]` generates a hidden
 // macro-companion item (`__cmd__broker_*`) alongside each command function,
@@ -59,6 +60,7 @@ pub use topic::*;
 pub use topic_detail::*;
 pub use topology::*;
 pub use workspace::*;
+pub use workspace_dto::*;
 
 use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::envelope::BrokerError;
@@ -153,6 +155,7 @@ mod admin_pool_routing_tests {
             ("topology.rs", include_str!("topology.rs")),
             ("send.rs", include_str!("send.rs")),
             ("summaries.rs", include_str!("summaries.rs")),
+            ("workspace.rs", include_str!("workspace.rs")),
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap();
             assert!(
