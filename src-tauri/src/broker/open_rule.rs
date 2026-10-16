@@ -1,6 +1,8 @@
 //! Spec §4.2: opening a topic starts loading reads. When the topic's load
-//! state is idle, partial or unknown (no snapshot access, or a snapshot older
-//! than one `statsUpdateFrequencyInSecs`) and its effective inactive-topic
+//! state is idle, partial (including a partitioned topic with a gap in its
+//! listed partitions, Ruling B16) or unknown (no snapshot access; the open
+//! command reads the snapshot live, so it is never older than one
+//! `statsUpdateFrequencyInSecs` here) and its effective inactive-topic
 //! policy deletes topics or cannot be read — or does not delete but a
 //! topic-level policy the app cannot read before open may override it
 //! (`topic_policy_may_differ`, Ruling F5) — the user confirms first; no read

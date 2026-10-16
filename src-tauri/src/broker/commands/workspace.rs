@@ -15,8 +15,9 @@ use crate::broker::open_rule::confirm_required;
 use crate::broker::ports::{BrokerAdmin, TopicRef};
 use crate::broker::runtime_settings::BrokerRuntimeSettings;
 use crate::broker::stats_snapshot::parse_namespace_snapshot;
+use crate::broker::topic_folding::partition_suffix;
 use crate::broker::topic_session::{stale_session_error, TopicSessionRegistry};
-use crate::broker::topic_summary::classify_row;
+use crate::broker::topic_summary::{classify_row, TopicLoadState};
 
 /// Starts a new topic session for the connection's current configuration
 /// and ends every older session of that connection. The webview calls this
@@ -81,6 +82,17 @@ pub async fn open_topic_with(
         vec![existence.full_name.clone()]
     };
     let (load_state, _, _) = classify_row(existence.partitioned, &physical, snapshot.as_ref());
+    // Ruling B16: the partitioned metadata's partition count is a loading
+    // read, so before open a gap in the listed indices is the only evidence
+    // that partitions were deleted; every listed one loaded is then partial.
+    let load_state = if load_state == TopicLoadState::Loaded
+        && existence.partitioned
+        && !listed_indices_are_contiguous(&physical)
+    {
+        TopicLoadState::Partial
+    } else {
+        load_state
+    };
     let full_name = existence.full_name;
     if confirm_required(load_state, &policy) && !request.confirmed {
         return Ok(OpenTopicResultDto::ConfirmRequired {
@@ -104,6 +116,13 @@ pub async fn open_topic_with(
         policy,
         partitioned: existence.partitioned,
         partitions_listed: existence.partitions_listed,
+    })
+}
+
+/// Whether the listed partitions (sorted by index) are exactly `0..n`.
+fn listed_indices_are_contiguous(partitions: &[String]) -> bool {
+    partitions.iter().enumerate().all(|(position, name)| {
+        partition_suffix(name).map(|(_, index)| index) == Some(position as u64)
     })
 }
 

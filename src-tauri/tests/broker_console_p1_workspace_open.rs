@@ -7,46 +7,15 @@ mod support;
 
 use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use penguin_lib::broker::commands::{open_topic_with, OpenTopicRequest, OpenTopicResultDto};
-use penguin_lib::broker::observe::{ObserveStatus, ObserveValue};
-use penguin_lib::broker::runtime_settings::BrokerRuntimeSettings;
+use penguin_lib::broker::observe::ObserveStatus;
 use penguin_lib::broker::topic_session::TopicSessionRegistry;
 use penguin_lib::broker::topic_summary::TopicLoadState;
 use support::console_fixture::{
     assert_non_loading, console_route, loading_targets, settings_without_topic_policies, topic,
     v6b_settings,
 };
+use support::open_topic::{open, open_with};
 use support::recording_broker::{RecordingBroker, Reply};
-
-async fn open(
-    broker: &RecordingBroker,
-    registry: &TopicSessionRegistry,
-    session: &str,
-    name: &str,
-    confirmed: bool,
-) -> OpenTopicResultDto {
-    open_with(broker, registry, session, name, confirmed, &v6b_settings()).await
-}
-
-async fn open_with(
-    broker: &RecordingBroker,
-    registry: &TopicSessionRegistry,
-    session: &str,
-    name: &str,
-    confirmed: bool,
-    settings: &ObserveValue<BrokerRuntimeSettings>,
-) -> OpenTopicResultDto {
-    let admin = PulsarAdminRest::new(broker.url.clone(), 2_000, true, None).unwrap();
-    let request = OpenTopicRequest {
-        session_id: session.into(),
-        connection_id: "c1".into(),
-        config_version: 1,
-        topic: topic(name),
-        confirmed,
-    };
-    open_topic_with(&admin, registry, &request, Some(settings))
-        .await
-        .expect("open")
-}
 
 #[tokio::test]
 async fn an_idle_topic_under_the_default_policy_needs_a_confirm_and_is_not_opened() {
@@ -134,6 +103,7 @@ async fn a_loaded_topic_and_a_partitions_deleted_topic_open_directly() {
         }
         other => panic!("{other:?}"),
     }
+    broker.clear();
     match open(&broker, &registry, &session, "ghost", false).await {
         OpenTopicResultDto::Opened {
             load_state,
@@ -147,6 +117,13 @@ async fn a_loaded_topic_and_a_partitions_deleted_topic_open_directly() {
         }
         other => panic!("{other:?}"),
     }
+    // The confirm-free path for a partitions-deleted topic still reads only
+    // non-loading sources and records the layout from the lists.
+    assert_non_loading(&broker.requests());
+    assert_eq!(
+        registry.opened_partitioned(&session, "c1", 1, "persistent://public/p1/ghost"),
+        Some(true)
+    );
 }
 
 const KEEPING_NAMESPACE_POLICY: &str = r#"{"inactiveTopicDeleteMode":"delete_when_no_subscriptions","maxInactiveDurationSeconds":60,"deleteWhileInactive":false}"#;
@@ -206,6 +183,7 @@ async fn an_unreadable_policy_or_snapshot_still_requires_a_confirm() {
         }
         other => panic!("{other:?}"),
     }
+    assert_non_loading(&broker.requests());
     // No snapshot access: the load state is unknown and counts as idle, so
     // even a topic loaded on the broker gets the confirm.
     let broker = RecordingBroker::canned(console_route(vec![(
