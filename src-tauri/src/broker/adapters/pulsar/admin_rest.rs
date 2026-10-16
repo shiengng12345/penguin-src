@@ -12,7 +12,7 @@ use crate::broker::envelope::{
     is_success, map_http_error, map_reqwest_error, BrokerError, BrokerErrorCode,
 };
 use crate::broker::observe::{
-    effective_admin_timeout_ms, AdminRequest, ADMIN_RESPONSE_BODY_LIMIT_BYTES,
+    effective_admin_timeout_ms, AdminHttpMethod, AdminRequest, ADMIN_RESPONSE_BODY_LIMIT_BYTES,
 };
 #[cfg(test)]
 use crate::broker::ports::encode_rest_path_segment;
@@ -184,6 +184,12 @@ impl PulsarAdminRest {
         }
     }
 
+    /// Read-only access for the sibling `admin_write` module, which owns the
+    /// single PUT so this file keeps its "no write call" source-scan rule.
+    pub(super) fn write_parts(&self) -> (&reqwest::Client, &str, Option<&str>, &EndpointGuard) {
+        (&self.client, &self.base, self.token.as_deref(), &self.guard)
+    }
+
     #[cfg(test)]
     fn with_test_response_body_limit(mut self, limit: u64) -> Self {
         self.response_body_limit_bytes = limit;
@@ -209,6 +215,15 @@ impl PulsarAdminRest {
     /// so there is exactly one place that builds a URL and exactly one place
     /// that decides whether it may be sent.
     async fn get_raw(&self, request: &AdminRequest) -> Result<String, BrokerError> {
+        // The registry also holds the create-topic PUT, which only
+        // `admin_write` may send; never downgrade it to a GET here.
+        if request.spec().method != AdminHttpMethod::Get {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "only registered GET operations use the read path".to_string(),
+                retryable: false,
+            });
+        }
         let _permit = self.acquire_admin_permit().await?;
         let path = request.path_and_query();
         let url = format!("{}{}", self.base, path);

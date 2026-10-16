@@ -212,3 +212,27 @@ pub trait BrokerAdmin: Send + Sync {
         Err(port_not_implemented("topicInactiveTopicPoliciesApplied"))
     }
 }
+
+/// Outcome of the one write the allowlist registers (spec §6.2): 204 →
+/// `Created`; 409 → `AlreadyExists` (duplicate plain or partitioned, either
+/// kind over the other, or over partitioned metadata left by GC — Phase 0
+/// V6/V6b); 412 → `InvalidName` (`-partition-N`). Anything else is an error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateTopicOutcome {
+    Created,
+    AlreadyExists { reason: String },
+    InvalidName { reason: String },
+}
+
+/// The create-topic write. Requires a `WritePermit`, which only
+/// `WriteGuard::authorize` can mint, so a read-only connection cannot reach
+/// this method (Invariant 1, enforced in Rust).
+#[async_trait::async_trait]
+pub trait BrokerTopicCreator: Send + Sync {
+    async fn create_topic(
+        &self,
+        permit: &crate::broker::security::WritePermit,
+        topic: &TopicRef,
+        partitions: u32,
+    ) -> Result<CreateTopicOutcome, BrokerError>;
+}

@@ -65,6 +65,8 @@ export const ADMIN_OPERATION_IDS = [
   "brokerRuntimeConfiguration",
   "namespaceInactiveTopicPolicies",
   "topicInactiveTopicPoliciesApplied",
+  "createNonPartitionedTopic",
+  "createPartitionedTopic",
 ] as const;
 
 export type AdminOperationId = (typeof ADMIN_OPERATION_IDS)[number];
@@ -95,6 +97,8 @@ export const ADMIN_OPERATION_LOAD_CLASS: Readonly<Record<AdminOperationId, Topic
   brokerRuntimeConfiguration: "nonLoading",
   namespaceInactiveTopicPolicies: "nonLoading",
   topicInactiveTopicPoliciesApplied: "loading",
+  createNonPartitionedTopic: "write",
+  createPartitionedTopic: "write",
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

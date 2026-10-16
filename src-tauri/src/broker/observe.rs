@@ -395,6 +395,8 @@ pub enum AdminResourceScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdminOperationSafety {
     ObserveAdminReadOnlyNoReceive,
+    /// The create-topic family: the only write the allowlist registers (spec §6.2, §7, Invariant 7).
+    TopicCreateWrite,
 }
 
 /// Phase 0 V6c split every topic read into two classes. A *non-loading*
@@ -494,6 +496,8 @@ pub enum AdminOperationId {
     BrokerRuntimeConfiguration,
     NamespaceInactiveTopicPolicies,
     TopicInactiveTopicPoliciesApplied,
+    CreateNonPartitionedTopic,
+    CreatePartitionedTopic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -532,6 +536,8 @@ impl AdminOperationId {
             Self::BrokerRuntimeConfiguration,
             Self::NamespaceInactiveTopicPolicies,
             Self::TopicInactiveTopicPoliciesApplied,
+            Self::CreateNonPartitionedTopic,
+            Self::CreatePartitionedTopic,
         ]
     }
 
@@ -558,6 +564,8 @@ impl AdminOperationId {
             Self::BrokerRuntimeConfiguration => "brokerRuntimeConfiguration",
             Self::NamespaceInactiveTopicPolicies => "namespaceInactiveTopicPolicies",
             Self::TopicInactiveTopicPoliciesApplied => "topicInactiveTopicPoliciesApplied",
+            Self::CreateNonPartitionedTopic => "createNonPartitionedTopic",
+            Self::CreatePartitionedTopic => "createPartitionedTopic",
         }
     }
 
@@ -660,16 +668,35 @@ impl AdminOperationId {
                 INACTIVE_POLICIES_APPLIED_QUERY,
                 AdminResourceScope::Topic,
             ),
+            Self::CreateNonPartitionedTopic => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}",
+                NO_QUERY,
+                AdminResourceScope::Topic,
+            ),
+            Self::CreatePartitionedTopic => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions",
+                NO_QUERY,
+                AdminResourceScope::Topic,
+            ),
+        };
+        let (method, safety) = match self {
+            Self::CreateNonPartitionedTopic | Self::CreatePartitionedTopic => {
+                (AdminHttpMethod::Put, AdminOperationSafety::TopicCreateWrite)
+            }
+            _ => (
+                AdminHttpMethod::Get,
+                AdminOperationSafety::ObserveAdminReadOnlyNoReceive,
+            ),
         };
         AdminOperationSpec {
             id: self.as_str(),
-            method: AdminHttpMethod::Get,
+            method,
             path_template,
             allowed_query,
             timeout_ms: ADMIN_OPERATION_TIMEOUT_MS,
             max_response_bytes: ADMIN_RESPONSE_BODY_LIMIT_BYTES,
             resource_scope,
-            safety: AdminOperationSafety::ObserveAdminReadOnlyNoReceive,
+            safety,
         }
     }
 
@@ -696,6 +723,7 @@ impl AdminOperationId {
             | Self::LatestSchema
             | Self::SchemaVersion
             | Self::TopicInactiveTopicPoliciesApplied => TopicLoadClass::Loading,
+            Self::CreateNonPartitionedTopic | Self::CreatePartitionedTopic => TopicLoadClass::Write,
         }
     }
 }
@@ -719,7 +747,7 @@ impl AdminRequest {
     ) -> Result<Self, BrokerError> {
         let request = Self {
             operation,
-            method: AdminHttpMethod::Get,
+            method: operation.spec().method,
             path,
             query_profile,
         };
@@ -1013,6 +1041,22 @@ impl AdminRequest {
         )
     }
 
+    pub(crate) fn create_non_partitioned_topic(topic: &TopicRef) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::CreateNonPartitionedTopic,
+            format!("/admin/v2/{}", topic.rest_path()),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn create_partitioned_topic(topic: &TopicRef) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::CreatePartitionedTopic,
+            format!("/admin/v2/{}/partitions", topic.rest_path()),
+            AdminQueryProfile::None,
+        )
+    }
+
     pub(crate) fn operation(&self) -> AdminOperationId {
         self.operation
     }
@@ -1068,7 +1112,7 @@ pub(crate) fn validate_registered_request(
     let spec = operation.spec();
     if method != spec.method {
         return Err(request_rejected(
-            "only registered GET operations are allowed",
+            "method does not match the registered operation",
         ));
     }
     if path.contains('?') || path.contains('#') || path.contains('\\') || path.contains("//") {
@@ -1488,6 +1532,10 @@ fn request_matches_cache_identity(
                 && encoded(namespace, segments.get(2))
                 && topic.is_none()
                 && domain == ObserveDomain::Namespace
+        }
+        // Writes are never cached.
+        AdminOperationId::CreateNonPartitionedTopic | AdminOperationId::CreatePartitionedTopic => {
+            false
         }
     }
 }

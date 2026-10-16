@@ -29,7 +29,9 @@ The stable operation IDs are:
 | `namespaceMessageTtl` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/messageTTL` | none | namespace policy |
 | `namespaceBacklogQuotaMap` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/backlogQuotaMap` | none | namespace policy |
 
-The registry rejects unregistered paths or query keys, non-GET methods, raw
+The registry rejects unregistered paths or query keys, a method other than
+the operation's registered one (GET everywhere except the Phase 1 create-topic
+PUT, see "The single write verb" at the end), raw
 query/fragment delimiters, duplicate query keys, and literal or once-decoded
 dot-segment traversal. This is a runtime boundary, not only a documentation
 list. B1 may add endpoint implementations, but it must reuse these operation
@@ -345,7 +347,7 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
 | 操作 | 状态 | 理由 |
 |---|---|---|
 | `POST /admin/v2/brokers/health`（主动健康检查） | **不调用** | 规格 §2.5：Pulsar v4.0.0 的实现会创建 Producer 和 Reader、发送并读取探测消息，"不适合本产品的被动连接检查"。约束 B-06："连接成功检查不得通过发送再接收消息完成"。代码改用两种被动方式代替：`capability.rs` 用一次裸的 `pulsar::Pulsar::builder(broker_url, ..).build()` 握手测二进制协议可达性（不碰任何 Topic），以及用 `list_clusters` 这个已有的只读 Admin 调用侧面证明"Admin API 可访问"。两者都不创建 Producer/Reader，也不发送任何探测消息。 |
-| 任何写动词（`PUT`/`POST`/`DELETE` 创建或删除 Topic） | **已移除，不残留** | `capability.rs` 模块文档记录：早期版本（任务 14 的 `probe_write`）会 PUT 一个 `broker-probe-write-<pid>-<ts>` Topic 再 DELETE 掉，用来测写权限；D0 / Stage 0 任务 2 把这段逻辑整段删除，当前只保留“未测量”，永远不再尝试真实写入，符合 B-07（不提供 Topic 创建/删除）、§11.9（禁止自动创建）、§14.3。 |
+| 任何写动词（`PUT`/`POST`/`DELETE` 创建或删除 Topic） | **已移除，不残留** | `capability.rs` 模块文档记录：早期版本（任务 14 的 `probe_write`）会 PUT 一个 `broker-probe-write-<pid>-<ts>` Topic 再 DELETE 掉，用来测写权限；D0 / Stage 0 任务 2 把这段逻辑整段删除，当前只保留“未测量”，永远不再尝试真实写入，符合 B-07（不提供 Topic 创建/删除）、§11.9（禁止自动创建）、§14.3。Phase 1 例外：用户显式发起的 Topic **创建**已由 console 设计规格 §7 重新批准（仅创建，删除仍禁止），见文末 "The single write verb"。 |
 | Peek / 按 Message ID 读正文 | **未实现，非本阶段范围** | 规格 §1.4："Admin API 本身存在 Peek、按 Message ID 读取正文等接口……但它们属于另一类数据访问能力，当前产品不调用这些接口，也不把它们混进普通状态查询。"代码里唯一涉及 peek 语义的地方是 `docs/broker/retry-dlq-contract.md` 记录的一次性诊断脚本（`broker_sim` 调试用二进制，不是产品运行时代码路径），生产 `BrokerAdmin` trait 没有任何 peek 方法。 |
 | Schema 相关端点（`/schemas/{tenant}/{namespace}/{topic}/schema`、`/schema/{version}`） | **B1：registry 已登记；adapter 已实现** | 路径、版本参数和 `GET` 预算见上方 `latestSchema`/`schemaVersion` 行；本地响应仅为 `synthetic-unverified`，真实版本/shape/权限保持 `external deferred`。 |
 | Namespace Retention / TTL / Backlog Quota（`/retention`、`/messageTTL`、`/backlogQuotaMap`） | **B1：registry 已登记；adapter 已实现** | 三个 namespace-scoped `GET` 均保留 raw payload；本地响应仅为 `synthetic-unverified`，真实 policy shape 保持 `external deferred`。 |
@@ -382,3 +384,18 @@ read V6c did not prove non-loading is classified loading. The golden list is
 | `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to seven named keys (the seventh, `topicLevelPoliciesEnabled`, is Ruling F5), never logged, cached or exported | non-loading |
 | `namespaceInactiveTopicPolicies` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies` | none; 200 with an empty body means unset | non-loading |
 | `topicInactiveTopicPoliciesApplied` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies` | `applied=true` | loading (unprobed) |
+
+### The single write verb (B-07 superseded for create only)
+
+Spec §6.2, §7: the user approved topic **creation** only; deletion stays forbidden and no delete
+endpoint exists. The allowlist contains exactly one write verb, `PUT` (Invariant 7), asserted by
+`the_allowlist_has_exactly_one_write_verb_and_no_peek_route` in `observe_tests.rs`. The PUT lives in
+`src-tauri/src/broker/adapters/pulsar/admin_write.rs`, requires a `WritePermit` (read-only connections
+cannot mint one), runs after a list-based existence check, and is never retried.
+
+| Operation ID | Method | Path template | Body | Status mapping (Phase 0 V6/V6b) |
+|---|---|---|---|---|
+| `createNonPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}` | none | 204 created · 409 alreadyExists · 412 invalidName |
+| `createPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions` | `N` (JSON integer) | 204 created · 409 alreadyExists (incl. metadata-only after GC) · 412 invalidName |
+
+No `subscription/*/position/*` (peek) route is registered (Invariant 8).

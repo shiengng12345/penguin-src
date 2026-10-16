@@ -19,5 +19,7 @@
   {"id":"brokerStatsTopics","method":"GET","pathTemplate":"/admin/v2/broker-stats/topics","loadClass":"nonLoading"},
   {"id":"brokerRuntimeConfiguration","method":"GET","pathTemplate":"/admin/v2/brokers/configuration/runtime","loadClass":"nonLoading"},
   {"id":"namespaceInactiveTopicPolicies","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies","loadClass":"nonLoading"},
-  {"id":"topicInactiveTopicPoliciesApplied","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies","loadClass":"loading"}
+  {"id":"topicInactiveTopicPoliciesApplied","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies","loadClass":"loading"},
+  {"id":"createNonPartitionedTopic","method":"PUT","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}","loadClass":"write"},
+  {"id":"createPartitionedTopic","method":"PUT","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions","loadClass":"write"}
 ]

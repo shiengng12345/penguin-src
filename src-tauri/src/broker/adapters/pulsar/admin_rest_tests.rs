@@ -1338,3 +1338,19 @@ async fn the_recorded_multi_broker_307_fails_closed_on_every_phase1_summary_read
         );
     }
 }
+
+/// The read path sends GET only: a registered write request (whose
+/// `method()` now reports PUT) handed to it is refused before any
+/// connection, never silently downgraded to a GET of the topic path.
+#[tokio::test]
+async fn the_read_path_refuses_a_registered_write_request_without_connecting() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = local_http_url(&listener);
+    let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+    let create = AdminRequest::create_non_partitioned_topic(&fpms_topup()).unwrap();
+    let error = adapter.get_raw(&create).await.expect_err("not a GET");
+    assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+    assert!(timeout(Duration::from_millis(150), listener.accept())
+        .await
+        .is_err());
+}

@@ -370,7 +370,6 @@ fn registry_has_unique_read_only_specs_for_existing_and_phase_b_operations() {
     assert_eq!(unique.len(), ids.len(), "operation IDs must be unique");
     for operation in operations {
         let spec = operation.spec();
-        assert_eq!(spec.method, AdminHttpMethod::Get);
         assert!(spec.path_template.starts_with("/admin/v2/"));
         assert!(!spec.path_template.contains('?'));
         assert!(!spec.path_template.contains('#'));
@@ -378,10 +377,23 @@ fn registry_has_unique_read_only_specs_for_existing_and_phase_b_operations() {
         assert!(!spec.path_template.contains("//"));
         assert!(spec.timeout_ms > 0);
         assert!(spec.max_response_bytes > 0);
-        assert_eq!(
-            spec.safety,
-            AdminOperationSafety::ObserveAdminReadOnlyNoReceive
-        );
+        if operation.load_class() == TopicLoadClass::Write {
+            assert_eq!(spec.method, AdminHttpMethod::Put, "{}", spec.id);
+            assert_eq!(
+                spec.safety,
+                AdminOperationSafety::TopicCreateWrite,
+                "{}",
+                spec.id
+            );
+        } else {
+            assert_eq!(spec.method, AdminHttpMethod::Get, "{}", spec.id);
+            assert_eq!(
+                spec.safety,
+                AdminOperationSafety::ObserveAdminReadOnlyNoReceive,
+                "{}",
+                spec.id
+            );
+        }
     }
 }
 
@@ -912,4 +924,83 @@ fn the_shipped_topic_stats_scope_requests_the_backlog_age_and_the_fallback_does_
     assert!(aggregate_fallback
         .path_and_query()
         .contains("getEarliestTimeInBacklog=false"));
+}
+
+/// Invariant 7 (exactly one write verb: create topic) and Invariant 8 (no
+/// subscription peek route) over the full allowlist.
+#[test]
+fn the_allowlist_has_exactly_one_write_verb_and_no_peek_route() {
+    let writes: Vec<&str> = AdminOperationId::all()
+        .iter()
+        .filter(|op| op.spec().method != AdminHttpMethod::Get)
+        .map(|op| op.as_str())
+        .collect();
+    assert_eq!(
+        writes,
+        ["createNonPartitionedTopic", "createPartitionedTopic"]
+    );
+    let verbs: std::collections::HashSet<AdminHttpMethod> = AdminOperationId::all()
+        .iter()
+        .map(|op| op.spec().method)
+        .collect();
+    assert_eq!(
+        verbs,
+        [AdminHttpMethod::Get, AdminHttpMethod::Put]
+            .into_iter()
+            .collect()
+    );
+    for op in AdminOperationId::all() {
+        let template = op.spec().path_template;
+        assert!(
+            !template.contains("/subscription/"),
+            "{template} names a subscription"
+        );
+        assert!(
+            !template.contains("/position/"),
+            "{template} is a peek route"
+        );
+        assert!(
+            !template.contains("/unload"),
+            "{template} is a write disguised as a read"
+        );
+    }
+}
+
+#[test]
+fn create_requests_build_exact_put_paths_and_reject_get() {
+    let plain = AdminRequest::create_non_partitioned_topic(&topic()).unwrap();
+    assert_eq!(plain.method(), AdminHttpMethod::Put);
+    assert_eq!(
+        plain.path_and_query(),
+        "/admin/v2/persistent/public/default/orders"
+    );
+    let parted =
+        AdminRequest::create_partitioned_topic(&topic_named("public", "default", "np", false))
+            .unwrap();
+    assert_eq!(
+        parted.path_and_query(),
+        "/admin/v2/non-persistent/public/default/np/partitions"
+    );
+    assert!(validate_registered_request(
+        AdminOperationId::CreateNonPartitionedTopic,
+        AdminHttpMethod::Get,
+        "/admin/v2/persistent/public/default/orders",
+        ""
+    )
+    .is_err());
+    assert_eq!(
+        classify_request_target("PUT", "/admin/v2/persistent/public/default/orders"),
+        Some(AdminOperationId::CreateNonPartitionedTopic)
+    );
+    assert_eq!(
+        classify_request_target(
+            "PUT",
+            "/admin/v2/persistent/public/default/orders/partitions"
+        ),
+        Some(AdminOperationId::CreatePartitionedTopic)
+    );
+    assert_eq!(
+        classify_request_target("DELETE", "/admin/v2/persistent/public/default/orders"),
+        None
+    );
 }
