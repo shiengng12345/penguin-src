@@ -54,7 +54,7 @@ pub fn classify_row(
         reasons.insert(
             "partitions".to_string(),
             format!(
-                "{} of {} partitions are loaded; idle partitions carry no metrics.",
+                "{} of {} partitions are in this broker's stats snapshot; metrics are lower bounds, since the others still hold storage and backlog it does not report.",
                 entries.len(),
                 physical.len()
             ),
@@ -120,23 +120,24 @@ fn merge_entries(
         t.publisher_count.is_some()
     });
 
-    let subscriptions = if entries.iter().any(|(_, t)| t.subscriptions.is_none()) {
-        note_missing(reasons, "subscriptions", "subscriptions", entries, |t| {
-            t.subscriptions.is_some()
-        });
-        None
-    } else {
-        Some(merge_subscriptions(entries))
-    };
+    let subscriptions =
+        if let Some((name, _)) = entries.iter().find(|(_, t)| t.subscriptions.is_none()) {
+            // Consumer count and slowest subscription derive from the list, so
+            // they are unknown for the same reason; key it under each field.
+            let reason = format!("The snapshot entry for {name} omits subscriptions.");
+            for key in ["subscriptions", "consumerCount", "maxBacklog"] {
+                reasons.insert(key.to_string(), reason.clone());
+            }
+            None
+        } else {
+            Some(merge_subscriptions(entries))
+        };
 
     let consumer_count = subscriptions
         .as_ref()
         .and_then(|subs| sum_u64(subs.iter().map(|s| s.consumer_count)));
     if subscriptions.is_some() && consumer_count.is_none() {
-        reasons.insert(
-            "consumerCount".to_string(),
-            "A subscription's snapshot entry omits its consumers.".to_string(),
-        );
+        reasons.insert("consumerCount".to_string(), consumer_count_reason(entries));
     }
     let max_backlog = subscriptions
         .as_ref()
@@ -156,6 +157,24 @@ fn merge_entries(
             0
         },
     }
+}
+
+/// Why a measured-looking consumer sum is unknown: an entry omitted a
+/// subscription's `consumers`, or (otherwise) the 64-bit sum overflowed.
+fn consumer_count_reason(entries: &[(&str, &SnapshotTopic)]) -> String {
+    entries
+        .iter()
+        .flat_map(|(topic, t)| {
+            t.subscriptions
+                .iter()
+                .flatten()
+                .map(move |(name, sub)| (*topic, name, sub))
+        })
+        .find(|(_, _, sub)| sub.consumer_count.is_none())
+        .map(|(topic, name, _)| {
+            format!("The snapshot entry for {topic} omits consumers of subscription {name}.")
+        })
+        .unwrap_or_else(|| "The consumer count overflows a 64-bit sum.".to_string())
 }
 
 /// One subscription spread over partitions is one logical subscription: its

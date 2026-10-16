@@ -22,7 +22,10 @@ use std::collections::{BTreeMap, HashSet};
 
 pub use crate::broker::topic_summary_join::classify_row;
 
-pub const IDLE_REASON: &str = "Not loaded on the broker; opening it loads it.";
+/// Absence from the snapshot is only known for this connection's broker: a
+/// topic owned by another broker looks the same, so the sentence names the
+/// broker rather than asserting the topic is idle cluster-wide.
+pub const IDLE_REASON: &str = "Not loaded on this broker; opening it may load it.";
 pub const PARTITIONS_DELETED_REASON: &str =
     "Partitions deleted by the broker; only the partitioned metadata remains.";
 
@@ -30,7 +33,8 @@ pub const PARTITIONS_DELETED_REASON: &str =
 #[serde(rename_all = "camelCase")]
 pub enum TopicLoadState {
     Loaded,
-    /// A partitioned topic with some but not all partitions in the snapshot.
+    /// A partitioned topic with some but not all partitions in the snapshot;
+    /// its metrics are lower bounds (`metrics_are_lower_bounds`).
     Partial,
     Idle,
     Unknown,
@@ -79,6 +83,12 @@ pub struct TopicSummaryRowDto {
     pub partitioned: bool,
     pub partitions_listed: u32,
     pub load_state: TopicLoadState,
+    /// `true` exactly when `load_state` is `Partial`: every metric (totals,
+    /// per-subscription values, the subscription list and `max_backlog`) is
+    /// summed over the loaded partitions only, so it is a lower bound — the
+    /// partitions missing from this broker's snapshot still hold storage and
+    /// backlog. Fully loaded and unpartitioned rows are `false`.
+    pub metrics_are_lower_bounds: bool,
     pub metrics: Option<TopicSummaryMetricsDto>,
     pub unknown_reasons: BTreeMap<String, String>,
 }
@@ -218,6 +228,7 @@ pub fn summarize_namespace(input: &SummaryInput<'_>) -> TopicSummariesDto {
                 namespace: topic.namespace,
                 persistent: topic.persistent,
                 partitioned: is_partitioned,
+                metrics_are_lower_bounds: load_state == TopicLoadState::Partial,
                 load_state,
                 metrics,
                 unknown_reasons,

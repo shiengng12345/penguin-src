@@ -5,6 +5,9 @@ use super::*;
 use crate::broker::envelope::BrokerErrorCode;
 use crate::broker::stats_snapshot::parse_namespace_snapshot;
 
+#[path = "topic_summary_coverage_tests.rs"]
+mod coverage_tests;
+
 fn snapshot() -> NamespaceSnapshot {
     let raw: serde_json::Value = serde_json::from_str(include_str!(
         "../../tests/fixtures/broker/console-p1/broker-stats-topics.json"
