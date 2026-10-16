@@ -425,6 +425,51 @@ async fn topic_exists(
         .map(|found| found.exists)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifyPhase {
+    Prepare,
+    Execute,
+}
+
+/// The existence gate both `broker_send_prepare` and `broker_send_execute`
+/// pass before anything is produced. Fail closed: any list failure (either
+/// the topic list or the partitioned list) is `topicVerificationFailed`,
+/// never a guess that the topic exists.
+async fn verify_topic_listed(
+    row: &ConnectionRow,
+    topic: &SendTopic,
+    token: Option<String>,
+    phase: VerifyPhase,
+) -> Result<(), SendErrorDto> {
+    match (topic_exists(row, topic, token).await, phase) {
+        (Ok(true), _) => Ok(()),
+        (Ok(false), VerifyPhase::Prepare) => Err(error(
+            "topicNotFound",
+            "The selected topic was not returned by the current Admin REST observation.",
+            false,
+            false,
+        )),
+        (Ok(false), VerifyPhase::Execute) => Err(error(
+            "topicNotFound",
+            "The selected topic is no longer returned by the current Admin observation.",
+            false,
+            false,
+        )),
+        (Err(broker_error), VerifyPhase::Prepare) => Err(error(
+            "topicVerificationFailed",
+            "The selected topic could not be verified; sending is blocked until observation succeeds.",
+            broker_error.retryable,
+            false,
+        )),
+        (Err(_), VerifyPhase::Execute) => Err(error(
+            "topicVerificationFailed",
+            "The selected topic could not be re-verified before send.",
+            false,
+            false,
+        )),
+    }
+}
+
 fn send_topic_ref(topic: &SendTopic) -> TopicRef {
     TopicRef {
         tenant: topic.tenant.clone(),
@@ -826,46 +871,25 @@ pub async fn broker_send_prepare(
     }
 
     let observe_token = super::resolve_secret(row.secret_handle_id.as_deref())?;
-    match topic_exists(&row, &request.topic, observe_token.clone()).await {
-        Ok(true) => {}
-        Ok(false) => {
-            let send_error = error(
-                "topicNotFound",
-                "The selected topic was not returned by the current Admin REST observation.",
-                false,
-                false,
-            );
-            rejection_record(
-                &conn,
-                &request_id,
-                &request,
-                &prepared,
-                &row,
-                policy.as_ref(),
-                &send_error,
-                now,
-            )?;
-            return Ok(rejected_prepare(request_id, send_error));
-        }
-        Err(broker_error) => {
-            let send_error = error(
-                "topicVerificationFailed",
-                "The selected topic could not be verified; sending is blocked until observation succeeds.",
-                broker_error.retryable,
-                false,
-            );
-            rejection_record(
-                &conn,
-                &request_id,
-                &request,
-                &prepared,
-                &row,
-                policy.as_ref(),
-                &send_error,
-                now,
-            )?;
-            return Ok(rejected_prepare(request_id, send_error));
-        }
+    if let Err(send_error) = verify_topic_listed(
+        &row,
+        &request.topic,
+        observe_token.clone(),
+        VerifyPhase::Prepare,
+    )
+    .await
+    {
+        rejection_record(
+            &conn,
+            &request_id,
+            &request,
+            &prepared,
+            &row,
+            policy.as_ref(),
+            &send_error,
+            now,
+        )?;
+        return Ok(rejected_prepare(request_id, send_error));
     }
     if let Err(send_error) = verify_raw_payload_schema(&row, &request.topic, observe_token).await {
         rejection_record(
@@ -1099,34 +1123,10 @@ pub async fn broker_send_execute(
             )
         }
     };
-    match topic_exists(&row, &topic, observe_token.clone()).await {
-        Ok(true) => {}
-        Ok(false) => {
-            return update_rejected(
-                &conn,
-                &mut record,
-                error(
-                    "topicNotFound",
-                    "The selected topic is no longer returned by the current Admin observation.",
-                    false,
-                    false,
-                ),
-                now,
-            )
-        }
-        Err(_broker_error) => {
-            return update_rejected(
-                &conn,
-                &mut record,
-                error(
-                    "topicVerificationFailed",
-                    "The selected topic could not be re-verified before send.",
-                    false,
-                    false,
-                ),
-                now,
-            )
-        }
+    if let Err(send_error) =
+        verify_topic_listed(&row, &topic, observe_token.clone(), VerifyPhase::Execute).await
+    {
+        return update_rejected(&conn, &mut record, send_error, now);
     }
     if let Err(send_error) = verify_raw_payload_schema(&row, &topic, observe_token).await {
         return update_rejected(&conn, &mut record, send_error, now);
@@ -1469,15 +1469,30 @@ mod tests {
         listener: TcpListener,
         responses: Vec<(&'static str, &'static str)>,
     ) {
-        for (expected_path, body) in responses {
+        serve_status_sequence(
+            listener,
+            responses
+                .into_iter()
+                .map(|(path, body)| (path, 200, body))
+                .collect(),
+        )
+        .await;
+    }
+
+    async fn serve_status_sequence(
+        listener: TcpListener,
+        responses: Vec<(&'static str, u16, &'static str)>,
+    ) {
+        for (expected_path, status, body) in responses {
             let (mut stream, _) = listener.accept().await.expect("server accepts request");
             let request = read_request(&mut stream).await;
             assert_eq!(
                 request.lines().next().unwrap_or_default(),
                 format!("GET {expected_path} HTTP/1.1")
             );
+            let reason = if status == 200 { "OK" } else { "Error" };
             let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(), body
             );
             stream
@@ -2125,5 +2140,104 @@ mod tests {
         .expect("partitioned non-persistent observation should succeed");
         server.await.expect("server task completes");
         assert!(exists);
+    }
+
+    /// Serves the topic list (which names the topic) and then fails the
+    /// partitioned-topic list, exactly once each.
+    async fn partitioned_list_failure_server() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local test server");
+        let admin_url = format!(
+            "http://{}",
+            listener.local_addr().expect("listener address")
+        );
+        let server = tokio::spawn(serve_status_sequence(
+            listener,
+            vec![
+                (
+                    "/admin/v2/persistent/public/default",
+                    200,
+                    r#"["persistent://public/default/orders"]"#,
+                ),
+                (
+                    "/admin/v2/persistent/public/default/partitioned",
+                    500,
+                    r#"{"reason":"partitioned list unavailable"}"#,
+                ),
+            ],
+        ));
+        (admin_url, server)
+    }
+
+    #[tokio::test]
+    async fn prepare_fails_closed_when_the_partitioned_list_fails() {
+        let (admin_url, server) = partitioned_list_failure_server().await;
+        let result = verify_topic_listed(
+            &test_row(admin_url),
+            &topic(true),
+            None,
+            VerifyPhase::Prepare,
+        )
+        .await;
+        server.await.expect("server task completes");
+        let error = result.expect_err("a failed partitioned list must block the send");
+        assert_eq!(error.code, "topicVerificationFailed");
+        assert!(!error.may_have_published);
+    }
+
+    #[tokio::test]
+    async fn execute_fails_closed_when_the_partitioned_list_fails() {
+        let (admin_url, server) = partitioned_list_failure_server().await;
+        let result = verify_topic_listed(
+            &test_row(admin_url),
+            &topic(true),
+            None,
+            VerifyPhase::Execute,
+        )
+        .await;
+        server.await.expect("server task completes");
+        let error = result.expect_err("a failed partitioned list must block the send");
+        assert_eq!(error.code, "topicVerificationFailed");
+        assert!(!error.may_have_published);
+    }
+
+    /// The commands open the product database and keychain, so they are not
+    /// driven end to end here. This pins that both pass the existence gate
+    /// above, return on its error, and do so before the schema check and
+    /// before any producer is opened.
+    #[test]
+    fn prepare_and_execute_return_on_the_existence_gate_before_producing() {
+        let source = include_str!("send.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        let body = |name: &str| {
+            let start = production
+                .find(&format!("pub async fn {name}("))
+                .unwrap_or_else(|| panic!("{name} exists"));
+            let rest = &production[start..];
+            let end = rest[1..]
+                .find("\n#[tauri::command]")
+                .map_or(rest.len(), |offset| offset + 1);
+            &rest[..end]
+        };
+        for (name, phase) in [
+            ("broker_send_prepare", "VerifyPhase::Prepare"),
+            ("broker_send_execute", "VerifyPhase::Execute"),
+        ] {
+            let body = body(name);
+            let gate = body
+                .find("if let Err(send_error) =")
+                .and_then(|at| body[at..].find("verify_topic_listed(").map(|o| at + o))
+                .unwrap_or_else(|| panic!("{name} returns on the existence gate"));
+            assert!(body[gate..].contains(phase), "{name} uses {phase}");
+            assert!(!body.contains("topic_exists("), "{name} bypasses the gate");
+            let schema = body
+                .find("verify_raw_payload_schema(")
+                .unwrap_or_else(|| panic!("{name} checks the schema"));
+            assert!(gate < schema, "{name} verifies existence before the schema");
+            if let Some(produce) = body.find("binary::produce_") {
+                assert!(gate < produce, "{name} verifies existence before producing");
+            }
+        }
     }
 }
