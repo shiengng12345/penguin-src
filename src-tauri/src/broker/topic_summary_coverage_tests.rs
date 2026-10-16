@@ -1,7 +1,8 @@
 //! Coverage-focused tests for `broker::topic_summary` (partial rows as lower
-//! bounds, snapshot error mapping, subscription edge cases), split out of
-//! `topic_summary_tests.rs` (via `#[path]`, declared as a submodule of its
-//! `tests` module) to keep both files under the 400-line cap. A descendant of
+//! bounds, snapshot error mapping and codes, a skipped snapshot, subscription
+//! edge cases), split out of `topic_summary_tests.rs` (via `#[path]`,
+//! declared as a submodule of its `tests` module) to keep both files under
+//! the 400-line cap. A descendant of
 //! `topic_summary::tests`, so `use super::*;` brings in its helpers.
 
 use super::*;
@@ -94,8 +95,13 @@ fn snapshot_errors_map_through_the_shared_observation_status() {
         };
         let dto = summarize(&lists(), Err(&error));
         match &dto.snapshot {
-            SnapshotStatusDto::Unavailable { status, reason } => {
+            SnapshotStatusDto::Unavailable {
+                status,
+                code: carried,
+                reason,
+            } => {
                 assert_eq!(*status, expected, "{code:?}");
+                assert_eq!(*carried, code);
                 assert!(
                     reason.starts_with("Broker stats snapshot unavailable"),
                     "{reason}"
@@ -126,11 +132,14 @@ fn a_topic_with_no_subscriptions_has_zero_consumers_and_no_slowest_subscription(
     assert_eq!(metrics.subscriptions, Some(Vec::new()));
     assert_eq!(metrics.consumer_count, Some(0));
     assert_eq!(metrics.max_backlog, None);
-    assert!(
-        quiet.unknown_reasons.is_empty(),
+    // Ruling F3: the only reason is the measured "No subscriptions".
+    assert_eq!(
+        quiet.unknown_reasons.keys().collect::<Vec<_>>(),
+        ["maxBacklog"],
         "{:?}",
         quiet.unknown_reasons
     );
+    assert_eq!(quiet.unknown_reasons["maxBacklog"], NO_SUBSCRIPTIONS_REASON);
 }
 
 #[test]
@@ -182,4 +191,71 @@ fn an_overflowing_consumer_sum_is_unknown_and_says_so() {
 #[test]
 fn the_idle_reason_names_this_broker_rather_than_the_cluster() {
     assert!(IDLE_REASON.contains("this broker"), "{IDLE_REASON}");
+}
+
+#[test]
+fn an_unavailable_snapshot_carries_the_error_code_a_poller_acts_on() {
+    // Ruling F1 (spec §6.1): 401/403 stop auto-refresh, 429 backs off. The
+    // status alone folds 429 into `unknown`, so the code travels with it.
+    for (code, status) in [
+        (
+            BrokerErrorCode::AuthenticationFailed,
+            ObserveStatus::Unauthorized,
+        ),
+        (BrokerErrorCode::Forbidden, ObserveStatus::Forbidden),
+        (BrokerErrorCode::RateLimited, ObserveStatus::Unknown),
+        (BrokerErrorCode::Timeout, ObserveStatus::Unknown),
+    ] {
+        let error = BrokerError {
+            code,
+            message: "refused".into(),
+            retryable: code == BrokerErrorCode::RateLimited,
+        };
+        match summarize(&lists(), Err(&error)).snapshot {
+            SnapshotStatusDto::Unavailable {
+                status: got_status,
+                code: got_code,
+                ..
+            } => assert_eq!((got_status, got_code), (status, code)),
+            other => panic!("expected unavailable for {code:?}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_snapshot_not_requested_is_names_only_and_says_so() {
+    let dto = summarize_snapshot(&lists(), None);
+    assert_eq!(
+        dto.snapshot,
+        SnapshotStatusDto::NotRequested {
+            reason: SNAPSHOT_NOT_REQUESTED_REASON.to_string()
+        }
+    );
+    for r in &dto.rows {
+        assert!(r.metrics.is_none(), "{}", r.full_name);
+        if r.short_name == "ghost" {
+            assert_eq!(r.load_state, TopicLoadState::PartitionsDeleted);
+        } else {
+            assert_eq!(r.load_state, TopicLoadState::Unknown, "{}", r.full_name);
+            assert_eq!(r.unknown_reasons["metrics"], SNAPSHOT_NOT_REQUESTED_REASON);
+        }
+    }
+    assert_eq!(dto.coverage.unknown, 6);
+}
+
+#[test]
+fn a_loaded_topic_without_subscriptions_says_so_instead_of_unknown() {
+    // Ruling F3: `live` is in the snapshot with `subscriptions: {}`. That is
+    // a measured "no subscriptions", not an unknown backlog.
+    let snap = snapshot();
+    let dto = summarize(&lists(), Ok(&snap));
+    let live = row(&dto, "live");
+    assert_eq!(live.load_state, TopicLoadState::Loaded);
+    let metrics = live.metrics.as_ref().unwrap();
+    assert_eq!(metrics.subscriptions.as_deref(), Some(&[][..]));
+    assert_eq!(metrics.max_backlog, None);
+    assert_eq!(live.unknown_reasons["maxBacklog"], NO_SUBSCRIPTIONS_REASON);
+    assert_eq!(NO_SUBSCRIPTIONS_REASON, "No subscriptions");
+    let orders = row(&dto, "orders");
+    assert!(!orders.unknown_reasons.contains_key("maxBacklog"));
 }

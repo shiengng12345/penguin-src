@@ -1,5 +1,6 @@
-//! The six broker runtime-configuration keys Phase 1 reads (spec §6.1,
-//! "Broker settings read"). `GET /admin/v2/brokers/configuration/runtime`
+//! The seven broker runtime-configuration keys Phase 1 reads (spec §6.1,
+//! "Broker settings read"; the seventh, `topicLevelPoliciesEnabled`, is
+//! Ruling F5). `GET /admin/v2/brokers/configuration/runtime`
 //! returns every runtime key, some of them secrets; this module keeps only
 //! the named keys and the raw response never leaves the adapter call that
 //! reduced it. It needs superuser on secured clusters, so 401/403 is an
@@ -37,6 +38,12 @@ pub struct BrokerRuntimeSettings {
     pub delete_inactive_topics_frequency_secs: Option<u64>,
     pub delete_inactive_topics_max_inactive_duration_secs: Option<u64>,
     pub delete_inactive_partitioned_topic_metadata_enabled: Option<bool>,
+    /// Whether a topic can carry its own inactive-topic policy (Ruling F5).
+    /// Before a topic is opened that policy is unread (its only source,
+    /// `?applied=true`, is a loading read), so the namespace/broker policy
+    /// is the topic's policy only when this is known `false`. `None` (unset,
+    /// unreadable, or a snapshot stored before this key) is unknown.
+    pub topic_level_policies_enabled: Option<bool>,
 }
 
 fn scalar_text(object: &serde_json::Map<String, Value>, key: &str) -> Option<String> {
@@ -79,6 +86,7 @@ pub fn reduce_runtime_configuration(raw: &Value) -> Result<BrokerRuntimeSettings
         delete_inactive_partitioned_topic_metadata_enabled: flag(
             "brokerDeleteInactivePartitionedTopicMetadataEnabled",
         ),
+        topic_level_policies_enabled: flag("topicLevelPoliciesEnabled"),
     })
 }
 
@@ -111,13 +119,14 @@ mod tests {
             "brokerDeleteInactiveTopicsFrequencySeconds": "60",
             "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "",
             "brokerDeleteInactivePartitionedTopicMetadataEnabled": "false",
+            "topicLevelPoliciesEnabled": "true",
             "tokenSecretKey": "data:SECRET-RUNTIME-VALUE",
             "superUserRoles": "admin"
         })
     }
 
     #[test]
-    fn reduces_exactly_the_six_named_keys() {
+    fn reduces_exactly_the_seven_named_keys() {
         let settings = reduce_runtime_configuration(&v6b_runtime()).expect("reduces");
         assert_eq!(settings.stats_update_frequency_secs, Some(60));
         assert_eq!(settings.delete_inactive_topics_enabled, Some(true));
@@ -130,8 +139,9 @@ mod tests {
             settings.delete_inactive_partitioned_topic_metadata_enabled,
             Some(false)
         );
+        assert_eq!(settings.topic_level_policies_enabled, Some(true));
         let wire = serde_json::to_value(&settings).expect("serializes");
-        assert_eq!(wire.as_object().map(|o| o.len()), Some(6));
+        assert_eq!(wire.as_object().map(|o| o.len()), Some(7));
         let printed = format!("{settings:?} {wire}");
         assert!(!printed.contains("SECRET-RUNTIME-VALUE"));
         assert!(!printed.contains("superUserRoles"));
@@ -196,6 +206,42 @@ mod tests {
             settings.delete_inactive_topics_max_inactive_duration_secs,
             None
         );
+    }
+
+    #[test]
+    fn topic_level_policies_are_known_only_from_an_explicit_flag() {
+        // Ruling F5: whether a topic's own inactive policy can override the
+        // namespace/broker one. Unset or unreadable stays unknown (`None`),
+        // never `false`: `false` is what lets a topic open without a confirm.
+        let flag = |value: serde_json::Value| {
+            reduce_runtime_configuration(&json!({ "topicLevelPoliciesEnabled": value }))
+                .unwrap()
+                .topic_level_policies_enabled
+        };
+        assert_eq!(flag(json!("false")), Some(false));
+        assert_eq!(flag(json!(false)), Some(false));
+        assert_eq!(flag(json!("true")), Some(true));
+        assert_eq!(flag(json!("")), None);
+        assert_eq!(flag(json!("no")), None);
+        let unset = reduce_runtime_configuration(&json!({})).unwrap();
+        assert_eq!(unset.topic_level_policies_enabled, None);
+    }
+
+    #[test]
+    fn a_six_key_snapshot_stored_before_ruling_f5_reads_back_as_unknown() {
+        // Capability snapshots persisted before the seventh key existed must
+        // still deserialize (`stored_runtime_settings`), and the missing key
+        // is unknown, not `false`.
+        let stored: BrokerRuntimeSettings = serde_json::from_value(json!({
+            "statsUpdateFrequencySecs": 60,
+            "deleteInactiveTopicsEnabled": true,
+            "deleteInactiveTopicsMode": "delete_when_no_subscriptions",
+            "deleteInactiveTopicsFrequencySecs": 60,
+            "deleteInactiveTopicsMaxInactiveDurationSecs": 60,
+            "deleteInactivePartitionedTopicMetadataEnabled": false
+        }))
+        .expect("six-key snapshot still reads");
+        assert_eq!(stored.topic_level_policies_enabled, None);
     }
 
     #[test]

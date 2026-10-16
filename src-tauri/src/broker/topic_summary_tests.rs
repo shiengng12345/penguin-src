@@ -56,6 +56,13 @@ fn summarize(
     lists: &Lists,
     snapshot: Result<&NamespaceSnapshot, &BrokerError>,
 ) -> TopicSummariesDto {
+    summarize_snapshot(lists, Some(snapshot))
+}
+
+fn summarize_snapshot(
+    lists: &Lists,
+    snapshot: Option<Result<&NamespaceSnapshot, &BrokerError>>,
+) -> TopicSummariesDto {
     summarize_namespace(&SummaryInput {
         tenant: "public",
         namespace: "p1",
@@ -225,6 +232,7 @@ fn an_unavailable_snapshot_makes_every_listed_row_unknown_and_names_only() {
         dto.snapshot,
         SnapshotStatusDto::Unavailable {
             status: ObserveStatus::Forbidden,
+            code: BrokerErrorCode::Forbidden,
             ..
         }
     ));

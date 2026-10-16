@@ -18,6 +18,7 @@ fn v6b_settings() -> ObserveValue<BrokerRuntimeSettings> {
             delete_inactive_topics_frequency_secs: Some(60),
             delete_inactive_topics_max_inactive_duration_secs: Some(60),
             delete_inactive_partitioned_topic_metadata_enabled: Some(false),
+            topic_level_policies_enabled: Some(true),
         },
         ObserveFreshness::Live,
         "2026-10-16T08:00:00Z",
@@ -201,16 +202,104 @@ fn a_partial_namespace_policy_is_resolved_field_by_field() {
 }
 
 #[test]
-fn negative_and_fractional_max_inactive_durations_parse_to_unknown() {
+fn negative_and_fractional_max_inactive_durations_are_malformed() {
     for bad in [json!(-5), json!(1.5)] {
         let parsed = parse_inactive_topic_policies(Some(&json!({
             "maxInactiveDurationSeconds": bad,
             "deleteWhileInactive": true
-        })))
-        .unwrap()
-        .unwrap();
-        assert_eq!(parsed.max_inactive_seconds, None);
+        })));
+        assert_eq!(
+            parsed.unwrap_err().code,
+            BrokerErrorCode::MalformedResponse,
+            "{bad}"
+        );
     }
+}
+
+#[test]
+fn a_malformed_namespace_max_duration_is_unknown_never_the_brokers_value() {
+    // Ruling F2: the broker's 60 s must not stand in for a namespace value
+    // the app could not read (Invariant 6).
+    let namespace = parse_inactive_topic_policies(Some(&json!({
+        "maxInactiveDurationSeconds": -5,
+        "deleteWhileInactive": true
+    })));
+    let policy = resolve_before_open(&namespace, Some(&v6b_settings()));
+    assert_eq!(policy.status, ObserveStatus::Unknown);
+    assert!(policy.value.is_none());
+    assert!(
+        policy
+            .reason
+            .as_deref()
+            .unwrap()
+            .contains("maxInactiveDurationSeconds"),
+        "{:?}",
+        policy.reason
+    );
+}
+
+fn with_topic_level(flag: Option<bool>) -> ObserveValue<BrokerRuntimeSettings> {
+    let mut settings = v6b_settings();
+    settings
+        .value
+        .as_mut()
+        .unwrap()
+        .topic_level_policies_enabled = flag;
+    settings
+}
+
+fn no_delete_namespace() -> Result<Option<InactiveTopicPolicies>, BrokerError> {
+    Ok(Some(InactiveTopicPolicies {
+        mode: None,
+        max_inactive_seconds: None,
+        delete_while_inactive: Some(false),
+    }))
+}
+
+#[test]
+fn a_topic_policy_may_differ_unless_the_broker_says_topic_policies_are_off() {
+    // Ruling F5: before open the topic's own policy is unread, so it can only
+    // be excluded when the broker reports topicLevelPoliciesEnabled=false.
+    let may_differ = |flag| {
+        resolve_before_open(&no_delete_namespace(), Some(&with_topic_level(flag)))
+            .value
+            .unwrap()
+            .topic_policy_may_differ
+    };
+    assert!(may_differ(Some(true)));
+    assert!(may_differ(None), "unknown counts as may differ");
+    assert!(!may_differ(Some(false)));
+}
+
+#[test]
+fn unreadable_settings_leave_a_namespace_no_delete_policy_open_to_a_topic_override() {
+    let forbidden = settings_observation(Err(denied(BrokerErrorCode::Forbidden)));
+    let value = resolve_before_open(&no_delete_namespace(), Some(&forbidden))
+        .value
+        .unwrap();
+    assert!(!value.deletes);
+    assert!(value.topic_policy_may_differ);
+    let never_probed = resolve_before_open(&no_delete_namespace(), None)
+        .value
+        .unwrap();
+    assert!(never_probed.topic_policy_may_differ);
+}
+
+#[test]
+fn an_applied_policy_already_includes_the_topic_level() {
+    let applied = InactiveTopicPolicies {
+        mode: Some(InactiveTopicDeleteMode::DeleteWhenNoSubscriptions),
+        max_inactive_seconds: Some(60),
+        delete_while_inactive: Some(false),
+    };
+    let value = resolve_applied(
+        &Ok(Some(applied)),
+        &Ok(None),
+        Some(&with_topic_level(Some(true))),
+    )
+    .value
+    .unwrap();
+    assert!(!value.topic_policy_may_differ);
 }
 
 #[test]

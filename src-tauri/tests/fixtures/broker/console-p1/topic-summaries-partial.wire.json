@@ -31,6 +31,7 @@
       "shortName": "live",
       "tenant": "public",
       "unknownReasons": {
+        "maxBacklog": "No subscriptions",
         "storageSize": "The snapshot entry for non-persistent://public/p1/live omits storageSize."
       }
     },

@@ -4,5 +4,6 @@
   "maxInactiveSeconds": 900,
   "mode": "delete_when_subscriptions_caught_up",
   "partitionedMetadataDeleted": false,
-  "source": "mixed"
+  "source": "mixed",
+  "topicPolicyMayDiffer": true
 }

@@ -5,6 +5,7 @@ use crate::broker::ports::PartitionedStatsMode;
 use crate::broker::runtime_settings::settings_observation;
 use crate::broker::topic_summary::{SnapshotStatusDto, TopicLoadState};
 use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Every loading method panics: a summary, existence or name path that
 /// reaches one fails the test instead of silently loading a topic.
@@ -13,6 +14,7 @@ struct StrictNonLoadingAdmin {
     partitioned: Vec<String>,
     non_persistent: Result<Vec<String>, BrokerError>,
     snapshot: Result<Value, BrokerError>,
+    snapshot_reads: AtomicUsize,
 }
 
 fn strict(snapshot: Result<Value, BrokerError>) -> StrictNonLoadingAdmin {
@@ -29,6 +31,7 @@ fn strict(snapshot: Result<Value, BrokerError>) -> StrictNonLoadingAdmin {
         ],
         non_persistent: Ok(vec!["non-persistent://public/p1/live".into()]),
         snapshot,
+        snapshot_reads: AtomicUsize::new(0),
     }
 }
 
@@ -75,6 +78,7 @@ impl BrokerAdmin for StrictNonLoadingAdmin {
         Ok(Vec::new())
     }
     async fn get_broker_stats_topics(&self) -> Result<Value, BrokerError> {
+        self.snapshot_reads.fetch_add(1, Ordering::SeqCst);
         self.snapshot.clone()
     }
     async fn get_topic_stats(&self, _: &TopicRef) -> Result<Value, BrokerError> {
@@ -137,6 +141,64 @@ async fn an_oversized_snapshot_degrades_to_names_only_without_a_stats_fallback()
     match dto.snapshot {
         SnapshotStatusDto::Unavailable { reason, .. } => {
             assert!(reason.contains("exceeded"), "{reason}")
+        }
+        other => panic!("expected unavailable, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_skipped_snapshot_is_never_read_and_the_lists_still_refresh() {
+    // Ruling F1: after a 401/403 on the snapshot, a poller keeps the names
+    // fresh without re-issuing the denied privileged read.
+    let admin = strict(Ok(fixture()));
+    let envelope =
+        build_topic_summaries_with(&admin, "public", "p1", true, SnapshotRequest::Skip, None).await;
+    assert_eq!(admin.snapshot_reads.load(Ordering::SeqCst), 0);
+    let dto = envelope.data.expect("names-only summaries");
+    assert!(matches!(
+        dto.snapshot,
+        SnapshotStatusDto::NotRequested { .. }
+    ));
+    assert_eq!(dto.coverage.total, 5);
+    assert!(dto.rows.iter().all(|r| r.metrics.is_none()));
+}
+
+#[test]
+fn an_omitted_include_snapshot_flag_includes_the_snapshot() {
+    assert_eq!(SnapshotRequest::from_flag(None), SnapshotRequest::Include);
+    assert_eq!(
+        SnapshotRequest::from_flag(Some(true)),
+        SnapshotRequest::Include
+    );
+    assert_eq!(
+        SnapshotRequest::from_flag(Some(false)),
+        SnapshotRequest::Skip
+    );
+}
+
+#[tokio::test]
+async fn the_default_summary_reads_the_snapshot_once() {
+    let admin = strict(Ok(fixture()));
+    let envelope = build_topic_summaries(&admin, "public", "p1", true, None).await;
+    assert_eq!(admin.snapshot_reads.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        envelope.data.unwrap().snapshot,
+        SnapshotStatusDto::Available { .. }
+    ));
+}
+
+#[tokio::test]
+async fn a_rate_limited_snapshot_keeps_its_code_in_a_successful_envelope() {
+    let admin = strict(Err(BrokerError {
+        code: BrokerErrorCode::RateLimited,
+        message: "Too Many Requests".into(),
+        retryable: true,
+    }));
+    let envelope = build_topic_summaries(&admin, "public", "p1", true, None).await;
+    assert!(envelope.error.is_none());
+    match envelope.data.unwrap().snapshot {
+        SnapshotStatusDto::Unavailable { code, .. } => {
+            assert_eq!(code, BrokerErrorCode::RateLimited)
         }
         other => panic!("expected unavailable, got {other:?}"),
     }

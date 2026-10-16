@@ -12,7 +12,7 @@
 //! join of listed physical names against the snapshot lives in
 //! `topic_summary_join.rs` (split to keep both files under the size cap).
 
-use crate::broker::envelope::BrokerError;
+use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::observe::{observe_error_value, ObserveStatus, ObserveValue};
 use crate::broker::stats::SubscriptionType;
 use crate::broker::stats_snapshot::NamespaceSnapshot;
@@ -21,6 +21,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 
 pub use crate::broker::topic_summary_join::classify_row;
+use crate::broker::topic_summary_join::classify_row_with;
 
 /// Absence from the snapshot is only known for this connection's broker: a
 /// topic owned by another broker looks the same, so the sentence names the
@@ -28,6 +29,13 @@ pub use crate::broker::topic_summary_join::classify_row;
 pub const IDLE_REASON: &str = "Not loaded on this broker; opening it may load it.";
 pub const PARTITIONS_DELETED_REASON: &str =
     "Partitions deleted by the broker; only the partitioned metadata remains.";
+/// Every row's `metrics` reason when the caller skipped the snapshot read
+/// (Ruling F1: a poller that hit 401/403 on it keeps refreshing names only).
+pub const SNAPSHOT_NOT_REQUESTED_REASON: &str =
+    "Broker stats snapshot not requested for this refresh.";
+/// `maxBacklog` reason for a measured topic with zero subscriptions
+/// (Ruling F3): there is no slowest subscription, which is not "unknown".
+pub const NO_SUBSCRIPTIONS_REASON: &str = "No subscriptions";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -116,15 +124,26 @@ pub enum SnapshotScope {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum SnapshotStatusDto {
+    /// `observed_at` is when this app received the snapshot, not when the
+    /// broker generated it (the broker does not expose that); the data can be
+    /// up to one more `statsUpdateFrequencyInSecs` older.
     Available {
         #[serde(rename = "observedAt")]
         observed_at: String,
         scope: SnapshotScope,
     },
+    /// The read failed. `code` is the machine code a poller acts on (spec
+    /// §6.1, Ruling F1): `AUTHENTICATION_FAILED`/`FORBIDDEN` stop automatic
+    /// refresh of the snapshot, `RATE_LIMITED` backs off. The envelope itself
+    /// still succeeds, because the lists did.
     Unavailable {
         status: ObserveStatus,
+        code: BrokerErrorCode,
         reason: String,
     },
+    /// The caller asked for names only (`include_snapshot: false`); no
+    /// snapshot read was issued.
+    NotRequested { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -163,7 +182,8 @@ pub struct SummaryInput<'a> {
     pub tenant: &'a str,
     pub namespace: &'a str,
     pub lists: NamespaceLists<'a>,
-    pub snapshot: Result<&'a NamespaceSnapshot, &'a BrokerError>,
+    /// `None` when the snapshot was not requested (names only).
+    pub snapshot: Option<Result<&'a NamespaceSnapshot, &'a BrokerError>>,
     pub snapshot_observed_at: &'a str,
     pub stats_update_frequency: StatsFrequencyDto,
 }
@@ -207,7 +227,7 @@ pub fn summarize_namespace(input: &SummaryInput<'_>) -> TopicSummariesDto {
                 vec![topic.full_name.clone()]
             };
             let (load_state, metrics, unknown_reasons) =
-                classify_row(is_partitioned, &physical, input.snapshot);
+                classify_row_with(is_partitioned, &physical, input.snapshot);
             coverage.total += 1;
             match load_state {
                 TopicLoadState::Loaded => coverage.loaded += 1,
@@ -237,14 +257,21 @@ pub fn summarize_namespace(input: &SummaryInput<'_>) -> TopicSummariesDto {
         .collect();
 
     let snapshot = match input.snapshot {
-        Ok(_) => SnapshotStatusDto::Available {
+        Some(Ok(_)) => SnapshotStatusDto::Available {
             observed_at: input.snapshot_observed_at.to_string(),
             scope: SnapshotScope::ConnectionBroker,
         },
-        Err(error) => {
+        Some(Err(error)) => {
             let (status, reason) = snapshot_unavailable(error);
-            SnapshotStatusDto::Unavailable { status, reason }
+            SnapshotStatusDto::Unavailable {
+                status,
+                code: error.code,
+                reason,
+            }
         }
+        None => SnapshotStatusDto::NotRequested {
+            reason: SNAPSHOT_NOT_REQUESTED_REASON.to_string(),
+        },
     };
     TopicSummariesDto {
         tenant: input.tenant.to_string(),

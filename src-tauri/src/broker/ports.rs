@@ -96,7 +96,7 @@ pub fn port_not_implemented(operation: &str) -> BrokerError {
 
 #[async_trait::async_trait]
 pub trait BrokerAdmin: Send + Sync {
-    /// Reduced to the six Phase 1 keys before it returns; the full runtime
+    /// Reduced to the seven Phase 1 keys before it returns; the full runtime
     /// configuration never leaves the adapter.
     async fn get_broker_runtime_settings(
         &self,

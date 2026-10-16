@@ -5,7 +5,9 @@
 //! `brokerDeleteInactiveTopicsFrequencySeconds`. The app reads the effective
 //! policy with GETs only and shows the consequence; it never sets a policy.
 //! Before a topic is opened, only the namespace policy and the broker keys
-//! are non-loading sources (`?applied=true` is a loading read).
+//! are non-loading sources (`?applied=true` is a loading read), so a
+//! topic-level policy is unread then: `topic_policy_may_differ` says whether
+//! one can exist (Ruling F5).
 
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::observe::{observe_error_value, ObserveFreshness, ObserveStatus, ObserveValue};
@@ -40,6 +42,11 @@ pub struct EffectiveInactivePolicy {
     pub check_frequency_seconds: Option<u64>,
     pub source: InactivePolicySource,
     pub partitioned_metadata_deleted: Option<bool>,
+    /// Ruling F5: `true` when a topic-level policy the app has not read may
+    /// override this one — before open, unless the broker reports
+    /// `topicLevelPoliciesEnabled=false`. Unknown counts as `true`. Always
+    /// `false` for an applied policy, which already includes the topic level.
+    pub topic_policy_may_differ: bool,
 }
 
 fn malformed(message: impl Into<String>) -> BrokerError {
@@ -75,10 +82,13 @@ pub fn parse_inactive_topic_policies(
     };
     let max_inactive_seconds = match object.get("maxInactiveDurationSeconds") {
         None | Some(Value::Null) => None,
-        Some(Value::Number(number)) => number
-            .as_i64()
-            .filter(|value| *value >= 0)
-            .map(|value| value as u64),
+        // A present value the app cannot read is malformed, never `None`:
+        // `None` would let the broker's duration stand in for it (Ruling F2).
+        Some(Value::Number(number)) => Some(number.as_u64().ok_or_else(|| {
+            malformed(format!(
+                "maxInactiveDurationSeconds must be a non-negative integer, got {number}"
+            ))
+        })?),
         Some(_) => return Err(malformed("maxInactiveDurationSeconds must be a number")),
     };
     let delete_while_inactive = match object.get("deleteWhileInactive") {
@@ -125,6 +135,7 @@ fn broker_policy(settings: &BrokerRuntimeSettings) -> Option<EffectiveInactivePo
         check_frequency_seconds: settings.delete_inactive_topics_frequency_secs,
         source: InactivePolicySource::Broker,
         partitioned_metadata_deleted: settings.delete_inactive_partitioned_topic_metadata_enabled,
+        topic_policy_may_differ: settings.topic_level_policies_enabled != Some(false),
     })
 }
 
@@ -175,6 +186,7 @@ pub fn resolve_before_open(
         source,
         partitioned_metadata_deleted: broker
             .and_then(|s| s.delete_inactive_partitioned_topic_metadata_enabled),
+        topic_policy_may_differ: broker.and_then(|s| s.topic_level_policies_enabled) != Some(false),
     })
 }
 
@@ -218,5 +230,6 @@ pub fn resolve_applied(
         source,
         partitioned_metadata_deleted: broker_settings
             .and_then(|s| s.delete_inactive_partitioned_topic_metadata_enabled),
+        topic_policy_may_differ: false,
     })
 }

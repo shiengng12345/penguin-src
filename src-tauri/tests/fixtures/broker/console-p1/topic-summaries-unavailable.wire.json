@@ -117,6 +117,7 @@
     }
   ],
   "snapshot": {
+    "code": "NOT_SUPPORTED_HERE",
     "reason": "Broker stats snapshot unavailable (NotSupportedHere: broker-stats/topics is not served here).",
     "state": "unavailable",
     "status": "unsupported"

@@ -2,7 +2,8 @@
 //! a submodule of `topic_summary::tests` so `use super::*;` brings in its
 //! fixture helpers. One golden per load-state family the UI must render:
 //! available snapshot (loaded/idle/partitionsDeleted), a partial row whose
-//! metrics are lower bounds, and an unavailable snapshot (names only).
+//! metrics are lower bounds, an unavailable snapshot (names only) and a
+//! snapshot the caller did not request (names only, Ruling F1).
 
 use super::*;
 use crate::broker::wire_golden::assert_golden;
@@ -38,4 +39,10 @@ fn unavailable_summaries_wire_shape_matches_the_golden_file() {
     };
     let dto = summarize(&lists(), Err(&error));
     assert_golden("topic-summaries-unavailable.wire.json", &wire(&dto));
+}
+
+#[test]
+fn not_requested_summaries_wire_shape_matches_the_golden_file() {
+    let dto = summarize_snapshot(&lists(), None);
+    assert_golden("topic-summaries-not-requested.wire.json", &wire(&dto));
 }

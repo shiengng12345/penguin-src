@@ -4,5 +4,6 @@
   "deleteInactiveTopicsFrequencySecs": 60,
   "deleteInactiveTopicsMaxInactiveDurationSecs": 60,
   "deleteInactiveTopicsMode": "delete_when_no_subscriptions",
-  "statsUpdateFrequencySecs": 60
+  "statsUpdateFrequencySecs": 60,
+  "topicLevelPoliciesEnabled": true
 }

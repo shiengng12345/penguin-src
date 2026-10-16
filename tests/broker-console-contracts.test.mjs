@@ -28,6 +28,7 @@ const wire = {
   deleteInactiveTopicsFrequencySecs: 60,
   deleteInactiveTopicsMaxInactiveDurationSecs: 60,
   deleteInactivePartitionedTopicMetadataEnabled: false,
+  topicLevelPoliciesEnabled: true,
 };
 
 test("runtime settings parse the Rust wire shape field by field", () => {
@@ -38,6 +39,14 @@ test("runtime settings parse the Rust wire shape field by field", () => {
   assert.equal(parsed.deleteInactiveTopicsFrequencySecs, 60);
   assert.equal(parsed.deleteInactiveTopicsMaxInactiveDurationSecs, 60);
   assert.equal(parsed.deleteInactivePartitionedTopicMetadataEnabled, false);
+  assert.equal(parsed.topicLevelPoliciesEnabled, true);
+});
+
+test("runtime settings require the seventh key, topicLevelPoliciesEnabled (Ruling F5)", () => {
+  const { topicLevelPoliciesEnabled: _omitted, ...six } = wire;
+  assert.throws(() => parseBrokerRuntimeSettings(six), /missing topicLevelPoliciesEnabled/);
+  assert.throws(() => parseBrokerRuntimeSettings({ ...wire, topicLevelPoliciesEnabled: "false" }), /topicLevelPoliciesEnabled/);
+  assert.equal(parseBrokerRuntimeSettings({ ...wire, topicLevelPoliciesEnabled: null }).topicLevelPoliciesEnabled, null);
 });
 
 test("the Rust runtime-settings golden is the V6b broker policy", () => {
@@ -67,6 +76,7 @@ test("the Rust effective-policy goldens parse, including a mixed source", () => 
     checkFrequencySeconds: 60,
     source: "broker",
     partitionedMetadataDeleted: false,
+    topicPolicyMayDiffer: true,
   });
   assert.deepEqual(parseEffectiveInactivePolicy(golden("effective-inactive-policy-mixed.wire.json")), {
     deletes: true,
@@ -75,7 +85,23 @@ test("the Rust effective-policy goldens parse, including a mixed source", () => 
     checkFrequencySeconds: 60,
     source: "mixed",
     partitionedMetadataDeleted: false,
+    topicPolicyMayDiffer: true,
   });
+});
+
+test("every effective-policy source Rust emits is accepted (Ruling F2 / T9-3)", () => {
+  const policy = golden("effective-inactive-policy.wire.json");
+  for (const source of ["topic", "namespace", "broker", "mixed", "undetermined"]) {
+    assert.equal(parseEffectiveInactivePolicy({ ...policy, source }).source, source);
+  }
+});
+
+test("topicPolicyMayDiffer is a required boolean (Ruling F5)", () => {
+  const policy = golden("effective-inactive-policy.wire.json");
+  assert.equal(parseEffectiveInactivePolicy({ ...policy, topicPolicyMayDiffer: false }).topicPolicyMayDiffer, false);
+  assert.throws(() => parseEffectiveInactivePolicy({ ...policy, topicPolicyMayDiffer: null }), /topicPolicyMayDiffer/);
+  const { topicPolicyMayDiffer: _omitted, ...without } = policy;
+  assert.throws(() => parseEffectiveInactivePolicy(without), /missing topicPolicyMayDiffer/);
 });
 
 test("effective policy rejects unknown fields, sources and modes", () => {
@@ -139,6 +165,7 @@ test("the Rust unavailable golden is names only with an unsupported snapshot", (
   );
   assert.equal(parsed.snapshot.state, "unavailable");
   assert.equal(parsed.snapshot.status, "unsupported");
+  assert.equal(parsed.snapshot.code, "NOT_SUPPORTED_HERE");
   assert.match(parsed.snapshot.reason, /^Broker stats snapshot unavailable/);
   assert.deepEqual(parsed.coverage, { total: 7, loaded: 0, partial: 0, idle: 0, unknown: 6, partitionsDeleted: 1 });
 });
@@ -152,6 +179,34 @@ test("every snapshot status observe_error_value can produce is accepted, and no 
     assert.throws(() => parseTopicSummaries({ ...summaries, snapshot: { ...summaries.snapshot, status } }), /snapshot.status/);
   }
   assert.throws(() => parseTopicSummaries({ ...summaries, snapshot: { state: "stale" } }), /snapshot.state/);
+});
+
+test("an unavailable snapshot carries the broker error code a poller acts on (Ruling F1)", () => {
+  const summaries = clone("topic-summaries-unavailable.wire.json");
+  for (const code of ["AUTHENTICATION_FAILED", "FORBIDDEN", "RATE_LIMITED", "MALFORMED_RESPONSE"]) {
+    assert.equal(parseTopicSummaries({ ...summaries, snapshot: { ...summaries.snapshot, code } }).snapshot.code, code);
+  }
+  assert.throws(() => parseTopicSummaries({ ...summaries, snapshot: { ...summaries.snapshot, code: "rateLimited" } }), /snapshot.code/);
+  const { code: _omitted, ...withoutCode } = summaries.snapshot;
+  assert.throws(() => parseTopicSummaries({ ...summaries, snapshot: withoutCode }), /missing code/);
+});
+
+test("the Rust not-requested golden is names only and says the snapshot was skipped (Ruling F1)", () => {
+  const parsed = parseTopicSummaries(golden("topic-summaries-not-requested.wire.json"));
+  assert.deepEqual(parsed.snapshot, { state: "notRequested", reason: "Broker stats snapshot not requested for this refresh." });
+  assert.ok(parsed.rows.every((row) => row.metrics === null));
+  assert.equal(parsed.rows.find((row) => row.shortName === "orders").unknownReasons.metrics, "Broker stats snapshot not requested for this refresh.");
+  assert.deepEqual(parsed.coverage, { total: 7, loaded: 0, partial: 0, idle: 0, unknown: 6, partitionsDeleted: 1 });
+  assert.throws(() => parseTopicSummaries({ ...parsed, snapshot: { state: "notRequested", reason: "" } }), /snapshot.reason/);
+  assert.throws(() => parseTopicSummaries({ ...parsed, snapshot: { state: "notRequested", reason: "x", code: "FORBIDDEN" } }), /unknown field: code/);
+});
+
+test("a loaded topic with zero subscriptions carries the No subscriptions reason (Ruling F3)", () => {
+  const live = parseTopicSummaries(golden("topic-summaries.wire.json")).rows.find((row) => row.shortName === "live");
+  assert.equal(live.loadState, "loaded");
+  assert.deepEqual(live.metrics.subscriptions, []);
+  assert.equal(live.metrics.maxBacklog, null);
+  assert.equal(live.unknownReasons.maxBacklog, "No subscriptions");
 });
 
 test("summaries reject unknown fields at every level", () => {

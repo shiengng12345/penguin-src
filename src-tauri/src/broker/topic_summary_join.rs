@@ -10,7 +10,8 @@ use crate::broker::stats::SubscriptionType;
 use crate::broker::stats_snapshot::{NamespaceSnapshot, SnapshotTopic};
 use crate::broker::topic_summary::{
     snapshot_unavailable, MaxBacklogDto, SummarySubscriptionDto, TopicLoadState,
-    TopicSummaryMetricsDto, IDLE_REASON, PARTITIONS_DELETED_REASON,
+    TopicSummaryMetricsDto, IDLE_REASON, NO_SUBSCRIPTIONS_REASON, PARTITIONS_DELETED_REASON,
+    SNAPSHOT_NOT_REQUESTED_REASON,
 };
 use std::collections::BTreeMap;
 
@@ -23,15 +24,32 @@ pub fn classify_row(
     physical: &[String],
     snapshot: Result<&NamespaceSnapshot, &BrokerError>,
 ) -> (TopicLoadState, Option<TopicSummaryMetricsDto>, Reasons) {
+    classify_row_with(is_partitioned, physical, Some(snapshot))
+}
+
+/// `classify_row` for a summary whose snapshot may not have been requested
+/// (`None`): every row is then names only, like an unavailable snapshot.
+pub(crate) fn classify_row_with(
+    is_partitioned: bool,
+    physical: &[String],
+    snapshot: Option<Result<&NamespaceSnapshot, &BrokerError>>,
+) -> (TopicLoadState, Option<TopicSummaryMetricsDto>, Reasons) {
     let mut reasons = Reasons::new();
     if is_partitioned && physical.is_empty() {
         reasons.insert("metrics".to_string(), PARTITIONS_DELETED_REASON.to_string());
         return (TopicLoadState::PartitionsDeleted, None, reasons);
     }
     let snapshot = match snapshot {
-        Ok(snapshot) => snapshot,
-        Err(error) => {
+        Some(Ok(snapshot)) => snapshot,
+        Some(Err(error)) => {
             reasons.insert("metrics".to_string(), snapshot_unavailable(error).1);
+            return (TopicLoadState::Unknown, None, reasons);
+        }
+        None => {
+            reasons.insert(
+                "metrics".to_string(),
+                SNAPSHOT_NOT_REQUESTED_REASON.to_string(),
+            );
             return (TopicLoadState::Unknown, None, reasons);
         }
     };
@@ -223,11 +241,20 @@ fn merge_subscriptions(entries: &[(&str, &SnapshotTopic)]) -> Vec<SummarySubscri
 /// The slowest subscription is the one with the largest backlog — the
 /// maximum, never the sum. Measured values only: if any subscription's
 /// backlog is unknown the maximum is unknown (`None` plus a reason). With no
-/// subscriptions there is no slowest one (`subscriptions` is `Some([])`).
+/// subscriptions there is no slowest one (`subscriptions` is `Some([])`); the
+/// `maxBacklog` reason then says so (Ruling F3), so the UI renders "No
+/// subscriptions" instead of an unknown backlog.
 fn slowest_subscription(
     subs: &[SummarySubscriptionDto],
     reasons: &mut Reasons,
 ) -> Option<MaxBacklogDto> {
+    if subs.is_empty() {
+        reasons.insert(
+            "maxBacklog".to_string(),
+            NO_SUBSCRIPTIONS_REASON.to_string(),
+        );
+        return None;
+    }
     let measured: Option<Vec<(&str, u64)>> = subs
         .iter()
         .map(|s| s.msg_backlog.map(|backlog| (s.name.as_str(), backlog)))

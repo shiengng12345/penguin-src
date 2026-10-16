@@ -7,6 +7,7 @@
 // *.wire.json pin these shapes (tests/broker-console-contracts.test.mjs).
 // Only the DTO types, the parsers and ConsoleContractError are exported; the
 // contract* validators below are internal.
+import type { BrokerErrorCode } from "./envelope.js";
 import type { SubscriptionType } from "./topic-detail.js";
 
 export type InactiveTopicDeleteMode = "delete_when_no_subscriptions" | "delete_when_subscriptions_caught_up";
@@ -18,6 +19,10 @@ export interface BrokerRuntimeSettings {
   deleteInactiveTopicsFrequencySecs: number | null;
   deleteInactiveTopicsMaxInactiveDurationSecs: number | null;
   deleteInactivePartitionedTopicMetadataEnabled: boolean | null;
+  /** Ruling F5: whether a topic can carry its own inactive-topic policy.
+   *  Only a known `false` lets the namespace/broker policy stand for an
+   *  unopened topic; `null` is unknown. */
+  topicLevelPoliciesEnabled: boolean | null;
 }
 
 export class ConsoleContractError extends Error {
@@ -62,7 +67,7 @@ export function parseBrokerRuntimeSettings(input: unknown): BrokerRuntimeSetting
   const o = contractRecord(input, "broker runtime settings", [
     "statsUpdateFrequencySecs", "deleteInactiveTopicsEnabled", "deleteInactiveTopicsMode",
     "deleteInactiveTopicsFrequencySecs", "deleteInactiveTopicsMaxInactiveDurationSecs",
-    "deleteInactivePartitionedTopicMetadataEnabled",
+    "deleteInactivePartitionedTopicMetadataEnabled", "topicLevelPoliciesEnabled",
   ]);
   contractNullableCount(o.statsUpdateFrequencySecs, "statsUpdateFrequencySecs");
   contractNullableBool(o.deleteInactiveTopicsEnabled, "deleteInactiveTopicsEnabled");
@@ -70,6 +75,7 @@ export function parseBrokerRuntimeSettings(input: unknown): BrokerRuntimeSetting
   contractNullableCount(o.deleteInactiveTopicsFrequencySecs, "deleteInactiveTopicsFrequencySecs");
   contractNullableCount(o.deleteInactiveTopicsMaxInactiveDurationSecs, "deleteInactiveTopicsMaxInactiveDurationSecs");
   contractNullableBool(o.deleteInactivePartitionedTopicMetadataEnabled, "deleteInactivePartitionedTopicMetadataEnabled");
+  contractNullableBool(o.topicLevelPoliciesEnabled, "topicLevelPoliciesEnabled");
   return input as BrokerRuntimeSettings;
 }
 
@@ -91,11 +97,16 @@ export interface EffectiveInactivePolicy {
   checkFrequencySeconds: number | null;
   source: InactivePolicySource;
   partitionedMetadataDeleted: boolean | null;
+  /** Ruling F5: a topic-level policy the app has not read may override this
+   *  one. Before open it is `false` only when the broker reports
+   *  `topicLevelPoliciesEnabled=false`; an applied policy is always `false`. */
+  topicPolicyMayDiffer: boolean;
 }
 
 export function parseEffectiveInactivePolicy(input: unknown): EffectiveInactivePolicy {
   const o = contractRecord(input, "effective inactive-topic policy", [
     "deletes", "mode", "maxInactiveSeconds", "checkFrequencySeconds", "source", "partitionedMetadataDeleted",
+    "topicPolicyMayDiffer",
   ]);
   contractBool(o.deletes, "deletes");
   if (o.mode !== null) contractOneOf(o.mode, DELETE_MODES, "mode");
@@ -103,6 +114,7 @@ export function parseEffectiveInactivePolicy(input: unknown): EffectiveInactiveP
   contractNullableCount(o.checkFrequencySeconds, "checkFrequencySeconds");
   contractOneOf(o.source, POLICY_SOURCES, "source");
   contractNullableBool(o.partitionedMetadataDeleted, "partitionedMetadataDeleted");
+  contractBool(o.topicPolicyMayDiffer, "topicPolicyMayDiffer");
   return input as EffectiveInactivePolicy;
 }
 
@@ -162,9 +174,25 @@ export interface SummaryCoverage {
 export type SnapshotUnavailableStatus = "unknown" | "unsupported" | "forbidden" | "unauthorized";
 const SNAPSHOT_UNAVAILABLE_STATUSES = ["unknown", "unsupported", "forbidden", "unauthorized"] as const;
 
+/** Every `BrokerErrorCode` (envelope.ts); `satisfies` keeps the two in step. */
+const BROKER_ERROR_CODES = [
+  "AUTHENTICATION_FAILED", "FORBIDDEN", "NOT_FOUND", "NOT_SUPPORTED_HERE", "CONFLICT", "RATE_LIMITED",
+  "SCHEMA_INCOMPATIBLE", "SOURCE_UNAVAILABLE", "TIMEOUT", "TLS_ERROR", "MALFORMED_RESPONSE", "READ_ONLY_BLOCKED",
+] as const satisfies readonly BrokerErrorCode[];
+type MissingBrokerErrorCode = Exclude<BrokerErrorCode, (typeof BROKER_ERROR_CODES)[number]>;
+const everyBrokerErrorCodeListed: MissingBrokerErrorCode extends never ? true : never = true;
+void everyBrokerErrorCodeListed;
+
+/** `observedAt` is when the app received the snapshot, not when the broker
+ *  generated it (not exposed); the data can be one stats interval older.
+ *  An `unavailable` snapshot carries the broker error `code` a poller acts on
+ *  (spec §6.1, Ruling F1): AUTHENTICATION_FAILED/FORBIDDEN stop automatic
+ *  snapshot reads, RATE_LIMITED backs off — the envelope itself succeeded.
+ *  `notRequested`: the caller passed `includeSnapshot: false` (names only). */
 export type SnapshotStatus =
   | { state: "available"; observedAt: string; scope: "connectionBroker" }
-  | { state: "unavailable"; status: SnapshotUnavailableStatus; reason: string };
+  | { state: "unavailable"; status: SnapshotUnavailableStatus; code: BrokerErrorCode; reason: string }
+  | { state: "notRequested"; reason: string };
 
 export interface StatsFrequency {
   seconds: number;
@@ -251,11 +279,15 @@ function parseSnapshotStatus(value: unknown): void {
     contractText(o.observedAt, "snapshot.observedAt");
     contractOneOf(o.scope, ["connectionBroker"] as const, "snapshot.scope");
   } else if (state === "unavailable") {
-    const o = contractRecord(value, "snapshot", ["state", "status", "reason"]);
+    const o = contractRecord(value, "snapshot", ["state", "status", "code", "reason"]);
     contractOneOf(o.status, SNAPSHOT_UNAVAILABLE_STATUSES, "snapshot.status");
+    contractOneOf(o.code, BROKER_ERROR_CODES, "snapshot.code");
+    contractText(o.reason, "snapshot.reason");
+  } else if (state === "notRequested") {
+    const o = contractRecord(value, "snapshot", ["state", "reason"]);
     contractText(o.reason, "snapshot.reason");
   } else {
-    fail("snapshot.state must be available or unavailable");
+    fail("snapshot.state must be available, unavailable or notRequested");
   }
 }
 

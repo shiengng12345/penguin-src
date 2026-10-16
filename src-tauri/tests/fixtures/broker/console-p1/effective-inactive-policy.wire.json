@@ -4,5 +4,6 @@
   "maxInactiveSeconds": 60,
   "mode": "delete_when_no_subscriptions",
   "partitionedMetadataDeleted": false,
-  "source": "broker"
+  "source": "broker",
+  "topicPolicyMayDiffer": true
 }

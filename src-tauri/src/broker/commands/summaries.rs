@@ -92,6 +92,27 @@ async fn optional_non_persistent_lists(
     }
 }
 
+/// Whether a summary refresh reads `broker-stats/topics` (Ruling F1). A
+/// poller that got 401/403 on the snapshot asks for `Skip` until a manual
+/// refresh, so the lists stay fresh and the denied read is not repeated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotRequest {
+    Include,
+    Skip,
+}
+
+impl SnapshotRequest {
+    /// The command's optional `include_snapshot`: omitted means include.
+    pub fn from_flag(include_snapshot: Option<bool>) -> Self {
+        if include_snapshot.unwrap_or(true) {
+            Self::Include
+        } else {
+            Self::Skip
+        }
+    }
+}
+
+/// The summaries with the snapshot included (the default).
 pub async fn build_topic_summaries(
     admin: &dyn BrokerAdmin,
     tenant: &str,
@@ -99,17 +120,42 @@ pub async fn build_topic_summaries(
     include_non_persistent: bool,
     settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
 ) -> ResultEnvelope<TopicSummariesDto> {
+    build_topic_summaries_with(
+        admin,
+        tenant,
+        namespace,
+        include_non_persistent,
+        SnapshotRequest::Include,
+        settings,
+    )
+    .await
+}
+
+pub async fn build_topic_summaries_with(
+    admin: &dyn BrokerAdmin,
+    tenant: &str,
+    namespace: &str,
+    include_non_persistent: bool,
+    snapshot_request: SnapshotRequest,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+) -> ResultEnvelope<TopicSummariesDto> {
     let (persistent, (non_persistent, warnings), snapshot_raw) = tokio::join!(
         lists_for(admin, tenant, namespace, true),
         optional_non_persistent_lists(admin, tenant, namespace, include_non_persistent),
-        admin.get_broker_stats_topics()
+        async {
+            match snapshot_request {
+                SnapshotRequest::Include => Some(admin.get_broker_stats_topics().await),
+                SnapshotRequest::Skip => None,
+            }
+        }
     );
     let persistent = match persistent {
         Ok(lists) => lists,
         Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
     };
     let observed_at = chrono::Utc::now().to_rfc3339();
-    let snapshot = snapshot_raw.and_then(|raw| parse_namespace_snapshot(&raw, tenant, namespace));
+    let snapshot = snapshot_raw
+        .map(|raw| raw.and_then(|raw| parse_namespace_snapshot(&raw, tenant, namespace)));
     let dto = summarize_namespace(&SummaryInput {
         tenant,
         namespace,
@@ -120,7 +166,7 @@ pub async fn build_topic_summaries(
                 .as_ref()
                 .map(|lists| (lists.all.as_slice(), lists.parents.as_slice())),
         },
-        snapshot: snapshot.as_ref(),
+        snapshot: snapshot.as_ref().map(Result::as_ref),
         snapshot_observed_at: &observed_at,
         stats_update_frequency: stats_frequency(settings),
     });
@@ -219,20 +265,23 @@ pub async fn list_topic_names(
     Ok(TopicNamesListing { names, warnings })
 }
 
+/// `include_snapshot` defaults to `true` when the caller omits it.
 #[tauri::command]
 pub async fn broker_get_topic_summaries(
     connection_id: String,
     tenant: String,
     namespace: String,
     include_non_persistent: bool,
+    include_snapshot: Option<bool>,
 ) -> Result<ResultEnvelope<TopicSummariesDto>, String> {
     let (row, admin) = admin_for_connection(&connection_id)?;
     let settings = stored_runtime_settings(&row);
-    Ok(build_topic_summaries(
+    Ok(build_topic_summaries_with(
         &admin,
         &tenant,
         &namespace,
         include_non_persistent,
+        SnapshotRequest::from_flag(include_snapshot),
         settings.as_ref(),
     )
     .await)

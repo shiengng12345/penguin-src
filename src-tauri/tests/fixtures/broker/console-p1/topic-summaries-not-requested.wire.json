@@ -1,0 +1,128 @@
+{
+  "coverage": {
+    "idle": 0,
+    "loaded": 0,
+    "partial": 0,
+    "partitionsDeleted": 1,
+    "total": 7,
+    "unknown": 6
+  },
+  "namespace": "p1",
+  "nonPersistent": "listed",
+  "rows": [
+    {
+      "fullName": "non-persistent://public/p1/live",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": false,
+      "shortName": "live",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/events",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 2,
+      "persistent": true,
+      "shortName": "events",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/ghost",
+      "loadState": "partitionsDeleted",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "ghost",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Partitions deleted by the broker; only the partitioned metadata remains."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/half",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 2,
+      "persistent": true,
+      "shortName": "half",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/idle",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "idle",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/no-publishers",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "no-publishers",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/orders",
+      "loadState": "unknown",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "orders",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Broker stats snapshot not requested for this refresh."
+      }
+    }
+  ],
+  "snapshot": {
+    "reason": "Broker stats snapshot not requested for this refresh.",
+    "state": "notRequested"
+  },
+  "statsUpdateFrequency": {
+    "assumed": false,
+    "seconds": 60
+  },
+  "tenant": "public"
+}
