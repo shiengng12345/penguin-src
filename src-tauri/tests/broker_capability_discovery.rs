@@ -422,3 +422,98 @@ async fn admin_version_failure_does_not_hide_a_reachable_binary_endpoint() {
     admin_task.abort();
     binary_task.abort();
 }
+
+/// Admin fixture that answers version and clusters with 200 and the runtime
+/// configuration route with the given status and body.
+async fn runtime_config_admin(runtime_status: &'static str, runtime_body: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind admin");
+    let address = listener.local_addr().expect("admin address");
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buffer = [0_u8; 4096];
+            let read = socket.read(&mut buffer).await.unwrap_or(0);
+            let head = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            let line = head.lines().next().unwrap_or_default().to_string();
+            let (status, body) = if line.contains("/admin/v2/brokers/configuration/runtime") {
+                (runtime_status, runtime_body)
+            } else if line.contains("/admin/v2/brokers/version") {
+                ("200 OK", "4.2.4")
+            } else if line.contains("/admin/v2/clusters") {
+                ("200 OK", r#"["standalone"]"#)
+            } else {
+                ("404 Not Found", "{}")
+            };
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+        }
+    });
+    format!("http://{address}")
+}
+
+async fn discover_against(admin_url: &str) -> capability::CapabilitySnapshot {
+    capability::discover_with_config_pooled(
+        None,
+        admin_url,
+        "pulsar://127.0.0.1:1",
+        1_000,
+        true,
+        "none",
+        None,
+        None,
+        true,
+    )
+    .await
+    .expect("diagnostic snapshot")
+}
+
+#[tokio::test]
+async fn discovery_populates_broker_settings_and_a_403_leaves_discovery_status_unchanged() {
+    use penguin_lib::broker::observe::ObserveStatus;
+
+    let allowed = runtime_config_admin(
+        "200 OK",
+        r#"{"statsUpdateFrequencyInSecs":"60","tokenSecretKey":"data:SECRET"}"#,
+    )
+    .await;
+    let denied = runtime_config_admin("403 Forbidden", r#"{"reason":"superuser required"}"#).await;
+
+    let with_settings = discover_against(&allowed).await;
+    let observed = with_settings
+        .broker_settings
+        .clone()
+        .expect("probe reads the settings");
+    assert_eq!(observed.status, ObserveStatus::Known);
+    assert_eq!(
+        observed.value.expect("value").stats_update_frequency_secs,
+        Some(60)
+    );
+
+    let without_settings = discover_against(&denied).await;
+    let refused = without_settings
+        .broker_settings
+        .clone()
+        .expect("403 is still an observation");
+    assert_eq!(refused.status, ObserveStatus::Forbidden);
+    assert!(refused.value.is_none());
+
+    // The runtime-config outcome is not an endpoint: Admin stays healthy.
+    assert_eq!(
+        without_settings.discovery_status,
+        with_settings.discovery_status
+    );
+    assert!(without_settings
+        .endpoints
+        .get("broker_version")
+        .is_some_and(|e| e.ok));
+    assert!(without_settings
+        .endpoints
+        .get("list_clusters")
+        .is_some_and(|e| e.ok));
+    assert!(!format!("{with_settings:?}{without_settings:?}").contains("SECRET"));
+}

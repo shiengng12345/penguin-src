@@ -68,10 +68,14 @@ pub fn reduce_runtime_configuration(raw: &Value) -> Result<BrokerRuntimeSettings
         delete_inactive_topics_mode: scalar_text(object, "brokerDeleteInactiveTopicsMode")
             .and_then(|text| InactiveTopicDeleteMode::parse(&text)),
         delete_inactive_topics_frequency_secs: frequency,
-        delete_inactive_topics_max_inactive_duration_secs: number(
+        delete_inactive_topics_max_inactive_duration_secs: match scalar_text(
+            object,
             "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds",
-        )
-        .or(frequency),
+        ) {
+            // Pulsar's fallback applies only when the key is unset.
+            None => frequency,
+            Some(text) => text.parse::<u64>().ok(),
+        },
         delete_inactive_partitioned_topic_metadata_enabled: flag(
             "brokerDeleteInactivePartitionedTopicMetadataEnabled",
         ),
@@ -150,6 +154,20 @@ mod tests {
         assert_eq!(
             explicit.delete_inactive_topics_max_inactive_duration_secs,
             Some(300)
+        );
+    }
+
+    #[test]
+    fn an_unparsable_max_inactive_duration_stays_unknown_not_the_frequency() {
+        let settings = reduce_runtime_configuration(&json!({
+            "brokerDeleteInactiveTopicsFrequencySeconds": "60",
+            "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "abc"
+        }))
+        .unwrap();
+        assert_eq!(settings.delete_inactive_topics_frequency_secs, Some(60));
+        assert_eq!(
+            settings.delete_inactive_topics_max_inactive_duration_secs,
+            None
         );
     }
 
