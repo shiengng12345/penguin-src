@@ -4,6 +4,7 @@
 //! before it builds a single request.
 
 use super::topic_detail::{known_observation, observe_error_value};
+use super::workspace::listed_indices_are_contiguous;
 use super::{
     build_topic_observations, find_topic_with_partitions, full_topic_name, ObservedWorkspaceDto,
     SubscriptionAgeDto, TopicWorkspaceDto, WorkspaceRequestDto, OLDEST_BACKLOG_THRESHOLD_SECS,
@@ -35,19 +36,54 @@ pub struct WorkspaceGate {
     pub partitioned: bool,
 }
 
-/// Whether the effective policy (namespace + broker keys, both non-loading)
-/// deletes inactive topics; `None` when it cannot be read (Invariant 6).
+/// Whether the inactive-topic policy deletes this (now missing) topic. The
+/// namespace policy and broker keys (both non-loading) settle it only when no
+/// topic-level policy can override them (Ruling F5); otherwise the applied
+/// policy an earlier refresh of this open observed decides, and without one
+/// the verdict is unknown (`None`, Invariant 6; Ruling B18). The applied
+/// policy is never read here: `?applied=true` is a loading read.
 async fn policy_verdict(
     admin: &dyn BrokerAdmin,
-    topic: &TopicRef,
+    registry: &TopicSessionRegistry,
+    gate: &WorkspaceGate,
     settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
 ) -> Option<bool> {
+    let topic = &gate.topic;
     let policy = read_policy_before_open(admin, &topic.tenant, &topic.namespace, settings).await;
-    if policy.status == ObserveStatus::Known {
-        policy.value.map(|value| value.deletes)
-    } else {
-        None
+    match (policy.status, policy.value) {
+        (ObserveStatus::Known, Some(value)) if !value.topic_policy_may_differ => {
+            Some(value.deletes)
+        }
+        _ => registry.applied_deletes(
+            &gate.session_id,
+            &gate.connection_id,
+            gate.config_version,
+            &full_topic_name(topic),
+        ),
     }
+}
+
+async fn missing(
+    admin: &dyn BrokerAdmin,
+    registry: &TopicSessionRegistry,
+    gate: &WorkspaceGate,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+    partitions_only: bool,
+) -> ResultEnvelope<TopicWorkspaceDto> {
+    let full_name = full_topic_name(&gate.topic);
+    let deleted_by_inactive_policy = policy_verdict(admin, registry, gate, settings).await;
+    let dto = if partitions_only {
+        TopicWorkspaceDto::PartitionsDeleted {
+            full_name,
+            deleted_by_inactive_policy,
+        }
+    } else {
+        TopicWorkspaceDto::Gone {
+            full_name,
+            deleted_by_inactive_policy,
+        }
+    };
+    ResultEnvelope::ok(dto, BrokerSource::AdminRest)
 }
 
 /// The opened-topic workspace read (spec §4.2, §6.1). Refuses, before any
@@ -82,6 +118,29 @@ pub async fn build_topic_workspace(
         }
         Some(_) => {}
     }
+    // A partitioned topic's lists (non-loading) come first: with no partition
+    // listed, `partitioned-stats` would load the deleted partitions again
+    // (Phase 0 V6c), so it is never sent then.
+    let listed_partitions = if gate.partitioned {
+        match find_topic_with_partitions(admin, &gate.topic).await {
+            Ok((existence, _)) if !existence.exists => {
+                return missing(admin, registry, gate, settings, false).await
+            }
+            Ok((existence, _)) if !existence.partitioned => {
+                return ResultEnvelope::failed(
+                    partition_mismatch_error(&full_name),
+                    BrokerSource::AdminRest,
+                )
+            }
+            Ok((existence, _)) if existence.partitions_listed == 0 => {
+                return missing(admin, registry, gate, settings, true).await
+            }
+            Ok((_, names)) => Some(names),
+            Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
+        }
+    } else {
+        None
+    };
     let started = std::time::Instant::now();
     let raw = if gate.partitioned {
         admin
@@ -101,15 +160,7 @@ pub async fn build_topic_workspace(
             // otherwise it is reported as the error it is, never as a deletion.
             return match find_topic_with_partitions(admin, &gate.topic).await {
                 Ok((existence, _)) if !existence.exists => {
-                    let deleted_by_inactive_policy =
-                        policy_verdict(admin, &gate.topic, settings).await;
-                    ResultEnvelope::ok(
-                        TopicWorkspaceDto::Gone {
-                            full_name,
-                            deleted_by_inactive_policy,
-                        },
-                        BrokerSource::AdminRest,
-                    )
+                    missing(admin, registry, gate, settings, false).await
                 }
                 Ok(_) => ResultEnvelope::failed(error, BrokerSource::AdminRest),
                 Err(list_error) => ResultEnvelope::failed(list_error, BrokerSource::AdminRest),
@@ -117,22 +168,6 @@ pub async fn build_topic_workspace(
         }
         Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
     };
-    if gate.partitioned {
-        match find_topic_with_partitions(admin, &gate.topic).await {
-            Ok((existence, _)) if existence.partitions_listed == 0 => {
-                let deleted_by_inactive_policy = policy_verdict(admin, &gate.topic, settings).await;
-                return ResultEnvelope::ok(
-                    TopicWorkspaceDto::PartitionsDeleted {
-                        full_name,
-                        deleted_by_inactive_policy,
-                    },
-                    BrokerSource::AdminRest,
-                );
-            }
-            Ok(_) => {}
-            Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
-        }
-    }
     let stats = match parse_topic_stats_with_scope(&raw, stats_scope_for(request.age_scope)) {
         Ok(stats) => stats,
         Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
@@ -146,6 +181,20 @@ pub async fn build_topic_workspace(
     } else {
         None
     };
+    // Fewer listed partitions than the topic reports (or an unreported
+    // count, or a gap in the listed indices) means the aggregate covers only
+    // part of the topic: its metrics are lower bounds (Invariant 6, Ruling
+    // B16 after open).
+    let partitions_listed = listed_partitions
+        .as_ref()
+        .map(|names| u32::try_from(names.len()).unwrap_or(u32::MAX));
+    let metrics_are_lower_bounds = listed_partitions.as_ref().is_some_and(|names| {
+        let fewer_than_reported = match partition_count {
+            Some(count) => names.len() < count as usize,
+            None => true,
+        };
+        fewer_than_reported || !listed_indices_are_contiguous(names)
+    });
     let ages = subscription_backlog_ages(&raw, request.age_scope, now.timestamp_millis());
     let (age_anomalies, age_indeterminate) = subscription_age_checks(
         &gate.topic.topic,
@@ -177,7 +226,17 @@ pub async fn build_topic_workspace(
             read_namespace_inactive_policy(admin, &gate.topic.tenant, &gate.topic.namespace)
         );
         let applied = applied.and_then(|body| parse_inactive_topic_policies(body.as_ref()));
-        resolve_applied(&applied, &namespace, settings)
+        let policy = resolve_applied(&applied, &namespace, settings);
+        if let (ObserveStatus::Known, Some(value)) = (policy.status, policy.value.as_ref()) {
+            registry.record_applied_deletes(
+                &gate.session_id,
+                &gate.connection_id,
+                gate.config_version,
+                &full_name,
+                value.deletes,
+            );
+        }
+        policy
     } else {
         ObserveValue::not_requested("The effective inactive-topic policy was not requested.")
     };
@@ -201,6 +260,8 @@ pub async fn build_topic_workspace(
             age_scope: request.age_scope,
             stats,
             partition_count,
+            partitions_listed,
+            metrics_are_lower_bounds,
             subscription_ages,
             internal,
             inactive_policy,

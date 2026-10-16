@@ -75,6 +75,12 @@ pub struct ObservedWorkspaceDto {
     pub age_scope: AgeScope,
     pub stats: TopicStats,
     pub partition_count: Option<u32>,
+    /// Partitions in the namespace list when this refresh read it; `None`
+    /// for a non-partitioned topic.
+    pub partitions_listed: Option<u32>,
+    /// The aggregate covers only part of the topic's partitions (spec §4.2;
+    /// same meaning as the table row's `metricsAreLowerBounds`).
+    pub metrics_are_lower_bounds: bool,
     pub subscription_ages: Vec<SubscriptionAgeDto>,
     pub internal: ObserveValue<InternalStats>,
     pub inactive_policy: ObserveValue<EffectiveInactivePolicy>,

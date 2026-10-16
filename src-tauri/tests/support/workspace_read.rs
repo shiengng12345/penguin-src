@@ -1,22 +1,53 @@
 //! The workspace-query call shared by the `broker_console_p1_workspace_refresh*`
 //! suites: `build_topic_workspace` for `public/p1/<name>` on session "c1"/1.
-use super::console_fixture::{topic, v6b_settings, MEASURED_QUERY, NO_AGE_QUERY};
+use super::console_fixture::{
+    topic, v6b_settings, AGGREGATE_MEASURED_QUERY, AGGREGATE_NO_AGE_QUERY, MEASURED_QUERY,
+    NO_AGE_QUERY,
+};
 use super::recording_broker::RecordingBroker;
 use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use penguin_lib::broker::commands::{
-    build_topic_workspace, TopicWorkspaceDto, WorkspaceGate, WorkspaceRequestDto,
+    build_topic_workspace, ObservedWorkspaceDto, TopicWorkspaceDto, WorkspaceGate,
+    WorkspaceRequestDto,
 };
 use penguin_lib::broker::envelope::ResultEnvelope;
+use penguin_lib::broker::observe::ObserveValue;
 use penguin_lib::broker::ports::AgeScope;
+use penguin_lib::broker::runtime_settings::BrokerRuntimeSettings;
 use penguin_lib::broker::topic_session::TopicSessionRegistry;
 
-/// `"GET <orders stats target>"` for each age scope, as a route override key.
-pub fn orders_stats_key(scope: AgeScope) -> &'static str {
-    let query = match scope {
-        AgeScope::Measured => MEASURED_QUERY,
-        AgeScope::NotMeasured => NO_AGE_QUERY,
+/// `"GET <stats target>"` of `public/p1/<name>` (the aggregate
+/// `partitioned-stats` when `partitioned`), as a route override key.
+pub fn stats_key(name: &str, partitioned: bool, scope: AgeScope) -> &'static str {
+    let path = format!("/admin/v2/persistent/public/p1/{name}");
+    let target = match (partitioned, scope) {
+        (false, AgeScope::Measured) => format!("{path}/stats?{MEASURED_QUERY}"),
+        (false, AgeScope::NotMeasured) => format!("{path}/stats?{NO_AGE_QUERY}"),
+        (true, AgeScope::Measured) => {
+            format!("{path}/partitioned-stats?{AGGREGATE_MEASURED_QUERY}")
+        }
+        (true, AgeScope::NotMeasured) => {
+            format!("{path}/partitioned-stats?{AGGREGATE_NO_AGE_QUERY}")
+        }
     };
-    Box::leak(format!("GET /admin/v2/persistent/public/p1/orders/stats?{query}").into_boxed_str())
+    Box::leak(format!("GET {target}").into_boxed_str())
+}
+
+pub fn orders_stats_key(scope: AgeScope) -> &'static str {
+    stats_key("orders", false, scope)
+}
+
+pub fn observed(dto: TopicWorkspaceDto) -> Box<ObservedWorkspaceDto> {
+    match dto {
+        TopicWorkspaceDto::Observed(dto) => dto,
+        other => panic!("expected observed, got {other:?}"),
+    }
+}
+
+/// The refusal's error message; panics when the read was not refused.
+pub fn refusal(envelope: ResultEnvelope<TopicWorkspaceDto>) -> String {
+    assert!(envelope.data.is_none(), "{:?}", envelope.data);
+    envelope.error.expect("a refusal carries an error").message
 }
 
 /// Epoch ms `ago_ms` before this host's clock now (a relative fixture time).
@@ -49,15 +80,18 @@ pub async fn workspace_envelope(
     gate: &WorkspaceGate,
     scope: AgeScope,
 ) -> ResultEnvelope<TopicWorkspaceDto> {
+    workspace_envelope_with(broker, registry, gate, scope, Some(&v6b_settings())).await
+}
+
+pub async fn workspace_envelope_with(
+    broker: &RecordingBroker,
+    registry: &TopicSessionRegistry,
+    gate: &WorkspaceGate,
+    scope: AgeScope,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+) -> ResultEnvelope<TopicWorkspaceDto> {
     let admin = PulsarAdminRest::new(broker.url.clone(), 2_000, true, None).unwrap();
-    build_topic_workspace(
-        &admin,
-        registry,
-        gate,
-        &request(scope),
-        Some(&v6b_settings()),
-    )
-    .await
+    build_topic_workspace(&admin, registry, gate, &request(scope), settings).await
 }
 
 pub async fn workspace(

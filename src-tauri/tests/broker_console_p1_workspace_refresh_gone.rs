@@ -2,7 +2,10 @@
 //! away after it was opened (spec §4.2, §6.1). A 404 is "gone" only when the
 //! non-loading topic lists agree; a partitioned topic whose partitions are
 //! no longer listed is "partitions deleted". Either carries whether the
-//! effective inactive-topic policy deletes topics, or `None` when unread.
+//! effective inactive-topic policy deletes topics: from the topic's applied
+//! policy read earlier in this session, else from the namespace policy and
+//! broker keys only when no topic-level policy can override them (Ruling
+//! F5, B18); otherwise `None` (Invariant 6).
 mod support;
 
 use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
@@ -10,10 +13,16 @@ use penguin_lib::broker::commands::{build_topic_workspace, TopicWorkspaceDto};
 use penguin_lib::broker::envelope::BrokerErrorCode;
 use penguin_lib::broker::ports::AgeScope;
 use penguin_lib::broker::topic_session::TopicSessionRegistry;
-use support::console_fixture::{assert_non_loading, console_route, loading_targets};
+use support::console_fixture::{
+    assert_non_loading, console_route, loading_targets, settings_without_topic_policies,
+    v6b_settings,
+};
 use support::open_topic::open;
 use support::recording_broker::{RecordingBroker, Reply};
-use support::workspace_read::{gate, orders_stats_key, request, workspace, workspace_envelope};
+use support::workspace_read::{
+    gate, observed, orders_stats_key, request, workspace, workspace_envelope,
+    workspace_envelope_with,
+};
 
 const ORDERS_NOT_FOUND: &str = r#"{"reason":"Topic persistent://public/p1/orders not found"}"#;
 
@@ -38,14 +47,15 @@ async fn a_404_after_open_is_reported_as_gone_with_the_policy_verdict() {
     let session = registry.begin("c1", 1);
     open(&broker, &registry, &session, "orders", false).await;
     let gone_broker = RecordingBroker::canned(gone_route()).await;
-    match workspace(
+    let envelope = workspace_envelope_with(
         &gone_broker,
         &registry,
         &gate(&session, "orders", false),
         AgeScope::Measured,
+        Some(&settings_without_topic_policies()),
     )
-    .await
-    {
+    .await;
+    match envelope.data.expect("gone") {
         TopicWorkspaceDto::Gone {
             full_name,
             deleted_by_inactive_policy,
@@ -130,27 +140,120 @@ async fn a_404_while_the_topic_is_still_listed_is_an_error_not_gone() {
     assert_eq!(envelope.error.unwrap().code, BrokerErrorCode::NotFound);
 }
 
+/// Ruling B18: with topic-level policies possible and no applied policy
+/// read in this session, the namespace/broker verdict settles nothing.
 #[tokio::test]
-async fn zero_partitioned_stats_without_listed_partitions_are_partitions_deleted() {
+async fn a_gone_topic_whose_own_policy_may_differ_has_no_verdict() {
     let broker = RecordingBroker::canned(console_route(vec![])).await;
     let registry = TopicSessionRegistry::new();
     let session = registry.begin("c1", 1);
-    open(&broker, &registry, &session, "ghost", false).await;
-    match workspace(
-        &broker,
+    open(&broker, &registry, &session, "orders", false).await;
+    let gone_broker = RecordingBroker::canned(gone_route()).await;
+    let gone = workspace(
+        &gone_broker,
         &registry,
-        &gate(&session, "ghost", true),
+        &gate(&session, "orders", false),
         AgeScope::Measured,
     )
-    .await
-    {
-        TopicWorkspaceDto::PartitionsDeleted {
-            full_name,
+    .await;
+    match gone {
+        TopicWorkspaceDto::Gone {
             deleted_by_inactive_policy,
+            ..
         } => {
-            assert_eq!(full_name, "persistent://public/p1/ghost");
-            assert_eq!(deleted_by_inactive_policy, Some(true));
+            assert_eq!(deleted_by_inactive_policy, None)
         }
-        other => panic!("expected partitionsDeleted, got {other:?}"),
+        other => panic!("expected gone, got {other:?}"),
     }
+}
+
+/// Ruling B18: the topic's applied policy (topic level included), read by an
+/// earlier refresh of this session, decides — here it keeps topics although
+/// the namespace/broker policy deletes them.
+#[tokio::test]
+async fn a_gone_topic_uses_the_applied_policy_read_earlier_in_this_session() {
+    for (deletes, expected) in [(false, Some(false)), (true, Some(true))] {
+        let applied = format!(
+            r#"{{"inactiveTopicDeleteMode":"delete_when_no_subscriptions","maxInactiveDurationSeconds":60,"deleteWhileInactive":{deletes}}}"#
+        );
+        let broker = RecordingBroker::canned(console_route(vec![(
+            "GET /admin/v2/persistent/public/p1/orders/inactiveTopicPolicies?applied=true",
+            Reply::json(200, applied),
+        )]))
+        .await;
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 1);
+        open(&broker, &registry, &session, "orders", false).await;
+        let first = observed(
+            workspace(
+                &broker,
+                &registry,
+                &gate(&session, "orders", false),
+                AgeScope::Measured,
+            )
+            .await,
+        );
+        assert_eq!(
+            first.inactive_policy.value.as_ref().unwrap().deletes,
+            deletes
+        );
+        let gone_broker = RecordingBroker::canned(gone_route()).await;
+        match workspace(
+            &gone_broker,
+            &registry,
+            &gate(&session, "orders", false),
+            AgeScope::Measured,
+        )
+        .await
+        {
+            TopicWorkspaceDto::Gone {
+                deleted_by_inactive_policy,
+                ..
+            } => {
+                assert_eq!(
+                    deleted_by_inactive_policy, expected,
+                    "applied deletes={deletes}"
+                )
+            }
+            other => panic!("expected gone, got {other:?}"),
+        }
+    }
+}
+
+/// A fresh open forgets the applied policy of the earlier open.
+#[tokio::test]
+async fn reopening_forgets_the_earlier_applied_policy() {
+    let keeps = r#"{"inactiveTopicDeleteMode":"delete_when_no_subscriptions","maxInactiveDurationSeconds":60,"deleteWhileInactive":false}"#;
+    let broker = RecordingBroker::canned(console_route(vec![(
+        "GET /admin/v2/persistent/public/p1/orders/inactiveTopicPolicies?applied=true",
+        Reply::json(200, keeps),
+    )]))
+    .await;
+    let registry = TopicSessionRegistry::new();
+    let session = registry.begin("c1", 1);
+    open(&broker, &registry, &session, "orders", false).await;
+    workspace(
+        &broker,
+        &registry,
+        &gate(&session, "orders", false),
+        AgeScope::Measured,
+    )
+    .await;
+    open(&broker, &registry, &session, "orders", false).await;
+    let gone_broker = RecordingBroker::canned(gone_route()).await;
+    let envelope = workspace_envelope_with(
+        &gone_broker,
+        &registry,
+        &gate(&session, "orders", false),
+        AgeScope::Measured,
+        Some(&v6b_settings()),
+    )
+    .await;
+    assert!(matches!(
+        envelope.data,
+        Some(TopicWorkspaceDto::Gone {
+            deleted_by_inactive_policy: None,
+            ..
+        })
+    ));
 }

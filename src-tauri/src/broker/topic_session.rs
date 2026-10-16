@@ -19,8 +19,17 @@ use std::sync::{Mutex, OnceLock};
 struct Session {
     connection_id: String,
     config_version: i64,
-    /// Opened full name → whether the open rule found it partitioned.
-    opened: HashMap<String, bool>,
+    /// Opened full name → what this session knows about it.
+    opened: HashMap<String, OpenedTopic>,
+}
+
+#[derive(Clone, Copy)]
+struct OpenedTopic {
+    /// Whether the open rule found it partitioned.
+    partitioned: bool,
+    /// `deleteWhileInactive` of the topic's applied policy (topic level
+    /// included) from this open's latest workspace read; `None` until read.
+    applied_deletes: Option<bool>,
 }
 
 impl Session {
@@ -121,7 +130,14 @@ impl TopicSessionRegistry {
         let mut sessions = self.lock();
         match sessions.get_mut(session_id) {
             Some(session) if session.belongs_to(connection_id, config_version) => {
-                session.opened.insert(full_name.to_string(), partitioned);
+                // A fresh open starts with nothing read about the topic.
+                session.opened.insert(
+                    full_name.to_string(),
+                    OpenedTopic {
+                        partitioned,
+                        applied_deletes: None,
+                    },
+                );
                 Ok(())
             }
             _ => Err(stale_session_error()),
@@ -139,7 +155,8 @@ impl TopicSessionRegistry {
         self.lock()
             .get(session_id)
             .filter(|session| session.belongs_to(connection_id, config_version))
-            .and_then(|session| session.opened.get(full_name).copied())
+            .and_then(|session| session.opened.get(full_name))
+            .map(|topic| topic.partitioned)
     }
 
     pub fn is_opened(
@@ -151,6 +168,43 @@ impl TopicSessionRegistry {
     ) -> bool {
         self.opened_partitioned(session_id, connection_id, config_version, full_name)
             .is_some()
+    }
+
+    /// Remembers the applied policy's `deleteWhileInactive` that a workspace
+    /// read of this opened topic observed; ignored for a stale session or a
+    /// topic not opened in it.
+    pub fn record_applied_deletes(
+        &self,
+        session_id: &str,
+        connection_id: &str,
+        config_version: i64,
+        full_name: &str,
+        deletes: bool,
+    ) {
+        let mut sessions = self.lock();
+        if let Some(topic) = sessions
+            .get_mut(session_id)
+            .filter(|session| session.belongs_to(connection_id, config_version))
+            .and_then(|session| session.opened.get_mut(full_name))
+        {
+            topic.applied_deletes = Some(deletes);
+        }
+    }
+
+    /// The applied policy's `deleteWhileInactive` recorded for this open, if
+    /// a workspace read observed it.
+    pub fn applied_deletes(
+        &self,
+        session_id: &str,
+        connection_id: &str,
+        config_version: i64,
+        full_name: &str,
+    ) -> Option<bool> {
+        self.lock()
+            .get(session_id)
+            .filter(|session| session.belongs_to(connection_id, config_version))
+            .and_then(|session| session.opened.get(full_name))
+            .and_then(|topic| topic.applied_deletes)
     }
 
     pub fn close(&self, session_id: &str, full_name: &str) {
@@ -190,6 +244,38 @@ mod tests {
         registry.mark_opened(&session, "c1", 3, T, false).unwrap();
         assert!(registry.is_opened(&session, "c1", 3, T));
         assert_eq!(registry.opened(&session), [T]);
+    }
+
+    #[test]
+    fn the_applied_policy_verdict_belongs_to_one_open_of_a_live_session() {
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 3);
+        registry.record_applied_deletes(&session, "c1", 3, T, false);
+        assert_eq!(
+            registry.applied_deletes(&session, "c1", 3, T),
+            None,
+            "not opened"
+        );
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        registry.record_applied_deletes(&session, "c1", 4, T, true);
+        assert_eq!(
+            registry.applied_deletes(&session, "c1", 3, T),
+            None,
+            "stale write"
+        );
+        registry.record_applied_deletes(&session, "c1", 3, T, false);
+        assert_eq!(registry.applied_deletes(&session, "c1", 3, T), Some(false));
+        assert_eq!(
+            registry.applied_deletes(&session, "c2", 3, T),
+            None,
+            "foreign read"
+        );
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        assert_eq!(
+            registry.applied_deletes(&session, "c1", 3, T),
+            None,
+            "a fresh open"
+        );
     }
 
     #[test]

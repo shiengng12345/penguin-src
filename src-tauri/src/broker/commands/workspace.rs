@@ -121,7 +121,7 @@ pub async fn open_topic_with(
 }
 
 /// Whether the listed partitions (sorted by index) are exactly `0..n`.
-fn listed_indices_are_contiguous(partitions: &[String]) -> bool {
+pub(super) fn listed_indices_are_contiguous(partitions: &[String]) -> bool {
     partitions.iter().enumerate().all(|(position, name)| {
         partition_suffix(name).map(|(_, index)| index) == Some(position as u64)
     })

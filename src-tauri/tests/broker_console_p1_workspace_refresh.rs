@@ -19,17 +19,12 @@ use support::console_fixture::{console_route, loading_targets, orders_stats, MEA
 use support::open_topic::open;
 use support::recording_broker::{RecordingBroker, Reply};
 use support::workspace_read::{
-    gate, ms_ago, orders_stats_key, request, workspace, workspace_envelope,
+    gate, ms_ago, observed, orders_stats_key, refusal, request, stats_key, workspace,
+    workspace_envelope,
 };
 
 const HOUR_MS: i64 = 3_600_000;
-
-fn observed(dto: TopicWorkspaceDto) -> Box<penguin_lib::broker::commands::ObservedWorkspaceDto> {
-    match dto {
-        TopicWorkspaceDto::Observed(dto) => dto,
-        other => panic!("expected observed, got {other:?}"),
-    }
-}
+const NOT_OPENED: &str = "Not opened in this session: open persistent://public/p1/orders first.";
 
 #[tokio::test]
 async fn an_unopened_topic_gets_no_request_at_all() {
@@ -70,7 +65,7 @@ async fn a_stale_closed_or_foreign_session_gets_no_request_at_all() {
     foreign.connection_id = "c2".into();
     for stale in [wrong_version, foreign] {
         let envelope = workspace_envelope(&broker, &registry, &stale, AgeScope::Measured).await;
-        assert!(envelope.data.is_none());
+        assert!(refusal(envelope).starts_with(NOT_OPENED));
     }
     registry.close(&session, "persistent://public/p1/orders");
     let closed = workspace_envelope(
@@ -80,7 +75,7 @@ async fn a_stale_closed_or_foreign_session_gets_no_request_at_all() {
         AgeScope::Measured,
     )
     .await;
-    assert!(closed.data.is_none());
+    assert!(refusal(closed).starts_with(NOT_OPENED));
     open(&broker, &registry, &session, "orders", false).await;
     broker.clear();
     registry.begin("c1", 1);
@@ -91,7 +86,7 @@ async fn a_stale_closed_or_foreign_session_gets_no_request_at_all() {
         AgeScope::Measured,
     )
     .await;
-    assert!(ended.data.is_none());
+    assert!(refusal(ended).starts_with(NOT_OPENED));
     assert!(broker.requests().is_empty(), "{:#?}", broker.requests());
 }
 
@@ -218,37 +213,6 @@ async fn the_no_age_scope_sends_false_and_reports_elapsed_time() {
     assert_eq!(wire["subscriptionAges"][0]["age"]["state"], "notMeasured");
 }
 
-#[tokio::test]
-async fn a_partitioned_aggregate_is_read_from_the_top_level_of_partitioned_stats() {
-    let broker = RecordingBroker::canned(console_route(vec![])).await;
-    let registry = TopicSessionRegistry::new();
-    let session = registry.begin("c1", 1);
-    open(&broker, &registry, &session, "events", false).await;
-    broker.clear();
-    let dto = observed(
-        workspace(
-            &broker,
-            &registry,
-            &gate(&session, "events", true),
-            AgeScope::Measured,
-        )
-        .await,
-    );
-    assert_eq!(dto.partition_count, Some(2));
-    assert!(dto.partitioned);
-    assert_eq!(dto.stats.subscriptions[0].name, "s");
-    assert_eq!(dto.stats.subscriptions[0].msg_backlog, Some(7));
-    assert_eq!(dto.internal.status, ObserveStatus::NotRequested);
-    let loading = loading_targets(&broker.requests());
-    assert!(!loading.is_empty());
-    assert!(
-        loading
-            .iter()
-            .all(|t| t.starts_with("/admin/v2/persistent/public/p1/events/")),
-        "{loading:#?}"
-    );
-}
-
 fn age_checks(
     dto: &penguin_lib::broker::commands::ObservedWorkspaceDto,
 ) -> Vec<(bool, Option<String>)> {
@@ -323,12 +287,8 @@ async fn an_unmeasured_age_is_indeterminate_for_each_subscription_with_a_backlog
 #[tokio::test]
 async fn a_topic_without_subscriptions_has_no_age_check_rather_than_an_unknown_one() {
     let empty = r#"{"msgRateIn":0.0,"msgRateOut":0.0,"storageSize":0,"backlogSize":0,"publishers":[],"subscriptions":{}}"#;
-    let key = Box::leak(
-        format!("GET /admin/v2/persistent/public/p1/no-publishers/stats?{MEASURED_QUERY}")
-            .into_boxed_str(),
-    );
-    let broker =
-        RecordingBroker::canned(console_route(vec![(&*key, Reply::json(200, empty))])).await;
+    let key = stats_key("no-publishers", false, AgeScope::Measured);
+    let broker = RecordingBroker::canned(console_route(vec![(key, Reply::json(200, empty))])).await;
     let registry = TopicSessionRegistry::new();
     let session = registry.begin("c1", 1);
     open(&broker, &registry, &session, "no-publishers", false).await;
