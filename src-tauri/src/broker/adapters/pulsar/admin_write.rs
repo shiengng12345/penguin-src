@@ -11,6 +11,9 @@ use crate::broker::security::{redact, WritePermit};
 
 const WRITE_RESPONSE_LIMIT_BYTES: usize = 64 * 1024;
 
+/// The only action a create-topic `WritePermit` may carry.
+pub(crate) const CREATE_TOPIC_ACTION: &str = "broker.topic.create";
+
 fn reason_from(body: &[u8]) -> Option<String> {
     serde_json::from_slice::<serde_json::Value>(body)
         .ok()
@@ -25,7 +28,15 @@ impl BrokerTopicCreator for PulsarAdminRest {
         topic: &TopicRef,
         partitions: u32,
     ) -> Result<CreateTopicOutcome, BrokerError> {
-        debug_assert_eq!(permit.action(), "broker.topic.create");
+        // The permit is bound to its action in every build (Ruling B14): a
+        // permit minted for another write is refused before anything is sent.
+        if permit.action() != CREATE_TOPIC_ACTION {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "This write was not authorized for topic creation.".to_string(),
+                retryable: false,
+            });
+        }
         let request = if partitions == 0 {
             AdminRequest::create_non_partitioned_topic(topic)?
         } else {
@@ -56,6 +67,12 @@ impl BrokerTopicCreator for PulsarAdminRest {
                 retryable: false,
             });
         }
+        // The status decides (Ruling B14): a 2xx means the broker created the
+        // topic, so a body that then fails to arrive must not turn it into an
+        // error. Only refusals carry a `reason` worth reading.
+        if matches!(status, 200 | 204) {
+            return Ok(CreateTopicOutcome::Created);
+        }
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|e| map_reqwest_error(&e))? {
             if body.len() + chunk.len() > WRITE_RESPONSE_LIMIT_BYTES {
@@ -65,7 +82,6 @@ impl BrokerTopicCreator for PulsarAdminRest {
         }
         let reason = reason_from(&body);
         match status {
-            200 | 204 => Ok(CreateTopicOutcome::Created),
             409 => Ok(CreateTopicOutcome::AlreadyExists {
                 reason: reason.unwrap_or_else(|| "This topic already exists".to_string()),
             }),
@@ -90,12 +106,17 @@ mod tests {
         extra_headers: &str,
         body: &str,
     ) -> (String, tokio::task::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let response = format!(
+        serve_raw(format!(
             "HTTP/1.1 {status_line}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
-        );
+        ))
+        .await
+    }
+
+    /// Writes `response` verbatim after reading the request, then closes.
+    async fn serve_raw(response: String) -> (String, tokio::task::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().unwrap());
         let task = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let mut request = Vec::new();
@@ -262,5 +283,47 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// Ruling B14 M1: the permit is bound to its action in every build, not
+    /// only under `debug_assert`; a permit for another write is refused and
+    /// nothing is sent.
+    #[tokio::test]
+    async fn a_permit_for_another_action_is_refused_without_connecting() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+        let other = WriteGuard::new(false)
+            .authorize("broker.message.send")
+            .expect("writable");
+        let error = adapter
+            .create_topic(&other, &topic("orders", true), 0)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+        assert!(!error.retryable);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(150), listener.accept())
+                .await
+                .is_err(),
+            "no request may be sent"
+        );
+    }
+
+    /// Ruling B14 M2: the status decides. A 2xx whose body then fails to
+    /// arrive still means the broker created the topic.
+    #[tokio::test]
+    async fn a_success_status_with_a_dropped_body_is_still_created() {
+        let (url, task) = serve_raw(
+            "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"par".to_string(),
+        )
+        .await;
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+        let outcome = adapter
+            .create_topic(&permit(), &topic("orders", true), 0)
+            .await
+            .expect("a 2xx is a creation even when the body is cut off");
+        assert_eq!(outcome, CreateTopicOutcome::Created);
+        task.await.unwrap();
     }
 }
