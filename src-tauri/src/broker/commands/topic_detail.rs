@@ -69,7 +69,7 @@ use crate::broker::internal_stats::{self, InternalStats};
 #[cfg(test)]
 use crate::broker::observe::ObserveStatus;
 use crate::broker::observe::{ObserveFreshness, ObserveValue};
-use crate::broker::ports::{BrokerAdmin, PartitionedStatsMode, TopicRef};
+use crate::broker::ports::{AgeScope, BrokerAdmin, PartitionedStatsMode, TopicRef};
 use crate::broker::stats::{self, TopicStats};
 use crate::broker::store::ConnectionRow;
 use crate::broker::topic_folding::{PageQueryDto, TopicSummaryDto};
@@ -280,7 +280,7 @@ pub async fn build_topic_detail_with_observe(
     topic_ref: &TopicRef,
     request: &TopicObserveRequestDto,
 ) -> Result<TopicDetailDto, BrokerError> {
-    let mut detail = build_topic_detail(admin, topic_ref).await?;
+    let mut detail = build_topic_detail(admin, topic_ref, AgeScope::Measured).await?;
     detail.observe = build_topic_observations(admin, topic_ref, request).await;
     Ok(detail)
 }
@@ -480,12 +480,19 @@ pub struct OverviewReportDto {
 /// request."
 ///
 /// Never touches the cache — see the module doc's ruling D-A2 section.
+///
+/// `scope` decides whether the `/stats` read asks for the backlog age (spec
+/// §6.1 "Age cost", Ruling B13): `Measured` only for a topic the user opened
+/// (`broker_get_topic_detail*`); the legacy overview samples topics nobody
+/// opened, so it passes `NotMeasured`.
 pub async fn build_topic_detail(
     admin: &dyn BrokerAdmin,
     topic_ref: &TopicRef,
+    scope: AgeScope,
 ) -> Result<TopicDetailDto, BrokerError> {
-    let raw_stats = admin.get_topic_stats(topic_ref).await?;
-    let parsed_stats = stats::parse_topic_stats(&raw_stats)?;
+    let raw_stats = admin.get_topic_stats_scoped(topic_ref, scope).await?;
+    let parsed_stats =
+        stats::parse_topic_stats_with_scope(&raw_stats, stats::stats_scope_for(scope))?;
 
     let raw_internal = admin.get_topic_internal_stats(topic_ref).await?;
     let parsed_internal = internal_stats::parse_internal_stats(&raw_internal)?;
@@ -525,7 +532,7 @@ pub async fn broker_get_topic_detail(
         topic,
         persistent,
     };
-    match build_topic_detail(&admin, &topic_ref).await {
+    match build_topic_detail(&admin, &topic_ref, AgeScope::Measured).await {
         Ok(dto) => Ok(ResultEnvelope::ok(dto, BrokerSource::AdminRest)),
         Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
     }
@@ -722,7 +729,9 @@ async fn sample_overview(
             topic: item.short_name.clone(),
             persistent: item.persistent,
         };
-        match build_topic_detail(admin, &topic_ref).await {
+        // Ruling B13: these topics were never opened, so the read never
+        // asks for the backlog age (spec §6.1 "Age cost").
+        match build_topic_detail(admin, &topic_ref, AgeScope::NotMeasured).await {
             Ok(detail) => {
                 anomalies.extend(detail.anomalies);
                 indeterminate.extend(detail.indeterminate);
@@ -750,3 +759,7 @@ mod tests;
 #[cfg(test)]
 #[path = "topic_detail_overview_tests.rs"]
 mod overview_tests;
+
+#[cfg(test)]
+#[path = "topic_detail_age_scope_tests.rs"]
+mod age_scope_tests;

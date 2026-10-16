@@ -389,15 +389,16 @@ pub fn derive_indeterminate_checks(topic: &str, stats: &TopicStats) -> Vec<Indet
     // reading to Unknown when `earliest_time_in_backlog` was not requested
     // (whole-stage review item 2), so that case DOES appear here — it must:
     // the check never actually ran, and silence must not read as "clear".
+    // Since Phase 1 the parsed topic-level age is always Unknown (`stats.rs`,
+    // spec §6.1), so this entry is always present.
     if matches!(effective_backlog_age(stats), BacklogAge::Unknown) {
         indeterminate.push(IndeterminateCheck {
             kind: AnomalyKind::BacklogOlderThanThreshold,
             topic: topic.to_string(),
             subscription: None,
             reason: format!(
-                "topic \"{topic}\" did not report oldestBacklogMessageAgeSeconds (or reported an \
-                 undocumented negative value), so whether it has an old backlog could not be \
-                 determined"
+                "topic \"{topic}\": the topic-level backlog age is not trusted; open the topic \
+                 for per-subscription backlog ages"
             ),
         });
     }

@@ -442,7 +442,7 @@ describe("TopicDetailPanel", () => {
           topic: "persistent://public/default/fpms_topup",
           subscription: null,
           reason:
-            'topic "persistent://public/default/fpms_topup" did not report oldestBacklogMessageAgeSeconds (or reported an undocumented negative value), so whether it has an old backlog could not be determined',
+            'topic "persistent://public/default/fpms_topup": the topic-level backlog age is not trusted; open the topic for per-subscription backlog ages',
         },
       ],
     });
@@ -459,7 +459,7 @@ describe("TopicDetailPanel", () => {
     // section must not read as "checked and clear" — the age check has to
     // be visibly marked as never having run.
     expect(screen.getByText(/no anomalies/i)).toBeInTheDocument();
-    expect(screen.getByText(/did not report oldestBacklogMessageAgeSeconds/i)).toBeInTheDocument();
+    expect(screen.getByText(/topic-level backlog age is not trusted/i)).toBeInTheDocument();
     expect(screen.getByText(/could not (be )?(run|perform)/i)).toBeInTheDocument();
   });
 });

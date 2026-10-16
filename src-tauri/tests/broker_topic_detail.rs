@@ -214,9 +214,13 @@ async fn reads_a_run_scoped_topic_end_to_end() {
 #[tokio::test]
 async fn build_topic_detail_wires_stats_internal_and_anomalies_for_a_run_scoped_topic() {
     let topic_ref = create_fixture().await;
-    let detail = commands::build_topic_detail(&admin(), &topic_ref)
-        .await
-        .expect("topic detail");
+    let detail = commands::build_topic_detail(
+        &admin(),
+        &topic_ref,
+        penguin_lib::broker::ports::AgeScope::Measured,
+    )
+    .await
+    .expect("topic detail");
 
     assert_eq!(detail.topic, topic_ref.topic);
     assert!(
@@ -310,9 +314,13 @@ async fn build_topic_detail_on_a_nonexistent_topic_is_a_clean_error() {
         topic: "broker-probe-topic-detail-does-not-exist".into(),
         persistent: true,
     };
-    let err = commands::build_topic_detail(&admin(), &topic_ref)
-        .await
-        .expect_err("nonexistent topic must error");
+    let err = commands::build_topic_detail(
+        &admin(),
+        &topic_ref,
+        penguin_lib::broker::ports::AgeScope::Measured,
+    )
+    .await
+    .expect_err("nonexistent topic must error");
     assert_eq!(err.code, BrokerErrorCode::NotFound);
 }
 
@@ -416,9 +424,13 @@ async fn topic_detail_never_writes_a_cache_row() {
 
     let topic_ref = create_fixture().await;
     for _ in 0..3 {
-        commands::build_topic_detail(&admin(), &topic_ref)
-            .await
-            .expect("topic detail");
+        commands::build_topic_detail(
+            &admin(),
+            &topic_ref,
+            penguin_lib::broker::ports::AgeScope::Measured,
+        )
+        .await
+        .expect("topic detail");
     }
 
     assert_eq!(

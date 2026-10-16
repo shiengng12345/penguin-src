@@ -72,10 +72,17 @@ pub fn subscription_backlog_ages(
                     let earliest = sub
                         .get("earliestMsgPublishTimeInBacklog")
                         .and_then(Value::as_i64);
-                    (
-                        name.clone(),
-                        backlog_age_from(earliest, scope, observed_at_ms),
-                    )
+                    let backlog = sub.get("msgBacklog").and_then(Value::as_u64);
+                    let age = match backlog_age_from(earliest, scope, observed_at_ms) {
+                        // `-1` ("no backlog") next to a reported backlog is
+                        // contradictory evidence, never a measured "clear"
+                        // (Invariant 6, task 1 review minor 2).
+                        SubscriptionBacklogAge::NoBacklog if backlog.is_some_and(|n| n > 0) => {
+                            SubscriptionBacklogAge::Unknown
+                        }
+                        age => age,
+                    };
+                    (name.clone(), age)
                 })
                 .collect()
         })
@@ -85,7 +92,8 @@ pub fn subscription_backlog_ages(
 /// `BacklogOlderThanThreshold` per subscription (review C1): the only age
 /// source an opened topic trusts. A reported backlog of `0` needs no age; any
 /// other subscription whose age is not measured is indeterminate with the
-/// reason, never "clear" (Invariant 6).
+/// reason, never "clear" (Invariant 6). A `NoBacklog` age on a subscription
+/// that reports a backlog is contradictory and indeterminate too.
 pub fn subscription_age_checks(
     topic: &str,
     stats: &TopicStats,
@@ -118,12 +126,19 @@ pub fn subscription_age_checks(
                 }
                 continue;
             }
-            SubscriptionBacklogAge::NoBacklog => continue,
+            SubscriptionBacklogAge::NoBacklog => match sub.msg_backlog {
+                Some(backlog) if backlog > 0 => {
+                    "the broker reported no backlog age although this subscription has a backlog"
+                }
+                _ => continue,
+            },
             SubscriptionBacklogAge::NotMeasured => "the backlog age was not measured for this read",
             SubscriptionBacklogAge::ClockSkew { .. } => {
                 "the broker's publish time is ahead of this host's clock"
             }
-            SubscriptionBacklogAge::Unknown => "the broker did not report the backlog age",
+            SubscriptionBacklogAge::Unknown => {
+                "the broker did not report a usable backlog age for this subscription"
+            }
         };
         indeterminate.push(IndeterminateCheck {
             kind: AnomalyKind::BacklogOlderThanThreshold,
@@ -279,6 +294,61 @@ mod tests {
             named,
             ["fresh", "late", "skewed"],
             "a reported backlog of 0 needs no age"
+        );
+    }
+
+    /// Review minor 2 (Invariant 6): `-1` says "no backlog" while the same
+    /// subscription reports a backlog. Contradictory evidence is never
+    /// "clear": the age is `Unknown` and the threshold check says why.
+    #[test]
+    fn a_no_backlog_age_on_a_subscription_with_a_backlog_is_never_clear() {
+        let stats = stats_with(json!({
+            "stuck": {"msgBacklog": 4, "consumers": [], "earliestMsgPublishTimeInBacklog": -1}
+        }));
+        let raw = json!({"subscriptions": {
+            "stuck": {"msgBacklog": 4, "earliestMsgPublishTimeInBacklog": -1},
+            "idle": {"msgBacklog": 0, "earliestMsgPublishTimeInBacklog": -1}
+        }});
+        let ages = subscription_backlog_ages(&raw, AgeScope::Measured, NOW);
+        assert_eq!(ages["stuck"], SubscriptionBacklogAge::Unknown);
+        assert_eq!(ages["idle"], SubscriptionBacklogAge::NoBacklog);
+
+        // Also when the caller's age map still says `NoBacklog`.
+        let direct = BTreeMap::from([("stuck".to_string(), SubscriptionBacklogAge::NoBacklog)]);
+        for (ages, reason) in [
+            (
+                ages,
+                "the broker did not report a usable backlog age for this subscription",
+            ),
+            (
+                direct,
+                "the broker reported no backlog age although this subscription has a backlog",
+            ),
+        ] {
+            let (anomalies, indeterminate) =
+                subscription_age_checks("orders", &stats, &ages, 3_600);
+            assert!(anomalies.is_empty(), "{anomalies:?}");
+            assert_eq!(indeterminate.len(), 1, "{indeterminate:?}");
+            assert_eq!(indeterminate[0].subscription.as_deref(), Some("stuck"));
+            assert_eq!(indeterminate[0].reason, reason);
+        }
+    }
+
+    /// Review minor 4: a subscription with a backlog that has no entry in
+    /// the age map is indeterminate with the "not reported" reason.
+    #[test]
+    fn a_subscription_missing_from_the_age_map_is_indeterminate() {
+        let stats = stats_with(json!({
+            "orphan": {"msgBacklog": 3, "consumers": []}
+        }));
+        let (anomalies, indeterminate) =
+            subscription_age_checks("orders", &stats, &BTreeMap::new(), 3_600);
+        assert!(anomalies.is_empty(), "{anomalies:?}");
+        assert_eq!(indeterminate.len(), 1, "{indeterminate:?}");
+        assert_eq!(indeterminate[0].subscription.as_deref(), Some("orphan"));
+        assert_eq!(
+            indeterminate[0].reason,
+            "the broker did not report a usable backlog age for this subscription"
         );
     }
 }

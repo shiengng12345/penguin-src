@@ -252,7 +252,7 @@ export function buildPhaseDDiagnosticSummary(input: {
         !stats.statsRequestScope.earliestTimeInBacklog
           ? notRequestedEvidence("oldest backlog age was not requested")
           : stats.oldestBacklogMessageAge.state === "unknown"
-            ? unknownEvidence("the broker did not report oldest backlog age")
+            ? unknownEvidence("the topic-level backlog age is not trusted; open the topic for per-subscription backlog ages")
             : knownEvidence(stats.oldestBacklogMessageAge),
         partitionCoverageIncomplete,
       ),

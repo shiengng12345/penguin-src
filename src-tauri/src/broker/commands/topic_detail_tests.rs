@@ -58,6 +58,13 @@ impl BrokerAdmin for FailingAdmin {
     ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
+    }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Err(fail())
     }
@@ -128,9 +135,13 @@ async fn build_topic_detail_propagates_a_stats_fetch_failure_instead_of_swallowi
         topic: "x".into(),
         persistent: true,
     };
-    let err = build_topic_detail(&FailingAdmin, &topic_ref)
-        .await
-        .expect_err("must be Err, never a fabricated detail");
+    let err = build_topic_detail(
+        &FailingAdmin,
+        &topic_ref,
+        crate::broker::ports::AgeScope::Measured,
+    )
+    .await
+    .expect_err("must be Err, never a fabricated detail");
     assert_eq!(err.message, "unreachable");
 }
 
@@ -147,11 +158,10 @@ async fn build_topic_detail_propagates_a_stats_fetch_failure_instead_of_swallowi
 /// `build_topic_detail`'s wiring end to end, independent of what the live
 /// broker's business data happens to look like today.
 ///
-/// Whole-stage review item 2: `build_topic_detail` always parses through the
-/// real `TOPIC_STATS_REQUEST_SCOPE`, which has `earliest_time_in_backlog:
-/// false` — so however old this payload's `oldestBacklogMessageAgeSeconds`
-/// claims to be, `derive_anomalies`/`derive_indeterminate_checks` must not
-/// trust it as measured. The `BacklogOlderThanThreshold` check therefore
+/// Phase 1 (spec §6.1): `parse_topic_stats_with_scope` never trusts the
+/// topic-level `oldestBacklogMessageAgeSeconds`, whatever the scope — so
+/// however old this payload claims it is, `derive_anomalies`/
+/// `derive_indeterminate_checks` must not treat it as measured. The `BacklogOlderThanThreshold` check therefore
 /// never fires through this real pipeline; it shows up as an
 /// `IndeterminateCheck` instead (see the test below) — that is the fix, not
 /// a gap in this double.
@@ -185,6 +195,13 @@ impl BrokerAdmin for CannedAdmin {
     ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
+    }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({
             "msgRateIn": 1.0,
@@ -194,10 +211,9 @@ impl BrokerAdmin for CannedAdmin {
             "storageSize": 100,
             "backlogSize": 5,
             "msgInCounter": 20,
-            // Above OLDEST_BACKLOG_THRESHOLD_SECS (3600) — but
-            // TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog is false, so
-            // this must never be trusted as measured (whole-stage review
-            // item 2): it surfaces as an IndeterminateCheck, not an anomaly.
+            // Above OLDEST_BACKLOG_THRESHOLD_SECS (3600) — but the topic-level
+            // age is never trusted (Phase 1, spec §6.1): it surfaces as an
+            // IndeterminateCheck, not an anomaly.
             "oldestBacklogMessageAgeSeconds": 7200,
             "subscriptions": {
                 "sub-a": {
@@ -287,9 +303,13 @@ async fn build_topic_detail_derives_an_anomaly_and_an_indeterminate_check_from_a
         topic: "canned-topic".into(),
         persistent: true,
     };
-    let detail = build_topic_detail(&CannedAdmin, &topic_ref)
-        .await
-        .expect("canned detail");
+    let detail = build_topic_detail(
+        &CannedAdmin,
+        &topic_ref,
+        crate::broker::ports::AgeScope::Measured,
+    )
+    .await
+    .expect("canned detail");
 
     assert_eq!(detail.topic, "canned-topic");
     assert_eq!(detail.stats.subscriptions.len(), 1);
@@ -309,11 +329,9 @@ async fn build_topic_detail_derives_an_anomaly_and_an_indeterminate_check_from_a
         "got {:?}",
         detail.anomalies
     );
-    // Whole-stage review item 2: `oldestBacklogMessageAgeSeconds: 7200` in
-    // the canned payload above is past the threshold, but
-    // `TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog` is `false` on the
-    // real pipeline this test exercises — so that reading is never trusted
-    // as measured. `BacklogOlderThanThreshold` must not appear as an
+    // `oldestBacklogMessageAgeSeconds: 7200` in the canned payload above is
+    // past the threshold, but the topic-level age is never trusted (Phase 1,
+    // spec §6.1) — so that reading is never treated as measured. `BacklogOlderThanThreshold` must not appear as an
     // anomaly here...
     assert!(
         !detail
@@ -526,6 +544,13 @@ impl BrokerAdmin for ObserveAdmin {
         _namespace: &str,
     ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
+    }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
     }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({

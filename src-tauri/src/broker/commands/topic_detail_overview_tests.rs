@@ -72,8 +72,8 @@ fn a_failed_probe_produces_exactly_one_capability_probe_failed_anomaly_scoped_to
 // genuinely absent. `CannedAdmin` (`topic_detail_tests.rs`) makes every
 // consumer-side field known — though, as of whole-stage review item 2, it
 // (like every topic sampled through the real pipeline) still produces one
-// `BacklogOlderThanThreshold` indeterminate entry, since
-// `TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog` is always `false` —
+// `BacklogOlderThanThreshold` indeterminate entry, since the topic-level
+// backlog age is never trusted (Phase 1, spec §6.1) —
 // and the live `fpms_topup` topic (see `tests/broker_topic_detail.rs`)
 // happens to report every consumer-side field too — neither can distinguish
 // the real wiring from `indeterminate: Vec::new()` hardcoded and
@@ -123,6 +123,13 @@ impl BrokerAdmin for MissingConsumersAdmin {
         _namespace: &str,
     ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
+    }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
     }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({
@@ -224,9 +231,13 @@ async fn build_topic_detail_derives_indeterminate_checks_from_an_absent_field() 
         topic: "canned-topic".into(),
         persistent: true,
     };
-    let detail = build_topic_detail(&MissingConsumersAdmin::probe_succeeds(), &topic_ref)
-        .await
-        .expect("canned detail");
+    let detail = build_topic_detail(
+        &MissingConsumersAdmin::probe_succeeds(),
+        &topic_ref,
+        crate::broker::ports::AgeScope::Measured,
+    )
+    .await
+    .expect("canned detail");
 
     // No anomaly: `derive_anomalies` never raises `BacklogWithNoConsumer`
     // from an *absent* `consumers` key — only from a confirmed-empty one
@@ -287,6 +298,13 @@ impl BrokerAdmin for CapabilityFailingAdmin {
         _namespace: &str,
     ) -> Result<Vec<String>, BrokerError> {
         Ok(vec![])
+    }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
     }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({ "subscriptions": {}, "oldestBacklogMessageAgeSeconds": -1 }))
@@ -371,10 +389,9 @@ async fn sample_overview_reports_capability_probe_failed_through_the_real_await(
     assert_eq!(anomalies.len(), 1, "got {anomalies:?}");
     assert_eq!(anomalies[0].kind, AnomalyKind::CapabilityProbeFailed);
     assert_eq!(anomalies[0].topic, "public/default");
-    // Whole-stage review item 2: the one sampled topic's stats go through
-    // the real `TOPIC_STATS_REQUEST_SCOPE` (earliest_time_in_backlog:
-    // false), so its `oldestBacklogMessageAgeSeconds: -1` reading is not
-    // trusted as measured and surfaces as indeterminate rather than
+    // The topic-level backlog age is never trusted (Phase 1, spec §6.1), so
+    // the sampled topic's `oldestBacklogMessageAgeSeconds: -1` reading
+    // surfaces as indeterminate rather than
     // silently vanishing — this is unrelated to the capability probe
     // failure under test, but it is what the real pipeline now always does.
     assert_eq!(indeterminate.len(), 1, "got {indeterminate:?}");
@@ -467,6 +484,13 @@ impl BrokerAdmin for PartlyUnavailableAdmin {
         _namespace: &str,
     ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
+    }
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        _scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_topic_stats(topic).await
     }
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         if topic.topic == "unavailable" {

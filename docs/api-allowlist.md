@@ -322,7 +322,7 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
     &excludeConsumers=false
 ```
 
-取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（D0 / Stage 0 任务 1 的产物），与规格 §12.3 的参考请求逐字段一致。五个参数为什么都显式写出（Phase 1 起 `getEarliestTimeInBacklog` 为 `true`，其余为 `false`），而不是干脆不传、让 broker 走它自己的默认值：
+取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（D0 / Stage 0 任务 1 的产物）。除 `getEarliestTimeInBacklog` 外，其余四个参数与规格 §12.3 的参考请求逐字段一致；`getEarliestTimeInBacklog` 自 Phase 1 起有意改为 `true`（规格 §6.1，Phase 0 V4b），只用于已打开 Topic 的读取——旧版 Namespace 概览对未打开 Topic 的抽样读取使用无年龄范围（`false`，Ruling B13）。五个参数为什么都显式写出（Phase 1 起 `getEarliestTimeInBacklog` 为 `true`，其余为 `false`），而不是干脆不传、让 broker 走它自己的默认值：
 
 | 参数 | 取值 | 理由 |
 |---|---|---|
