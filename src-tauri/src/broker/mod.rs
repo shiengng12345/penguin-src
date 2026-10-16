@@ -8,6 +8,8 @@ pub mod capability;
 pub mod commands;
 pub mod envelope;
 pub mod inactive_policy;
+#[cfg(test)]
+mod inactive_policy_tests;
 pub mod internal_stats;
 pub mod observe;
 #[cfg(test)]
