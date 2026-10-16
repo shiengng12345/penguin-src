@@ -1,0 +1,255 @@
+//! Pure aggregation behind the Topics table, summary row and Subscriptions
+//! page (spec §4.1, §4.5, §6.1). The only inputs are the namespace topic
+//! lists and the namespace's slice of `broker-stats/topics` — the two
+//! non-loading sources Invariant 9 allows. One row per *logical* topic:
+//! physical partitions are summed per logical topic exactly once. A listed
+//! topic absent from the snapshot is idle and has no metrics; with no usable
+//! snapshot every row is names-only (`Unknown`). No value here is ever
+//! inferred: a field any contributing snapshot entry omitted is `None` with a
+//! reason in `unknown_reasons`.
+//!
+//! This file owns the DTOs and the namespace-level assembly; the per-row
+//! join of listed physical names against the snapshot lives in
+//! `topic_summary_join.rs` (split to keep both files under the size cap).
+
+use crate::broker::envelope::BrokerError;
+use crate::broker::observe::{observe_error_value, ObserveStatus, ObserveValue};
+use crate::broker::stats::SubscriptionType;
+use crate::broker::stats_snapshot::NamespaceSnapshot;
+use crate::broker::topic_folding::fold_topics;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+
+pub use crate::broker::topic_summary_join::classify_row;
+
+pub const IDLE_REASON: &str = "Not loaded on the broker; opening it loads it.";
+pub const PARTITIONS_DELETED_REASON: &str =
+    "Partitions deleted by the broker; only the partitioned metadata remains.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TopicLoadState {
+    Loaded,
+    /// A partitioned topic with some but not all partitions in the snapshot.
+    Partial,
+    Idle,
+    Unknown,
+    PartitionsDeleted,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummarySubscriptionDto {
+    pub name: String,
+    pub sub_type: SubscriptionType,
+    pub msg_backlog: Option<u64>,
+    pub msg_rate_out: Option<f64>,
+    pub consumer_count: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaxBacklogDto {
+    pub subscription: String,
+    pub msg_backlog: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicSummaryMetricsDto {
+    pub msg_rate_in: Option<f64>,
+    pub msg_rate_out: Option<f64>,
+    #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
+    pub storage_size: Option<u64>,
+    pub publisher_count: Option<u64>,
+    pub consumer_count: Option<u64>,
+    pub subscriptions: Option<Vec<SummarySubscriptionDto>>,
+    pub max_backlog: Option<MaxBacklogDto>,
+    pub partitions_loaded: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicSummaryRowDto {
+    pub full_name: String,
+    pub short_name: String,
+    pub tenant: String,
+    pub namespace: String,
+    pub persistent: bool,
+    pub partitioned: bool,
+    pub partitions_listed: u32,
+    pub load_state: TopicLoadState,
+    pub metrics: Option<TopicSummaryMetricsDto>,
+    pub unknown_reasons: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryCoverageDto {
+    pub total: u64,
+    pub loaded: u64,
+    pub partial: u64,
+    pub idle: u64,
+    pub unknown: u64,
+    pub partitions_deleted: u64,
+}
+
+/// `broker-stats/topics` is per broker; only the connection's own Admin
+/// endpoint is read. Topics owned by another broker look idle (the safe
+/// direction for Invariant 9: an extra confirm, never a missed one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SnapshotScope {
+    ConnectionBroker,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum SnapshotStatusDto {
+    Available {
+        #[serde(rename = "observedAt")]
+        observed_at: String,
+        scope: SnapshotScope,
+    },
+    Unavailable {
+        status: ObserveStatus,
+        reason: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsFrequencyDto {
+    pub seconds: u64,
+    pub assumed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NonPersistentListing {
+    Listed,
+    NotListed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicSummariesDto {
+    pub tenant: String,
+    pub namespace: String,
+    pub rows: Vec<TopicSummaryRowDto>,
+    pub coverage: SummaryCoverageDto,
+    pub snapshot: SnapshotStatusDto,
+    pub non_persistent: NonPersistentListing,
+    pub stats_update_frequency: StatsFrequencyDto,
+}
+
+pub struct NamespaceLists<'a> {
+    pub persistent: &'a [String],
+    pub persistent_partitioned: &'a [String],
+    pub non_persistent: Option<(&'a [String], &'a [String])>,
+}
+
+pub struct SummaryInput<'a> {
+    pub tenant: &'a str,
+    pub namespace: &'a str,
+    pub lists: NamespaceLists<'a>,
+    pub snapshot: Result<&'a NamespaceSnapshot, &'a BrokerError>,
+    pub snapshot_observed_at: &'a str,
+    pub stats_update_frequency: StatsFrequencyDto,
+}
+
+/// Status and reason for an unusable snapshot. The status mapping is the
+/// shared `observe_error_value` (401/403 distinct, everything else unknown
+/// unless proven unsupported); the reason names the snapshot as the source.
+pub(crate) fn snapshot_unavailable(error: &BrokerError) -> (ObserveStatus, String) {
+    let observed: ObserveValue<()> = observe_error_value(error, false);
+    let detail = observed
+        .reason
+        .unwrap_or_else(|| format!("{:?}", error.code));
+    (
+        observed.status,
+        format!("Broker stats snapshot unavailable ({detail})."),
+    )
+}
+
+pub fn summarize_namespace(input: &SummaryInput<'_>) -> TopicSummariesDto {
+    let mut partitioned: HashSet<&str> = input
+        .lists
+        .persistent_partitioned
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let mut folded = fold_topics(input.lists.persistent, input.lists.persistent_partitioned);
+    if let Some((all, parents)) = input.lists.non_persistent {
+        partitioned.extend(parents.iter().map(String::as_str));
+        folded.extend(fold_topics(all, parents));
+    }
+    folded.sort_by(|a, b| a.full_name.cmp(&b.full_name));
+
+    let mut coverage = SummaryCoverageDto::default();
+    let rows = folded
+        .into_iter()
+        .map(|topic| {
+            let is_partitioned = partitioned.contains(topic.full_name.as_str());
+            let physical = if is_partitioned {
+                topic.partition_names.clone()
+            } else {
+                vec![topic.full_name.clone()]
+            };
+            let (load_state, metrics, unknown_reasons) =
+                classify_row(is_partitioned, &physical, input.snapshot);
+            coverage.total += 1;
+            match load_state {
+                TopicLoadState::Loaded => coverage.loaded += 1,
+                TopicLoadState::Partial => coverage.partial += 1,
+                TopicLoadState::Idle => coverage.idle += 1,
+                TopicLoadState::Unknown => coverage.unknown += 1,
+                TopicLoadState::PartitionsDeleted => coverage.partitions_deleted += 1,
+            }
+            TopicSummaryRowDto {
+                partitions_listed: if is_partitioned {
+                    physical.len() as u32
+                } else {
+                    0
+                },
+                full_name: topic.full_name,
+                short_name: topic.short_name,
+                tenant: topic.tenant,
+                namespace: topic.namespace,
+                persistent: topic.persistent,
+                partitioned: is_partitioned,
+                load_state,
+                metrics,
+                unknown_reasons,
+            }
+        })
+        .collect();
+
+    let snapshot = match input.snapshot {
+        Ok(_) => SnapshotStatusDto::Available {
+            observed_at: input.snapshot_observed_at.to_string(),
+            scope: SnapshotScope::ConnectionBroker,
+        },
+        Err(error) => {
+            let (status, reason) = snapshot_unavailable(error);
+            SnapshotStatusDto::Unavailable { status, reason }
+        }
+    };
+    TopicSummariesDto {
+        tenant: input.tenant.to_string(),
+        namespace: input.namespace.to_string(),
+        rows,
+        coverage,
+        snapshot,
+        non_persistent: if input.lists.non_persistent.is_some() {
+            NonPersistentListing::Listed
+        } else {
+            NonPersistentListing::NotListed
+        },
+        stats_update_frequency: input.stats_update_frequency,
+    }
+}
+
+#[cfg(test)]
+#[path = "topic_summary_tests.rs"]
+mod tests;
