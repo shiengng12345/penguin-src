@@ -33,6 +33,7 @@ mod cache_read;
 mod connection;
 #[cfg(test)]
 mod connection_delete_tests;
+mod create_topic;
 mod developer;
 mod send;
 mod summaries;
@@ -54,6 +55,7 @@ mod workspace_query;
 // companions alike) across, which is what a plain top-level `commands.rs`
 // gave lib.rs for free before this split.
 pub use connection::*;
+pub use create_topic::*;
 pub use developer::*;
 pub use send::*;
 pub use summaries::*;
@@ -158,6 +160,7 @@ mod admin_pool_routing_tests {
             ("send.rs", include_str!("send.rs")),
             ("summaries.rs", include_str!("summaries.rs")),
             ("workspace.rs", include_str!("workspace.rs")),
+            ("create_topic.rs", include_str!("create_topic.rs")),
         ] {
             let production = source.split("#[cfg(test)]").next().unwrap();
             assert!(

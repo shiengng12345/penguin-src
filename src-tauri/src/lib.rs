@@ -491,6 +491,8 @@ pub fn run() {
             broker::commands::broker_close_topic,
             broker::commands::broker_open_topic,
             broker::commands::broker_get_topic_workspace,
+            broker::commands::broker_create_topic,
+            broker::commands::broker_get_create_topic_policy,
             broker::commands::broker_get_topic_detail,
             broker::commands::broker_get_topic_detail_observe,
             broker::commands::broker_get_overview,
