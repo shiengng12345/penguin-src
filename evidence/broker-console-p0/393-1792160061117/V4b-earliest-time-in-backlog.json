@@ -1,0 +1,158 @@
+{
+  "backlogQuotaCheckIntervalInSeconds": 60,
+  "singleTopic": {
+    "producedAt": 1792160215767,
+    "firstPublishTime": "2026-10-16T14:16:53.695Z",
+    "immediately": {
+      "false": {
+        "status": 200,
+        "ms": 15.5,
+        "topicEarliest": 0,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": 0
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 0
+          }
+        }
+      },
+      "true": {
+        "status": 200,
+        "ms": 6.4,
+        "topicEarliest": 1792160213695,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": -1
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 1792160213695
+          }
+        }
+      }
+    },
+    "afterSecs": 70,
+    "later": {
+      "false": {
+        "status": 200,
+        "topicEarliest": 0,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": 0
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 0
+          }
+        }
+      },
+      "true": {
+        "status": 200,
+        "topicEarliest": 1792160213695,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": -1
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 1792160213695
+          }
+        }
+      }
+    }
+  },
+  "partitioned": {
+    "status": 200,
+    "topicEarliest": 1792160218005,
+    "oldestBacklogMessageAgeSeconds": 0,
+    "oldestBacklogMessageSubscriptionName": null,
+    "subs": {
+      "s": {
+        "msgBacklog": 10,
+        "earliestMsgPublishTimeInBacklog": 1792160218005
+      }
+    }
+  },
+  "bulk": {
+    "topics": 1000,
+    "perfExit": 0,
+    "perfStderrTail": "",
+    "unexpectedTopics": [],
+    "timing": {
+      "false": {
+        "n": 3,
+        "min": 927.8048339999805,
+        "median": 960.8829169999808,
+        "p95": 1403.4357500000042,
+        "max": 1403.4357500000042,
+        "reps": [
+          {
+            "ms": 1403.4357500000042,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          },
+          {
+            "ms": 927.8048339999805,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          },
+          {
+            "ms": 960.8829169999808,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          }
+        ]
+      },
+      "true": {
+        "n": 3,
+        "min": 912.7039999999979,
+        "median": 1016.2195000000065,
+        "p95": 1041.491624999995,
+        "max": 1041.491624999995,
+        "reps": [
+          {
+            "ms": 912.7039999999979,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          },
+          {
+            "ms": 1016.2195000000065,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          },
+          {
+            "ms": 1041.491624999995,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          }
+        ]
+      }
+    }
+  }
+}

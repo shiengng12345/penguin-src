@@ -1,0 +1,16 @@
+{
+  "runId": "97815-1792160002321",
+  "startedAt": "2026-10-16T14:13:22.322Z",
+  "finishedAt": "2026-10-16T14:13:51.817Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V4b",
+      "verdict": "confirmed",
+      "summary": "single topic: false-scope sub earliest=0, oldestBacklogMessageAgeSeconds=-1; true-scope sub earliest=1792160003402 (first publish 2026-10-16T14:13:23.402Z), caught-up sub=-1, topic earliest=1792160003402, oldestBacklogMessageAgeSeconds=-1; after 23.1s oldestBacklogMessageAgeSeconds false/true=-1/-1; partitioned agg sub earliest=1792160006532. 1,000 topics c=4: false median 774 ms (p95 774), true median 866 ms (p95 929); withBacklog/earliestSet per true rep 1000/1000,1000/1000,1000/1000; errors 0,0,0; unexpected topics 0",
+      "evidence": [
+        "V4b-earliest-time-in-backlog.json"
+      ]
+    }
+  ]
+}

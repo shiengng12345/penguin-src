@@ -1,0 +1,63 @@
+{
+  "avroV1": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "avroV2": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":1}}"
+  },
+  "latest": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792136828895,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792136828841,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "byVersion1": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792136828895,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0Status": 200,
+  "byVersion1Status": 200,
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792136828841,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792136828895,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "json": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "protobufNative": {
+    "status": 422,
+    "body": "<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=ISO-8859-1\"/>\n<title>Error 422 deserialize ProtobufNative Schema failed</title>\n</head>\n<body><h2>HTTP ERROR 422 deserialize ProtobufNative Schema failed</h2>\n<table>\n<tr><th>URI:</th><td>/admin/v2/schemas/public/penguin-p0-98333-1792136828253/v13-proto/schema</td></tr>\n<tr><th>STATUS:</th><td>422</td></tr>\n<tr><th>MESSAGE:</th><td>deserialize ProtobufNative Schema failed</td></tr>\n<tr><th>SERVLET:</th><td>org.glassfish.jersey.servlet.ServletContainer-f9b8129</td></tr>\n</table>\n<hr/><a href=\"https://jetty.org/\">Powered by"
+  },
+  "keyValue": {
+    "status": 500,
+    "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: class com.google.gson.JsonPrimitive cannot be cast to class com.google.gson.JsonObject (com.google.gson.JsonPrimitive and com.google.gson.JsonObject are in unnamed module of loader 'app')\\n\\nStacktrace:\\n\\njava.lang.ClassCastException: class com.google.gson.JsonPrimitive cannot be cast to class com.google.gson.JsonObject (com.google.gson.JsonPrimitive and com.google.gson.JsonObject are in unnamed module of loader 'app')\\n\\tat org.apache.pulsar.client.impl.schema.SchemaUtils.convertKeyValueDataStringToSchemaInfoSchema("
+  }
+}

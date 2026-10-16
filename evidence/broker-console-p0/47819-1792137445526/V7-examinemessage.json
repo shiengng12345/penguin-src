@@ -1,0 +1,29 @@
+[
+  {
+    "init": "latest",
+    "pos": 1,
+    "expectEntry": 49,
+    "status": 200,
+    "id": "6357:49",
+    "entry": 49,
+    "pub": "2026-10-16T07:58:32.908Z"
+  },
+  {
+    "init": "latest",
+    "pos": 10,
+    "expectEntry": 40,
+    "status": 200,
+    "id": "6357:40",
+    "entry": 40,
+    "pub": "2026-10-16T07:58:32.894Z"
+  },
+  {
+    "init": "earliest",
+    "pos": 1,
+    "expectEntry": 0,
+    "status": 200,
+    "id": "6357:0",
+    "entry": 0,
+    "pub": "2026-10-16T07:58:32.746Z"
+  }
+]

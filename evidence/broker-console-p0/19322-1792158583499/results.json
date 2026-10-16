@@ -1,0 +1,16 @@
+{
+  "runId": "19322-1792158583499",
+  "startedAt": "2026-10-16T13:49:43.499Z",
+  "finishedAt": "2026-10-16T13:49:51.078Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V16b",
+      "verdict": "confirmed",
+      "summary": "missing topic -> 404 {\"reason\":\"Topic persistent://public/penguin-p0-19322-1792158583499/v16b-missing not found\"}; trimmed ledger 6453 on live topic (truncate 204) -> 404 {\"reason\":\"Message id not found\"}; entry past end of live ledger -> 500 {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6455:4 when reading e; nonexistent ledger -> 404 {\"reason\":\"Message id not found\"}; topic still exists: true",
+      "evidence": [
+        "V16b-404-reasons.json"
+      ]
+    }
+  ]
+}

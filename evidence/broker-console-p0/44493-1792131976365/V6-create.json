@@ -1,0 +1,14 @@
+{
+  "plain": 204,
+  "partitioned": 204,
+  "duplicatePlain": 409,
+  "duplicatePartitioned": 409,
+  "plainOverPartitioned": 409,
+  "nonPersistentPlain": 204,
+  "nonPersistentPartitioned": 204,
+  "partitionSuffixName": 412,
+  "partMetadata": {
+    "partitions": 4,
+    "deleted": false
+  }
+}

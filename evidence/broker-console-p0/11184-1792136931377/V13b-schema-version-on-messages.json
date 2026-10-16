@@ -1,0 +1,92 @@
+{
+  "produce": [
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "msg": "{\"id\":1}",
+      "n": 2,
+      "code": 255,
+      "stdout": "2026-10-16T07:48:55,340+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Error while producing messages {}\n2026-10-16T07:48:55,340+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Cannot convert { to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\njava.lang.RuntimeException: Cannot convert { to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\nCaused by: com.fasterxml.jackson.core.io.JsonEOFException: Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\n2026-10-16T07:48:55,341+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 0 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 7:48:52 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    },
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+      "msg": "{\"id\":2,\"note\":null}",
+      "n": 2,
+      "code": 255,
+      "stdout": "2026-10-16T07:49:00,595+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Error while producing messages {}\n2026-10-16T07:49:00,596+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Cannot convert { to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\njava.lang.RuntimeException: Cannot convert { to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\nCaused by: com.fasterxml.jackson.core.io.JsonEOFException: Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\n2026-10-16T07:49:00,597+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 0 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 7:48:57 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    }
+  ],
+  "entries": [
+    {
+      "via": "examinemessage",
+      "pos": 1,
+      "status": 412,
+      "schemaHeaders": {},
+      "id": null,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}",
+      "schemaVersionHeader": null
+    },
+    {
+      "via": "examinemessage",
+      "pos": 2,
+      "status": 412,
+      "schemaHeaders": {},
+      "id": null,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}",
+      "schemaVersionHeader": null
+    },
+    {
+      "via": "examinemessage",
+      "pos": 3,
+      "status": 412,
+      "schemaHeaders": {},
+      "id": null,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}",
+      "schemaVersionHeader": null
+    },
+    {
+      "via": "examinemessage",
+      "pos": 4,
+      "status": 412,
+      "schemaHeaders": {},
+      "id": null,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}",
+      "schemaVersionHeader": null
+    }
+  ],
+  "schemaAfterV1": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792136933259,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "schemaAfterV2": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792136938473,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792136933259,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792136938473,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "currentLedgerEntries": 0,
+  "resolved": []
+}

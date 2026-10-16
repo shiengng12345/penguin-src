@@ -1,0 +1,16 @@
+{
+  "runId": "4143-1792136879679",
+  "startedAt": "2026-10-16T07:47:59.679Z",
+  "finishedAt": "2026-10-16T07:48:07.925Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V13b",
+      "verdict": "constrained",
+      "summary": "produce exit 0/255; entries read 6; with schema-version header 6; distinct 1; resolved [{\"header\":\"AAAAAAAAAAA=\",\"decodedVersion\":0,\"fetchStatus\":200,\"schemaFound\":true}]; api versions 2",
+      "evidence": [
+        "V13b-schema-version-on-messages.json"
+      ]
+    }
+  ]
+}

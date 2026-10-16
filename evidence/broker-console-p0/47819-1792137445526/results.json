@@ -1,0 +1,142 @@
+{
+  "runId": "47819-1792137445526",
+  "startedAt": "2026-10-16T07:57:25.527Z",
+  "finishedAt": "2026-10-16T08:03:44.319Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V1",
+      "verdict": "confirmed",
+      "summary": "status 200; sub fields missing: []; topic fields missing: []; backlog=20",
+      "evidence": [
+        "V1-stats.json"
+      ]
+    },
+    {
+      "id": "V2",
+      "verdict": "confirmed",
+      "summary": "agg backlog 30, per-partition sum 30, metadata.partitions=3",
+      "evidence": [
+        "V2-partitioned-stats.json"
+      ]
+    },
+    {
+      "id": "V3",
+      "verdict": "constrained",
+      "summary": "snapshot lags up to statsUpdateFrequencyInSecs (60s); observed lag 50.3s; 8676 bytes, 3.9 ms at first appearance; per-broker; needs superuser on secured clusters",
+      "evidence": [
+        "V3-broker-stats-topics.meta.json"
+      ]
+    },
+    {
+      "id": "V4",
+      "verdict": "confirmed",
+      "summary": "200 topics median 205 ms; 1000 topics median 967 ms (p95 996), concurrency 4",
+      "evidence": [
+        "V4-bulk-timing.json"
+      ]
+    },
+    {
+      "id": "V5",
+      "verdict": "constrained",
+      "summary": "standalone single broker: status 200, location=null; clusters=[\"standalone\"]. Multi-broker 307 routing cannot be reproduced locally: accepted known-unknown, covered by adapter unit tests with a recorded 307 fixture.",
+      "evidence": []
+    },
+    {
+      "id": "V6",
+      "verdict": "confirmed",
+      "summary": "{\"plain\":204,\"partitioned\":204,\"duplicatePlain\":409,\"duplicatePartitioned\":409,\"plainOverPartitioned\":409,\"nonPersistentPlain\":204,\"nonPersistentPartitioned\":204,\"partitionSuffixName\":412,\"partMetadata\":{\"partitions\":4,\"deleted\":false}}",
+      "evidence": [
+        "V6-create.json"
+      ]
+    },
+    {
+      "id": "V7",
+      "verdict": "confirmed",
+      "summary": "[{\"init\":\"latest\",\"pos\":1,\"expectEntry\":49,\"status\":200,\"id\":\"6357:49\",\"entry\":49,\"pub\":\"2026-10-16T07:58:32.908Z\"},{\"init\":\"latest\",\"pos\":10,\"expectEntry\":40,\"status\":200,\"id\":\"6357:40\",\"entry\":40,\"pub\":\"2026-10-16T07:58:32.894Z\"},{\"init\":\"earliest\",\"pos\":1,\"expectEntry\":0,\"status\":200,\"id\":\"6357:0\",\"entry\":0,\"pub\":\"2026-10-16T07:58:32.746Z\"}]",
+      "evidence": [
+        "V7-examinemessage.json"
+      ]
+    },
+    {
+      "id": "V8",
+      "verdict": "confirmed",
+      "summary": "[{\"part\":0,\"status\":200,\"body\":{\"ledgerId\":6358,\"entryId\":6,\"partitionIndex\":0,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T07:58:40.562Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T07:58:36.078Z\",\"prevBeforeMid\":true},{\"part\":1,\"status\":200,\"body\":{\"ledgerId\":6359,\"entryId\":4,\"partitionIndex\":1,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T07:58:40.537Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T07:58:36.087Z\",\"prevBeforeMid\":true},{\"mid\":1792137518013,\"midIso\":\"2026-10-16T07:58:38.013Z\"},{\"part\":\"parent\",\"status\":405,\"body\":{\"reason\":\"Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition\"}}]",
+      "evidence": [
+        "V8-messageid-by-time.json"
+      ]
+    },
+    {
+      "id": "V9",
+      "verdict": "blocked",
+      "summary": "peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9-peek-missing-sub.json"
+      ]
+    },
+    {
+      "id": "V9b",
+      "verdict": "blocked",
+      "summary": "policy read back off; peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9b-peek-policy-off.json"
+      ]
+    },
+    {
+      "id": "V9c",
+      "verdict": "confirmed",
+      "summary": "no endpoint created the topic (broker allowAutoTopicCreation=true, type non-partitioned). [{\"endpoint\":\"examinemessage latest/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"messageid/{now}\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"ledger/1/entry/0\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"subscription/x/position/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"internalStats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"stats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-47819-1792137445526/v9c-missing not found\\\"}\",\"createdTopic\":false}]",
+      "evidence": [
+        "V9c-missing-topic.json"
+      ]
+    },
+    {
+      "id": "V10",
+      "verdict": "confirmed",
+      "summary": "peeks 200,200,200; cursor unchanged: true; backlogBefore 40",
+      "evidence": [
+        "V10-peek-cursor.json"
+      ]
+    },
+    {
+      "id": "V15",
+      "verdict": "confirmed",
+      "summary": "parent 405, partition-0 200",
+      "evidence": [
+        "V15-partitioned-peek.json"
+      ]
+    },
+    {
+      "id": "V16",
+      "verdict": "confirmed",
+      "summary": "Decision (sustained >= 200 entries/s AND metric B p95 <= 3000 ms, integrity ok): keep B-01/B-03. unbatched: sustained seq 340.0 / c4 1086.1 entries/s; metric B(c4) p95 791 ms (c1 p95 2432 ms); metric A p95 2357 ms (original rule met). batched: B(c4) p95 183 ms, c4 8072 real msgs/s. integrity ok (rollover straddle ran, no gaps/dups, message-id headers match, no short pages). ",
+      "evidence": [
+        "V16-admin-read-throughput.json"
+      ]
+    },
+    {
+      "id": "V13",
+      "verdict": "confirmed",
+      "summary": "all four types uploaded and fetched by version; avro v1/v2 200/200 fetch true/true; json 200/200 {\"version\":{\"version\":0}}; protobuf_native 200/200 {\"version\":{\"version\":0}}; key_value 200/200 {\"version\":{\"version\":0}}",
+      "evidence": [
+        "V13-schemas.json"
+      ]
+    },
+    {
+      "id": "V13b",
+      "verdict": "confirmed",
+      "summary": "produce exit 0/0; entries read 8; with schema-version header 8; distinct 2; resolved [{\"header\":\"AAAAAAAAAAA=\",\"decodedVersion\":0,\"fetchStatus\":200,\"schemaFound\":true},{\"header\":\"AAAAAAAAAAE=\",\"decodedVersion\":1,\"fetchStatus\":200,\"schemaFound\":true}]; api versions 2",
+      "evidence": [
+        "V13b-schema-version-on-messages.json"
+      ]
+    },
+    {
+      "id": "V14",
+      "verdict": "constrained",
+      "summary": "transactions not enabled (coordinators HTTP 503: {\"reason\":\"This Broker is not configured with transactionCoordinatorEnabled=true.\"}); runtime config transaction keys {\"transactionLogBatchedWriteMaxRecords\":\"512\",\"transactionPendingAckBatchedWriteMaxDelayInMillis\":\"1\",\"transactionLogBatchedWriteEnabled\":\"false\",\"transactionMetadataStoreProviderClassName\":\"org.apache.pulsar.transaction.coordinator.impl.MLTransactionMetadataStoreProvider\",\"transactionBufferSnapshotMaxTransactionCount\":\"1000\",\"numTransactionReplayThreadPoolSize\":\"4\",\"transactionPendingAckBatchedWriteMaxSize\":\"4194304\",\"maxActiveTransactionsPerCoordinator\":\"0\",\"transactionPendingAckBatchedWriteMaxRecords\":\"512\",\"transactionLogBatchedWriteMaxDelayInMillis\":\"1\",\"transactionPendingAckLogIndexMinLag\":\"500\",\"transactionCoordinatorEnabled\":\"false\",\"transactionBufferClientOperationTimeoutInMills\":\"3000\",\"transactionBufferProviderClassName\":\"org.apache.pulsar.broker.transaction.buffer.impl.TopicTransactionBufferProvider\",\"transactionBufferClientMaxConcurrentRequests\":\"1000\",\"transactionPendingAckStoreProviderClassName\":\"org.apache.pulsar.broker.transaction.pendingack.impl.MLPendingAckStoreProvider\",\"transactionPendingAckBatchedWriteEnabled\":\"false\",\"transactionBufferSegmentedSnapshotEnabled\":\"false\",\"transactionBufferSnapshotMinTimeInMillis\":\"5000\",\"transactionBufferSnapshotSegmentSize\":\"262144\",\"transactionLogBatchedWriteMaxSize\":\"4194304\"} (transactionCoordinatorEnabled key present: true); broker not reconfigured; substitute: Phase 2b unit tests with recorded binary fixtures of transaction-marker and aborted entries",
+      "evidence": [
+        "V14-transactions.json"
+      ]
+    }
+  ]
+}

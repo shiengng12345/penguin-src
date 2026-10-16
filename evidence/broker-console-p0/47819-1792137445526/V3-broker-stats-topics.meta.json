@@ -1,0 +1,17 @@
+{
+  "statsUpdateFrequencyInSecs": 60,
+  "configStatus": 200,
+  "boundSecs": 130,
+  "polls": 11,
+  "first": {
+    "status": 200,
+    "bytes": 8676,
+    "ms": 3.9,
+    "lagSecs": 50.3
+  },
+  "last": {
+    "status": 200,
+    "bytes": 8676,
+    "ms": 3.9
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "runId": "84915-1792132418379",
+  "startedAt": "2026-10-16T06:33:38.379Z",
+  "finishedAt": "2026-10-16T06:33:48.778Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V3",
+      "verdict": "constrained",
+      "summary": "snapshot lags up to statsUpdateFrequencyInSecs (60s); observed lag 10s; 6008 bytes, 4.8 ms at first appearance; per-broker; needs superuser on secured clusters",
+      "evidence": [
+        "V3-broker-stats-topics.meta.json"
+      ]
+    }
+  ]
+}

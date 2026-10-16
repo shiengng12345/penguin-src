@@ -1,0 +1,18 @@
+{
+  "before": {
+    "markDeletePosition": "6362:-1",
+    "readPosition": "6362:0",
+    "messagesConsumedCounter": 0
+  },
+  "after": {
+    "markDeletePosition": "6362:-1",
+    "readPosition": "6362:0",
+    "messagesConsumedCounter": 0
+  },
+  "backlogBefore": 40,
+  "peeks": [
+    200,
+    200,
+    200
+  ]
+}

@@ -1,0 +1,1099 @@
+{
+  "brokerPolicy": {
+    "brokerDeleteInactiveTopicsMaxInactiveDurationSeconds": "",
+    "brokerDeleteInactivePartitionedTopicMetadataEnabled": "false",
+    "brokerDeleteInactiveTopicsEnabled": "true",
+    "brokerDeleteInactiveTopicsFrequencySeconds": "60",
+    "brokerDeleteInactiveTopicsMode": "delete_when_no_subscriptions"
+  },
+  "namespacePolicy": {
+    "status": 200,
+    "body": ""
+  },
+  "created": {
+    "plain": 204,
+    "sentOnce": 204,
+    "partitioned": 204,
+    "partitionedSentOnce": 204,
+    "partitionedReadOnce": 204,
+    "partitionedReadOnceStats": 200,
+    "keptBySub": 204,
+    "pinnedByTopicPolicy": 204
+  },
+  "setTopicPolicy": {
+    "status": 204,
+    "body": ""
+  },
+  "m7PartitionedOverPlain": {
+    "status": 409,
+    "body": "{\"reason\":\"This topic already exists\"}"
+  },
+  "applied": {
+    "v6b-plain": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-sent": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-part": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-psent": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-pread": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-kept": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": true
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": ""
+      }
+    },
+    "v6b-pinned": {
+      "applied": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": false
+        }
+      },
+      "topicLevel": {
+        "status": 200,
+        "body": {
+          "inactiveTopicDeleteMode": "delete_when_no_subscriptions",
+          "maxInactiveDurationSeconds": 60,
+          "deleteWhileInactive": false
+        }
+      }
+    }
+  },
+  "goneAt": {
+    "v6b-plain": 75.5,
+    "v6b-sent": 75.5,
+    "v6b-psent-partition-0": 75.5,
+    "v6b-psent-partition-1": 75.5,
+    "v6b-pread-partition-0": 75.5,
+    "v6b-pread-partition-1": 75.5
+  },
+  "polls": [
+    {
+      "secs": 0,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 5.1,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 10.1,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 15.1,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 20.1,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 25.2,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 30.2,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 35.2,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 40.3,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 45.3,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 50.3,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 55.4,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 60.4,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 65.4,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 70.5,
+      "present": [
+        "v6b-plain",
+        "v6b-sent",
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-psent-partition-0",
+        "v6b-psent-partition-1",
+        "v6b-pread-partition-0",
+        "v6b-pread-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 75.5,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 80.6,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 85.6,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 90.6,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 95.6,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 100.7,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 105.7,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 110.7,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 115.8,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 120.8,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 125.8,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 130.9,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 135.9,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 141,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 146,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 151,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 156.1,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 161.1,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 166.2,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 171.2,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 176.3,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 181.3,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 186.4,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 191.5,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 196.5,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 201.5,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    },
+    {
+      "secs": 206.6,
+      "present": [
+        "v6b-part-partition-0",
+        "v6b-part-partition-1",
+        "v6b-kept",
+        "v6b-pinned"
+      ],
+      "partitionedListed": [
+        "v6b-part",
+        "v6b-psent",
+        "v6b-pread"
+      ],
+      "partMetadata": {
+        "v6b-part": 2,
+        "v6b-psent": 2,
+        "v6b-pread": 2
+      }
+    }
+  ],
+  "after": {
+    "partitioned": {
+      "v6b-part": {
+        "metadata": {
+          "partitions": 2,
+          "deleted": false
+        },
+        "listedAsPartitioned": true,
+        "partitionsListed": [
+          "v6b-part-partition-0",
+          "v6b-part-partition-1"
+        ],
+        "recreatePartitioned": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "createPlainSameName": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "partitionsListedAfterCreateAttempts": [
+          "v6b-part-partition-0",
+          "v6b-part-partition-1"
+        ]
+      },
+      "v6b-psent": {
+        "metadata": {
+          "partitions": 2,
+          "deleted": false
+        },
+        "listedAsPartitioned": true,
+        "partitionsListed": [],
+        "recreatePartitioned": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "createPlainSameName": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "partitionsListedAfterCreateAttempts": []
+      },
+      "v6b-pread": {
+        "metadata": {
+          "partitions": 2,
+          "deleted": false
+        },
+        "listedAsPartitioned": true,
+        "partitionsListed": [],
+        "recreatePartitioned": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "createPlainSameName": {
+          "status": 409,
+          "body": "{\"reason\":\"This topic already exists\"}"
+        },
+        "partitionsListedAfterCreateAttempts": []
+      }
+    },
+    "recreatePlainAfterGc": 204,
+    "statsOnGcTopic": {
+      "status": 404,
+      "body": "{\"reason\":\"Topic persistent://public/penguin-p0-29436-1792160589807/v6b-sent not found\"}"
+    }
+  }
+}

@@ -1,0 +1,201 @@
+{
+  "produce": [
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "msg": "{\"id\":1}",
+      "n": 2,
+      "code": 0,
+      "stdout": "2026-10-16T08:03:39,684+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 2 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 8:03:37 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    },
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+      "msg": "{\"id\":2,\"note\":null}",
+      "n": 2,
+      "code": 0,
+      "stdout": "2026-10-16T08:03:43,111+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 2 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 8:03:40 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    }
+  ],
+  "entries": [
+    {
+      "via": "ledger/entry",
+      "l": 6390,
+      "e": 0,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "6390:0",
+        "x-pulsar-producer-name": "standalone-2280-849",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T08:03:37.643Z",
+        "x-pulsar-sequence-id": "0",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "ledger/entry",
+      "l": 6390,
+      "e": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "6390:1",
+        "x-pulsar-producer-name": "standalone-2280-849",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T08:03:37.661Z",
+        "x-pulsar-sequence-id": "1",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "ledger/entry",
+      "l": 6390,
+      "e": 2,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE="
+      },
+      "body": "\u0004\u0000",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "6390:2",
+        "x-pulsar-producer-name": "standalone-2280-850",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T08:03:41.074Z",
+        "x-pulsar-sequence-id": "0",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "2"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAE="
+    },
+    {
+      "via": "ledger/entry",
+      "l": 6390,
+      "e": 3,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE="
+      },
+      "body": "\u0004\u0000",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "6390:3",
+        "x-pulsar-producer-name": "standalone-2280-850",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T08:03:41.086Z",
+        "x-pulsar-sequence-id": "1",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "2"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAE="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "6390:0",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 2,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "6390:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 3,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE="
+      },
+      "id": "6390:2",
+      "body": "\u0004\u0000",
+      "schemaVersionHeader": "AAAAAAAAAAE="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 4,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAE="
+      },
+      "id": "6390:3",
+      "body": "\u0004\u0000",
+      "schemaVersionHeader": "AAAAAAAAAAE="
+    }
+  ],
+  "schemaAfterV1": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792137817614,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "schemaAfterV2": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792137821040,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792137817614,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792137821040,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "currentLedgerEntries": 4,
+  "resolved": [
+    {
+      "header": "AAAAAAAAAAA=",
+      "decodedVersion": 0,
+      "fetchStatus": 200,
+      "schemaFound": true
+    },
+    {
+      "header": "AAAAAAAAAAE=",
+      "decodedVersion": 1,
+      "fetchStatus": 200,
+      "schemaFound": true
+    }
+  ]
+}

@@ -1,0 +1,582 @@
+{
+  "jar": "/pulsar/lib/io.grpc-grpc-netty-shaded-1.75.0.jar",
+  "file": {
+    "originalBytes": 10573999,
+    "originalSha256": "d33d47a9720a392512c4e4ceaa17a458a0e3ed6188d17e98d6c4faf0679374d7",
+    "produce": {
+      "code": 0,
+      "stdoutTail": "bytes - 99.9pct: 5242844.000 bytes - max: 5242844.000 bytes --- Ack received rate: 4.05 ack/s --- Failed messages: 0 --- Pending messages: 0 {}\n2026-10-16T13:35:10,843+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ProducerImpl - [persistent://public/penguin-p0-57061-1792157709227/v12c-file] [standalone-2280-2848] Closed Producer {}\n2026-10-16T13:35:10,844+0000 [main] INFO  org.apache.pulsar.client.impl.PulsarClientImpl - Client closing. URL: pulsar://localhost:6650/ {}\n2026-10-16T13:35:10,847+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ClientCnx - [id: 0x64361ab4, L:/127.0.0.1:33536 ! R:localhost/127.0.0.1:6650] Disconnected {}\n2026-10-16T13:35:12,871+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 1 messages successfully produced {}\n",
+      "stderrTail": "Oct 16, 2026 1:35:10 PM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    },
+    "entries": [
+      {
+        "position": "6438:0",
+        "bytes": 5242844,
+        "sha256": "56a813084abaa6b889f49778934c2cb44022c78465cbed1e11d343db302b0a7c",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6438:0",
+          "x-pulsar-num-chunks-from-msg": "3",
+          "x-pulsar-producer-name": "standalone-2280-2848",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "3",
+          "x-pulsar-publish-time": "2026-10-16T13:35:10.632Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "10573999",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "10573999",
+          "x-pulsar-uuid": "standalone-2280-2848-0"
+        }
+      },
+      {
+        "position": "6438:1",
+        "bytes": 5242844,
+        "sha256": "82c1caec7fc64f1b39c4be920e82390f9eae71e4ca2a6440bf226baaaa07e0df",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6438:1",
+          "x-pulsar-num-chunks-from-msg": "3",
+          "x-pulsar-producer-name": "standalone-2280-2848",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "3",
+          "x-pulsar-publish-time": "2026-10-16T13:35:10.632Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "10573999",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "10573999",
+          "x-pulsar-uuid": "standalone-2280-2848-0"
+        }
+      },
+      {
+        "position": "6438:2",
+        "bytes": 88311,
+        "sha256": "cd815c4822f1e4cb274e9ef15b97836fac00d56cca8f1cbeaad3ce1e5ddcf2ea",
+        "headers": {
+          "x-pulsar-chunk-id": "2",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6438:2",
+          "x-pulsar-num-chunks-from-msg": "3",
+          "x-pulsar-producer-name": "standalone-2280-2848",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "2",
+          "x-pulsar-property-total-chunks": "3",
+          "x-pulsar-publish-time": "2026-10-16T13:35:10.632Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "10573999",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "10573999",
+          "x-pulsar-uuid": "standalone-2280-2848-0"
+        }
+      }
+    ],
+    "ledgers": [
+      {
+        "ledgerId": 6438,
+        "entries": 0,
+        "size": 0,
+        "offloaded": false,
+        "underReplicated": false
+      }
+    ],
+    "msgInCounter": 3,
+    "examine": {
+      "earliest": {
+        "status": 200,
+        "bytes": 5242844,
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6438:0",
+          "x-pulsar-num-chunks-from-msg": "3",
+          "x-pulsar-producer-name": "standalone-2280-2848",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "3",
+          "x-pulsar-publish-time": "2026-10-16T13:35:10.632Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "10573999",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "10573999",
+          "x-pulsar-uuid": "standalone-2280-2848-0"
+        }
+      },
+      "latest": {
+        "status": 200,
+        "bytes": 88311,
+        "headers": {
+          "x-pulsar-chunk-id": "2",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6438:2",
+          "x-pulsar-num-chunks-from-msg": "3",
+          "x-pulsar-producer-name": "standalone-2280-2848",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "2",
+          "x-pulsar-property-total-chunks": "3",
+          "x-pulsar-publish-time": "2026-10-16T13:35:10.632Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "10573999",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "10573999",
+          "x-pulsar-uuid": "standalone-2280-2848-0"
+        }
+      }
+    },
+    "reassembly": {
+      "problems": [],
+      "incomplete": [],
+      "unchunked": 0,
+      "messages": [
+        {
+          "uuid": "standalone-2280-2848-0",
+          "numChunks": 3,
+          "totalSize": 10573999,
+          "positions": [
+            "6438:0",
+            "6438:1",
+            "6438:2"
+          ],
+          "chunkSizes": [
+            5242844,
+            5242844,
+            88311
+          ],
+          "sha256": "d33d47a9720a392512c4e4ceaa17a458a0e3ed6188d17e98d6c4faf0679374d7",
+          "byteEqualToOriginal": true
+        }
+      ]
+    },
+    "reverseOrderByteEqual": true,
+    "examineIsChunk0": true
+  },
+  "perf": {
+    "requested": {
+      "messages": 3,
+      "size": 6000000
+    },
+    "produce": {
+      "code": 0,
+      "stdoutTail": ".client.impl.ProducerImpl - [persistent://public/penguin-p0-57061-1792157709227/v12c-perf] [standalone-2280-2849] Closed Producer {}\n2026-10-16T13:35:15,629+0000 [pulsar-client-io-2-1] INFO  org.apache.pulsar.client.impl.ClientCnx - [id: 0xe035e17d, L:/127.0.0.1:43322 ! R:localhost/127.0.0.1:6650] Disconnected {}\n2026-10-16T13:35:24,587+0000 [perf-client-shutdown] INFO  org.apache.pulsar.testclient.PerformanceProducer - Aggregated throughput stats --- 6 records sent --- 0.600 msg/s --- 27.455 Mbit/s  {}\n2026-10-16T13:35:24,672+0000 [perf-client-shutdown] INFO  org.apache.pulsar.testclient.PerformanceProducer - Aggregated latency stats --- Latency: mean:   0.000 ms - med:   0.000 - 95pct:   0.000 - 99pct:   0.000 - 99.9pct:   0.000 - 99.99pct:   0.000 - 99.999pct:   0.000 - Max:   0.000 {}\n",
+      "stderrTail": ""
+    },
+    "entries": [
+      {
+        "position": "6440:0",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:0",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:14.971Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-0"
+        }
+      },
+      {
+        "position": "6440:1",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:1",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:14.971Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-0"
+        }
+      },
+      {
+        "position": "6440:2",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:2",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.063Z",
+          "x-pulsar-sequence-id": "1",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-1"
+        }
+      },
+      {
+        "position": "6440:3",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:3",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.063Z",
+          "x-pulsar-sequence-id": "1",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-1"
+        }
+      },
+      {
+        "position": "6440:4",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:4",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.163Z",
+          "x-pulsar-sequence-id": "2",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-2"
+        }
+      },
+      {
+        "position": "6440:5",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:5",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.163Z",
+          "x-pulsar-sequence-id": "2",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-2"
+        }
+      },
+      {
+        "position": "6440:6",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:6",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.262Z",
+          "x-pulsar-sequence-id": "3",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-3"
+        }
+      },
+      {
+        "position": "6440:7",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:7",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.262Z",
+          "x-pulsar-sequence-id": "3",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-3"
+        }
+      },
+      {
+        "position": "6440:8",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:8",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.363Z",
+          "x-pulsar-sequence-id": "4",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-4"
+        }
+      },
+      {
+        "position": "6440:9",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:9",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.363Z",
+          "x-pulsar-sequence-id": "4",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-4"
+        }
+      },
+      {
+        "position": "6440:10",
+        "bytes": 5242844,
+        "sha256": "4c62c5b6de3b041bd938485ba862b14c2aeb1590f31405da8f900fed3517fb37",
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:10",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.463Z",
+          "x-pulsar-sequence-id": "5",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-5"
+        }
+      },
+      {
+        "position": "6440:11",
+        "bytes": 757156,
+        "sha256": "f957831efec7f95d4cc2e97dde048deb4bddca5e89e300e4fdfa6925abe8b66f",
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:11",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.463Z",
+          "x-pulsar-sequence-id": "5",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-5"
+        }
+      }
+    ],
+    "ledgers": [
+      {
+        "ledgerId": 6440,
+        "entries": 0,
+        "size": 0,
+        "offloaded": false,
+        "underReplicated": false
+      }
+    ],
+    "msgInCounter": 12,
+    "examine": {
+      "earliest": {
+        "status": 200,
+        "bytes": 5242844,
+        "headers": {
+          "x-pulsar-chunk-id": "0",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:0",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "0",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:14.971Z",
+          "x-pulsar-sequence-id": "0",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-0"
+        }
+      },
+      "latest": {
+        "status": 200,
+        "bytes": 757156,
+        "headers": {
+          "x-pulsar-chunk-id": "1",
+          "x-pulsar-is-encrypted": "false",
+          "x-pulsar-message-id": "6440:11",
+          "x-pulsar-num-chunks-from-msg": "2",
+          "x-pulsar-producer-name": "standalone-2280-2849",
+          "x-pulsar-property": "{}",
+          "x-pulsar-property-chunk-id": "1",
+          "x-pulsar-property-total-chunks": "2",
+          "x-pulsar-publish-time": "2026-10-16T13:35:15.463Z",
+          "x-pulsar-sequence-id": "5",
+          "x-pulsar-total-chunk-msg-size": "6000000",
+          "x-pulsar-txn-uncommitted": "false",
+          "x-pulsar-uncompressed-size": "6000000",
+          "x-pulsar-uuid": "standalone-2280-2849-5"
+        }
+      }
+    },
+    "reassembly": {
+      "problems": [],
+      "incomplete": [],
+      "unchunked": 0,
+      "messages": [
+        {
+          "uuid": "standalone-2280-2849-0",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:0",
+            "6440:1"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        },
+        {
+          "uuid": "standalone-2280-2849-1",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:2",
+            "6440:3"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        },
+        {
+          "uuid": "standalone-2280-2849-2",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:4",
+            "6440:5"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        },
+        {
+          "uuid": "standalone-2280-2849-3",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:6",
+            "6440:7"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        },
+        {
+          "uuid": "standalone-2280-2849-4",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:8",
+            "6440:9"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        },
+        {
+          "uuid": "standalone-2280-2849-5",
+          "numChunks": 2,
+          "totalSize": 6000000,
+          "positions": [
+            "6440:10",
+            "6440:11"
+          ],
+          "chunkSizes": [
+            5242844,
+            757156
+          ],
+          "sha256": "9dc45ca7f6c887b9516898520c0de052f5b60c838c9c8436e1df3529ab1d0d17",
+          "sizeOk": true,
+          "allAZ": true,
+          "equalToFirst": true
+        }
+      ]
+    }
+  },
+  "problems": []
+}

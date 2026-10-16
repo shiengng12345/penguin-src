@@ -1,0 +1,151 @@
+{
+  "produce": [
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "msg": "{\"id\":1}",
+      "n": 2,
+      "code": 0,
+      "stdout": "2026-10-16T07:48:25,397+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 2 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 7:48:21 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    },
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+      "msg": "{\"id\":2,\"note\":null}",
+      "n": 2,
+      "code": 255,
+      "stdout": "2026-10-16T07:48:32,178+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Error while producing messages {}\n2026-10-16T07:48:32,178+0000 [main] ERROR org.apache.pulsar.client.cli.PulsarClientTool - Cannot convert {\"id\":2 to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\njava.lang.RuntimeException: Cannot convert {\"id\":2 to AVRO Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\nCaused by: com.fasterxml.jackson.core.io.JsonEOFException: Unexpected end-of-input: expected close marker for Object (start marker at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1])\n2026-10-16T07:48:32,179+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 0 messages successfully produced {}",
+      "stderr": "Oct 16, 2026 7:48:28 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    }
+  ],
+  "entries": [
+    {
+      "via": "ledger/entry",
+      "l": 5032,
+      "e": 0,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "5032:0",
+        "x-pulsar-producer-name": "standalone-2280-712",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T07:48:23.274Z",
+        "x-pulsar-sequence-id": "0",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "ledger/entry",
+      "l": 5032,
+      "e": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "5032:1",
+        "x-pulsar-producer-name": "standalone-2280-712",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T07:48:23.345Z",
+        "x-pulsar-sequence-id": "1",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5032:0",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 2,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5032:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 3,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5032:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 4,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5032:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    }
+  ],
+  "schemaAfterV1": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792136903161,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "schemaAfterV2": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792136910217,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792136903161,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792136910217,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "currentLedgerEntries": 2,
+  "resolved": [
+    {
+      "header": "AAAAAAAAAAA=",
+      "decodedVersion": 0,
+      "fetchStatus": 200,
+      "schemaFound": true
+    }
+  ]
+}

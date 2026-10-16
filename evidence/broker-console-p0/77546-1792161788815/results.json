@@ -1,0 +1,16 @@
+{
+  "runId": "77546-1792161788815",
+  "startedAt": "2026-10-16T14:43:08.815Z",
+  "finishedAt": "2026-10-16T14:47:48.337Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V6c",
+      "verdict": "constrained",
+      "summary": "gc 60s, observed 200s after the reads; baseline loaded []; v6c-p-control [none (control)] -: loaded=false deleted=false | v6c-p-list [topic list] 200: loaded=false deleted=false | v6c-p-bstats [broker-stats/topics] 200: loaded=false deleted=false | v6c-p-stats [/stats] 200: loaded=true@60.2s deleted=true@120.5s | v6c-p-pstats [partitioned-stats] 404: loaded=false deleted=false | v6c-p-internal [internalStats] 200: loaded=true@60.2s deleted=true@120.5s | v6c-p-examine [examinemessage latest/1] 200: loaded=true@60.2s deleted=true@120.5s | v6c-q-control [none (control)] -: loaded=false deleted=false | v6c-q-list [topic list (+ partitioned list)] 200: loaded=false deleted=false | v6c-q-bstats [broker-stats/topics] 200: loaded=false deleted=false | v6c-q-stats [/stats on the parent] 404: loaded=false deleted=false | v6c-q-pstats [partitioned-stats on the parent] 200: loaded=true@60.2,60.2s deleted=true@120.5,120.5s | v6c-q-internal [internalStats on the parent] 404: loaded=false deleted=false | v6c-q-examine [examinemessage latest/1 on the parent] 405: loaded=false deleted=false | v6c-q-p0stats [/stats on partition-0] 200: loaded=true@60.2s deleted=true@120.5s | v6c-q-p0internal [internalStats on partition-0] 200: loaded=true@60.2s deleted=true@120.5s | v6c-q-p0examine [examinemessage latest/1 on partition-0] 412: loaded=true@60.2s deleted=true@120.5s",
+      "evidence": [
+        "V6c-loading-reads.json"
+      ]
+    }
+  ]
+}

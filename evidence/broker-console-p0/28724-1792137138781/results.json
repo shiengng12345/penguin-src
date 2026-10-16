@@ -1,0 +1,16 @@
+{
+  "runId": "28724-1792137138781",
+  "startedAt": "2026-10-16T07:52:18.781Z",
+  "finishedAt": "2026-10-16T07:52:19.315Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V13",
+      "verdict": "constrained",
+      "summary": "failed types: KEY_VALUE; avro v1/v2 200/200 fetch true/true; json 200/200 {\"version\":{\"version\":0}}; protobuf_native 200/200 {\"version\":{\"version\":0}}; key_value 422/404 <html> <head> <meta http-equiv=\"Content-Type\" content=\"text/html;charset=ISO-8859-1\"/> <title>Error 422 Invalid schema definition data for AVRO schema</title> </head> <body><h2>HTTP ERROR 422 Invalid ",
+      "evidence": [
+        "V13-schemas.json"
+      ]
+    }
+  ]
+}

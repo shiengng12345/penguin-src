@@ -1,0 +1,93 @@
+{
+  "avroV1": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "avroV2": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":1}}"
+  },
+  "latest": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792137139205,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792137139182,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "byVersion1": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792137139205,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0Status": 200,
+  "byVersion1Status": 200,
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792137139182,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792137139205,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "json": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "jsonRT": {
+    "upload": {
+      "status": 200,
+      "body": "{\"version\":{\"version\":0}}"
+    },
+    "fetch": {
+      "status": 200,
+      "type": "JSON",
+      "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "properties": {}
+    },
+    "ok": true
+  },
+  "fileDescriptorSetBase64": "Ci4KC29yZGVyLnByb3RvIhcKBU9yZGVyEg4KAmlkGAEgASgDUgJpZGIGcHJvdG8z",
+  "protoRT": {
+    "upload": {
+      "status": 200,
+      "body": "{\"version\":{\"version\":0}}"
+    },
+    "fetch": {
+      "status": 200,
+      "type": "PROTOBUF_NATIVE",
+      "data": "{\"fileDescriptorSet\":\"Ci4KC29yZGVyLnByb3RvIhcKBU9yZGVyEg4KAmlkGAEgASgDUgJpZGIGcHJvdG8z\",\"rootMessageTypeName\":\"Order\",\"rootFileDescriptorName\":\"order.proto\"}",
+      "properties": {}
+    },
+    "ok": true
+  },
+  "kvRT": {
+    "upload": {
+      "status": 422,
+      "body": "<html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=ISO-8859-1\"/>\n<title>Error 422 Invalid schema definition data for AVRO schema</title>\n</head>\n<body><h2>HTTP ERROR 422 Invalid schema definition data for AVRO schema</h2>\n<table>\n<tr><th>URI:</th><td>/admin/v2/schemas/public/penguin-p0-28724-1792137138781/v13-kv/schema</td></tr>\n<tr><th>STATUS:</th><td>422</td></tr>\n<tr><th>MESSAGE:</th><td>Invalid schema definition data for AVRO schema</td></tr>\n<tr><th>SERVLET:</th><td>org.glassfish.jersey.servlet.ServletContainer-f9b8129</td></tr>\n</table>\n<hr/><a href=\"https://jetty.o"
+    },
+    "fetch": {
+      "status": 404,
+      "data": ""
+    },
+    "ok": false
+  }
+}

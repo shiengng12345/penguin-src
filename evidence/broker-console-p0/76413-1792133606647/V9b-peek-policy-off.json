@@ -1,0 +1,13 @@
+{
+  "setPolicyStatus": 204,
+  "readBack": {
+    "allowAutoSubscriptionCreation": false
+  },
+  "before": [],
+  "peekStatus": 200,
+  "peekText": "p0-msg",
+  "after": [
+    "does-not-exist"
+  ],
+  "created": true
+}

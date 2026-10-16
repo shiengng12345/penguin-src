@@ -1,0 +1,33 @@
+{
+  "oldLedger": 6447,
+  "unloadStatus": 204,
+  "skipAllStatus": 204,
+  "truncateStatus": 204,
+  "truncateText": "",
+  "ledgersBefore": [
+    6447
+  ],
+  "ledgersAfter": [
+    6449
+  ],
+  "oldLedgerBeforeTruncate": {
+    "status": 404
+  },
+  "oldLedgerAfterTruncate": {
+    "status": 404,
+    "body": "{\"reason\":\"Message id not found\"}"
+  },
+  "entryPastEndOfLiveLedger": {
+    "status": 500,
+    "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6449:4 when reading entry 10\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: LastConfirmedEntry is 6449:4 when reading entry 10\\n\"}"
+  },
+  "nonexistentLedgerOnLiveTopic": {
+    "status": 404,
+    "body": "{\"reason\":\"Message id not found\"}"
+  },
+  "liveTopicStillExists": true,
+  "missingTopic": {
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-17514-1792158552570/v16b-missing not found\"}"
+  }
+}

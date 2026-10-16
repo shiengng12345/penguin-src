@@ -1,0 +1,32 @@
+{
+  "runId": "17514-1792158552570",
+  "startedAt": "2026-10-16T13:49:12.570Z",
+  "finishedAt": "2026-10-16T13:49:23.389Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V7b",
+      "verdict": "confirmed",
+      "summary": "empty-topic examinemessage: [[\"v7b-empty\",\"latest\",412,\"{\\\"reason\\\":\\\"Could not examine messages due to the total message is zero\\\"}\"],[\"v7b-empty\",\"earliest\",412,\"{\\\"reason\\\":\\\"Could not examine messages due to the total message is zero\\\"}\"],[\"v7b-emptyp-partition-0\",\"latest\",412,\"{\\\"reason\\\":\\\"Could not examine messages due to the total message is zero\\\"}\"]]; after 1 message latest/1 -> 200 6444:0",
+      "evidence": [
+        "V7b-empty-topic-examine.json"
+      ]
+    },
+    {
+      "id": "V16b",
+      "verdict": "confirmed",
+      "summary": "missing topic -> 404 {\"reason\":\"Topic persistent://public/penguin-p0-17514-1792158552570/v16b-missing not found\"}; trimmed ledger 6447 on live topic (truncate 204) -> 404 {\"reason\":\"Message id not found\"}; entry past end of live ledger -> 500 {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6449:4 when reading e; nonexistent ledger -> 404 {\"reason\":\"Message id not found\"}; topic still exists: true",
+      "evidence": [
+        "V16b-404-reasons.json"
+      ]
+    },
+    {
+      "id": "V9d",
+      "verdict": "confirmed",
+      "summary": "out-of-range partition v9d-partition-9: [[\"internalStats\",404,\"{\\\"reason\\\":\\\"Topic partitions were not yet created\\\"}\"],[\"ledger/1/entry/0\",404,\"{\\\"reason\\\":\\\"Topic partitions were not yet created\\\"}\"],[\"examinemessage latest/1\",404,\"{\\\"reason\\\":\\\"Topic partitions were not yet created\\\"}\"],[\"messageid/{now}\",404,\"{\\\"reason\\\":\\\"Topic partitions were not yet created\\\"}\"]]; created/changed: false",
+      "evidence": [
+        "V9d-out-of-range-partition.json"
+      ]
+    }
+  ]
+}

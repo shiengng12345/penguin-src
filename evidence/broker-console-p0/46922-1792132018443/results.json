@@ -1,0 +1,54 @@
+{
+  "runId": "46922-1792132018443",
+  "startedAt": "2026-10-16T06:26:58.443Z",
+  "finishedAt": "2026-10-16T06:27:15.477Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V1",
+      "verdict": "confirmed",
+      "summary": "status 200; sub fields missing: []; topic fields missing: []; backlog=20",
+      "evidence": [
+        "V1-stats.json"
+      ]
+    },
+    {
+      "id": "V2",
+      "verdict": "confirmed",
+      "summary": "agg backlog 30, per-partition sum 30, metadata.partitions=3",
+      "evidence": [
+        "V2-partitioned-stats.json"
+      ]
+    },
+    {
+      "id": "V3",
+      "verdict": "blocked",
+      "summary": "status 200, 473644 bytes, 15.6 ms, includes scratch ns: false. Accelerator only: needs superuser on secured clusters and is per-broker (constrained by design).",
+      "evidence": [
+        "V3-broker-stats-topics.meta.json"
+      ]
+    },
+    {
+      "id": "V4",
+      "verdict": "confirmed",
+      "summary": "200 topics median 394 ms; 1000 topics median 845 ms (p95 878), concurrency 4",
+      "evidence": [
+        "V4-bulk-timing.json"
+      ]
+    },
+    {
+      "id": "V5",
+      "verdict": "constrained",
+      "summary": "standalone single broker: status 200, location=null; clusters=[\"standalone\"]. Multi-broker 307 routing cannot be reproduced locally: accepted known-unknown, covered by adapter unit tests with a recorded 307 fixture.",
+      "evidence": []
+    },
+    {
+      "id": "V6",
+      "verdict": "confirmed",
+      "summary": "{\"plain\":204,\"partitioned\":204,\"duplicatePlain\":409,\"duplicatePartitioned\":409,\"plainOverPartitioned\":409,\"nonPersistentPlain\":204,\"nonPersistentPartitioned\":204,\"partitionSuffixName\":412,\"partMetadata\":{\"partitions\":4,\"deleted\":false}}",
+      "evidence": [
+        "V6-create.json"
+      ]
+    }
+  ]
+}

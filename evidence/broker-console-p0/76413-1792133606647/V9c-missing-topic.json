@@ -1,0 +1,38 @@
+[
+  {
+    "endpoint": "examinemessage latest/1",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  },
+  {
+    "endpoint": "messageid/{now}",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  },
+  {
+    "endpoint": "ledger/1/entry/0",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  },
+  {
+    "endpoint": "subscription/x/position/1",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  },
+  {
+    "endpoint": "internalStats",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  },
+  {
+    "endpoint": "stats",
+    "status": 404,
+    "body": "{\"reason\":\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\"}",
+    "createdTopic": false
+  }
+]

@@ -1,0 +1,70 @@
+{
+  "runId": "51592-1792133206494",
+  "startedAt": "2026-10-16T06:46:46.494Z",
+  "finishedAt": "2026-10-16T06:48:41.297Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V7",
+      "verdict": "confirmed",
+      "summary": "[{\"init\":\"latest\",\"pos\":1,\"expectEntry\":49,\"status\":200,\"id\":\"4754:49\",\"entry\":49,\"pub\":\"2026-10-16T06:46:47.986Z\"},{\"init\":\"latest\",\"pos\":10,\"expectEntry\":40,\"status\":200,\"id\":\"4754:40\",\"entry\":40,\"pub\":\"2026-10-16T06:46:47.972Z\"},{\"init\":\"earliest\",\"pos\":1,\"expectEntry\":0,\"status\":200,\"id\":\"4754:0\",\"entry\":0,\"pub\":\"2026-10-16T06:46:47.871Z\"}]",
+      "evidence": [
+        "V7-examinemessage.json"
+      ]
+    },
+    {
+      "id": "V8",
+      "verdict": "confirmed",
+      "summary": "[{\"part\":0,\"status\":200,\"body\":{\"ledgerId\":4755,\"entryId\":7,\"partitionIndex\":0,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T06:46:55.89Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T06:46:51.434Z\",\"prevBeforeMid\":true},{\"part\":1,\"status\":200,\"body\":{\"ledgerId\":4756,\"entryId\":3,\"partitionIndex\":1,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T06:46:55.867Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T06:46:51.428Z\",\"prevBeforeMid\":true},{\"mid\":1792133213379,\"midIso\":\"2026-10-16T06:46:53.379Z\"},{\"part\":\"parent\",\"status\":405,\"body\":{\"reason\":\"Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition\"}}]",
+      "evidence": [
+        "V8-messageid-by-time.json"
+      ]
+    },
+    {
+      "id": "V9",
+      "verdict": "blocked",
+      "summary": "peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9-peek-missing-sub.json"
+      ]
+    },
+    {
+      "id": "V9b",
+      "verdict": "blocked",
+      "summary": "policy read back off; peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9b-peek-policy-off.json"
+      ]
+    },
+    {
+      "id": "V9c",
+      "verdict": "confirmed",
+      "summary": "no endpoint created the topic. [{\"endpoint\":\"examinemessage latest/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"messageid/{now}\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"ledger/1/entry/0\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"subscription/x/position/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"internalStats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"stats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-51592-1792133206494/v9c-missing not found\\\"}\",\"createdTopic\":false}]",
+      "evidence": [
+        "V9c-missing-topic.json"
+      ]
+    },
+    {
+      "id": "V10",
+      "verdict": "confirmed",
+      "summary": "peeks 200,200,200; cursor unchanged: true; backlogBefore 40",
+      "evidence": [
+        "V10-peek-cursor.json"
+      ]
+    },
+    {
+      "id": "V15",
+      "verdict": "confirmed",
+      "summary": "parent 405, partition-0 200",
+      "evidence": [
+        "V15-partitioned-peek.json"
+      ]
+    },
+    {
+      "id": "V16",
+      "verdict": "blocked",
+      "summary": "probe threw: ledger/entry 4765/9882: 404",
+      "evidence": []
+    }
+  ]
+}

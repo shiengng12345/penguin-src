@@ -1,0 +1,151 @@
+{
+  "produce": [
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "msg": "{\"id\":1}",
+      "n": 2,
+      "code": 0,
+      "stdout": "2026-10-16T07:48:01,128+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ConnectionPool - [[id: 0x453bfb2b, L:/127.0.0.1:54808 - R:localhost/127.0.0.1:6650]] Connected to server {}\n2026-10-16T07:48:01,263+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ProducerStatsRecorderImpl - Starting Pulsar producer perf with config: {\"topicName\":\"persistent://public/penguin-p0-4143-1792136879679/v13b\",\"producerName\":null,\"sendTimeoutMs\":30000,\"blockIfQueueFull\":false,\"maxPendingMessages\":1000,\"maxPendingMessagesAcrossPartitions\":50000,\"messageRoutingMode\":\"RoundRobinPartition\",\"hashingScheme\":\"JavaStringHash\",\"cryptoFailureAction\":\"FAIL\",\"batchingMaxPublishDelayMicros\":1000,\"batchingPartitionSwitchFrequencyByPublishDelay\":10,\"batchingMaxMessages\":1000,\"batchingMaxBytes\":131072,\"batchingEnabled\":false,\"chunkingEnabled\":false,\"chunkMaxMessageSize\":-1,\"encryptionKeys\":[],\"compressionType\":\"NONE\",\"compressMinMsgBodySize\":4096,\"initialSequenceId\":null,\"autoUpdatePartitions\":true,\"autoUpdatePartitionsIntervalSeconds\":60,\"multiSchema\":true,\"accessMode\":\"Shared\",\"lazyStartPartitionedProducers\":false,\"properties\":{},\"initialSubscriptionName\":null,\"replProducer\":false,\"nonPartitionedTopicExpected\":false} {}\n2026-10-16T07:48:01,276+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ProducerStatsRecorderImpl - Pulsar client config: {\"serviceUrl\":\"pulsar://localhost:6650/\",\"serviceUrlQuarantineInitDurationMs\":60000,\"serviceUrlQuarantineMaxDurationMs\":86400 ...[tail] 16T07:48:01,392+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ClientCnx - [id: 0x453bfb2b, L:/127.0.0.1:54808 ! R:localhost/127.0.0.1:6650] Disconnected {}\n2026-10-16T07:48:03,401+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 2 messages successfully produced {}\n",
+      "stderr": "Oct 16, 2026 7:48:00 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    },
+    {
+      "schemaArg": "avro:{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+      "msg": "{\"id\":2,\"note\":null}",
+      "n": 2,
+      "code": 255,
+      "stdout": "2026-10-16T07:48:05,037+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ConnectionPool - [[id: 0x740bf8e4, L:/127.0.0.1:54824 - R:localhost/127.0.0.1:6650]] Connected to server {}\n2026-10-16T07:48:05,130+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ProducerStatsRecorderImpl - Starting Pulsar producer perf with config: {\"topicName\":\"persistent://public/penguin-p0-4143-1792136879679/v13b\",\"producerName\":null,\"sendTimeoutMs\":30000,\"blockIfQueueFull\":false,\"maxPendingMessages\":1000,\"maxPendingMessagesAcrossPartitions\":50000,\"messageRoutingMode\":\"RoundRobinPartition\",\"hashingScheme\":\"JavaStringHash\",\"cryptoFailureAction\":\"FAIL\",\"batchingMaxPublishDelayMicros\":1000,\"batchingPartitionSwitchFrequencyByPublishDelay\":10,\"batchingMaxMessages\":1000,\"batchingMaxBytes\":131072,\"batchingEnabled\":false,\"chunkingEnabled\":false,\"chunkMaxMessageSize\":-1,\"encryptionKeys\":[],\"compressionType\":\"NONE\",\"compressMinMsgBodySize\":4096,\"initialSequenceId\":null,\"autoUpdatePartitions\":true,\"autoUpdatePartitionsIntervalSeconds\":60,\"multiSchema\":true,\"accessMode\":\"Shared\",\"lazyStartPartitionedProducers\":false,\"properties\":{},\"initialSubscriptionName\":null,\"nonPartitionedTopicExpected\":false,\"replProducer\":false} {}\n2026-10-16T07:48:05,138+0000 [pulsar-client-io-1-3] INFO  org.apache.pulsar.client.impl.ProducerStatsRecorderImpl - Pulsar client config: {\"serviceUrl\":\"pulsar://localhost:6650/\",\"serviceUrlQuarantineInitDurationMs\":60000,\"serviceUrlQuarantineMaxDurationMs\":86400 ...[tail] 61)\n\tat org.apache.avro.generic.GenericDatumReader.read(GenericDatumReader.java:154)\n\tat org.apache.pulsar.client.cli.CmdProduce.jsonToAvro(CmdProduce.java:228)\n\t... 16 more\n2026-10-16T07:48:07,227+0000 [main] INFO  org.apache.pulsar.client.cli.PulsarClientTool - 0 messages successfully produced {}\n",
+      "stderr": "Oct 16, 2026 7:48:04 AM io.opentelemetry.api.GlobalOpenTelemetry maybeAutoConfigureAndSetGlobal\nINFO: AutoConfiguredOpenTelemetrySdk found on classpath but automatic configuration is disabled. To enable, run your JVM with -Dotel.java.global-autoconfigure.enabled=true\n"
+    }
+  ],
+  "entries": [
+    {
+      "via": "ledger/entry",
+      "l": 5026,
+      "e": 0,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "5026:0",
+        "x-pulsar-producer-name": "standalone-2280-708",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T07:48:01.359Z",
+        "x-pulsar-sequence-id": "0",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "ledger/entry",
+      "l": 5026,
+      "e": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "body": "\u0002",
+      "allPulsarHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA=",
+        "x-pulsar-is-encrypted": "false",
+        "x-pulsar-message-id": "5026:1",
+        "x-pulsar-producer-name": "standalone-2280-708",
+        "x-pulsar-property": "{}",
+        "x-pulsar-publish-time": "2026-10-16T07:48:01.375Z",
+        "x-pulsar-sequence-id": "1",
+        "x-pulsar-txn-uncommitted": "false",
+        "x-pulsar-uncompressed-size": "1"
+      },
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 1,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5026:0",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 2,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5026:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 3,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5026:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    },
+    {
+      "via": "examinemessage",
+      "pos": 4,
+      "status": 200,
+      "schemaHeaders": {
+        "x-pulsar-base64-schema-version": "AAAAAAAAAAA="
+      },
+      "id": "5026:1",
+      "body": "\u0002",
+      "schemaVersionHeader": "AAAAAAAAAAA="
+    }
+  ],
+  "schemaAfterV1": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792136881308,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "schemaAfterV2": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792136885159,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792136881308,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792136885159,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "currentLedgerEntries": 2,
+  "resolved": [
+    {
+      "header": "AAAAAAAAAAA=",
+      "decodedVersion": 0,
+      "fetchStatus": 200,
+      "schemaFound": true
+    }
+  ]
+}

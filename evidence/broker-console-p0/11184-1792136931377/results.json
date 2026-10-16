@@ -1,0 +1,32 @@
+{
+  "runId": "11184-1792136931377",
+  "startedAt": "2026-10-16T07:48:51.377Z",
+  "finishedAt": "2026-10-16T07:49:01.176Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V13",
+      "verdict": "confirmed",
+      "summary": "avro v1/v2 200/200; version fetch true/true; json 200; protobuf_native 422 <html>\n<head>\n<meta http-equiv=\"Content-Type\" content=\"text/html;charset=ISO-8859-1\"/>\n<title>Error 422 deserialize ProtobufNative Schema failed</title>\n</head>; key_value 500 {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: class com.google.gson.JsonPrimitive cannot be cast to class com.google.gson.JsonObj",
+      "evidence": [
+        "V13-schemas.json"
+      ]
+    },
+    {
+      "id": "V13b",
+      "verdict": "blocked",
+      "summary": "produce exit 255/255; entries read 0; with schema-version header 0; distinct 0; resolved []; api versions 2",
+      "evidence": [
+        "V13b-schema-version-on-messages.json"
+      ]
+    },
+    {
+      "id": "V14",
+      "verdict": "constrained",
+      "summary": "transactions not enabled (coordinators HTTP 503: {\"reason\":\"This Broker is not configured with transactionCoordinatorEnabled=true.\"}); runtime config transaction keys {\"transactionLogBatchedWriteMaxRecords\":\"512\",\"transactionPendingAckBatchedWriteMaxDelayInMillis\":\"1\",\"transactionLogBatchedWriteEnabled\":\"false\",\"transactionMetadataStoreProviderClassName\":\"org.apache.pulsar.transaction.coordinator.impl.MLTransactionMetadataStoreProvider\",\"transactionBufferSnapshotMaxTransactionCount\":\"1000\",\"numTransactionReplayThreadPoolSize\":\"4\",\"transactionPendingAckBatchedWriteMaxSize\":\"4194304\",\"maxActiveTransactionsPerCoordinator\":\"0\",\"transactionPendingAckBatchedWriteMaxRecords\":\"512\",\"transactionLogBatchedWriteMaxDelayInMillis\":\"1\",\"transactionPendingAckLogIndexMinLag\":\"500\",\"transactionCoordinatorEnabled\":\"false\",\"transactionBufferClientOperationTimeoutInMills\":\"3000\",\"transactionBufferProviderClassName\":\"org.apache.pulsar.broker.transaction.buffer.impl.TopicTransactionBufferProvider\",\"transactionBufferClientMaxConcurrentRequests\":\"1000\",\"transactionPendingAckStoreProviderClassName\":\"org.apache.pulsar.broker.transaction.pendingack.impl.MLPendingAckStoreProvider\",\"transactionPendingAckBatchedWriteEnabled\":\"false\",\"transactionBufferSegmentedSnapshotEnabled\":\"false\",\"transactionBufferSnapshotMinTimeInMillis\":\"5000\",\"transactionBufferSnapshotSegmentSize\":\"262144\",\"transactionLogBatchedWriteMaxSize\":\"4194304\"} (transactionCoordinatorEnabled key present: true); broker not reconfigured; substitute: Phase 2b unit tests with recorded binary fixtures of transaction-marker and aborted entries",
+      "evidence": [
+        "V14-transactions.json"
+      ]
+    }
+  ]
+}

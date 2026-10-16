@@ -1,0 +1,9 @@
+{
+  "before": [],
+  "peekStatus": 200,
+  "peekText": "p0-msg",
+  "after": [
+    "does-not-exist"
+  ],
+  "autoCreatePolicy": ""
+}

@@ -1,0 +1,56 @@
+{
+  "runId": "97978-1792132537885",
+  "startedAt": "2026-10-16T06:35:37.885Z",
+  "finishedAt": "2026-10-16T06:36:34.583Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V7",
+      "verdict": "confirmed",
+      "summary": "[{\"status\":200,\"id\":\"4715:49\",\"pub\":\"2026-10-16T06:35:39.865Z\"},{\"status\":200,\"id\":\"4715:40\",\"pub\":\"2026-10-16T06:35:39.834Z\"},{\"status\":200,\"id\":\"4715:0\",\"pub\":\"2026-10-16T06:35:39.615Z\"}]",
+      "evidence": [
+        "V7-examinemessage.json"
+      ]
+    },
+    {
+      "id": "V8",
+      "verdict": "confirmed",
+      "summary": "[{\"part\":0,\"status\":200,\"body\":{\"ledgerId\":4716,\"entryId\":7,\"partitionIndex\":0,\"batchSize\":0,\"batchIndex\":-1}},{\"part\":1,\"status\":200,\"body\":{\"ledgerId\":4717,\"entryId\":3,\"partitionIndex\":1,\"batchSize\":0,\"batchIndex\":-1}},{\"part\":\"parent\",\"status\":405,\"body\":{\"reason\":\"Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition\"}}]",
+      "evidence": [
+        "V8-messageid-by-time.json"
+      ]
+    },
+    {
+      "id": "V9",
+      "verdict": "blocked",
+      "summary": "peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9-peek-missing-sub.json"
+      ]
+    },
+    {
+      "id": "V10",
+      "verdict": "confirmed",
+      "summary": "peeks 200,200,200; cursor unchanged: true; backlogBefore 40",
+      "evidence": [
+        "V10-peek-cursor.json"
+      ]
+    },
+    {
+      "id": "V15",
+      "verdict": "confirmed",
+      "summary": "parent 405, partition-0 200",
+      "evidence": [
+        "V15-partitioned-peek.json"
+      ]
+    },
+    {
+      "id": "V16",
+      "verdict": "constrained",
+      "summary": "Admin-REST-only reading misses the rule: supersede B-01/B-03 for a non-durable Reader only. {\"v16-unbatched\":{\"page500\":{\"n\":3,\"min\":2304.1640830000033,\"median\":2644.842000000004,\"p95\":3454.3568339999983,\"max\":3454.3568339999983},\"entriesPerSec\":0,\"messagesPerSec\":0,\"ledgers\":0,\"entriesTotal\":0,\"entriesRead\":0},\"v16-batched\":{\"page500\":{\"n\":3,\"min\":324.3667910000004,\"median\":376.6459590000013,\"p95\":443.57066699999996,\"max\":443.57066699999996},\"entriesPerSec\":0,\"messagesPerSec\":0,\"ledgers\":0,\"entriesTotal\":0,\"entriesRead\":0}}",
+      "evidence": [
+        "V16-admin-read-throughput.json"
+      ]
+    }
+  ]
+}

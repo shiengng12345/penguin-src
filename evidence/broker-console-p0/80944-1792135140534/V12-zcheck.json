@@ -1,0 +1,20 @@
+{
+  "NONE": {
+    "code": 0,
+    "msgIn": 460,
+    "bytesIn": 466609,
+    "storage": 466609,
+    "cfgLines": [
+      "  \"compression\" : \"NONE\","
+    ]
+  },
+  "ZLIB": {
+    "code": 0,
+    "msgIn": 330,
+    "bytesIn": 26428,
+    "storage": 26428,
+    "cfgLines": [
+      "  \"compression\" : \"ZLIB\","
+    ]
+  }
+}

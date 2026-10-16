@@ -1,0 +1,14 @@
+{
+  "runId": "98704-1792136834311",
+  "startedAt": "2026-10-16T07:47:14.312Z",
+  "finishedAt": "2026-10-16T07:47:14.936Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V13b",
+      "verdict": "blocked",
+      "summary": "probe threw: scratch guard: exec flag not allow-listed: -db",
+      "evidence": []
+    }
+  ]
+}

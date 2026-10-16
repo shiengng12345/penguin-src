@@ -1,0 +1,24 @@
+{
+  "runId": "9952-1792134143044",
+  "startedAt": "2026-10-16T07:02:23.045Z",
+  "finishedAt": "2026-10-16T07:06:50.647Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V9c",
+      "verdict": "confirmed",
+      "summary": "no endpoint created the topic (broker allowAutoTopicCreation=true, type non-partitioned). [{\"endpoint\":\"examinemessage latest/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"messageid/{now}\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"ledger/1/entry/0\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"subscription/x/position/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"internalStats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"stats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-9952-1792134143044/v9c-missing not found\\\"}\",\"createdTopic\":false}]",
+      "evidence": [
+        "V9c-missing-topic.json"
+      ]
+    },
+    {
+      "id": "V16",
+      "verdict": "confirmed",
+      "summary": "Decision (sustained >= 200 entries/s AND metric B p95 <= 3000 ms, integrity ok): keep B-01/B-03. unbatched: sustained seq 381.9 / c4 1190.0 entries/s; metric B(c4) p95 564 ms (c1 p95 1528 ms); metric A p95 1882 ms (original rule met). batched: B(c4) p95 77 ms, c4 8497 real msgs/s. integrity ok (rollover straddle ran, no gaps/dups, message-id headers match, no short pages). ",
+      "evidence": [
+        "V16-admin-read-throughput.json"
+      ]
+    }
+  ]
+}

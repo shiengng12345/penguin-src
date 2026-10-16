@@ -1,0 +1,43 @@
+[
+  {
+    "part": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": 6358,
+      "entryId": 6,
+      "partitionIndex": 0,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "pubAt": "2026-10-16T07:58:40.562Z",
+    "atOrAfterMid": true,
+    "pubPrev": "2026-10-16T07:58:36.078Z",
+    "prevBeforeMid": true
+  },
+  {
+    "part": 1,
+    "status": 200,
+    "body": {
+      "ledgerId": 6359,
+      "entryId": 4,
+      "partitionIndex": 1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "pubAt": "2026-10-16T07:58:40.537Z",
+    "atOrAfterMid": true,
+    "pubPrev": "2026-10-16T07:58:36.087Z",
+    "prevBeforeMid": true
+  },
+  {
+    "mid": 1792137518013,
+    "midIso": "2026-10-16T07:58:38.013Z"
+  },
+  {
+    "part": "parent",
+    "status": 405,
+    "body": {
+      "reason": "Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition"
+    }
+  }
+]

@@ -1,0 +1,199 @@
+warning: variable does not need to be mutable
+   --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app/vendor/pulsar-6.9.0/src/consumer/engine.rs:440:9
+    |
+440 |         mut payload: Payload,
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `io::Write`
+ --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app/vendor/pulsar-6.9.0/src/producer.rs:4:5
+  |
+4 |     io::Write,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app/vendor/pulsar-6.9.0/src/producer.rs:862:5
+    |
+862 |     mut message: ProducerMessage,
+    |     ----^^^^^^^
+    |     |
+    |     help: remove this `mut`
+
+warning: `pulsar` (lib) generated 3 warnings (run `cargo fix --lib -p pulsar` to apply 2 suggestions)
+warning: unused import: `error::RuntimeError`
+ --> src/runtime/mod.rs:9:9
+  |
+9 | pub use error::RuntimeError;
+  |         ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `identities`
+   --> src/packages.rs:458:9
+    |
+458 |     let identities = roots.iter().map(|path| {
+    |         ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_identities`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `open_shared_producer` is never used
+   --> src/broker/adapters/pulsar/binary.rs:627:10
+    |
+627 | async fn open_shared_producer(
+    |          ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `produce_one_with_key_receipt_inner` is never used
+   --> src/broker/adapters/pulsar/binary.rs:817:10
+    |
+817 | async fn produce_one_with_key_receipt_inner<FSend, FReceipt>(
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `operation`, `method`, `path`, and `query_profile` are never used
+   --> src/broker/observe.rs:809:19
+    |
+578 | impl AdminRequest {
+    | ----------------- methods in this implementation
+...
+809 |     pub(crate) fn operation(&self) -> AdminOperationId {
+    |                   ^^^^^^^^^
+...
+813 |     pub(crate) fn method(&self) -> AdminHttpMethod {
+    |                   ^^^^^^
+...
+817 |     pub(crate) fn path(&self) -> &str {
+    |                   ^^^^
+...
+830 |     pub(crate) fn query_profile(&self) -> AdminQueryProfile {
+    |                   ^^^^^^^^^^^^^
+
+warning: associated function `for_request` is never used
+    --> src/broker/observe.rs:1051:19
+     |
+1050 | impl ObserveCacheIdentity {
+     | ------------------------- associated function in this implementation
+1051 |     pub(crate) fn for_request(
+     |                   ^^^^^^^^^^^
+
+warning: function `request_matches_cache_identity` is never used
+    --> src/broker/observe.rs:1106:4
+     |
+1106 | fn request_matches_cache_identity(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `canonical_registered_query_profile` is never used
+    --> src/broker/observe.rs:1238:4
+     |
+1238 | fn canonical_registered_query_profile(profile: AdminQueryProfile) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `is_active` is never used
+  --> src/runtime/controller.rs:14:14
+   |
+ 8 | pub trait SleepController: Send + Sync {
+   |           --------------- method in this trait
+...
+14 |     async fn is_active(&self) -> bool;
+   |              ^^^^^^^^^
+
+warning: struct `FakeSleepController` is never constructed
+  --> src/runtime/controller.rs:23:12
+   |
+23 | pub struct FakeSleepController {
+   |            ^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `engage_calls`, `release_calls`, and `engage_invocations` are never used
+  --> src/runtime/controller.rs:36:12
+   |
+35 | impl FakeSleepController {
+   | ------------------------ associated items in this implementation
+36 |     pub fn new() -> Self {
+   |            ^^^
+...
+44 |     pub fn engage_calls(&self) -> u32 {
+   |            ^^^^^^^^^^^^
+...
+47 |     pub fn release_calls(&self) -> u32 {
+   |            ^^^^^^^^^^^^^
+...
+50 |     pub fn engage_invocations(&self) -> u32 {
+   |            ^^^^^^^^^^^^^^^^^^
+
+warning: struct `UnsupportedSleepController` is never constructed
+   --> src/runtime/controller.rs:130:12
+    |
+130 | pub struct UnsupportedSleepController;
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Unsupported` and `ReleaseFailed` are never constructed
+  --> src/runtime/error.rs:7:5
+   |
+ 5 | pub enum RuntimeError {
+   |          ------------ variants in this enum
+ 6 |     /// Prevent-sleep is not implemented on this platform.
+ 7 |     Unsupported,
+   |     ^^^^^^^^^^^
+...
+11 |     ReleaseFailed(String),
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `RuntimeError` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: methods `install_bundled_knowledge_runtime`, `switch_knowledge_runtime`, and `rollback_knowledge_runtime` are never used
+   --> src/runtime/knowledge_runtime.rs:106:12
+    |
+ 96 | impl KnowledgeRuntimeManager {
+    | ---------------------------- methods in this implementation
+...
+106 |     pub fn install_bundled_knowledge_runtime(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+230 |     pub fn switch_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+239 |     pub fn rollback_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `auto_wants` is never used
+   --> src/runtime/manager.rs:236:18
+    |
+ 24 | impl RuntimeManager {
+    | ------------------- method in this implementation
+...
+236 |     pub async fn auto_wants(&self, source: RuntimeSource) -> bool {
+    |                  ^^^^^^^^^^
+
+warning: fields `version`, `cli_sha256`, `mcp_sha256`, and `node_sha256` are never read
+  --> src/startup.rs:17:5
+   |
+16 | pub(crate) struct FullStartupAssets {
+   |                   ----------------- fields in this struct
+17 |     version: u32,
+   |     ^^^^^^^
+...
+20 |     cli_sha256: String,
+   |     ^^^^^^^^^^
+21 |     mcp_sha256: String,
+   |     ^^^^^^^^^^
+22 |     node_sha256: String,
+   |     ^^^^^^^^^^^
+
+warning: `penguin` (lib) generated 16 warnings (run `cargo fix --lib -p penguin` to apply 2 suggestions)
+   Compiling penguin v1.16.0 (/Users/shieng/Desktop/PenguinDevelopment/penguin-app/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.30s
+     Running tests/broker_console_p0.rs (target/debug/deps/broker_console_p0-04baec3af816d5bd)
+
+running 1 test
+test v10b_backlog_from_cursor_matches_ground_truth ... P0-EVIDENCE {"data":{"acks":{"ackedMessages":[0,1,2,3,4,5,6,7,8,9,12,13,15,20,21,22,23,24,41,44,47,50,51,52,53,54,55,56,57,58,59],"batchIndex":[{"ackSet":"0b1111111101","batchIndex":1,"i":41},{"ackSet":"0b1111101111","batchIndex":4,"i":44},{"ackSet":"0b1101111111","batchIndex":7,"i":47}],"individual":[0,1,2,3,4,5,6,7,8,9,12,13,15,20,21,22,23,24],"wholeEntryOf":50},"allPositions":["6459:0","6459:1","6459:2","6459:3","6459:4","6459:5","6459:6","6459:7","6459:8","6459:9","6459:10","6459:11","6459:12","6459:13","6459:14","6459:15","6459:16","6459:17","6459:18","6459:19","6459:20","6459:21","6459:22","6459:23","6459:24","6459:25","6459:26","6459:27","6459:28","6459:29","6459:30","6459:31","6459:32"],"batchKeysExposed":[],"batchKeysSearchedIn":["internalStats","stats","stats?getPreciseBacklog=true","internalStats?metadata=true"],"brokerTracksBatchIndexAcks":true,"cursor":{"active":false,"cursorLedger":6461,"cursorLedgerLastEntry":2,"individuallyDeletedMessages":"[(6459:11..6459:13],(6459:14..6459:15],(6459:19..6459:24],(6459:31..6459:32]]","lastLedgerSwitchTimestamp":"2026-10-16T13:50:10.751Z","markDeletePosition":"6459:9","messagesConsumedCounter":19,"numberOfEntriesSinceFirstNotAckedMessage":24,"pendingReadOps":0,"properties":{},"readPosition":"6459:33","state":"Open","subscriptionHavePendingRead":false,"subscriptionHavePendingReplayRead":false,"totalNonContiguousDeletedMessagesRange":4,"waitingReadOp":false},"cursorAfterJavaConsume":{"active":false,"cursorLedger":6461,"cursorLedgerLastEntry":3,"individuallyDeletedMessages":"[]","lastLedgerSwitchTimestamp":"2026-10-16T13:50:10.751Z","markDeletePosition":"6459:32","messagesConsumedCounter":33,"numberOfEntriesSinceFirstNotAckedMessage":1,"pendingReadOps":0,"properties":{},"readPosition":"6459:33","state":"Open","subscriptionHavePendingRead":false,"subscriptionHavePendingReplayRead":false,"totalNonContiguousDeletedMessagesRange":0,"waitingReadOp":false},"cursorFields":["active","cursorLedger","cursorLedgerLastEntry","individuallyDeletedMessages","lastLedgerSwitchTimestamp","markDeletePosition","messagesConsumedCounter","numberOfEntriesSinceFirstNotAckedMessage","pendingReadOps","properties","readPosition","state","subscriptionHavePendingRead","subscriptionHavePendingReplayRead","totalNonContiguousDeletedMessagesRange","waitingReadOp"],"integrity":[],"internalStatsLedgers":[{"entries":0,"ledgerId":6459,"offloaded":false,"size":0,"underReplicated":false}],"internalStatsMetadataCursorBiz":{"active":false,"cursorLedger":6461,"cursorLedgerLastEntry":2,"individuallyDeletedMessages":"[(6459:11..6459:13],(6459:14..6459:15],(6459:19..6459:24],(6459:31..6459:32]]","lastLedgerSwitchTimestamp":"2026-10-16T13:50:10.751Z","markDeletePosition":"6459:9","messagesConsumedCounter":19,"numberOfEntriesSinceFirstNotAckedMessage":24,"pendingReadOps":0,"properties":{},"readPosition":"6459:33","state":"Open","subscriptionHavePendingRead":false,"subscriptionHavePendingReplayRead":false,"totalNonContiguousDeletedMessagesRange":4,"waitingReadOp":false},"javaConsumer":{"args":["exec","broker-pulsar-local","timeout","40","bin/pulsar-client","consume","persistent://public/penguin-p0-rs-v10b-21552-1792158610614/v10b","-s","biz","-n","0"],"code":124,"gotMessageMarkers":29,"received":[10,11,14,16,17,18,19,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,42,43,45,46,48,49],"secs":40.643020667},"javaReceivedSet":[10,11,14,16,17,18,19,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,42,43,45,46,48,49],"layout":{"batchSize":10,"batched":30,"ids":{"0":{"batchIndex":null,"entry":0,"ledger":6459},"1":{"batchIndex":null,"entry":1,"ledger":6459},"10":{"batchIndex":null,"entry":10,"ledger":6459},"11":{"batchIndex":null,"entry":11,"ledger":6459},"12":{"batchIndex":null,"entry":12,"ledger":6459},"13":{"batchIndex":null,"entry":13,"ledger":6459},"14":{"batchIndex":null,"entry":14,"ledger":6459},"15":{"batchIndex":null,"entry":15,"ledger":6459},"16":{"batchIndex":null,"entry":16,"ledger":6459},"17":{"batchIndex":null,"entry":17,"ledger":6459},"18":{"batchIndex":null,"entry":18,"ledger":6459},"19":{"batchIndex":null,"entry":19,"ledger":6459},"2":{"batchIndex":null,"entry":2,"ledger":6459},"20":{"batchIndex":null,"entry":20,"ledger":6459},"21":{"batchIndex":null,"entry":21,"ledger":6459},"22":{"batchIndex":null,"entry":22,"ledger":6459},"23":{"batchIndex":null,"entry":23,"ledger":6459},"24":{"batchIndex":null,"entry":24,"ledger":6459},"25":{"batchIndex":null,"entry":25,"ledger":6459},"26":{"batchIndex":null,"entry":26,"ledger":6459},"27":{"batchIndex":null,"entry":27,"ledger":6459},"28":{"batchIndex":null,"entry":28,"ledger":6459},"29":{"batchIndex":null,"entry":29,"ledger":6459},"3":{"batchIndex":null,"entry":3,"ledger":6459},"30":{"batchIndex":0,"entry":30,"ledger":6459},"31":{"batchIndex":1,"entry":30,"ledger":6459},"32":{"batchIndex":2,"entry":30,"ledger":6459},"33":{"batchIndex":3,"entry":30,"ledger":6459},"34":{"batchIndex":4,"entry":30,"ledger":6459},"35":{"batchIndex":5,"entry":30,"ledger":6459},"36":{"batchIndex":6,"entry":30,"ledger":6459},"37":{"batchIndex":7,"entry":30,"ledger":6459},"38":{"batchIndex":8,"entry":30,"ledger":6459},"39":{"batchIndex":9,"entry":30,"ledger":6459},"4":{"batchIndex":null,"entry":4,"ledger":6459},"40":{"batchIndex":0,"entry":31,"ledger":6459},"41":{"batchIndex":1,"entry":31,"ledger":6459},"42":{"batchIndex":2,"entry":31,"ledger":6459},"43":{"batchIndex":3,"entry":31,"ledger":6459},"44":{"batchIndex":4,"entry":31,"ledger":6459},"45":{"batchIndex":5,"entry":31,"ledger":6459},"46":{"batchIndex":6,"entry":31,"ledger":6459},"47":{"batchIndex":7,"entry":31,"ledger":6459},"48":{"batchIndex":8,"entry":31,"ledger":6459},"49":{"batchIndex":9,"entry":31,"ledger":6459},"5":{"batchIndex":null,"entry":5,"ledger":6459},"50":{"batchIndex":0,"entry":32,"ledger":6459},"51":{"batchIndex":1,"entry":32,"ledger":6459},"52":{"batchIndex":2,"entry":32,"ledger":6459},"53":{"batchIndex":3,"entry":32,"ledger":6459},"54":{"batchIndex":4,"entry":32,"ledger":6459},"55":{"batchIndex":5,"entry":32,"ledger":6459},"56":{"batchIndex":6,"entry":32,"ledger":6459},"57":{"batchIndex":7,"entry":32,"ledger":6459},"58":{"batchIndex":8,"entry":32,"ledger":6459},"59":{"batchIndex":9,"entry":32,"ledger":6459},"6":{"batchIndex":null,"entry":6,"ledger":6459},"7":{"batchIndex":null,"entry":7,"ledger":6459},"8":{"batchIndex":null,"entry":8,"ledger":6459},"9":{"batchIndex":null,"entry":9,"ledger":6459}},"unbatched":30},"parsed":{"markDelete":"6459:9","ranges":["(6459:11..6459:13]","(6459:14..6459:15]","(6459:19..6459:24]","(6459:31..6459:32]"]},"peekCursorAfter":{"active":false,"cursorLedger":6461,"cursorLedgerLastEntry":2,"individuallyDeletedMessages":"[(6459:11..6459:13],(6459:14..6459:15],(6459:19..6459:24],(6459:31..6459:32]]","lastLedgerSwitchTimestamp":"2026-10-16T13:50:10.751Z","markDeletePosition":"6459:9","messagesConsumedCounter":19,"numberOfEntriesSinceFirstNotAckedMessage":24,"pendingReadOps":0,"properties":{},"readPosition":"6459:33","state":"Open","subscriptionHavePendingRead":false,"subscriptionHavePendingReplayRead":false,"totalNonContiguousDeletedMessagesRange":4,"waitingReadOp":false},"peekCursorBefore":{"active":false,"cursorLedger":6461,"cursorLedgerLastEntry":2,"individuallyDeletedMessages":"[(6459:11..6459:13],(6459:14..6459:15],(6459:19..6459:24],(6459:31..6459:32]]","lastLedgerSwitchTimestamp":"2026-10-16T13:50:10.751Z","markDeletePosition":"6459:9","messagesConsumedCounter":19,"numberOfEntriesSinceFirstNotAckedMessage":24,"pendingReadOps":0,"properties":{},"readPosition":"6459:33","state":"Open","subscriptionHavePendingRead":false,"subscriptionHavePendingReplayRead":false,"totalNonContiguousDeletedMessagesRange":4,"waitingReadOp":false},"peekCursorUnchanged":true,"peekEnd":{"body":"{\"reason\":\"Message not found\"}","position":15,"status":404},"peekEntries":[{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:10","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.755Z","x-pulsar-sequence-id":"10","x-pulsar-txn-uncommitted":"false"},"is":[10],"messageId":"6459:10","peekPosition":1},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:11","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.757Z","x-pulsar-sequence-id":"11","x-pulsar-txn-uncommitted":"false"},"is":[11],"messageId":"6459:11","peekPosition":2},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:14","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.764Z","x-pulsar-sequence-id":"14","x-pulsar-txn-uncommitted":"false"},"is":[14],"messageId":"6459:14","peekPosition":3},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:16","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.769Z","x-pulsar-sequence-id":"16","x-pulsar-txn-uncommitted":"false"},"is":[16],"messageId":"6459:16","peekPosition":4},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:17","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.772Z","x-pulsar-sequence-id":"17","x-pulsar-txn-uncommitted":"false"},"is":[17],"messageId":"6459:17","peekPosition":5},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:18","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.774Z","x-pulsar-sequence-id":"18","x-pulsar-txn-uncommitted":"false"},"is":[18],"messageId":"6459:18","peekPosition":6},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:19","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.777Z","x-pulsar-sequence-id":"19","x-pulsar-txn-uncommitted":"false"},"is":[19],"messageId":"6459:19","peekPosition":7},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:25","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.796Z","x-pulsar-sequence-id":"25","x-pulsar-txn-uncommitted":"false"},"is":[25],"messageId":"6459:25","peekPosition":8},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:26","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.799Z","x-pulsar-sequence-id":"26","x-pulsar-txn-uncommitted":"false"},"is":[26],"messageId":"6459:26","peekPosition":9},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:27","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.802Z","x-pulsar-sequence-id":"27","x-pulsar-txn-uncommitted":"false"},"is":[27],"messageId":"6459:27","peekPosition":10},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:28","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.805Z","x-pulsar-sequence-id":"28","x-pulsar-txn-uncommitted":"false"},"is":[28],"messageId":"6459:28","peekPosition":11},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:29","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.808Z","x-pulsar-sequence-id":"29","x-pulsar-txn-uncommitted":"false"},"is":[29],"messageId":"6459:29","peekPosition":12},{"batched":true,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-batch-size":"150","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:30","x-pulsar-num-batch-message":"10","x-pulsar-producer-name":"standalone-2280-2945","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.816Z","x-pulsar-sequence-id":"0","x-pulsar-txn-uncommitted":"false"},"is":[30,31,32,33,34,35,36,37,38,39],"messageId":"6459:30","peekPosition":13},{"batched":true,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-batch-size":"150","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:31","x-pulsar-num-batch-message":"10","x-pulsar-producer-name":"standalone-2280-2945","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.818Z","x-pulsar-sequence-id":"1","x-pulsar-txn-uncommitted":"false"},"is":[40,41,42,43,44,45,46,47,48,49],"messageId":"6459:31","peekPosition":14}],"predictedEntries":[{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:10","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.755Z","x-pulsar-sequence-id":"10","x-pulsar-txn-uncommitted":"false"},"is":[10],"messageId":"6459:10","position":"6459:10"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:11","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.757Z","x-pulsar-sequence-id":"11","x-pulsar-txn-uncommitted":"false"},"is":[11],"messageId":"6459:11","position":"6459:11"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:14","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.764Z","x-pulsar-sequence-id":"14","x-pulsar-txn-uncommitted":"false"},"is":[14],"messageId":"6459:14","position":"6459:14"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:16","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.769Z","x-pulsar-sequence-id":"16","x-pulsar-txn-uncommitted":"false"},"is":[16],"messageId":"6459:16","position":"6459:16"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:17","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.772Z","x-pulsar-sequence-id":"17","x-pulsar-txn-uncommitted":"false"},"is":[17],"messageId":"6459:17","position":"6459:17"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:18","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.774Z","x-pulsar-sequence-id":"18","x-pulsar-txn-uncommitted":"false"},"is":[18],"messageId":"6459:18","position":"6459:18"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:19","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.777Z","x-pulsar-sequence-id":"19","x-pulsar-txn-uncommitted":"false"},"is":[19],"messageId":"6459:19","position":"6459:19"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:25","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.796Z","x-pulsar-sequence-id":"25","x-pulsar-txn-uncommitted":"false"},"is":[25],"messageId":"6459:25","position":"6459:25"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:26","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.799Z","x-pulsar-sequence-id":"26","x-pulsar-txn-uncommitted":"false"},"is":[26],"messageId":"6459:26","position":"6459:26"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:27","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.802Z","x-pulsar-sequence-id":"27","x-pulsar-txn-uncommitted":"false"},"is":[27],"messageId":"6459:27","position":"6459:27"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:28","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.805Z","x-pulsar-sequence-id":"28","x-pulsar-txn-uncommitted":"false"},"is":[28],"messageId":"6459:28","position":"6459:28"},{"batched":false,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:29","x-pulsar-producer-name":"standalone-2280-2944","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.808Z","x-pulsar-sequence-id":"29","x-pulsar-txn-uncommitted":"false"},"is":[29],"messageId":"6459:29","position":"6459:29"},{"batched":true,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-batch-size":"150","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:30","x-pulsar-num-batch-message":"10","x-pulsar-producer-name":"standalone-2280-2945","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.816Z","x-pulsar-sequence-id":"0","x-pulsar-txn-uncommitted":"false"},"is":[30,31,32,33,34,35,36,37,38,39],"messageId":"6459:30","position":"6459:30"},{"batched":true,"headers":{"x-pulsar-base64-schema-version":"","x-pulsar-batch-size":"150","x-pulsar-is-encrypted":"false","x-pulsar-message-id":"6459:31","x-pulsar-num-batch-message":"10","x-pulsar-producer-name":"standalone-2280-2945","x-pulsar-property":"{}","x-pulsar-publish-time":"2026-10-16T13:50:10.818Z","x-pulsar-sequence-id":"1","x-pulsar-txn-uncommitted":"false"},"is":[40,41,42,43,44,45,46,47,48,49],"messageId":"6459:31","position":"6459:31"}],"sets":{"entryLevelMatch":true,"expectedFromAckPattern":[10,11,14,16,17,18,19,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,42,43,45,46,48,49],"peek":[10,11,14,16,17,18,19,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49],"peekEntryIds":["6459:10","6459:11","6459:14","6459:16","6459:17","6459:18","6459:19","6459:25","6459:26","6459:27","6459:28","6459:29","6459:30","6459:31"],"peekExtra":[41,44,47],"peekMissing":[],"predictedEntryIds":["6459:10","6459:11","6459:14","6459:16","6459:17","6459:18","6459:19","6459:25","6459:26","6459:27","6459:28","6459:29","6459:30","6459:31"],"predictedExtra":[41,44,47],"predictedFromCursor":[10,11,14,16,17,18,19,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49],"predictedMissing":[]},"skippedByCursor":["6459:0","6459:1","6459:2","6459:3","6459:4","6459:5","6459:6","6459:7","6459:8","6459:9","6459:12","6459:13","6459:15","6459:20","6459:21","6459:22","6459:23","6459:24","6459:32"],"statsBiz":{"allowOutOfOrderDelivery":false,"backlogSize":1478,"blockedSubscriptionOnUnackedMsgs":false,"bytesOutCounter":2108,"chunkedMessageRate":0.0,"consumers":[],"consumersAfterMarkDeletePosition":{},"delayedMessageIndexSizeInBytes":0,"dispatchThrottledBytesEventsByBrokerLimit":0,"dispatchThrottledBytesEventsBySubscriptionLimit":0,"dispatchThrottledBytesEventsByTopicLimit":0,"dispatchThrottledMsgEventsByBrokerLimit":0,"dispatchThrottledMsgEventsBySubscriptionLimit":0,"dispatchThrottledMsgEventsByTopicLimit":0,"drainingHashesClearedTotal":0,"drainingHashesCount":0,"drainingHashesUnackedMessages":0,"durable":true,"earliestMsgPublishTimeInBacklog":0,"filterAcceptedMsgCount":0,"filterProcessedMsgCount":0,"filterRejectedMsgCount":0,"filterRescheduledMsgCount":0,"isDurable":true,"isReplicated":false,"lastAckedTimestamp":0,"lastConsumedFlowTimestamp":1792158610874,"lastConsumedTimestamp":0,"lastExpireTimestamp":0,"lastMarkDeleteAdvancedTimestamp":1792158610884,"messageAckRate":0.0,"msgBacklog":14,"msgBacklogNoDelayed":14,"msgDelayed":0,"msgExpired":0,"msgInReplay":0,"msgOutCounter":60,"msgRateExpired":0.0,"msgRateOut":0.0,"msgRateRedeliver":0.0,"msgThroughputOut":0.0,"nonContiguousDeletedMessagesRanges":4,"nonContiguousDeletedMessagesRangesSerializedSize":0,"replicated":false,"subscriptionProperties":{},"totalMsgExpired":0,"type":"Shared","unackedMessages":0},"statsPreciseBiz":{"allowOutOfOrderDelivery":false,"backlogSize":1478,"blockedSubscriptionOnUnackedMsgs":false,"bytesOutCounter":2108,"chunkedMessageRate":0.0,"consumers":[],"consumersAfterMarkDeletePosition":{},"delayedMessageIndexSizeInBytes":0,"dispatchThrottledBytesEventsByBrokerLimit":0,"dispatchThrottledBytesEventsBySubscriptionLimit":0,"dispatchThrottledBytesEventsByTopicLimit":0,"dispatchThrottledMsgEventsByBrokerLimit":0,"dispatchThrottledMsgEventsBySubscriptionLimit":0,"dispatchThrottledMsgEventsByTopicLimit":0,"drainingHashesClearedTotal":0,"drainingHashesCount":0,"drainingHashesUnackedMessages":0,"durable":true,"earliestMsgPublishTimeInBacklog":0,"filterAcceptedMsgCount":0,"filterProcessedMsgCount":0,"filterRejectedMsgCount":0,"filterRescheduledMsgCount":0,"isDurable":true,"isReplicated":false,"lastAckedTimestamp":0,"lastConsumedFlowTimestamp":1792158610874,"lastConsumedTimestamp":0,"lastExpireTimestamp":0,"lastMarkDeleteAdvancedTimestamp":1792158610884,"messageAckRate":0.0,"msgBacklog":14,"msgBacklogNoDelayed":14,"msgDelayed":0,"msgExpired":0,"msgInReplay":0,"msgOutCounter":60,"msgRateExpired":0.0,"msgRateOut":0.0,"msgRateRedeliver":0.0,"msgThroughputOut":0.0,"nonContiguousDeletedMessagesRanges":4,"nonContiguousDeletedMessagesRangesSerializedSize":0,"replicated":false,"subscriptionProperties":{},"totalMsgExpired":0,"type":"Shared","unackedMessages":0},"subsAfter":["biz","keepalive"],"subsBefore":["biz","keepalive"],"verdict":"constrained"},"id":"V10b"}
+P0-PROCS v10b {"pgrepBefore":{"code":1,"stdout":""},"stragglers":false}
+P0-CLEANUP v10b Ok(Object {"ns": String("public/penguin-p0-rs-v10b-21552-1792158610614"), "steps": Array [Object {"kind": String("persistent"), "status": Number(204), "topic": String("v10b")}, Object {"attempt": Number(0), "namespace": String("public/penguin-p0-rs-v10b-21552-1792158610614"), "status": Number(204)}], "transientErrors": Array [], "verifiedGone": Bool(true)})
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 46.21s
+

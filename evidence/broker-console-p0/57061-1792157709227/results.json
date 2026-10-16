@@ -1,0 +1,16 @@
+{
+  "runId": "57061-1792157709227",
+  "startedAt": "2026-10-16T13:35:09.227Z",
+  "finishedAt": "2026-10-16T13:35:26.282Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V12c",
+      "verdict": "confirmed",
+      "summary": "file: 10573999 B jar -> 3 chunks (5242844 + 5242844 + 88311 B) at 6438:0, 6438:1, 6438:2; reassembled by uuid/chunk-id byte-equal to the original: true (sha256 d33d47a9720a3925…; reverse read order also equal: true); examinemessage earliest/1 is chunk 0 only: true (5242844 B); msgInCounter 3 (counts chunks). perf: 6 msgs x 6000000 B -> 12 entries; every reassembled message 6000000 B, A-Z, identical: true; msgInCounter 12.",
+      "evidence": [
+        "V12c-chunking.json"
+      ]
+    }
+  ]
+}

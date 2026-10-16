@@ -1,0 +1,16 @@
+{
+  "runId": "26559-1792137111764",
+  "startedAt": "2026-10-16T07:51:51.764Z",
+  "finishedAt": "2026-10-16T07:51:52.285Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V13",
+      "verdict": "confirmed",
+      "summary": "all four types uploaded and fetched by version; avro v1/v2 200/200 fetch true/true; json 200/200 {\"version\":{\"version\":0}}; protobuf_native 200/200 {\"version\":{\"version\":0}}; key_value 200/200 {\"version\":{\"version\":0}}",
+      "evidence": [
+        "V13-schemas.json"
+      ]
+    }
+  ]
+}

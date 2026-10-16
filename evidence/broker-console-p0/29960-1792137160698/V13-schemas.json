@@ -1,0 +1,99 @@
+{
+  "avroV1": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "avroV2": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":1}}"
+  },
+  "latest": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792137161742,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0": {
+    "version": 0,
+    "type": "AVRO",
+    "timestamp": 1792137161673,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+    "properties": {}
+  },
+  "byVersion1": {
+    "version": 1,
+    "type": "AVRO",
+    "timestamp": 1792137161742,
+    "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+    "properties": {}
+  },
+  "byVersion0Status": 200,
+  "byVersion1Status": 200,
+  "allVersions": {
+    "getSchemaResponses": [
+      {
+        "version": 0,
+        "type": "AVRO",
+        "timestamp": 1792137161673,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+        "properties": {}
+      },
+      {
+        "version": 1,
+        "type": "AVRO",
+        "timestamp": 1792137161742,
+        "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"},{\"name\":\"note\",\"type\":[\"null\",\"string\"],\"default\":null}]}",
+        "properties": {}
+      }
+    ]
+  },
+  "json": {
+    "status": 200,
+    "body": "{\"version\":{\"version\":0}}"
+  },
+  "jsonRT": {
+    "upload": {
+      "status": 200,
+      "body": "{\"version\":{\"version\":0}}"
+    },
+    "fetch": {
+      "status": 200,
+      "type": "JSON",
+      "data": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}",
+      "properties": {}
+    },
+    "ok": true
+  },
+  "fileDescriptorSetBase64": "Ci4KC29yZGVyLnByb3RvIhcKBU9yZGVyEg4KAmlkGAEgASgDUgJpZGIGcHJvdG8z",
+  "protoRT": {
+    "upload": {
+      "status": 200,
+      "body": "{\"version\":{\"version\":0}}"
+    },
+    "fetch": {
+      "status": 200,
+      "type": "PROTOBUF_NATIVE",
+      "data": "{\"fileDescriptorSet\":\"Ci4KC29yZGVyLnByb3RvIhcKBU9yZGVyEg4KAmlkGAEgASgDUgJpZGIGcHJvdG8z\",\"rootMessageTypeName\":\"Order\",\"rootFileDescriptorName\":\"order.proto\"}",
+      "properties": {}
+    },
+    "ok": true
+  },
+  "kvRT": {
+    "upload": {
+      "status": 200,
+      "body": "{\"version\":{\"version\":0}}"
+    },
+    "fetch": {
+      "status": 200,
+      "type": "KEY_VALUE",
+      "data": "{\"key\":{\"type\":\"record\",\"name\":\"OrderKey\",\"fields\":[{\"name\":\"k\",\"type\":\"string\"}]},\"value\":{\"type\":\"record\",\"name\":\"OrderValue\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}}",
+      "properties": {
+        "value.schema.type": "AVRO",
+        "kv.encoding.type": "SEPARATED",
+        "key.schema.type": "AVRO"
+      }
+    },
+    "ok": true
+  }
+}

@@ -1,0 +1,157 @@
+{
+  "singleTopic": {
+    "producedAt": 1792160005464,
+    "firstPublishTime": "2026-10-16T14:13:23.402Z",
+    "immediately": {
+      "false": {
+        "status": 200,
+        "ms": 11.5,
+        "topicEarliest": 0,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": 0
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 0
+          }
+        }
+      },
+      "true": {
+        "status": 200,
+        "ms": 15.5,
+        "topicEarliest": 1792160003402,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": -1
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 1792160003402
+          }
+        }
+      }
+    },
+    "afterSecs": 23.1,
+    "later": {
+      "false": {
+        "status": 200,
+        "topicEarliest": 0,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": 0
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 0
+          }
+        }
+      },
+      "true": {
+        "status": 200,
+        "topicEarliest": 1792160003402,
+        "oldestBacklogMessageAgeSeconds": -1,
+        "oldestBacklogMessageSubscriptionName": null,
+        "subs": {
+          "caught-up": {
+            "msgBacklog": 0,
+            "earliestMsgPublishTimeInBacklog": -1
+          },
+          "with-backlog": {
+            "msgBacklog": 20,
+            "earliestMsgPublishTimeInBacklog": 1792160003402
+          }
+        }
+      }
+    }
+  },
+  "partitioned": {
+    "status": 200,
+    "topicEarliest": 1792160006532,
+    "oldestBacklogMessageAgeSeconds": 0,
+    "oldestBacklogMessageSubscriptionName": null,
+    "subs": {
+      "s": {
+        "msgBacklog": 10,
+        "earliestMsgPublishTimeInBacklog": 1792160006532
+      }
+    }
+  },
+  "bulk": {
+    "topics": 1000,
+    "perfExit": 0,
+    "perfStderrTail": "",
+    "unexpectedTopics": [],
+    "timing": {
+      "false": {
+        "n": 3,
+        "min": 694.6032500000001,
+        "median": 773.8426250000011,
+        "p95": 773.9907500000008,
+        "max": 773.9907500000008,
+        "reps": [
+          {
+            "ms": 773.9907500000008,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          },
+          {
+            "ms": 694.6032500000001,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          },
+          {
+            "ms": 773.8426250000011,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 0,
+            "earliestMissing": 1000
+          }
+        ]
+      },
+      "true": {
+        "n": 3,
+        "min": 789.3721670000014,
+        "median": 865.8736250000002,
+        "p95": 928.6916669999991,
+        "max": 928.6916669999991,
+        "reps": [
+          {
+            "ms": 928.6916669999991,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          },
+          {
+            "ms": 789.3721670000014,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          },
+          {
+            "ms": 865.8736250000002,
+            "errors": 0,
+            "withBacklog": 1000,
+            "earliestSet": 1000,
+            "earliestMissing": 0
+          }
+        ]
+      }
+    }
+  }
+}

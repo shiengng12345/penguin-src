@@ -1,0 +1,31 @@
+[
+  {
+    "part": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": 4716,
+      "entryId": 7,
+      "partitionIndex": 0,
+      "batchSize": 0,
+      "batchIndex": -1
+    }
+  },
+  {
+    "part": 1,
+    "status": 200,
+    "body": {
+      "ledgerId": 4717,
+      "entryId": 3,
+      "partitionIndex": 1,
+      "batchSize": 0,
+      "batchIndex": -1
+    }
+  },
+  {
+    "part": "parent",
+    "status": 405,
+    "body": {
+      "reason": "Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition"
+    }
+  }
+]

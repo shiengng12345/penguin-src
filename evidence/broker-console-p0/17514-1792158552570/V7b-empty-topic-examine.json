@@ -1,0 +1,27 @@
+[
+  {
+    "topic": "v7b-empty",
+    "init": "latest",
+    "status": 412,
+    "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}"
+  },
+  {
+    "topic": "v7b-empty",
+    "init": "earliest",
+    "status": 412,
+    "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}"
+  },
+  {
+    "topic": "v7b-emptyp-partition-0",
+    "init": "latest",
+    "status": 412,
+    "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}"
+  },
+  {
+    "topic": "v7b-empty",
+    "init": "latest",
+    "afterOneMessage": true,
+    "status": 200,
+    "id": "6444:0"
+  }
+]

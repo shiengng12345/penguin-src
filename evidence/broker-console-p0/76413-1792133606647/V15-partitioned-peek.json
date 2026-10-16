@@ -1,0 +1,7 @@
+{
+  "parent": [
+    405,
+    "{\"reason\":\"Peek messages on a partitioned topic is not allowed\"}"
+  ],
+  "p0": 200
+}

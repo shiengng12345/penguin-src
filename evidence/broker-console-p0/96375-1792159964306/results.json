@@ -1,0 +1,16 @@
+{
+  "runId": "96375-1792159964306",
+  "startedAt": "2026-10-16T14:12:44.306Z",
+  "finishedAt": "2026-10-16T14:13:04.024Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V8b",
+      "verdict": "confirmed",
+      "summary": "v8b [ts = first publish] -> 200 6465:0 (read 200 6465:0 ; LAC 6465:9) | v8b [ts < first publish (first - 1 ms)] -> 200 6465:0 (read 200 6465:0 ; LAC 6465:9) | v8b [ts = 0] -> 200 -1:-1 (read 404  {\"reason\":\"Message id not found\"}; LAC 6465:9) | v8b [ts = last publish] -> 200 6465:9 (read 200 6465:9 ; LAC 6465:9) | v8b [ts > last publish (last + 1 ms)] -> 200 6465:10 (read 500  {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6465:9 when reading entry 10\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: ; LAC 6465:9) | v8b [ts = now + 1 h] -> 200 6465:10 (read 500  {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6465:9 when reading entry 10\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: ; LAC 6465:9) | v8b-empty [empty topic, ts = now] -> 200 6467:0 (read 500  {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6467:-1 when reading entry 0\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: ; LAC 6467:-1) | v8b-empty [empty topic, ts = 0] -> 200 -1:-1 (read 404  {\"reason\":\"Message id not found\"}; LAC 6467:-1) | v8b-part-partition-0 [empty partition, ts = 0] -> 200 -1:-1 (read 404  {\"reason\":\"Message id not found\"}; LAC 6469:-1) | v8b-part-partition-0 [empty partition, ts = now] -> 200 6469:0 (read 500  {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6469:-1 when reading entry 0\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: ; LAC 6469:-1) | v8b-part-partition-1 [non-empty sibling partition, ts = 0] -> 200 -1:-1 (read 404  {\"reason\":\"Message id not found\"}; LAC 6470:2) | v8b-trim [trimmed: ts = first publish (in a trimmed ledger)] -> 200 6475:0 (read 200 6475:0 ; LAC 6475:4) | v8b-trim [trimmed: ts = 0] -> 200 -1:-1 (read 404  {\"reason\":\"Message id not found\"}; LAC 6475:4) | v8b-trim [trimmed: ts = last publish] -> 200 6475:4 (read 200 6475:4 ; LAC 6475:4) | v8b-trim [trimmed: ts > last publish] -> 200 6475:5 (read 500  {\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 6475:4 when reading entry 5\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: L; LAC 6475:4)",
+      "evidence": [
+        "V8b-messageid-edges.json"
+      ]
+    }
+  ]
+}

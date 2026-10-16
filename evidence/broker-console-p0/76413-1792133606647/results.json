@@ -1,0 +1,72 @@
+{
+  "runId": "76413-1792133606647",
+  "startedAt": "2026-10-16T06:53:26.648Z",
+  "finishedAt": "2026-10-16T06:57:35.140Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V7",
+      "verdict": "confirmed",
+      "summary": "[{\"init\":\"latest\",\"pos\":1,\"expectEntry\":49,\"status\":200,\"id\":\"4784:49\",\"entry\":49,\"pub\":\"2026-10-16T06:53:27.977Z\"},{\"init\":\"latest\",\"pos\":10,\"expectEntry\":40,\"status\":200,\"id\":\"4784:40\",\"entry\":40,\"pub\":\"2026-10-16T06:53:27.963Z\"},{\"init\":\"earliest\",\"pos\":1,\"expectEntry\":0,\"status\":200,\"id\":\"4784:0\",\"entry\":0,\"pub\":\"2026-10-16T06:53:27.883Z\"}]",
+      "evidence": [
+        "V7-examinemessage.json"
+      ]
+    },
+    {
+      "id": "V8",
+      "verdict": "confirmed",
+      "summary": "[{\"part\":0,\"status\":200,\"body\":{\"ledgerId\":4785,\"entryId\":6,\"partitionIndex\":0,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T06:53:35.48Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T06:53:31.049Z\",\"prevBeforeMid\":true},{\"part\":1,\"status\":200,\"body\":{\"ledgerId\":4786,\"entryId\":4,\"partitionIndex\":1,\"batchSize\":0,\"batchIndex\":-1},\"pubAt\":\"2026-10-16T06:53:35.462Z\",\"atOrAfterMid\":true,\"pubPrev\":\"2026-10-16T06:53:31.055Z\",\"prevBeforeMid\":true},{\"mid\":1792133612999,\"midIso\":\"2026-10-16T06:53:32.999Z\"},{\"part\":\"parent\",\"status\":405,\"body\":{\"reason\":\"Get message ID by timestamp on a partitioned topic is not allowed, please try do it on specific topic partition\"}}]",
+      "evidence": [
+        "V8-messageid-by-time.json"
+      ]
+    },
+    {
+      "id": "V9",
+      "verdict": "blocked",
+      "summary": "peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9-peek-missing-sub.json"
+      ]
+    },
+    {
+      "id": "V9b",
+      "verdict": "blocked",
+      "summary": "policy read back off; peek status 200; subscription created by peek: true; subs before=[] after=[\"does-not-exist\"]",
+      "evidence": [
+        "V9b-peek-policy-off.json"
+      ]
+    },
+    {
+      "id": "V9c",
+      "verdict": "confirmed",
+      "summary": "no endpoint created the topic. [{\"endpoint\":\"examinemessage latest/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"messageid/{now}\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"ledger/1/entry/0\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"subscription/x/position/1\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"internalStats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false},{\"endpoint\":\"stats\",\"status\":404,\"body\":\"{\\\"reason\\\":\\\"Topic persistent://public/penguin-p0-76413-1792133606647/v9c-missing not found\\\"}\",\"createdTopic\":false}]",
+      "evidence": [
+        "V9c-missing-topic.json"
+      ]
+    },
+    {
+      "id": "V10",
+      "verdict": "confirmed",
+      "summary": "peeks 200,200,200; cursor unchanged: true; backlogBefore 40",
+      "evidence": [
+        "V10-peek-cursor.json"
+      ]
+    },
+    {
+      "id": "V15",
+      "verdict": "confirmed",
+      "summary": "parent 405, partition-0 200",
+      "evidence": [
+        "V15-partitioned-peek.json"
+      ]
+    },
+    {
+      "id": "V16",
+      "verdict": "confirmed",
+      "summary": "Decision (sustained >= 200 entries/s AND metric B p95 <= 3000 ms): keep B-01/B-03. unbatched: sustained seq 450.5 / c4 1581.7 entries/s; metric B(c4) p95 573 ms (c1 p95 1211 ms); metric A p95 1562 ms (original rule met). batched: B(c4) p95 67 ms, c4 8394 real msgs/s. rollover integrity ok. ",
+      "evidence": [
+        "V16-admin-read-throughput.json"
+      ]
+    }
+  ]
+}

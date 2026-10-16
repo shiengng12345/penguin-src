@@ -80,3 +80,9 @@ infra/broker/secure/*.srl
 
 # Vitest cache, created by the Broker module's UI test runner (vitest.config.ts).
 .vitest/
+
+# Phase 0 Broker console probe request logs (up to ~56 MB each). Not committed: the
+# sha256 of every audit-cited log is recorded in docs/broker/console-redesign-phase0-report.md.
+evidence/**/admin-log*
+# The Rust live-probe logs are cited evidence (the repo-wide *.log rule above would drop them).
+!evidence/broker-console-p0/rust-*.log

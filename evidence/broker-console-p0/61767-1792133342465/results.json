@@ -1,0 +1,16 @@
+{
+  "runId": "61767-1792133342465",
+  "startedAt": "2026-10-16T06:49:02.467Z",
+  "finishedAt": "2026-10-16T06:53:15.765Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V16",
+      "verdict": "confirmed",
+      "summary": "Decision (sustained >= 200 entries/s AND metric B p95 <= 3000 ms): keep B-01/B-03. unbatched: sustained seq 407.3 / c4 1520.7 entries/s; metric B(c4) p95 574 ms (c1 p95 2531 ms); metric A p95 2393 ms (original rule met). batched: B(c4) p95 86 ms, c4 4280 real msgs/s. rollover integrity ok. ",
+      "evidence": [
+        "V16-admin-read-throughput.json"
+      ]
+    }
+  ]
+}

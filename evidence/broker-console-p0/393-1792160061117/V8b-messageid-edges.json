@@ -1,0 +1,427 @@
+[
+  {
+    "topic": "v8b",
+    "first": {
+      "id": "10514:0",
+      "pub": 1792160495074
+    },
+    "last": {
+      "id": "10514:9",
+      "pub": 1792160499936
+    }
+  },
+  {
+    "topic": "v8b",
+    "case": "ts = first publish",
+    "ts": 1792160495074,
+    "status": 200,
+    "body": {
+      "ledgerId": 10514,
+      "entryId": 0,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 200,
+      "id": "10514:0",
+      "pub": "2026-10-16T14:21:35.074Z",
+      "body": null
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b",
+    "case": "ts < first publish (first - 1 ms)",
+    "ts": 1792160495073,
+    "status": 200,
+    "body": {
+      "ledgerId": 10514,
+      "entryId": 0,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 200,
+      "id": "10514:0",
+      "pub": "2026-10-16T14:21:35.074Z",
+      "body": null
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b",
+    "case": "ts = 0",
+    "ts": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": -1,
+      "entryId": -1,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 404,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"Message id not found\"}"
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b",
+    "case": "ts = last publish",
+    "ts": 1792160499936,
+    "status": 200,
+    "body": {
+      "ledgerId": 10514,
+      "entryId": 9,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 200,
+      "id": "10514:9",
+      "pub": "2026-10-16T14:21:39.936Z",
+      "body": null
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b",
+    "case": "ts > last publish (last + 1 ms)",
+    "ts": 1792160499937,
+    "status": 200,
+    "body": {
+      "ledgerId": 10514,
+      "entryId": 10,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 500,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 10514:9 when reading entry 10\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException:"
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b",
+    "case": "ts = now + 1 h",
+    "ts": 1792164101872,
+    "status": 200,
+    "body": {
+      "ledgerId": 10514,
+      "entryId": 10,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 500,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 10514:9 when reading entry 10\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException:"
+    },
+    "lac": "10514:9",
+    "ledgers": [
+      [
+        10514,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-empty",
+    "case": "empty topic, ts = now",
+    "ts": 1792160501984,
+    "status": 200,
+    "body": {
+      "ledgerId": 10516,
+      "entryId": 0,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 500,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 10516:-1 when reading entry 0\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException:"
+    },
+    "lac": "10516:-1",
+    "ledgers": [
+      [
+        10516,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-empty",
+    "case": "empty topic, ts = 0",
+    "ts": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": -1,
+      "entryId": -1,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 404,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"Message id not found\"}"
+    },
+    "lac": "10516:-1",
+    "ledgers": [
+      [
+        10516,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-part-partition-0",
+    "case": "empty partition, ts = 0",
+    "ts": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": -1,
+      "entryId": -1,
+      "partitionIndex": 0,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 404,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"Message id not found\"}"
+    },
+    "lac": "10518:-1",
+    "ledgers": [
+      [
+        10518,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-part-partition-0",
+    "case": "empty partition, ts = now",
+    "ts": 1792160505715,
+    "status": 200,
+    "body": {
+      "ledgerId": 10518,
+      "entryId": 0,
+      "partitionIndex": 0,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 500,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 10518:-1 when reading entry 0\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException:"
+    },
+    "lac": "10518:-1",
+    "ledgers": [
+      [
+        10518,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-part-partition-1",
+    "case": "non-empty sibling partition, ts = 0",
+    "ts": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": -1,
+      "entryId": -1,
+      "partitionIndex": 1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 404,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"Message id not found\"}"
+    },
+    "lac": "10519:2",
+    "ledgers": [
+      [
+        10519,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "firstLedger": 10522,
+    "trimFirst": {
+      "id": "10522:0",
+      "pub": 1792160507157
+    },
+    "trimLast": {
+      "id": "10524:4",
+      "pub": 1792160512776
+    },
+    "truncateStatus": 204,
+    "ledgersAfterTrim": [
+      10524
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "case": "trimmed: ts = first publish (in a trimmed ledger)",
+    "ts": 1792160507157,
+    "status": 200,
+    "body": {
+      "ledgerId": 10524,
+      "entryId": 0,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 200,
+      "id": "10524:0",
+      "pub": "2026-10-16T14:21:52.737Z",
+      "body": null
+    },
+    "lac": "10524:4",
+    "ledgers": [
+      [
+        10524,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "case": "trimmed: ts = 0",
+    "ts": 0,
+    "status": 200,
+    "body": {
+      "ledgerId": -1,
+      "entryId": -1,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 404,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"Message id not found\"}"
+    },
+    "lac": "10524:4",
+    "ledgers": [
+      [
+        10524,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "case": "trimmed: ts = last publish",
+    "ts": 1792160512776,
+    "status": 200,
+    "body": {
+      "ledgerId": 10524,
+      "entryId": 4,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 200,
+      "id": "10524:4",
+      "pub": "2026-10-16T14:21:52.776Z",
+      "body": null
+    },
+    "lac": "10524:4",
+    "ledgers": [
+      [
+        10524,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "case": "trimmed: ts > last publish",
+    "ts": 1792160512777,
+    "status": 200,
+    "body": {
+      "ledgerId": 10524,
+      "entryId": 5,
+      "partitionIndex": -1,
+      "batchSize": 0,
+      "batchIndex": -1
+    },
+    "readReturned": {
+      "status": 500,
+      "id": null,
+      "pub": null,
+      "body": "{\"reason\":\"\\n --- An unexpected error occurred in the server ---\\n\\nMessage: LastConfirmedEntry is 10524:4 when reading entry 5\\n\\nStacktrace:\\n\\norg.apache.bookkeeper.mledger.ManagedLedgerException: "
+    },
+    "lac": "10524:4",
+    "ledgers": [
+      [
+        10524,
+        0
+      ]
+    ]
+  },
+  {
+    "topic": "v8b-trim",
+    "examineEarliestAfterTrim": {
+      "status": 200,
+      "body": "p0-msg",
+      "id": "10524:0"
+    }
+  }
+]

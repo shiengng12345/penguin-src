@@ -1,0 +1,16 @@
+{
+  "runId": "39950-1792160836597",
+  "startedAt": "2026-10-16T14:27:16.597Z",
+  "finishedAt": "2026-10-16T14:30:58.142Z",
+  "brokerVersion": "4.2.4",
+  "results": [
+    {
+      "id": "V6b",
+      "verdict": "constrained",
+      "summary": "broker {\"brokerDeleteInactiveTopicsMaxInactiveDurationSeconds\":\"\",\"brokerDeleteInactivePartitionedTopicMetadataEnabled\":\"false\",\"brokerDeleteInactiveTopicsEnabled\":\"true\",\"brokerDeleteInactiveTopicsFrequencySeconds\":\"60\",\"brokerDeleteInactiveTopicsMode\":\"delete_when_no_subscriptions\"}; namespace policy 200 \"\"; applied(v6b-plain)={\"inactiveTopicDeleteMode\":\"delete_when_no_subscriptions\",\"maxInactiveDurationSeconds\":60,\"deleteWhileInactive\":true}; applied(v6b-pinned)={\"inactiveTopicDeleteMode\":\"delete_when_no_subscriptions\",\"maxInactiveDurationSeconds\":60,\"deleteWhileInactive\":false}; gone after (s) {\"v6b-plain\":65.5,\"v6b-sent\":65.5}; v6b-part: partitions gone at [null,null]s, metadata {\"partitions\":2,\"deleted\":false}, listed true, partitioned-stats 200, partition-0 stats 200, partitions after reads [v6b-part-partition-0,v6b-part-partition-1], re-create partitioned 409, plain same name 409, partitions after attempts [v6b-part-partition-0,v6b-part-partition-1]; v6b-psent: partitions gone at [65.5,65.5]s, metadata {\"partitions\":2,\"deleted\":false}, listed true, partitioned-stats 200, partition-0 stats 404, partitions after reads [], re-create partitioned 409, plain same name 409, partitions after attempts []; v6b-pread: partitions gone at [65.5,65.5]s, metadata {\"partitions\":2,\"deleted\":false}, listed true, partitioned-stats 200, partition-0 stats 404, partitions after reads [], re-create partitioned 409, plain same name 409, partitions after attempts []; re-create GC'd plain -> 204; stats on GC'd topic -> 404; M7 partitioned over existing plain -> 409 {\"reason\":\"This topic already exists\"}",
+      "evidence": [
+        "V6b-inactive-topic-gc.json"
+      ]
+    }
+  ]
+}

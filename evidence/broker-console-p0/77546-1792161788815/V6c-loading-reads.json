@@ -1,0 +1,792 @@
+{
+  "gcFrequencySeconds": 60,
+  "statsUpdateFrequencyInSecs": 60,
+  "observeSecs": 200,
+  "setup": {
+    "v6c-p-control": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-list": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-bstats": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-stats": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-pstats": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-internal": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-p-examine": {
+      "create": 204,
+      "unload": 204
+    },
+    "v6c-q-control": {
+      "create": 204
+    },
+    "v6c-q-list": {
+      "create": 204
+    },
+    "v6c-q-bstats": {
+      "create": 204
+    },
+    "v6c-q-stats": {
+      "create": 204
+    },
+    "v6c-q-pstats": {
+      "create": 204
+    },
+    "v6c-q-internal": {
+      "create": 204
+    },
+    "v6c-q-examine": {
+      "create": 204
+    },
+    "v6c-q-p0stats": {
+      "create": 204
+    },
+    "v6c-q-p0internal": {
+      "create": 204
+    },
+    "v6c-q-p0examine": {
+      "create": 204
+    }
+  },
+  "baseline": [
+    {
+      "secs": 0,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 10,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 20.1,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 30.1,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 40.1,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 50.1,
+      "present": 27,
+      "loaded": []
+    },
+    {
+      "secs": 60.2,
+      "present": 27,
+      "loaded": []
+    }
+  ],
+  "loadedAtBaseline": [],
+  "reads": {
+    "v6c-p-control": {
+      "label": "none (control)",
+      "status": null
+    },
+    "v6c-q-control": {
+      "label": "none (control)",
+      "status": null
+    },
+    "v6c-p-bstats": {
+      "label": "broker-stats/topics",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-stats": {
+      "label": "/stats on the parent",
+      "status": 404,
+      "body": "{\"reason\":\"Topic persistent://public/penguin-p0-77546-1792161788815/v6c-q-stats not found\"}"
+    },
+    "v6c-p-pstats": {
+      "label": "partitioned-stats",
+      "status": 404,
+      "body": "{\"reason\":\"Partitioned Topic persistent://public/penguin-p0-77546-1792161788815/v6c-p-pstats not found\"}"
+    },
+    "v6c-q-internal": {
+      "label": "internalStats on the parent",
+      "status": 404,
+      "body": "{\"reason\":\"Topic persistent://public/penguin-p0-77546-1792161788815/v6c-q-internal not found\"}"
+    },
+    "v6c-p-list": {
+      "label": "topic list",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-list": {
+      "label": "topic list (+ partitioned list)",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-examine": {
+      "label": "examinemessage latest/1 on the parent",
+      "status": 405,
+      "body": "{\"reason\":\"Examine messages on a partitioned topic is not allowed, please try examine message on specific topic partition\"}"
+    },
+    "v6c-q-bstats": {
+      "label": "broker-stats/topics",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-p0internal": {
+      "label": "internalStats on partition-0",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-p0stats": {
+      "label": "/stats on partition-0",
+      "status": 200,
+      "body": null
+    },
+    "v6c-p-stats": {
+      "label": "/stats",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-p0examine": {
+      "label": "examinemessage latest/1 on partition-0",
+      "status": 412,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}"
+    },
+    "v6c-p-examine": {
+      "label": "examinemessage latest/1",
+      "status": 200,
+      "body": null
+    },
+    "v6c-p-internal": {
+      "label": "internalStats",
+      "status": 200,
+      "body": null
+    },
+    "v6c-q-pstats": {
+      "label": "partitioned-stats on the parent",
+      "status": 200,
+      "body": null
+    }
+  },
+  "table": [
+    {
+      "subject": "v6c-p-control",
+      "kind": "plain",
+      "read": "none (control)",
+      "status": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-list",
+      "kind": "plain",
+      "read": "topic list",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-bstats",
+      "kind": "plain",
+      "read": "broker-stats/topics",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-stats",
+      "kind": "plain",
+      "read": "/stats",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-pstats",
+      "kind": "plain",
+      "read": "partitioned-stats",
+      "status": 404,
+      "body": "{\"reason\":\"Partitioned Topic persistent://public/penguin-p0-77546-1792161788815/v6c-p-pstats not found\"}",
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-internal",
+      "kind": "plain",
+      "read": "internalStats",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-p-examine",
+      "kind": "plain",
+      "read": "examinemessage latest/1",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5
+      ],
+      "metadata": null
+    },
+    {
+      "subject": "v6c-q-control",
+      "kind": "partitioned",
+      "read": "none (control)",
+      "status": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-list",
+      "kind": "partitioned",
+      "read": "topic list (+ partitioned list)",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-bstats",
+      "kind": "partitioned",
+      "read": "broker-stats/topics",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-stats",
+      "kind": "partitioned",
+      "read": "/stats on the parent",
+      "status": 404,
+      "body": "{\"reason\":\"Topic persistent://public/penguin-p0-77546-1792161788815/v6c-q-stats not found\"}",
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-pstats",
+      "kind": "partitioned",
+      "read": "partitioned-stats on the parent",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2,
+        60.2
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5,
+        120.5
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-internal",
+      "kind": "partitioned",
+      "read": "internalStats on the parent",
+      "status": 404,
+      "body": "{\"reason\":\"Topic persistent://public/penguin-p0-77546-1792161788815/v6c-q-internal not found\"}",
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-examine",
+      "kind": "partitioned",
+      "read": "examinemessage latest/1 on the parent",
+      "status": 405,
+      "body": "{\"reason\":\"Examine messages on a partitioned topic is not allowed, please try examine message on specific topic partition\"}",
+      "loadedAfterRead": false,
+      "firstLoadedSecs": [
+        null,
+        null
+      ],
+      "deleted": false,
+      "goneAtSecs": [
+        null,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-p0stats",
+      "kind": "partitioned",
+      "read": "/stats on partition-0",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2,
+        null
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-p0internal",
+      "kind": "partitioned",
+      "read": "internalStats on partition-0",
+      "status": 200,
+      "body": null,
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2,
+        null
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    },
+    {
+      "subject": "v6c-q-p0examine",
+      "kind": "partitioned",
+      "read": "examinemessage latest/1 on partition-0",
+      "status": 412,
+      "body": "{\"reason\":\"Could not examine messages due to the total message is zero\"}",
+      "loadedAfterRead": true,
+      "firstLoadedSecs": [
+        60.2,
+        null
+      ],
+      "deleted": true,
+      "goneAtSecs": [
+        120.5,
+        null
+      ],
+      "metadata": {
+        "partitions": 2,
+        "deleted": false
+      }
+    }
+  ],
+  "polls": [
+    {
+      "secs": 0.1,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 10.1,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 20.1,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 30.1,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 40.1,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 50.2,
+      "loaded": [],
+      "missing": []
+    },
+    {
+      "secs": 60.2,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 70.2,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 80.2,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 90.3,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 100.3,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 110.3,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": []
+    },
+    {
+      "secs": 120.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 130.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 140.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 150.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 160.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 170.5,
+      "loaded": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 180.6,
+      "loaded": [],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    },
+    {
+      "secs": 190.6,
+      "loaded": [],
+      "missing": [
+        "v6c-p-stats",
+        "v6c-p-internal",
+        "v6c-p-examine",
+        "v6c-q-pstats-partition-0",
+        "v6c-q-pstats-partition-1",
+        "v6c-q-p0stats-partition-0",
+        "v6c-q-p0internal-partition-0",
+        "v6c-q-p0examine-partition-0"
+      ]
+    }
+  ]
+}
