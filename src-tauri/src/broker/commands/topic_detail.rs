@@ -63,7 +63,6 @@
 //! problem. Sampling continues with the remaining topics rather than
 //! aborting the whole report over one topic's failure.
 
-use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::anomaly::{self, Anomaly, AnomalyKind, IndeterminateCheck};
 use crate::broker::envelope::{BrokerError, BrokerErrorCode, BrokerSource, ResultEnvelope};
 use crate::broker::internal_stats::{self, InternalStats};
@@ -530,14 +529,7 @@ pub async fn broker_get_topic_detail(
 ) -> Result<ResultEnvelope<TopicDetailDto>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )
-    .map_err(|e| e.message)?;
+    let admin = super::admin_for_row(&row, token).map_err(|e| e.message)?;
 
     let topic_ref = TopicRef {
         tenant,
@@ -562,14 +554,7 @@ pub async fn broker_get_topic_detail_observe(
 ) -> Result<ResultEnvelope<TopicDetailDto>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )
-    .map_err(|e| e.message)?;
+    let admin = super::admin_for_row(&row, token).map_err(|e| e.message)?;
 
     let topic_ref = TopicRef {
         tenant,
@@ -687,14 +672,7 @@ pub async fn build_overview(
         ));
     }
 
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )
-    .map_err(|e| e.message)?;
+    let admin = super::admin_for_row(row, token).map_err(|e| e.message)?;
 
     let (anomalies, indeterminate, sample_warnings, topics_unavailable) =
         sample_overview(&admin, &tenant, &namespace, &page.items).await;

@@ -451,7 +451,8 @@ pub async fn broker_test_connection(
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
 
-    match capability::discover_with_config(
+    match capability::discover_with_config_pooled(
+        Some(crate::broker::admin_pool::connection_admin_pool(&row.id)),
         &row.admin_url,
         &row.broker_url,
         row.timeout_ms as u64,

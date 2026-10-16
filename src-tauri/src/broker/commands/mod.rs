@@ -54,6 +54,8 @@ pub use topic::*;
 pub use topic_detail::*;
 pub use topology::*;
 
+use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
+use crate::broker::envelope::BrokerError;
 use crate::broker::store::{self, ConnectionRow};
 
 /// Separate keychain namespace from the REST module's `"penguin-rest"` —
@@ -87,4 +89,41 @@ fn resolve_secret(secret_handle_id: Option<&str>) -> Result<Option<String>, Stri
         .map_err(|e| format!("keychain read failed: {e}"))?
         .map(Some)
         .ok_or_else(|| format!("keychain entry missing for handle {handle:?}"))
+}
+
+/// Builds the Admin adapter for a stored connection, sharing that
+/// connection's Rust-enforced four-request budget.
+pub(crate) fn admin_for_row(
+    row: &ConnectionRow,
+    token: Option<String>,
+) -> Result<PulsarAdminRest, BrokerError> {
+    Ok(PulsarAdminRest::new_with_ca(
+        row.admin_url.clone(),
+        row.timeout_ms as u64,
+        row.tls_verify,
+        token,
+        row.tls_ca_path.as_deref(),
+    )?
+    .with_pool(crate::broker::admin_pool::connection_admin_pool(&row.id)))
+}
+
+#[cfg(test)]
+mod admin_pool_routing_tests {
+    /// Review M4: no command builds an unpooled adapter. Every constructor
+    /// outside `admin_for_row` would bypass the four-request bound.
+    #[test]
+    fn every_command_builds_its_admin_adapter_through_the_pool() {
+        for (file, source) in [
+            ("topic.rs", include_str!("topic.rs")),
+            ("topic_detail.rs", include_str!("topic_detail.rs")),
+            ("topology.rs", include_str!("topology.rs")),
+            ("send.rs", include_str!("send.rs")),
+        ] {
+            let production = source.split("#[cfg(test)]").next().unwrap();
+            assert!(
+                !production.contains("PulsarAdminRest::new_with_ca("),
+                "{file} builds an unpooled adapter"
+            );
+        }
+    }
 }

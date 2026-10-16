@@ -262,10 +262,39 @@ pub async fn discover(
     .await
 }
 
+/// Unpooled discovery for callers without a stored connection (tests).
+/// Stored connections use the pooled variant.
+#[allow(clippy::too_many_arguments)]
+pub async fn discover_with_config(
+    admin_url: &str,
+    broker_url: &str,
+    timeout_ms: u64,
+    tls_verify: bool,
+    auth_type: &str,
+    token: Option<String>,
+    tls_ca_path: Option<&str>,
+    _read_only: bool,
+) -> Result<CapabilitySnapshot, BrokerError> {
+    discover_with_config_pooled(
+        None,
+        admin_url,
+        broker_url,
+        timeout_ms,
+        tls_verify,
+        auth_type,
+        token,
+        tls_ca_path,
+        _read_only,
+    )
+    .await
+}
+
 /// Full connection-aware capability discovery. Admin REST and binary
 /// protocol are measured independently: a successful Admin read never
 /// implies that Producer auth/TLS is configured or reachable.
-pub async fn discover_with_config(
+#[allow(clippy::too_many_arguments)]
+pub async fn discover_with_config_pooled(
+    pool: Option<std::sync::Arc<tokio::sync::Semaphore>>,
     admin_url: &str,
     broker_url: &str,
     timeout_ms: u64,
@@ -299,7 +328,11 @@ pub async fn discover_with_config(
         tls_verify,
         admin_token_for_auth(auth_type, token.clone()),
         tls_ca_path,
-    ) {
+    )
+    .map(|admin| match &pool {
+        Some(pool) => admin.with_pool(pool.clone()),
+        None => admin,
+    }) {
         Err(error) => {
             let reason = broker_error_classification(&error).to_string();
             warnings.push(format!("Admin REST client unavailable: {reason}"));

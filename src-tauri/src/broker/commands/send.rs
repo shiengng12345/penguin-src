@@ -6,9 +6,8 @@
 //! the one-shot producer path. Prepared bytes remain in memory only; a process
 //! restart therefore cannot silently resume a send.
 
-use crate::broker::adapters::pulsar::{
-    admin_rest::PulsarAdminRest,
-    binary::{self, BinaryClientConfig, BinaryError, ProduceOptions},
+use crate::broker::adapters::pulsar::binary::{
+    self, BinaryClientConfig, BinaryError, ProduceOptions,
 };
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::ports::{BrokerAdmin, TopicRef};
@@ -418,13 +417,7 @@ async fn topic_exists(
     topic: &SendTopic,
     token: Option<String>,
 ) -> Result<bool, BrokerError> {
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )?;
+    let admin = super::admin_for_row(row, token)?;
     let full_name = topic.full_name();
     if topic.persistent {
         let topics = admin.list_topics(&topic.tenant, &topic.namespace).await?;
@@ -463,14 +456,7 @@ async fn verify_raw_payload_schema(
     topic: &SendTopic,
     token: Option<String>,
 ) -> Result<(), SendErrorDto> {
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )
-    .map_err(|_| {
+    let admin = super::admin_for_row(row, token).map_err(|_| {
         error(
             "topicVerificationFailed",
             "The selected topic schema could not be verified before send.",

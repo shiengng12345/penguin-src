@@ -1082,3 +1082,97 @@ async fn schema_b1_path_segments_are_encoded_before_the_request_reaches_http() {
         "/admin/v2/schemas/tenant%2Fevil%3Fquery%23fragment/namespace%252Fshadow/orders%23next%3Fx%3D1/schema/7",
     );
 }
+
+#[tokio::test]
+async fn a_shared_pool_never_lets_more_than_four_requests_in_flight() {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = local_http_url(&listener);
+    let in_flight = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let server = {
+        let (in_flight, peak) = (in_flight.clone(), peak.clone());
+        tokio::spawn(async move {
+            let mut handlers = Vec::new();
+            for _ in 0..10 {
+                let (mut stream, _) = listener.accept().await.expect("accept");
+                let (in_flight, peak) = (in_flight.clone(), peak.clone());
+                handlers.push(tokio::spawn(async move {
+                    let now = in_flight.fetch_add(1, SeqCst) + 1;
+                    peak.fetch_max(now, SeqCst);
+                    let _ = read_request(&mut stream).await;
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    in_flight.fetch_sub(1, SeqCst);
+                    let _ = stream
+                        .write_all(&response(
+                            "200 OK",
+                            "Content-Type: application/json\r\n",
+                            b"[\"standalone\"]",
+                        ))
+                        .await;
+                }));
+            }
+            for handler in handlers {
+                handler.await.expect("handler");
+            }
+        })
+    };
+    let pool = Arc::new(tokio::sync::Semaphore::new(
+        crate::broker::admin_pool::ADMIN_MAX_IN_FLIGHT_PER_CONNECTION,
+    ));
+    let adapter = Arc::new(
+        PulsarAdminRest::new(url, 5_000, true, None)
+            .expect("adapter")
+            .with_pool(pool),
+    );
+    let calls: Vec<_> = (0..10)
+        .map(|_| {
+            let adapter = adapter.clone();
+            tokio::spawn(async move { adapter.list_clusters().await })
+        })
+        .collect();
+    for call in calls {
+        assert_eq!(
+            call.await.expect("join").expect("ok"),
+            vec!["standalone".to_string()]
+        );
+    }
+    server.await.expect("server");
+    let peak = peak.load(SeqCst);
+    assert!(peak <= 4, "peak in-flight was {peak}");
+    assert!(
+        peak >= 2,
+        "the fixture must overlap requests to prove anything (peak {peak})"
+    );
+}
+
+#[test]
+fn the_pool_is_one_semaphore_per_connection_id() {
+    use crate::broker::admin_pool::{connection_admin_pool, ADMIN_MAX_IN_FLIGHT_PER_CONNECTION};
+    let a1 = connection_admin_pool("pool-test-a");
+    let a2 = connection_admin_pool("pool-test-a");
+    let b = connection_admin_pool("pool-test-b");
+    assert!(std::sync::Arc::ptr_eq(&a1, &a2));
+    assert!(!std::sync::Arc::ptr_eq(&a1, &b));
+    assert_eq!(a1.available_permits(), ADMIN_MAX_IN_FLIGHT_PER_CONNECTION);
+}
+
+#[tokio::test]
+async fn waiting_for_a_permit_is_bounded_by_the_admin_timeout() {
+    let pool = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+    let _held = pool.clone().acquire_owned().await.unwrap();
+    let adapter = PulsarAdminRest::new("http://127.0.0.1:9".to_string(), 5_000, true, None)
+        .expect("adapter")
+        .with_pool(pool);
+    // The production wait is ADMIN_OPERATION_TIMEOUT_MS (10 s); the bound
+    // itself is what is under test, so use a short one.
+    let error = adapter
+        .acquire_admin_permit_within(std::time::Duration::from_millis(50))
+        .await
+        .expect_err("must time out, not wait forever");
+    assert_eq!(
+        error.code,
+        crate::broker::envelope::BrokerErrorCode::Timeout
+    );
+}

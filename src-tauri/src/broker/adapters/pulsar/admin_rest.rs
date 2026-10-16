@@ -27,6 +27,7 @@ pub struct PulsarAdminRest {
     token: Option<String>,
     guard: EndpointGuard,
     response_body_limit_bytes: u64,
+    pool: Option<std::sync::Arc<tokio::sync::Semaphore>>,
 }
 
 /// Generous upper bound on an Admin REST response body. Pulsar's admin
@@ -136,7 +137,51 @@ impl PulsarAdminRest {
             token,
             guard,
             response_body_limit_bytes: ADMIN_RESPONSE_BODY_LIMIT_BYTES,
+            pool: None,
         })
+    }
+
+    /// Shares the connection's Admin budget (`broker::admin_pool`). Every
+    /// request holds one permit from before it is sent until its body has
+    /// been read, so at most `ADMIN_MAX_IN_FLIGHT_PER_CONNECTION` requests
+    /// for one connection are ever in flight.
+    pub fn with_pool(mut self, pool: std::sync::Arc<tokio::sync::Semaphore>) -> Self {
+        self.pool = Some(pool);
+        self
+    }
+
+    pub(crate) async fn acquire_admin_permit(
+        &self,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, BrokerError> {
+        self.acquire_admin_permit_within(std::time::Duration::from_millis(
+            crate::broker::observe::ADMIN_OPERATION_TIMEOUT_MS,
+        ))
+        .await
+    }
+
+    pub(crate) async fn acquire_admin_permit_within(
+        &self,
+        wait: std::time::Duration,
+    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, BrokerError> {
+        match &self.pool {
+            None => Ok(None),
+            Some(pool) => match tokio::time::timeout(wait, pool.clone().acquire_owned()).await {
+                Ok(Ok(permit)) => Ok(Some(permit)),
+                Ok(Err(_)) => Err(BrokerError {
+                    code: BrokerErrorCode::SourceUnavailable,
+                    message: "Admin request pool is closed".to_string(),
+                    retryable: true,
+                }),
+                Err(_) => Err(BrokerError {
+                    code: BrokerErrorCode::Timeout,
+                    message: format!(
+                        "No Admin request slot freed within {} ms (4 requests already in flight for this connection)",
+                        wait.as_millis()
+                    ),
+                    retryable: true,
+                }),
+            },
+        }
     }
 
     #[cfg(test)]
@@ -164,6 +209,7 @@ impl PulsarAdminRest {
     /// so there is exactly one place that builds a URL and exactly one place
     /// that decides whether it may be sent.
     async fn get_raw(&self, request: &AdminRequest) -> Result<String, BrokerError> {
+        let _permit = self.acquire_admin_permit().await?;
         let path = request.path_and_query();
         let url = format!("{}{}", self.base, path);
         self.guard.check(&url)?;

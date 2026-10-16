@@ -166,13 +166,7 @@ async fn fetch_tenants(
     row: &ConnectionRow,
     token: Option<String>,
 ) -> Result<Vec<String>, BrokerError> {
-    let admin = crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )?;
+    let admin = super::admin_for_row(row, token)?;
     admin.list_tenants().await
 }
 
@@ -181,13 +175,7 @@ async fn fetch_namespaces(
     tenant: &str,
     token: Option<String>,
 ) -> Result<Vec<String>, BrokerError> {
-    let admin = crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )?;
+    let admin = super::admin_for_row(row, token)?;
     admin.list_namespaces(tenant).await
 }
 

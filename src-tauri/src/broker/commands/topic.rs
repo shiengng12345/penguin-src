@@ -7,7 +7,6 @@
 //! here is the topic-specific part: the fetch (both admin REST list calls)
 //! and the render (fold partitions + paginate).
 
-use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::cache::{self, CacheScope};
 use crate::broker::envelope::{BrokerError, BrokerSource, ResultEnvelope};
 use crate::broker::observe::{ObserveFreshness, ObserveValue};
@@ -57,14 +56,7 @@ pub async fn broker_list_non_persistent_topics(
 ) -> Result<ResultEnvelope<ObserveValue<Vec<String>>>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )
-    .map_err(|e| e.message)?;
+    let admin = super::admin_for_row(&row, token).map_err(|e| e.message)?;
 
     if !capability_known {
         let mut envelope = ResultEnvelope::ok(
@@ -171,13 +163,7 @@ async fn fetch_topic_lists(
 ) -> Result<(Vec<String>, Vec<String>), BrokerError> {
     // Admin REST ignores paging, so fetch the full lists here; folding
     // partitions and paging happens in Rust afterward (spec V-A5 / V-A6).
-    let admin = crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest::new_with_ca(
-        row.admin_url.clone(),
-        row.timeout_ms as u64,
-        row.tls_verify,
-        token,
-        row.tls_ca_path.as_deref(),
-    )?;
+    let admin = super::admin_for_row(row, token)?;
     match (
         admin.list_topics(tenant, namespace).await,
         admin.list_partitioned_topics(tenant, namespace).await,
