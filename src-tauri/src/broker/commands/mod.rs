@@ -37,6 +37,7 @@ mod summaries;
 mod topic;
 mod topic_detail;
 mod topology;
+mod workspace;
 
 // Glob re-exports, deliberately: `#[tauri::command]` generates a hidden
 // macro-companion item (`__cmd__broker_*`) alongside each command function,
@@ -55,6 +56,7 @@ pub use summaries::*;
 pub use topic::*;
 pub use topic_detail::*;
 pub use topology::*;
+pub use workspace::*;
 
 use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::envelope::BrokerError;

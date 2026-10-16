@@ -1,0 +1,280 @@
+//! Invariant 9 gate (spec §3, §4.2, §9): a loading read is allowed only for
+//! a topic opened in *this session* through the §4.2 open rule. A session is
+//! process memory only — an app restart empties it — and the webview begins
+//! a new one on every reconnect or connection switch, which ends the older
+//! sessions of that connection. Tabs restored after any of those therefore
+//! hold an unknown or ended session and are refused before any HTTP request
+//! until they are activated through `broker_open_topic` again.
+//!
+//! The open rule records whether the topic is partitioned (review I3); later
+//! reads use that recorded layout, never one supplied by the webview.
+//!
+//! User-facing messages are one short sentence (Ruling B11); the invariant
+//! name stays in comments and tests.
+
+use crate::broker::envelope::{BrokerError, BrokerErrorCode};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+struct Session {
+    connection_id: String,
+    config_version: i64,
+    /// Opened full name → whether the open rule found it partitioned.
+    opened: HashMap<String, bool>,
+}
+
+impl Session {
+    fn belongs_to(&self, connection_id: &str, config_version: i64) -> bool {
+        self.connection_id == connection_id && self.config_version == config_version
+    }
+}
+
+pub struct TopicSessionRegistry {
+    sessions: Mutex<HashMap<String, Session>>,
+}
+
+impl Default for TopicSessionRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A loading read for a topic not opened in this live session (Invariant 9).
+pub fn not_opened_error(full_name: &str) -> BrokerError {
+    BrokerError {
+        code: BrokerErrorCode::ReadOnlyBlocked,
+        message: format!("Not opened in this session: open {full_name} first."),
+        retryable: false,
+    }
+}
+
+/// The read's partition layout differs from the one recorded at open time.
+pub fn partition_mismatch_error(full_name: &str) -> BrokerError {
+    BrokerError {
+        code: BrokerErrorCode::ReadOnlyBlocked,
+        message: format!("Partition layout changed: open {full_name} again."),
+        retryable: false,
+    }
+}
+
+/// The session id is unknown (app restart) or ended (reconnect, connection
+/// switch, connection deleted, config version changed).
+pub fn stale_session_error() -> BrokerError {
+    BrokerError {
+        code: BrokerErrorCode::ReadOnlyBlocked,
+        message: "Stale topic session: open the topic again.".to_string(),
+        retryable: false,
+    }
+}
+
+impl TopicSessionRegistry {
+    pub fn new() -> Self {
+        Self {
+            sessions: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn global() -> &'static TopicSessionRegistry {
+        static GLOBAL: OnceLock<TopicSessionRegistry> = OnceLock::new();
+        GLOBAL.get_or_init(TopicSessionRegistry::new)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Session>> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Starts a session for the connection's current config version and
+    /// ends every other session of that connection.
+    pub fn begin(&self, connection_id: &str, config_version: i64) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut sessions = self.lock();
+        sessions.retain(|_, session| session.connection_id != connection_id);
+        sessions.insert(
+            id.clone(),
+            Session {
+                connection_id: connection_id.to_string(),
+                config_version,
+                opened: HashMap::new(),
+            },
+        );
+        id
+    }
+
+    pub fn has_session(&self, session_id: &str, connection_id: &str, config_version: i64) -> bool {
+        self.lock()
+            .get(session_id)
+            .is_some_and(|session| session.belongs_to(connection_id, config_version))
+    }
+
+    /// Records a topic opened through the open rule, with its partition
+    /// layout. A stale or foreign session is refused.
+    pub fn mark_opened(
+        &self,
+        session_id: &str,
+        connection_id: &str,
+        config_version: i64,
+        full_name: &str,
+        partitioned: bool,
+    ) -> Result<(), BrokerError> {
+        let mut sessions = self.lock();
+        match sessions.get_mut(session_id) {
+            Some(session) if session.belongs_to(connection_id, config_version) => {
+                session.opened.insert(full_name.to_string(), partitioned);
+                Ok(())
+            }
+            _ => Err(stale_session_error()),
+        }
+    }
+
+    /// `Some(partitioned)` only for a topic opened in that live session.
+    pub fn opened_partitioned(
+        &self,
+        session_id: &str,
+        connection_id: &str,
+        config_version: i64,
+        full_name: &str,
+    ) -> Option<bool> {
+        self.lock()
+            .get(session_id)
+            .filter(|session| session.belongs_to(connection_id, config_version))
+            .and_then(|session| session.opened.get(full_name).copied())
+    }
+
+    pub fn is_opened(
+        &self,
+        session_id: &str,
+        connection_id: &str,
+        config_version: i64,
+        full_name: &str,
+    ) -> bool {
+        self.opened_partitioned(session_id, connection_id, config_version, full_name)
+            .is_some()
+    }
+
+    pub fn close(&self, session_id: &str, full_name: &str) {
+        if let Some(session) = self.lock().get_mut(session_id) {
+            session.opened.remove(full_name);
+        }
+    }
+
+    pub fn end_connection(&self, connection_id: &str) {
+        self.lock()
+            .retain(|_, session| session.connection_id != connection_id);
+    }
+
+    pub fn opened(&self, session_id: &str) -> Vec<String> {
+        let mut topics: Vec<String> = self
+            .lock()
+            .get(session_id)
+            .map(|session| session.opened.keys().cloned().collect())
+            .unwrap_or_default();
+        topics.sort();
+        topics
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::envelope::BrokerErrorCode;
+
+    const T: &str = "persistent://public/p1/orders";
+
+    #[test]
+    fn a_topic_is_readable_only_after_it_is_opened_in_this_session() {
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 3);
+        assert!(!registry.is_opened(&session, "c1", 3, T));
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        assert!(registry.is_opened(&session, "c1", 3, T));
+        assert_eq!(registry.opened(&session), [T]);
+    }
+
+    #[test]
+    fn the_registry_remembers_whether_the_opened_topic_is_partitioned() {
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 3);
+        assert_eq!(registry.opened_partitioned(&session, "c1", 3, T), None);
+        registry.mark_opened(&session, "c1", 3, T, true).unwrap();
+        assert_eq!(
+            registry.opened_partitioned(&session, "c1", 3, T),
+            Some(true)
+        );
+        assert_eq!(registry.opened_partitioned(&session, "c1", 4, T), None);
+        assert!(partition_mismatch_error(T)
+            .message
+            .starts_with("Partition layout changed:"));
+    }
+
+    #[test]
+    fn a_new_session_for_the_connection_ends_the_old_one() {
+        let registry = TopicSessionRegistry::new();
+        let first = registry.begin("c1", 3);
+        registry.mark_opened(&first, "c1", 3, T, false).unwrap();
+        let second = registry.begin("c1", 3);
+        assert_ne!(first, second);
+        assert!(!registry.has_session(&first, "c1", 3));
+        assert!(!registry.is_opened(&first, "c1", 3, T));
+        assert!(!registry.is_opened(&second, "c1", 3, T));
+        let error = registry.mark_opened(&first, "c1", 3, T, false).unwrap_err();
+        assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+        assert!(error.message.starts_with("Stale topic session"));
+    }
+
+    #[test]
+    fn another_connection_or_config_version_never_matches() {
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 3);
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        assert!(!registry.is_opened(&session, "c2", 3, T));
+        assert!(!registry.is_opened(&session, "c1", 4, T));
+        let other = registry.begin("c2", 1);
+        assert!(
+            registry.has_session(&session, "c1", 3),
+            "sessions of other connections survive"
+        );
+        assert!(registry.has_session(&other, "c2", 1));
+    }
+
+    #[test]
+    fn closing_a_tab_and_ending_a_connection_stop_reads() {
+        let registry = TopicSessionRegistry::new();
+        let session = registry.begin("c1", 3);
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        registry.close(&session, T);
+        assert!(!registry.is_opened(&session, "c1", 3, T));
+        registry.mark_opened(&session, "c1", 3, T, false).unwrap();
+        registry.end_connection("c1");
+        assert!(!registry.has_session(&session, "c1", 3));
+    }
+
+    #[test]
+    fn a_fresh_registry_models_an_app_restart() {
+        let before = TopicSessionRegistry::new();
+        let session = before.begin("c1", 3);
+        before.mark_opened(&session, "c1", 3, T, false).unwrap();
+        let after_restart = TopicSessionRegistry::new();
+        assert!(!after_restart.is_opened(&session, "c1", 3, T));
+        assert!(not_opened_error(T)
+            .message
+            .starts_with("Not opened in this session:"));
+    }
+
+    #[test]
+    fn refusal_messages_are_one_short_sentence_without_spec_jargon() {
+        for error in [
+            not_opened_error(T),
+            stale_session_error(),
+            partition_mismatch_error(T),
+        ] {
+            assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+            assert!(!error.retryable);
+            assert!(!error.message.contains("Invariant"), "{}", error.message);
+            assert!(!error.message.contains('§'), "{}", error.message);
+            assert_eq!(error.message.matches(". ").count(), 0, "{}", error.message);
+            assert!(error.message.ends_with('.'), "{}", error.message);
+        }
+    }
+}

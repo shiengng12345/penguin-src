@@ -425,7 +425,10 @@ pub async fn broker_delete_connection(connection_id: String) -> Result<(), Strin
     if let Ok(Some(policy)) = store::get_produce_policy(&conn, &connection_id) {
         purge_produce_secret(policy.produce_secret_handle_id.as_deref());
     }
-    store::delete_connection(&conn, &connection_id).map_err(|e| e.message)
+    store::delete_connection(&conn, &connection_id).map_err(|e| e.message)?;
+    // A deleted connection's topic sessions end with it (Invariant 9).
+    crate::broker::topic_session::TopicSessionRegistry::global().end_connection(&connection_id);
+    Ok(())
 }
 
 /// Deletes a connection's keychain entry outright. A handle that was never

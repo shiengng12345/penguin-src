@@ -27,6 +27,7 @@ pub mod stats_snapshot;
 mod stats_wire;
 pub mod store;
 pub mod topic_folding;
+pub mod topic_session;
 pub mod topic_summary;
 mod topic_summary_join;
 #[cfg(test)]
