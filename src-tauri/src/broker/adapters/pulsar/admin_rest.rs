@@ -331,6 +331,25 @@ impl PulsarAdminRest {
         Ok(body)
     }
 
+    /// Like `get_json`, but a 2xx with an empty (or whitespace) body is an
+    /// explicit "unset" (`None`), as Pulsar's policy endpoints answer.
+    async fn get_optional_json(
+        &self,
+        request: AdminRequest,
+    ) -> Result<Option<serde_json::Value>, BrokerError> {
+        let body = self.get_raw(&request).await?;
+        if body.trim().is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&body)
+            .map(Some)
+            .map_err(|e| BrokerError {
+                code: BrokerErrorCode::MalformedResponse,
+                message: e.to_string(),
+                retryable: false,
+            })
+    }
+
     async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         request: AdminRequest,
@@ -476,6 +495,25 @@ impl BrokerAdmin for PulsarAdminRest {
         version: u64,
     ) -> Result<serde_json::Value, BrokerError> {
         self.get_json(AdminRequest::schema_version(topic, version)?)
+            .await
+    }
+
+    async fn get_namespace_inactive_topic_policies(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Option<serde_json::Value>, BrokerError> {
+        self.get_optional_json(AdminRequest::namespace_inactive_topic_policies(
+            tenant, namespace,
+        )?)
+        .await
+    }
+
+    async fn get_topic_inactive_topic_policies_applied(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<Option<serde_json::Value>, BrokerError> {
+        self.get_optional_json(AdminRequest::topic_inactive_topic_policies_applied(topic)?)
             .await
     }
 

@@ -1215,3 +1215,49 @@ async fn a_denied_runtime_configuration_keeps_its_http_classification() {
         assert_eq!(error.code, code, "{status}");
     }
 }
+
+#[tokio::test]
+async fn inactive_policy_reads_use_exact_get_paths_and_treat_an_empty_body_as_unset() {
+    let topic = TopicRef {
+        tenant: "public".into(),
+        namespace: "p1".into(),
+        topic: "orders".into(),
+        persistent: true,
+    };
+    for (body, expected) in [
+        (&b""[..], None),
+        (
+            &br#"{"deleteWhileInactive":false}"#[..],
+            Some(serde_json::json!({"deleteWhileInactive": false})),
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = local_http_url(&listener);
+        let task = tokio::spawn(serve_once(listener, response("200 OK", "", body)));
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).expect("adapter");
+        let result = adapter
+            .get_namespace_inactive_topic_policies("public", "p1")
+            .await
+            .expect("ok");
+        assert_eq!(result, expected);
+        assert_exact_request_line(
+            &task.await.expect("server"),
+            "/admin/v2/namespaces/public/p1/inactiveTopicPolicies",
+        );
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = local_http_url(&listener);
+    let task = tokio::spawn(serve_once(listener, response("200 OK", "", b"")));
+    let adapter = PulsarAdminRest::new(url, 1_000, true, None).expect("adapter");
+    assert_eq!(
+        adapter
+            .get_topic_inactive_topic_policies_applied(&topic)
+            .await
+            .expect("ok"),
+        None
+    );
+    assert_exact_request_line(
+        &task.await.expect("server"),
+        "/admin/v2/persistent/public/p1/orders/inactiveTopicPolicies?applied=true",
+    );
+}

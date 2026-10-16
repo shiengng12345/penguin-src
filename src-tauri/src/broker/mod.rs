@@ -7,6 +7,7 @@ pub mod cache;
 pub mod capability;
 pub mod commands;
 pub mod envelope;
+pub mod inactive_policy;
 pub mod internal_stats;
 pub mod observe;
 #[cfg(test)]

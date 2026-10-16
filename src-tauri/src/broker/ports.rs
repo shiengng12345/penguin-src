@@ -154,4 +154,19 @@ pub trait BrokerAdmin: Send + Sync {
         tenant: &str,
         namespace: &str,
     ) -> Result<serde_json::Value, BrokerError>;
+    /// `Ok(None)` when the broker answers 200 with an empty body (unset).
+    async fn get_namespace_inactive_topic_policies(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Option<serde_json::Value>, BrokerError> {
+        Err(port_not_implemented("namespaceInactiveTopicPolicies"))
+    }
+    /// Loading read (spec §6.1): only for a topic opened in this session.
+    async fn get_topic_inactive_topic_policies_applied(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<Option<serde_json::Value>, BrokerError> {
+        Err(port_not_implemented("topicInactiveTopicPoliciesApplied"))
+    }
 }
