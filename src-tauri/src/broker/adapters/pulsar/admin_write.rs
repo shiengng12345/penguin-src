@@ -6,7 +6,7 @@
 use super::admin_rest::PulsarAdminRest;
 use crate::broker::envelope::{map_http_error, map_reqwest_error, BrokerError, BrokerErrorCode};
 use crate::broker::observe::AdminRequest;
-use crate::broker::ports::{BrokerTopicCreator, CreateTopicOutcome, TopicRef};
+use crate::broker::ports::{BrokerTopicCreator, CreateTopicOutcome, TopicRef, UnconfirmedCreate};
 use crate::broker::security::{redact, WritePermit};
 
 const WRITE_RESPONSE_LIMIT_BYTES: usize = 64 * 1024;
@@ -56,7 +56,19 @@ impl BrokerTopicCreator for PulsarAdminRest {
                 .header("Content-Type", "application/json")
                 .body(partitions.to_string());
         }
-        let mut response = put.send().await.map_err(|e| map_reqwest_error(&e))?;
+        // Ruling B20: how far the request got decides what may be said.
+        // Never connected → nothing was sent, a definite error. Connected
+        // but no status back (timeout, reset, EOF) → the broker may have
+        // acted on it, so the outcome is unconfirmed, never an error.
+        let mut response = match put.send().await {
+            Ok(response) => response,
+            Err(error) if error.is_connect() => return Err(map_reqwest_error(&error)),
+            Err(_) => {
+                return Ok(CreateTopicOutcome::Unconfirmed {
+                    cause: UnconfirmedCreate::NoStatus,
+                })
+            }
+        };
         let status = response.status().as_u16();
         if (300..400).contains(&status) {
             return Err(BrokerError {
@@ -73,8 +85,17 @@ impl BrokerTopicCreator for PulsarAdminRest {
         if matches!(status, 200 | 204) {
             return Ok(CreateTopicOutcome::Created);
         }
+        // A 5xx (from the broker or a proxy in front of it) does not say the
+        // topic was not created: the upstream may still be creating it.
+        if status >= 500 {
+            return Ok(CreateTopicOutcome::Unconfirmed {
+                cause: UnconfirmedCreate::ServerError { status },
+            });
+        }
+        // A 4xx is a definite refusal; its body only adds the reason, so a
+        // body cut off midway keeps the status's meaning.
         let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|e| map_reqwest_error(&e))? {
+        while let Ok(Some(chunk)) = response.chunk().await {
             if body.len() + chunk.len() > WRITE_RESPONSE_LIMIT_BYTES {
                 break;
             }
@@ -97,6 +118,7 @@ impl BrokerTopicCreator for PulsarAdminRest {
 mod tests {
     use super::*;
     use crate::broker::envelope::BrokerErrorCode;
+    use crate::broker::ports::UnconfirmedCreate;
     use crate::broker::security::WriteGuard;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
@@ -242,15 +264,13 @@ mod tests {
         task.await.unwrap();
     }
 
+    /// A 4xx is a definite refusal and keeps its HTTP classification.
     #[tokio::test]
-    async fn other_statuses_keep_their_http_classification() {
+    async fn client_error_statuses_keep_their_http_classification() {
         for (status, code) in [
             ("403 Forbidden", BrokerErrorCode::Forbidden),
             ("401 Unauthorized", BrokerErrorCode::AuthenticationFailed),
-            (
-                "500 Internal Server Error",
-                BrokerErrorCode::SourceUnavailable,
-            ),
+            ("400 Bad Request", BrokerErrorCode::SourceUnavailable),
         ] {
             let (url, task) = serve(status, "", r#"{"reason":"no"}"#).await;
             let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
@@ -261,6 +281,45 @@ mod tests {
             assert_eq!(error.code, code, "{status}");
             task.await.unwrap();
         }
+    }
+
+    /// Ruling B20: only "never connected" is a definite transport failure; a
+    /// 5xx or a request that went out with no status back is unconfirmed.
+    #[tokio::test]
+    async fn a_5xx_or_a_missing_status_is_unconfirmed_and_a_refused_connection_is_not() {
+        for (status, code) in [
+            ("500 Internal Server Error", 500),
+            ("504 Gateway Timeout", 504),
+        ] {
+            let (url, task) = serve(status, "", r#"{"reason":"later"}"#).await;
+            let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+            let outcome = adapter
+                .create_topic(&permit(), &topic("orders", true), 0)
+                .await;
+            let cause = UnconfirmedCreate::ServerError { status: code };
+            assert_eq!(outcome.unwrap(), CreateTopicOutcome::Unconfirmed { cause });
+            task.await.unwrap();
+        }
+        let (url, task) = serve_raw(String::new()).await;
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+        let outcome = adapter
+            .create_topic(&permit(), &topic("orders", true), 0)
+            .await;
+        let cause = UnconfirmedCreate::NoStatus;
+        assert_eq!(outcome.unwrap(), CreateTopicOutcome::Unconfirmed { cause });
+        assert!(
+            task.await.unwrap().starts_with("PUT "),
+            "the request was sent"
+        );
+        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+        let error = adapter
+            .create_topic(&permit(), &topic("orders", true), 0)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, BrokerErrorCode::SourceUnavailable);
     }
 
     #[tokio::test]

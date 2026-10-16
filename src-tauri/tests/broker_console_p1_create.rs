@@ -1,5 +1,6 @@
-//! Spec §4.6, §6.2, §8; Invariants 1 and 7; Ruling B14 (M3, M5). Offline
-//! against a recording broker.
+//! Spec §4.6, §6.2, §8; Invariants 1 and 7; Ruling B14 M5. Offline against
+//! a recording broker. Unconfirmed PUTs (B14 M3, B20) live in
+//! `broker_console_p1_create_unconfirmed.rs`.
 mod support;
 
 use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
@@ -9,11 +10,8 @@ use penguin_lib::broker::commands::{
 };
 use penguin_lib::broker::observe::ObserveStatus;
 use penguin_lib::broker::security::WriteGuard;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::time::Duration;
 use support::console_fixture::{console_route, v6b_settings};
-use support::recording_broker::{RecordingBroker, Reply, Route};
+use support::recording_broker::{RecordingBroker, Reply};
 
 fn create(name: &str, partitions: u32) -> CreateTopicRequestDto {
     serde_json::from_value(serde_json::json!({
@@ -153,12 +151,14 @@ async fn success_sends_exactly_one_put_of_the_right_shape() {
         run(&broker, false, &create("fresh", 0)).await,
         CreateTopicResultDto::Created {
             full_name: "persistent://public/p1/fresh".into(),
+            partitioned: false,
             partitions: 0
         }
     );
     assert!(matches!(
         run(&broker, false, &create("fresh256", MAX_CREATE_PARTITIONS)).await,
         CreateTopicResultDto::Created {
+            partitioned: true,
             partitions: 256,
             ..
         }
@@ -186,101 +186,59 @@ async fn a_409_race_is_already_exists_with_exactly_one_put() {
     assert_eq!(puts(&broker).len(), 1, "never retried");
 }
 
+/// A 4xx is a definite refusal (Ruling B20): its own code, no follow-up read.
 #[tokio::test]
-async fn broker_statuses_map_to_one_named_code_each() {
-    for (status, body, code) in [
+async fn broker_refusals_map_to_one_named_code_each() {
+    for (status, code, message) in [
+        (412, CreateTopicErrorCode::InvalidName, "Invalid topic name"),
         (
-            412,
-            r#"{"reason":"Invalid topic name"}"#,
-            CreateTopicErrorCode::InvalidName,
+            403,
+            CreateTopicErrorCode::Forbidden,
+            "The broker refused to create this topic (permission denied).",
         ),
-        (403, r#"{"reason":"no"}"#, CreateTopicErrorCode::Forbidden),
-        (401, r#"{"reason":"no"}"#, CreateTopicErrorCode::Forbidden),
-        (500, r#"{"reason":"boom"}"#, CreateTopicErrorCode::Transport),
+        (
+            401,
+            CreateTopicErrorCode::Forbidden,
+            "The broker did not accept this connection's credentials; the topic was not created.",
+        ),
+        (
+            400,
+            CreateTopicErrorCode::Transport,
+            "The topic was not created: Invalid topic name",
+        ),
     ] {
         let broker = RecordingBroker::canned(console_route(vec![(
             "PUT /admin/v2/persistent/public/p1/mapped",
-            Reply::json(status, body),
+            Reply::json(status, r#"{"reason":"Invalid topic name"}"#),
         )]))
         .await;
-        let result = run(&broker, false, &create("mapped", 0)).await;
-        assert_eq!(failed_code(&result), code, "{status}");
+        assert_eq!(
+            run(&broker, false, &create("mapped", 0)).await,
+            CreateTopicResultDto::Failed {
+                code,
+                message: message.into()
+            },
+            "{status}"
+        );
+        let requests = broker.requests();
         assert_eq!(puts(&broker).len(), 1, "{status}: exactly one PUT");
-        if status == 500 {
-            assert_eq!(
-                result,
-                CreateTopicResultDto::Failed {
-                    code: CreateTopicErrorCode::Transport,
-                    message: "The topic was not created: boom".into()
-                }
-            );
-        }
+        assert!(
+            requests.last().unwrap().starts_with("PUT "),
+            "{status}: a definite answer needs no follow-up read: {requests:?}"
+        );
     }
-}
-
-/// The fixture's lists, plus `slow` once its PUT has arrived; the PUT itself
-/// answers only after the client has given up.
-fn slow_put_route(appears_after_put: bool) -> Route {
-    let base = console_route(vec![]);
-    let put_seen = Arc::new(AtomicBool::new(false));
-    Arc::new(move |method: &str, target: &str, body: &[u8]| {
-        if method == "PUT" && target == "/admin/v2/persistent/public/p1/slow" {
-            put_seen.store(true, Ordering::SeqCst);
-            return Reply::empty(204).delayed(Duration::from_millis(1_500));
-        }
-        if appears_after_put
-            && put_seen.load(Ordering::SeqCst)
-            && method == "GET"
-            && target == "/admin/v2/persistent/public/p1"
-        {
-            return Reply::json(200, r#"["persistent://public/p1/slow"]"#);
-        }
-        base(method, target, body)
-    })
-}
-
-/// Ruling B14 M3: a create that times out is never retried; the topic lists
-/// (non-loading) decide whether it now exists.
-#[tokio::test]
-async fn a_timed_out_create_is_never_retried_and_the_lists_resolve_it() {
-    let broker = RecordingBroker::canned(slow_put_route(true)).await;
-    assert_eq!(
-        run_with_timeout(&broker, false, 300, &create("slow", 0)).await,
-        CreateTopicResultDto::Created {
-            full_name: "persistent://public/p1/slow".into(),
-            partitions: 0
-        }
-    );
-    assert_eq!(puts(&broker).len(), 1, "never retried");
-    support::console_fixture::assert_non_loading(
-        &broker
-            .requests()
-            .into_iter()
-            .filter(|r| !r.starts_with("PUT "))
-            .collect::<Vec<_>>(),
-    );
-
-    let broker = RecordingBroker::canned(slow_put_route(false)).await;
-    let unknown = run_with_timeout(&broker, false, 300, &create("slow", 0)).await;
-    assert_eq!(
-        unknown,
-        CreateTopicResultDto::Failed {
-            code: CreateTopicErrorCode::OutcomeUnknown,
-            message: "The create did not finish; the topic may have been created.".into()
-        }
-    );
-    assert_eq!(puts(&broker).len(), 1, "never retried");
 }
 
 #[test]
 fn the_wire_shapes_are_pinned() {
     let created = CreateTopicResultDto::Created {
         full_name: "persistent://public/p1/fresh".into(),
+        partitioned: true,
         partitions: 4,
     };
     assert_eq!(
         serde_json::to_value(&created).unwrap(),
-        serde_json::json!({"outcome": "created", "fullName": "persistent://public/p1/fresh", "partitions": 4})
+        serde_json::json!({"outcome": "created", "fullName": "persistent://public/p1/fresh", "partitioned": true, "partitions": 4})
     );
     let failed = CreateTopicResultDto::Failed {
         code: CreateTopicErrorCode::OutcomeUnknown,
@@ -297,6 +255,7 @@ fn the_wire_shapes_are_pinned() {
         (CreateTopicErrorCode::InvalidName, "invalidName"),
         (CreateTopicErrorCode::InvalidPartitions, "invalidPartitions"),
         (CreateTopicErrorCode::Transport, "transport"),
+        (CreateTopicErrorCode::OutcomeUnknown, "outcomeUnknown"),
     ] {
         assert_eq!(serde_json::to_value(code).unwrap(), wire);
     }

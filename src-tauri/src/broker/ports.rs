@@ -216,12 +216,27 @@ pub trait BrokerAdmin: Send + Sync {
 /// Outcome of the one write the allowlist registers (spec §6.2): 204 →
 /// `Created`; 409 → `AlreadyExists` (duplicate plain or partitioned, either
 /// kind over the other, or over partitioned metadata left by GC — Phase 0
-/// V6/V6b); 412 → `InvalidName` (`-partition-N`). Anything else is an error.
+/// V6/V6b); 412 → `InvalidName` (`-partition-N`); a request that may have
+/// reached the broker without a definite answer → `Unconfirmed` (Ruling
+/// B20). An `Err` from the creator is always definite: nothing was created.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreateTopicOutcome {
     Created,
     AlreadyExists { reason: String },
     InvalidName { reason: String },
+    Unconfirmed { cause: UnconfirmedCreate },
+}
+
+/// Why a create's outcome is unknown. Either way the broker may have
+/// created the topic, so the PUT is never sent again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnconfirmedCreate {
+    /// Sent (or possibly sent) and no status came back: a timeout, or the
+    /// connection dropped after the request went out.
+    NoStatus,
+    /// The broker or a proxy in front of it answered 5xx; the upstream may
+    /// still be creating it.
+    ServerError { status: u16 },
 }
 
 /// The create-topic write. Requires a `WritePermit`, which only
