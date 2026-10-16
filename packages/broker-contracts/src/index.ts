@@ -10,3 +10,4 @@ export * from "./observe.js";
 export * from "./diagnostic.js";
 export * from "./send.js";
 export * from "./console.js";
+export * from "./console-workspace.js";

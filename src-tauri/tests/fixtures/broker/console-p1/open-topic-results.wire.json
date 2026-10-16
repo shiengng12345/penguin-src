@@ -1,0 +1,59 @@
+{
+  "confirmRequired": {
+    "fullName": "persistent://public/p1/idle",
+    "loadState": "idle",
+    "partitioned": false,
+    "partitionsListed": 0,
+    "policy": {
+      "freshness": "live",
+      "observedAt": "2026-10-16T08:00:00+00:00",
+      "status": "known",
+      "value": {
+        "checkFrequencySeconds": 60,
+        "deletes": true,
+        "maxInactiveSeconds": 60,
+        "mode": "delete_when_no_subscriptions",
+        "partitionedMetadataDeleted": false,
+        "source": "broker",
+        "topicPolicyMayDiffer": true
+      }
+    },
+    "state": "confirmRequired"
+  },
+  "confirmRequiredPartial": {
+    "fullName": "persistent://public/p1/gapped",
+    "loadState": "partial",
+    "partitioned": true,
+    "partitionsListed": 2,
+    "policy": {
+      "reason": "namespace inactive-topic policy: permission denied",
+      "status": "forbidden"
+    },
+    "state": "confirmRequired"
+  },
+  "notFound": {
+    "fullName": "persistent://public/p1/missing",
+    "state": "notFound"
+  },
+  "opened": {
+    "fullName": "persistent://public/p1/events",
+    "loadState": "loaded",
+    "partitioned": true,
+    "partitionsListed": 3,
+    "policy": {
+      "freshness": "live",
+      "observedAt": "2026-10-16T08:00:00+00:00",
+      "status": "known",
+      "value": {
+        "checkFrequencySeconds": 60,
+        "deletes": false,
+        "maxInactiveSeconds": 60,
+        "mode": "delete_when_no_subscriptions",
+        "partitionedMetadataDeleted": false,
+        "source": "broker",
+        "topicPolicyMayDiffer": false
+      }
+    },
+    "state": "opened"
+  }
+}

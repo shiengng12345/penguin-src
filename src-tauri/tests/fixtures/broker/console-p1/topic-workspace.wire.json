@@ -1,0 +1,309 @@
+{
+  "gone": {
+    "deletedByInactivePolicy": true,
+    "fullName": "persistent://public/p1/orders",
+    "state": "gone"
+  },
+  "observed": {
+    "ageScope": "measured",
+    "anomalies": [
+      {
+        "detail": "Subscription \"measured\" has a backlog entry older than the 60s threshold.",
+        "kind": "backlogOlderThanThreshold",
+        "observedValue": "oldest backlog entry is 86s old (threshold 60s)",
+        "subscription": "measured",
+        "topic": "fpms_topup"
+      }
+    ],
+    "fullName": "persistent://public/default/fpms_topup",
+    "inactivePolicy": {
+      "freshness": "live",
+      "observedAt": "2026-10-16T08:00:00+00:00",
+      "status": "known",
+      "value": {
+        "checkFrequencySeconds": 60,
+        "deletes": true,
+        "maxInactiveSeconds": 60,
+        "mode": "delete_when_no_subscriptions",
+        "partitionedMetadataDeleted": false,
+        "source": "broker",
+        "topicPolicyMayDiffer": false
+      }
+    },
+    "indeterminate": [
+      {
+        "kind": "backlogOlderThanThreshold",
+        "reason": "the broker's publish time is ahead of this host's clock",
+        "subscription": "skewed",
+        "topic": "fpms_topup"
+      }
+    ],
+    "internal": {
+      "freshness": "live",
+      "observedAt": "2026-10-16T08:00:00+00:00",
+      "status": "known",
+      "value": {
+        "cursors": [
+          {
+            "markDeletePosition": {
+              "entryId": -1,
+              "ledgerId": 251
+            },
+            "messagesConsumedCounter": "0",
+            "readPosition": {
+              "entryId": 0,
+              "ledgerId": 251
+            },
+            "subscription": "anti_addiction_deposit_limit_fpmsnt"
+          },
+          {
+            "markDeletePosition": {
+              "entryId": -1,
+              "ledgerId": 251
+            },
+            "messagesConsumedCounter": "0",
+            "readPosition": {
+              "entryId": 0,
+              "ledgerId": 251
+            },
+            "subscription": "rg_deposit_accumulate_LOCAL"
+          }
+        ],
+        "entriesAddedCounter": "0",
+        "lastConfirmedEntry": {
+          "entryId": -1,
+          "ledgerId": 251
+        },
+        "numberOfEntries": 0
+      }
+    },
+    "metricsAreLowerBounds": false,
+    "observe": {
+      "latestSchema": {
+        "reason": "latest schema was not requested",
+        "status": "notRequested"
+      },
+      "namespaceBacklogQuotaMap": {
+        "reason": "namespace backlog quota map was not requested",
+        "status": "notRequested"
+      },
+      "namespaceMessageTtl": {
+        "reason": "namespace message TTL was not requested",
+        "status": "notRequested"
+      },
+      "namespaceRetention": {
+        "reason": "namespace retention was not requested",
+        "status": "notRequested"
+      },
+      "nonPersistentTopics": {
+        "reason": "non-persistent topic list was not requested",
+        "status": "notRequested"
+      },
+      "partitionMetadata": {
+        "reason": "partition metadata was not requested",
+        "status": "notRequested"
+      },
+      "partitionedStats": {
+        "reason": "partitioned stats require an explicit aggregate or per-partition mode",
+        "status": "notRequested"
+      },
+      "schemaVersion": {
+        "reason": "schema version was not requested",
+        "status": "notRequested"
+      }
+    },
+    "observedAt": "2026-10-16T08:00:00+00:00",
+    "partitionCount": null,
+    "partitioned": false,
+    "partitionsListed": null,
+    "state": "observed",
+    "stats": {
+      "averageMsgSize": 0.0,
+      "backlogSize": "0",
+      "msgInCounter": "0",
+      "msgOutCounter": "0",
+      "msgRateIn": 0.0,
+      "msgRateOut": 0.0,
+      "msgThroughputIn": 0.0,
+      "msgThroughputOut": 0.0,
+      "oldestBacklogMessageAge": {
+        "state": "unknown"
+      },
+      "ownerBroker": "127.0.0.1:8080",
+      "publishers": [],
+      "statsRequestScope": {
+        "earliestTimeInBacklog": true,
+        "excludeConsumers": false,
+        "excludePublishers": false,
+        "preciseBacklog": false,
+        "subscriptionBacklogSize": false
+      },
+      "storageSize": "0",
+      "subscriptions": [
+        {
+          "consumers": [],
+          "msgBacklog": 0,
+          "msgRateOut": 0.0,
+          "name": "anti_addiction_deposit_limit_fpmsnt",
+          "subType": {
+            "state": "unset"
+          },
+          "unackedMessages": 0
+        },
+        {
+          "consumers": [],
+          "msgBacklog": 0,
+          "msgRateOut": 0.0,
+          "name": "rg_deposit_accumulate_LOCAL",
+          "subType": {
+            "state": "unset"
+          },
+          "unackedMessages": 0
+        }
+      ]
+    },
+    "statsElapsedMs": 12,
+    "subscriptionAges": [
+      {
+        "age": {
+          "ageMs": 86305,
+          "earliestPublishMs": 1792160213695,
+          "state": "measured"
+        },
+        "subscription": "measured"
+      },
+      {
+        "age": {
+          "earliestPublishMs": 1792160400000,
+          "state": "clockSkew"
+        },
+        "subscription": "skewed"
+      },
+      {
+        "age": {
+          "state": "noBacklog"
+        },
+        "subscription": "drained"
+      },
+      {
+        "age": {
+          "state": "unknown"
+        },
+        "subscription": "unreported"
+      }
+    ]
+  },
+  "observedLowerBounds": {
+    "ageScope": "notMeasured",
+    "anomalies": [],
+    "fullName": "persistent://public/p1/events",
+    "inactivePolicy": {
+      "reason": "The effective inactive-topic policy was not requested.",
+      "status": "notRequested"
+    },
+    "indeterminate": [],
+    "internal": {
+      "reason": "Ledger detail is not read for a partitioned topic in Phase 1.",
+      "status": "notRequested"
+    },
+    "metricsAreLowerBounds": true,
+    "observe": {
+      "latestSchema": {
+        "reason": "latest schema was not requested",
+        "status": "notRequested"
+      },
+      "namespaceBacklogQuotaMap": {
+        "reason": "namespace backlog quota map was not requested",
+        "status": "notRequested"
+      },
+      "namespaceMessageTtl": {
+        "reason": "namespace message TTL was not requested",
+        "status": "notRequested"
+      },
+      "namespaceRetention": {
+        "reason": "namespace retention was not requested",
+        "status": "notRequested"
+      },
+      "nonPersistentTopics": {
+        "reason": "non-persistent topic list was not requested",
+        "status": "notRequested"
+      },
+      "partitionMetadata": {
+        "reason": "partition metadata was not requested",
+        "status": "notRequested"
+      },
+      "partitionedStats": {
+        "reason": "partitioned stats require an explicit aggregate or per-partition mode",
+        "status": "notRequested"
+      },
+      "schemaVersion": {
+        "reason": "schema version was not requested",
+        "status": "notRequested"
+      }
+    },
+    "observedAt": "2026-10-16T08:00:00+00:00",
+    "partitionCount": 3,
+    "partitioned": true,
+    "partitionsListed": 2,
+    "state": "observed",
+    "stats": {
+      "averageMsgSize": 0.0,
+      "backlogSize": "0",
+      "msgInCounter": "0",
+      "msgOutCounter": "0",
+      "msgRateIn": 0.0,
+      "msgRateOut": 0.0,
+      "msgThroughputIn": 0.0,
+      "msgThroughputOut": 0.0,
+      "oldestBacklogMessageAge": {
+        "state": "unknown"
+      },
+      "ownerBroker": "127.0.0.1:8080",
+      "publishers": [],
+      "statsRequestScope": {
+        "earliestTimeInBacklog": false,
+        "excludeConsumers": false,
+        "excludePublishers": false,
+        "preciseBacklog": false,
+        "subscriptionBacklogSize": false
+      },
+      "storageSize": "0",
+      "subscriptions": [
+        {
+          "consumers": [],
+          "msgBacklog": 0,
+          "msgRateOut": 0.0,
+          "name": "anti_addiction_deposit_limit_fpmsnt",
+          "subType": {
+            "state": "unset"
+          },
+          "unackedMessages": 0
+        },
+        {
+          "consumers": [],
+          "msgBacklog": 0,
+          "msgRateOut": 0.0,
+          "name": "rg_deposit_accumulate_LOCAL",
+          "subType": {
+            "state": "unset"
+          },
+          "unackedMessages": 0
+        }
+      ]
+    },
+    "statsElapsedMs": 340,
+    "subscriptionAges": [
+      {
+        "age": {
+          "state": "notMeasured"
+        },
+        "subscription": "billing"
+      }
+    ]
+  },
+  "partitionsDeleted": {
+    "deletedByInactivePolicy": null,
+    "fullName": "persistent://public/p1/ghost",
+    "state": "partitionsDeleted"
+  }
+}

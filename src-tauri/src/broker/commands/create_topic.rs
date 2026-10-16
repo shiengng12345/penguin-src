@@ -251,3 +251,43 @@ pub async fn broker_get_create_topic_policy(
         BrokerSource::AdminRest,
     ))
 }
+
+/// Golden wire shapes for every create answer (Plan 1b Task 8);
+/// `tests/broker-console-workspace-contracts.test.mjs` parses the same file.
+#[cfg(test)]
+mod golden {
+    use super::*;
+    use crate::broker::wire_golden::assert_golden;
+
+    fn json(result: CreateTopicResultDto) -> serde_json::Value {
+        serde_json::to_value(result).unwrap()
+    }
+
+    #[test]
+    fn create_results_match_the_golden_file() {
+        use CreateTopicErrorCode::*;
+        let cases = serde_json::json!({
+            "created": json(CreateTopicResultDto::Created {
+                full_name: "persistent://public/p1/fresh".into(),
+                partitioned: false,
+                partitions: 0,
+            }),
+            "createdPartitioned": json(CreateTopicResultDto::Created {
+                full_name: "persistent://public/p1/fanout".into(),
+                partitioned: true,
+                partitions: 4,
+            }),
+            "alreadyExists": json(failed(AlreadyExists, ALREADY_EXISTS_MESSAGE)),
+            "readOnly": json(failed(ReadOnly, READ_ONLY_MESSAGE)),
+            "forbidden": json(failed(Forbidden, FORBIDDEN_MESSAGE)),
+            "invalidName": json(failed(InvalidName, validate_topic_name("a/b").unwrap_err())),
+            "invalidPartitions": json(failed(
+                InvalidPartitions,
+                format!("Partitions must be between 0 and {MAX_CREATE_PARTITIONS}."),
+            )),
+            "transport": json(failed(Transport, "The topic was not created: connection refused")),
+            "outcomeUnknown": json(failed(OutcomeUnknown, OUTCOME_UNKNOWN_MESSAGE)),
+        });
+        assert_golden("create-topic-results.wire.json", &cases);
+    }
+}

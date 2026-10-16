@@ -6,9 +6,16 @@
 // The Rust golden files under src-tauri/tests/fixtures/broker/console-p1/
 // *.wire.json pin these shapes (tests/broker-console-contracts.test.mjs).
 // Only the DTO types, the parsers and ConsoleContractError are exported; the
-// contract* validators below are internal.
+// contract* validators live in console-validate.ts, which index.ts does not
+// re-export.
 import type { BrokerErrorCode } from "./envelope.js";
 import type { SubscriptionType } from "./topic-detail.js";
+import {
+  LOAD_STATES, contractBool, contractCount, contractNullableBool, contractNullableCount, contractNullableNumber,
+  contractOneOf, contractRecord, contractText, fail,
+} from "./console-validate.js";
+
+export { ConsoleContractError } from "./console-validate.js";
 
 export type InactiveTopicDeleteMode = "delete_when_no_subscriptions" | "delete_when_subscriptions_caught_up";
 
@@ -25,33 +32,6 @@ export interface BrokerRuntimeSettings {
   topicLevelPoliciesEnabled: boolean | null;
 }
 
-export class ConsoleContractError extends Error {
-  constructor(message: string) { super(message); this.name = "ConsoleContractError"; }
-}
-const fail = (message: string): never => { throw new ConsoleContractError(message); };
-function contractRecord(value: unknown, context: string, allowed: readonly string[]): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) fail(`${context} must be an object`);
-  const object = value as Record<string, unknown>;
-  for (const key of Object.keys(object)) if (!allowed.includes(key)) fail(`${context} has an unknown field: ${key}`);
-  for (const key of allowed) if (!Object.prototype.hasOwnProperty.call(object, key)) fail(`${context} is missing ${key}`);
-  return object;
-}
-function contractNullableCount(value: unknown, context: string): void {
-  if (value !== null && !(Number.isSafeInteger(value) && (value as number) >= 0)) fail(`${context} must be a non-negative integer or null`);
-}
-function contractNullableNumber(value: unknown, context: string): void {
-  if (value !== null && !(typeof value === "number" && Number.isFinite(value))) fail(`${context} must be a finite number or null`);
-}
-function contractNullableBool(value: unknown, context: string): void {
-  if (value !== null && typeof value !== "boolean") fail(`${context} must be a boolean or null`);
-}
-function contractText(value: unknown, context: string): void {
-  if (typeof value !== "string" || value.length === 0) fail(`${context} must be a non-empty string`);
-}
-function contractOneOf<T extends string>(value: unknown, options: readonly T[], context: string): T {
-  if (typeof value !== "string" || !(options as readonly string[]).includes(value)) fail(`${context} must be one of ${options.join(", ")}`);
-  return value as T;
-}
 function contractSubscriptionType(value: unknown, context: string): SubscriptionType {
   if (typeof value !== "object" || value === null) return fail(`${context} must be an object`);
   const state = (value as { state?: unknown }).state;
@@ -77,13 +57,6 @@ export function parseBrokerRuntimeSettings(input: unknown): BrokerRuntimeSetting
   contractNullableBool(o.deleteInactivePartitionedTopicMetadataEnabled, "deleteInactivePartitionedTopicMetadataEnabled");
   contractNullableBool(o.topicLevelPoliciesEnabled, "topicLevelPoliciesEnabled");
   return input as BrokerRuntimeSettings;
-}
-
-function contractCount(value: unknown, context: string): void {
-  if (!(Number.isSafeInteger(value) && (value as number) >= 0)) fail(`${context} must be a non-negative integer`);
-}
-function contractBool(value: unknown, context: string): void {
-  if (typeof value !== "boolean") fail(`${context} must be a boolean`);
 }
 
 /** `mixed`: some fields come from the namespace policy, others from the broker. */
@@ -119,7 +92,6 @@ export function parseEffectiveInactivePolicy(input: unknown): EffectiveInactiveP
 }
 
 export type TopicLoadState = "loaded" | "partial" | "idle" | "unknown" | "partitionsDeleted";
-const LOAD_STATES = ["loaded", "partial", "idle", "unknown", "partitionsDeleted"] as const;
 
 export interface SummarySubscription {
   name: string;

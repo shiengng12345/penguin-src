@@ -1,0 +1,49 @@
+{
+  "alreadyExists": {
+    "code": "alreadyExists",
+    "message": "Already exists",
+    "outcome": "failed"
+  },
+  "created": {
+    "fullName": "persistent://public/p1/fresh",
+    "outcome": "created",
+    "partitioned": false,
+    "partitions": 0
+  },
+  "createdPartitioned": {
+    "fullName": "persistent://public/p1/fanout",
+    "outcome": "created",
+    "partitioned": true,
+    "partitions": 4
+  },
+  "forbidden": {
+    "code": "forbidden",
+    "message": "The broker refused to create this topic (permission denied).",
+    "outcome": "failed"
+  },
+  "invalidName": {
+    "code": "invalidName",
+    "message": "Use letters, digits, - _ . = : only.",
+    "outcome": "failed"
+  },
+  "invalidPartitions": {
+    "code": "invalidPartitions",
+    "message": "Partitions must be between 0 and 256.",
+    "outcome": "failed"
+  },
+  "outcomeUnknown": {
+    "code": "outcomeUnknown",
+    "message": "The topic may have been created; refresh the list to check.",
+    "outcome": "failed"
+  },
+  "readOnly": {
+    "code": "readOnly",
+    "message": "This connection is read-only; the topic was not created.",
+    "outcome": "failed"
+  },
+  "transport": {
+    "code": "transport",
+    "message": "The topic was not created: connection refused",
+    "outcome": "failed"
+  }
+}
