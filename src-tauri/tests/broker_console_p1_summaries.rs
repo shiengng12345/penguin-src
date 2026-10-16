@@ -174,3 +174,42 @@ async fn the_send_target_chooser_verifies_existence_from_lists_only() {
     }
     assert_only(&broker.requests(), &SUMMARY_SOURCES[..2]);
 }
+
+fn redirecting(redirect_path: &'static str) -> Route {
+    let inner = namespace_route();
+    Arc::new(move |method: &str, target: &str, body: &[u8]| {
+        if target == redirect_path {
+            Reply::redirect(
+                "http://broker-2.pulsar.internal:8080/admin/v2/broker-stats/topics?authoritative=false",
+            )
+        } else {
+            inner(method, target, body)
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_307_on_the_snapshot_makes_the_table_names_only_without_a_fallback() {
+    let broker = RecordingBroker::canned(redirecting("/admin/v2/broker-stats/topics")).await;
+    let admin = admin_for(&broker).await;
+    let dto = build_topic_summaries(&admin, "public", "p1", true, None)
+        .await
+        .data
+        .expect("names-only");
+    assert!(dto.rows.iter().all(|r| r.metrics.is_none()));
+    let wire = serde_json::to_value(&dto.snapshot).unwrap();
+    assert_eq!(wire["state"], "unavailable");
+    assert!(wire["reason"].as_str().unwrap().contains("redirect"));
+    assert_only(&broker.requests(), SUMMARY_SOURCES);
+}
+
+#[tokio::test]
+async fn a_307_on_a_topic_list_fails_the_summary_closed() {
+    let broker = RecordingBroker::canned(redirecting("/admin/v2/persistent/public/p1")).await;
+    let admin = admin_for(&broker).await;
+    let envelope = build_topic_summaries(&admin, "public", "p1", false, None).await;
+    assert!(envelope.data.is_none());
+    let error = envelope.error.expect("error");
+    assert!(error.message.contains("redirect"));
+    assert_only(&broker.requests(), SUMMARY_SOURCES);
+}

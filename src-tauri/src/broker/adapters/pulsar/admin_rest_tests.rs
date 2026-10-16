@@ -1277,3 +1277,71 @@ async fn broker_stats_topics_is_one_exact_get() {
         "/admin/v2/broker-stats/topics",
     );
 }
+
+/// Phase 0 V5 open item: a multi-broker 307 on every Phase 1 summary-path
+/// read fails closed (`READ_ONLY_BLOCKED`), carries the word "redirect", and
+/// the `Location` target never receives a request. Fixture:
+/// `synthetic-unverified`, modelled on Pulsar's `Response.temporaryRedirect`
+/// topic-owner redirect (owner host in `Location`, `authoritative=false`,
+/// empty body). Standalone never redirects (Phase 0 V5), so no live capture
+/// exists.
+#[tokio::test]
+async fn the_recorded_multi_broker_307_fails_closed_on_every_phase1_summary_read() {
+    let recorded =
+        include_str!("../../../../tests/fixtures/broker/console-p1/admin-307-redirect.http")
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n");
+    let topic = fpms_topup();
+    for call in 0..8 {
+        let destination = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("destination");
+        let origin = TcpListener::bind("127.0.0.1:0").await.expect("origin");
+        let reply = recorded.replace(
+            "http://broker-2.pulsar.internal:8080",
+            &local_http_url(&destination),
+        );
+        let origin_url = local_http_url(&origin);
+        let task = tokio::spawn(serve_once(origin, reply.into_bytes()));
+        let adapter = PulsarAdminRest::new(origin_url, 1_000, true, None).expect("adapter");
+        let error = match call {
+            0 => adapter.list_topics("public", "p1").await.map(|_| ()),
+            1 => adapter
+                .list_partitioned_topics("public", "p1")
+                .await
+                .map(|_| ()),
+            2 => adapter
+                .list_non_persistent_topics("public", "p1")
+                .await
+                .map(|_| ()),
+            3 => adapter
+                .list_non_persistent_partitioned_topics("public", "p1")
+                .await
+                .map(|_| ()),
+            4 => adapter.get_broker_stats_topics().await.map(|_| ()),
+            5 => adapter.get_broker_runtime_settings().await.map(|_| ()),
+            6 => adapter
+                .get_namespace_inactive_topic_policies("public", "p1")
+                .await
+                .map(|_| ()),
+            _ => adapter
+                .get_topic_inactive_topic_policies_applied(&topic)
+                .await
+                .map(|_| ()),
+        }
+        .expect_err("a 307 must never be followed");
+        task.await.expect("origin served");
+        assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked, "call {call}");
+        assert!(
+            error.message.contains("redirect"),
+            "call {call}: {}",
+            error.message
+        );
+        assert!(
+            timeout(Duration::from_millis(150), destination.accept())
+                .await
+                .is_err(),
+            "call {call}: the Location target must not be contacted"
+        );
+    }
+}

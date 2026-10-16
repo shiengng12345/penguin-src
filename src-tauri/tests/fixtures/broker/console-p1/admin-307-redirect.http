@@ -1,0 +1,6 @@
+HTTP/1.1 307 Temporary Redirect
+Date: Fri, 16 Oct 2026 08:00:00 GMT
+Location: http://broker-2.pulsar.internal:8080/admin/v2/broker-stats/topics?authoritative=false
+Content-Length: 0
+Connection: close
+
