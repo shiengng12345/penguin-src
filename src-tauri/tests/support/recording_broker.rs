@@ -12,6 +12,8 @@ pub struct Reply {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// Held this long before the reply is written (elapsed-time tests).
+    pub delay: Duration,
 }
 
 impl Reply {
@@ -20,6 +22,7 @@ impl Reply {
             status,
             headers: vec![("Content-Type".into(), "application/json".into())],
             body: body.into().into_bytes(),
+            delay: Duration::ZERO,
         }
     }
     pub fn empty(status: u16) -> Self {
@@ -27,6 +30,7 @@ impl Reply {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            delay: Duration::ZERO,
         }
     }
     pub fn redirect(location: &str) -> Self {
@@ -34,7 +38,12 @@ impl Reply {
             status: 307,
             headers: vec![("Location".into(), location.to_string())],
             body: Vec::new(),
+            delay: Duration::ZERO,
         }
+    }
+    pub fn delayed(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
     }
 }
 
@@ -148,6 +157,9 @@ async fn handle(mut stream: TcpStream, log: &Mutex<Vec<String>>, mode: &Mode) {
         Mode::Canned(route) => route(&method, &target, &body),
         Mode::Proxy { upstream, client } => forward(client, upstream, &method, &target, body).await,
     };
+    if !reply.delay.is_zero() {
+        tokio::time::sleep(reply.delay).await;
+    }
     let mut head = format!("HTTP/1.1 {} Recorded\r\n", reply.status);
     for (key, value) in &reply.headers {
         head.push_str(&format!("{key}: {value}\r\n"));
@@ -195,6 +207,7 @@ async fn forward(
                 status,
                 headers,
                 body,
+                delay: Duration::ZERO,
             }
         }
         Err(error) => Reply::json(502, format!(r#"{{"reason":"recording proxy: {error}"}}"#)),

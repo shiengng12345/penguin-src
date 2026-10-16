@@ -5,8 +5,9 @@
 //! non-loading reads.
 
 use super::{
-    admin_for_connection, find_topic_with_partitions, load_row, stored_runtime_settings,
-    OpenTopicResultDto,
+    admin_for_connection, build_topic_workspace, find_topic_with_partitions, full_topic_name,
+    load_row, stored_runtime_settings, OpenTopicResultDto, TopicWorkspaceDto, WorkspaceGate,
+    WorkspaceRequestDto,
 };
 use crate::broker::envelope::{BrokerError, BrokerSource, ResultEnvelope};
 use crate::broker::inactive_policy::read_policy_before_open;
@@ -16,7 +17,7 @@ use crate::broker::ports::{BrokerAdmin, TopicRef};
 use crate::broker::runtime_settings::BrokerRuntimeSettings;
 use crate::broker::stats_snapshot::parse_namespace_snapshot;
 use crate::broker::topic_folding::partition_suffix;
-use crate::broker::topic_session::{stale_session_error, TopicSessionRegistry};
+use crate::broker::topic_session::{not_opened_error, stale_session_error, TopicSessionRegistry};
 use crate::broker::topic_summary::{classify_row, TopicLoadState};
 
 /// Starts a new topic session for the connection's current configuration
@@ -163,4 +164,49 @@ pub async fn broker_open_topic(
             Err(error) => ResultEnvelope::failed(error, BrokerSource::AdminRest),
         },
     )
+}
+
+/// One workspace refresh of a topic opened in this session (spec §6.1).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn broker_get_topic_workspace(
+    connection_id: String,
+    session_id: String,
+    tenant: String,
+    namespace: String,
+    topic: String,
+    persistent: bool,
+    partitioned: bool,
+    request: WorkspaceRequestDto,
+) -> Result<ResultEnvelope<TopicWorkspaceDto>, String> {
+    // 1a's shared preamble (Ruling F4); building the pooled adapter issues no
+    // request, so the not-opened gate below still precedes every broker read.
+    let (row, admin) = admin_for_connection(&connection_id)?;
+    let gate = WorkspaceGate {
+        session_id,
+        connection_id: row.id.clone(),
+        config_version: row.config_version,
+        topic: TopicRef {
+            tenant,
+            namespace,
+            topic,
+            persistent,
+        },
+        partitioned,
+    };
+    let registry = TopicSessionRegistry::global();
+    let full_name = full_topic_name(&gate.topic);
+    if !registry.is_opened(
+        &gate.session_id,
+        &gate.connection_id,
+        gate.config_version,
+        &full_name,
+    ) {
+        return Ok(ResultEnvelope::failed(
+            not_opened_error(&full_name),
+            BrokerSource::AdminRest,
+        ));
+    }
+    let settings = stored_runtime_settings(&row);
+    Ok(build_topic_workspace(&admin, registry, &gate, &request, settings.as_ref()).await)
 }

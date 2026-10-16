@@ -19,7 +19,9 @@ const SNAPSHOT: &str = include_str!("../fixtures/broker/console-p1/broker-stats-
 const INTERNAL: &str = include_str!("../fixtures/broker/topic-internal-stats.json");
 pub const ORDERS_EARLIEST_MS: i64 = 1_792_160_213_695;
 
-fn orders_stats(earliest_billing: i64) -> String {
+/// `orders` topic stats with `billing`'s oldest backlog entry published at
+/// `earliest_billing` (`0` = not measured, `-1` = no backlog).
+pub fn orders_stats(earliest_billing: i64) -> String {
     serde_json::json!({
         "msgRateIn": 2.5, "msgRateOut": 1.0, "msgInCounter": 120, "msgOutCounter": 100, "storageSize": 4096, "backlogSize": 1400,
         "publishers": [{"producerName": "p-1", "msgRateIn": 2.5}],
@@ -51,7 +53,7 @@ const APPLIED_DEFAULT: &str = r#"{"inactiveTopicDeleteMode":"delete_when_no_subs
 fn base(method: &str, target: &str) -> Reply {
     let measured = |path: &str| format!("{path}?{MEASURED_QUERY}");
     let no_age = |path: &str| format!("{path}?{NO_AGE_QUERY}");
-    let orders = "/admin/v2/persistent/public/p1/orders";
+    let orders = "/admin/v2/persistent/public/p1/orders/stats";
     match (method, target) {
         ("GET", "/admin/v2/persistent/public/p1") => Reply::json(
             200,
@@ -83,7 +85,7 @@ fn base(method: &str, target: &str) -> Reply {
         ("GET", "/admin/v2/namespaces/public/p1/inactiveTopicPolicies") => Reply::empty(200),
         ("GET", t) if t == measured(orders) => Reply::json(200, orders_stats(ORDERS_EARLIEST_MS)),
         ("GET", t) if t == no_age(orders) => Reply::json(200, orders_stats(0)),
-        ("GET", t) if t == measured("/admin/v2/persistent/public/p1/idle") => {
+        ("GET", t) if t == measured("/admin/v2/persistent/public/p1/idle/stats") => {
             Reply::json(200, orders_stats(-1))
         }
         ("GET", "/admin/v2/persistent/public/p1/orders/internalStats") => {

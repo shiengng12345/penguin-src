@@ -37,3 +37,70 @@ pub enum OpenTopicResultDto {
         full_name: String,
     },
 }
+
+use super::{TopicObserveDto, TopicObserveRequestDto};
+use crate::broker::anomaly::{Anomaly, IndeterminateCheck};
+use crate::broker::backlog_age::SubscriptionBacklogAge;
+use crate::broker::internal_stats::InternalStats;
+use crate::broker::ports::AgeScope;
+use crate::broker::stats::TopicStats;
+use serde::Deserialize;
+
+/// What one workspace refresh reads (spec §6.1). `age_scope` is
+/// `notMeasured` only for the per-topic fallback after a slow read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceRequestDto {
+    pub age_scope: AgeScope,
+    #[serde(default)]
+    pub internal_stats: bool,
+    #[serde(default)]
+    pub inactive_policy: bool,
+    #[serde(default)]
+    pub observe: TopicObserveRequestDto,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionAgeDto {
+    pub subscription: String,
+    pub age: SubscriptionBacklogAge,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedWorkspaceDto {
+    pub full_name: String,
+    pub partitioned: bool,
+    pub age_scope: AgeScope,
+    pub stats: TopicStats,
+    pub partition_count: Option<u32>,
+    pub subscription_ages: Vec<SubscriptionAgeDto>,
+    pub internal: ObserveValue<InternalStats>,
+    pub inactive_policy: ObserveValue<EffectiveInactivePolicy>,
+    pub anomalies: Vec<Anomaly>,
+    pub indeterminate: Vec<IndeterminateCheck>,
+    pub observe: TopicObserveDto,
+    pub stats_elapsed_ms: u64,
+    pub observed_at: String,
+}
+
+/// The workspace read's answer. `Gone` and `PartitionsDeleted` are reported
+/// only when the non-loading topic lists confirm them.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum TopicWorkspaceDto {
+    Observed(Box<ObservedWorkspaceDto>),
+    Gone {
+        #[serde(rename = "fullName")]
+        full_name: String,
+        #[serde(rename = "deletedByInactivePolicy")]
+        deleted_by_inactive_policy: Option<bool>,
+    },
+    PartitionsDeleted {
+        #[serde(rename = "fullName")]
+        full_name: String,
+        #[serde(rename = "deletedByInactivePolicy")]
+        deleted_by_inactive_policy: Option<bool>,
+    },
+}
