@@ -16,7 +16,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TopicDetailPanel } from "../TopicDetailPanel";
 import type { TopicDetail } from "@penguin/broker-contracts";
-import { SHIPPED_SCOPE } from "@/test/broker-scope-fixtures";
+import { NO_AGE_SCOPE, SHIPPED_SCOPE } from "@/test/broker-scope-fixtures";
 import { defaultTopicObserve } from "@/test/broker-observe-fixtures";
 
 function makeDetail(overrides: Partial<TopicDetail> = {}): TopicDetail {
@@ -137,21 +137,25 @@ describe("TopicDetailPanel", () => {
     expect(screen.getByText("38:-1")).toBeInTheDocument();
   });
 
-  // Whole-stage review item 4: under `SHIPPED_SCOPE` (the default here),
-  // `earliestTimeInBacklog` is `false`, so this cell reads "Not requested"
-  // regardless of what `oldestBacklogMessageAge` normalized to — Task 1's
-  // `formatScopedBacklogAge` has always worked this way; what changed is
-  // that this file's default fixture now actually exercises it, instead of
-  // the unrealistic all-flags-true scope every test here used to render
-  // under. The "unknown vs zero vs noBacklog" distinction this test used to
-  // name is covered, under a scope that actually requested the field, by
-  // the "oldestBacklogMessageAge — three distinct renderings" describe
-  // block below.
-  it('reads "Not requested" for the backlog age under the scope this app actually ships', () => {
-    render(<TopicDetailPanel detail={makeDetail()} state="ready" onRefresh={vi.fn()} />);
+  // Spec §6.1: the shipped scope now requests the backlog age, so the
+  // "Not requested" rendering is pinned under the explicit no-age fallback.
+  it('reads "Not requested" for the backlog age when the age was not requested', () => {
+    const base = makeDetail();
+    render(<TopicDetailPanel detail={makeDetail({ stats: { ...base.stats, statsRequestScope: NO_AGE_SCOPE } })} state="ready" onRefresh={vi.fn()} />);
     const statsSection = screen.getByRole("heading", { name: "Stats" }).parentElement;
     expect(statsSection).not.toBeNull();
     expect(within(statsSection as HTMLElement).getByText(/not requested/i)).toBeInTheDocument();
+  });
+
+  // Review C1: under the shipped scope the Rust side always sends the
+  // topic-level age as unknown; the legacy panel must not turn it into a
+  // measured "No backlog". Regression pin (Ruling B8): it passes before and
+  // after this change — the panel already renders `unknown` as unknown — and
+  // stays to catch a future fixture or formatter that maps it to "No backlog".
+  it("never renders a measured No backlog from the untrusted topic-level age", () => {
+    const base = makeDetail();
+    render(<TopicDetailPanel detail={makeDetail({ stats: { ...base.stats, statsRequestScope: SHIPPED_SCOPE, oldestBacklogMessageAge: { state: "unknown" } } })} state="ready" onRefresh={vi.fn()} />);
+    expect(screen.queryByText(/no backlog/i)).toBeNull();
   });
 
   it("carries the delivery-not-completion notice", () => {
@@ -282,10 +286,10 @@ describe("TopicDetailPanel", () => {
       // "12345" — but never via `Number(...)`, which is the whole point of
       // Task 3.
       expect(screen.getByText("12,345")).toBeInTheDocument();
-      // Specifically the Backlog size cell, not the page as a whole — under
-      // SHIPPED_SCOPE (the default here) the topic-level backlog-age cell
-      // legitimately reads "Not requested" too (earliestTimeInBacklog is
-      // false), which is unrelated to this test's claim about backlogSize.
+      // Specifically the Backlog size cell, not the page as a whole — another
+      // cell (such as the topic-level backlog age under a no-age scope) could
+      // legitimately read "Not requested", which is unrelated to this test's
+      // claim about backlogSize.
       const backlogSizeValue = screen.getByText("Backlog size (bytes)").nextElementSibling;
       expect(backlogSizeValue).toHaveTextContent("12,345");
       expect(backlogSizeValue).not.toHaveTextContent(/not requested/i);
@@ -392,8 +396,8 @@ describe("TopicDetailPanel", () => {
   // this fix) or a manufactured anomaly/indeterminate array. This test
   // renders under SHIPPED_SCOPE with a subscription shaped like a real,
   // stuck queue — a real backlog, a real attached consumer, and a topic
-  // whose backlog age genuinely was not requested — and asserts what an
-  // operator actually sees on screen. This is the test that would have
+  // whose topic-level backlog age is never trusted (Phase 1, spec §6.1) —
+  // and asserts what an operator actually sees on screen. This is the test that would have
   // caught item 1 (msgBacklog wrongly hidden behind "Not requested") and
   // item 2 (BacklogOlderThanThreshold silently unreachable, with no
   // indeterminate entry to say so) on the day they landed: item 1 shows up
@@ -425,12 +429,11 @@ describe("TopicDetailPanel", () => {
             ],
           },
         ],
-        // Matches what parse_topic_stats actually stamps under
-        // TOPIC_STATS_REQUEST_SCOPE: a real payload's -1 sentinel normalizes
-        // to noBacklog, which effective_backlog_age (src-tauri/src/broker/
-        // anomaly.rs) folds to Unknown for the indeterminate check below,
-        // because earliestTimeInBacklog is false.
-        oldestBacklogMessageAge: { state: "noBacklog" },
+        // Matches what parse_topic_stats actually sends since Phase 1: the
+        // topic-level field is never trusted (spec §6.1), so a real payload's
+        // -1 is `unknown`, and the topic-scoped age check below is
+        // indeterminate.
+        oldestBacklogMessageAge: { state: "unknown" },
       },
       anomalies: [],
       indeterminate: [

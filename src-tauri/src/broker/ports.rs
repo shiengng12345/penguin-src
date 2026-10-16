@@ -84,6 +84,17 @@ pub enum PartitionedStatsMode {
     PerPartition,
 }
 
+/// Whether a topic-stats read asks for `earliestMsgPublishTimeInBacklog`
+/// (spec §6.1). `Measured` is the shipped workspace scope; `NotMeasured`
+/// is the per-topic fallback when one workspace read took longer than its
+/// refresh interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgeScope {
+    Measured,
+    NotMeasured,
+}
+
 /// Fail-closed default for port methods an adapter (or a test double) does
 /// not implement. It is never a silent empty success.
 pub fn port_not_implemented(operation: &str) -> BrokerError {
@@ -134,6 +145,23 @@ pub trait BrokerAdmin: Send + Sync {
         Err(port_not_implemented("listNonPersistentPartitionedTopics"))
     }
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError>;
+    /// Loading read (V6c): only for a topic opened in this session.
+    async fn get_topic_stats_scoped(
+        &self,
+        _topic: &TopicRef,
+        _scope: AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("topicStats"))
+    }
+    /// Loading read (V6c): `partitioned-stats?perPartition=false` on the
+    /// parent; the aggregate topic stats are the response's top level.
+    async fn get_partitioned_stats_aggregate_scoped(
+        &self,
+        _topic: &TopicRef,
+        _scope: AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("topicPartitionedStats"))
+    }
     async fn get_topic_internal_stats(
         &self,
         topic: &TopicRef,

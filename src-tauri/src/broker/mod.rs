@@ -3,6 +3,7 @@
 pub mod adapters;
 pub mod admin_pool;
 pub mod anomaly;
+pub mod backlog_age;
 pub mod cache;
 pub mod capability;
 pub mod commands;

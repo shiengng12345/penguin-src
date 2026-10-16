@@ -10,7 +10,7 @@
   {"id":"topicStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats","loadClass":"loading"},
   {"id":"topicInternalStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats","loadClass":"loading"},
   {"id":"topicPartitions","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions","loadClass":"loading"},
-  {"id":"topicPartitionedStats","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats","loadClass":"loading"},
+  {"id":"topicPartitionedStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats","loadClass":"loading"},
   {"id":"latestSchema","method":"GET","pathTemplate":"/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema","loadClass":"loading"},
   {"id":"schemaVersion","method":"GET","pathTemplate":"/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}","loadClass":"loading"},
   {"id":"namespaceRetention","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/retention","loadClass":"nonLoading"},

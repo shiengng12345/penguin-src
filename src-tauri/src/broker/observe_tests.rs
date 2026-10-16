@@ -3,12 +3,12 @@
 
 use super::observe::{
     canonical_query_profile, classify_request_target, observe_status_for_error,
-    validate_registered_request, AdminHttpMethod, AdminOperationId, AdminOperationSafety, AdminRequest, ObserveCacheIdentity,
-    ObserveCoverage, ObserveDomain, ObserveFreshness, ObserveStatus, ObserveValue,
-    TopicLoadClass, ADMIN_OPERATION_TIMEOUT_MS,
+    validate_registered_request, AdminHttpMethod, AdminOperationId, AdminOperationSafety,
+    AdminRequest, ObserveCacheIdentity, ObserveCoverage, ObserveDomain, ObserveFreshness,
+    ObserveStatus, ObserveValue, TopicLoadClass, ADMIN_OPERATION_TIMEOUT_MS,
 };
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
-use crate::broker::ports::{PartitionedStatsMode, TopicRef};
+use crate::broker::ports::{AgeScope, PartitionedStatsMode, TopicRef};
 use crate::broker::stats::{BacklogAge, ConsumerTimestamp, SubscriptionType};
 
 fn topic() -> TopicRef {
@@ -392,7 +392,7 @@ fn typed_requests_carry_registry_operation_and_exact_safe_query_profile() {
     assert_eq!(request.method(), AdminHttpMethod::Get);
     assert_eq!(
         request.path_and_query(),
-        "/admin/v2/persistent/public/default/orders/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+        "/admin/v2/persistent/public/default/orders/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
     );
 
     let partition_request = AdminRequest::topic_partitions(&topic()).expect("partition request");
@@ -752,17 +752,24 @@ fn registry_matches_the_checked_in_operation_fixture() {
             })
         })
         .collect();
-    assert_eq!(actual, fixture, "update the fixture and the TS ids together");
+    assert_eq!(
+        actual, fixture,
+        "update the fixture and the TS ids together"
+    );
 }
 
 #[test]
 fn phase1_reads_build_exact_get_requests() {
     assert_eq!(
-        AdminRequest::broker_stats_topics().unwrap().path_and_query(),
+        AdminRequest::broker_stats_topics()
+            .unwrap()
+            .path_and_query(),
         "/admin/v2/broker-stats/topics"
     );
     assert_eq!(
-        AdminRequest::broker_runtime_configuration().unwrap().path_and_query(),
+        AdminRequest::broker_runtime_configuration()
+            .unwrap()
+            .path_and_query(),
         "/admin/v2/brokers/configuration/runtime"
     );
     assert_eq!(
@@ -789,7 +796,12 @@ fn phase1_reads_build_exact_get_requests() {
 #[test]
 fn applied_policy_query_cannot_be_dropped_or_changed() {
     let path = "/admin/v2/persistent/public/default/orders/inactiveTopicPolicies";
-    for query in ["", "applied=false", "applied=true&applied=true", "applied=true&isGlobal=true"] {
+    for query in [
+        "",
+        "applied=false",
+        "applied=true&applied=true",
+        "applied=true&isGlobal=true",
+    ] {
         assert!(
             validate_registered_request(
                 AdminOperationId::TopicInactiveTopicPoliciesApplied,
@@ -826,7 +838,13 @@ fn classify_request_target_recognises_every_typed_request() {
             request.path_and_query()
         );
     }
-    assert_eq!(classify_request_target("GET", "/admin/v2/persistent/public/default/orders/subscription/s/position/1"), None);
+    assert_eq!(
+        classify_request_target(
+            "GET",
+            "/admin/v2/persistent/public/default/orders/subscription/s/position/1"
+        ),
+        None
+    );
     assert_eq!(classify_request_target("DELETE", "/admin/v2/tenants"), None);
 }
 
@@ -847,4 +865,51 @@ fn only_list_snapshot_and_namespace_reads_are_non_loading() {
         AdminOperationId::TopicInactiveTopicPoliciesApplied.load_class(),
         TopicLoadClass::Loading
     );
+}
+
+#[test]
+fn a_non_persistent_partitioned_aggregate_uses_its_own_domain_path() {
+    let topic = TopicRef {
+        tenant: "public".into(),
+        namespace: "default".into(),
+        topic: "live".into(),
+        persistent: false,
+    };
+    let request =
+        AdminRequest::topic_partitioned_stats_aggregate_scoped(&topic, AgeScope::Measured).unwrap();
+    assert_eq!(
+        request.path_and_query(),
+        "/admin/v2/non-persistent/public/default/live/partitioned-stats?perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
+    );
+    assert_eq!(
+        AdminOperationId::TopicPartitionedStats.spec().path_template,
+        "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats"
+    );
+}
+
+#[test]
+fn the_shipped_topic_stats_scope_requests_the_backlog_age_and_the_fallback_does_not() {
+    let measured = AdminRequest::topic_stats_scoped(&topic(), AgeScope::Measured).unwrap();
+    assert_eq!(
+        measured.path_and_query(),
+        "/admin/v2/persistent/public/default/orders/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
+    );
+    assert_eq!(AdminRequest::topic_stats(&topic()).unwrap(), measured);
+    let fallback = AdminRequest::topic_stats_scoped(&topic(), AgeScope::NotMeasured).unwrap();
+    assert!(fallback
+        .path_and_query()
+        .contains("getEarliestTimeInBacklog=false"));
+    let aggregate =
+        AdminRequest::topic_partitioned_stats_aggregate_scoped(&topic(), AgeScope::Measured)
+            .unwrap();
+    assert_eq!(
+        aggregate.path_and_query(),
+        "/admin/v2/persistent/public/default/orders/partitioned-stats?perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
+    );
+    let aggregate_fallback =
+        AdminRequest::topic_partitioned_stats_aggregate_scoped(&topic(), AgeScope::NotMeasured)
+            .unwrap();
+    assert!(aggregate_fallback
+        .path_and_query()
+        .contains("getEarliestTimeInBacklog=false"));
 }

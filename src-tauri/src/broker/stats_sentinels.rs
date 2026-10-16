@@ -84,6 +84,11 @@ use serde::{Deserialize, Serialize};
 /// `packages/broker-contracts/src/topic-detail.ts` field-for-field; the wire
 /// shape (an internally-tagged `{"state": ...}` object) is pinned by
 /// `backlog_age_serialises_to_the_pinned_wire_shape` in `stats_tests.rs`.
+///
+/// Since Phase 1 `parse_topic_stats` never reads the topic-level field
+/// (spec §6.1, Phase 0 V1/V4b: it stayed `-1` with a real backlog), so a
+/// parsed `TopicStats` always carries `Unknown`; the wire shape is kept.
+/// Opened topics read the age per subscription (`backlog_age.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum BacklogAge {
@@ -161,24 +166,6 @@ pub enum SubscriptionType {
     Unknown,
 }
 
-/// Pulsar sends `-1` for `oldestBacklogMessageAgeSeconds` to mean "no
-/// backlog has ever existed" — a determinate, healthy fact, not a missing
-/// value or a negative duration one second short of zero. Only `-1` carries
-/// that documented meaning: any other negative value maps to
-/// [`BacklogAge::Unknown`] rather than [`BacklogAge::NoBacklog`], because
-/// inventing a meaning for, say, `-7` would repeat the exact mistake this
-/// type exists to fix, just for a different number.
-pub(super) fn normalize_backlog_age(age: Option<i64>) -> BacklogAge {
-    match age {
-        None => BacklogAge::Unknown,
-        Some(-1) => BacklogAge::NoBacklog,
-        Some(seconds) if seconds >= 0 => BacklogAge::Seconds {
-            seconds: seconds as u64,
-        },
-        Some(_) => BacklogAge::Unknown,
-    }
-}
-
 /// Pulsar serializes an unset subscription type as the literal string
 /// `"None"` — a determinate fact ("no consumer has ever claimed a
 /// dispatcher type for this subscription"), not a genuine dispatcher type
@@ -187,8 +174,8 @@ pub(super) fn normalize_backlog_age(age: Option<i64>) -> BacklogAge {
 /// through would print the word "None" as if it were a considered answer.
 /// The two real inputs distinguished here are `None` (the key was absent —
 /// genuinely unknown) and `Some("None")` (Pulsar's own sentinel, mapped to
-/// [`SubscriptionType::Unset`]); mirrors `normalize_backlog_age` and
-/// `normalize_consumer_timestamp` above. Phase A final review, finding 2:
+/// [`SubscriptionType::Unset`]); mirrors `normalize_consumer_timestamp`
+/// below. Phase A final review, finding 2:
 /// an earlier version of this function used `Option::filter` to drop the
 /// sentinel straight to `None`, merging it with genuine absence — the same
 /// mistake fixed for the other two sentinel groups, left standing here.
@@ -205,7 +192,8 @@ pub(super) fn normalize_subscription_type(sub_type: Option<String>) -> Subscript
 /// and (fix round 1, task 11) a determinate fact in its own right, not the
 /// same thing as the field being withheld. The two real inputs distinguished
 /// here are `None` (the key was absent — genuinely unknown) and `Some(0)`
-/// (Pulsar's own "never" sentinel); mirrors `normalize_backlog_age` above.
+/// (Pulsar's own "never" sentinel); mirrors `normalize_subscription_type`
+/// above.
 /// This cannot be observed on the live broker today (no topic has a
 /// connected consumer at capture time); it rests on Pulsar's documented "0
 /// means never" convention, not on captured evidence.

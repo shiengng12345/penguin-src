@@ -174,15 +174,11 @@ pub struct IndeterminateCheck {
     pub reason: String,
 }
 
-/// `stats.oldest_backlog_message_age`, folded through
-/// `stats_request_scope.earliest_time_in_backlog` exactly as
-/// `effective_consumers` (inline in [`derive_anomalies`] and
-/// [`derive_indeterminate_checks`]) folds `exclude_consumers` for the
-/// consumer checks beside it — see the module doc's "whole-stage review item
-/// 2" section. When the flag is `false`, the parsed value must not be
-/// trusted as measured, whatever it normalized to (a real `Seconds` age, or
-/// Pulsar's own `NoBacklog` sentinel), so this returns [`BacklogAge::Unknown`]
-/// instead.
+/// `stats.oldest_backlog_message_age` is always `BacklogAge::Unknown` since
+/// Phase 1 (`stats.rs`: the topic-level field is never trusted, spec §6.1),
+/// so the topic-scoped threshold check below is always indeterminate. Opened
+/// topics evaluate the threshold per subscription
+/// (`backlog_age::subscription_age_checks`).
 fn effective_backlog_age(stats: &TopicStats) -> BacklogAge {
     if stats.stats_request_scope.earliest_time_in_backlog {
         stats.oldest_backlog_message_age

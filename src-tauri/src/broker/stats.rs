@@ -82,9 +82,7 @@
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::observe::ObserveCoverage;
 use crate::broker::ports::PartitionedStatsMode;
-use crate::broker::stats_sentinels::{
-    normalize_backlog_age, normalize_consumer_timestamp, normalize_subscription_type,
-};
+use crate::broker::stats_sentinels::{normalize_consumer_timestamp, normalize_subscription_type};
 pub use crate::broker::stats_sentinels::{BacklogAge, ConsumerTimestamp, SubscriptionType};
 use crate::broker::stats_wire::RawTopicStats;
 use serde::{Deserialize, Serialize};
@@ -194,18 +192,34 @@ pub struct StatsRequestScope {
 /// `parse_topic_stats` stamps every `TopicStats` it produces with this same
 /// constant. One source of truth, so the URL that was actually sent and the
 /// scope the UI (and `broker::anomaly`) are told to trust can never drift
-/// apart. All five are `false` — the REST defaults are not the same as the
-/// CLI defaults, and this codebase needs full instance detail (not the
+/// apart. `earliest_time_in_backlog` is `true` since Phase 1 (spec §6.1,
+/// Phase 0 V4b: it supplies `earliestMsgPublishTimeInBacklog` for an opened
+/// topic); the other four stay `false`. The REST defaults are not the same
+/// as the CLI defaults, and this codebase needs full instance detail (not the
 /// lightweight view `exclude_publishers`/`exclude_consumers: true` would
 /// give), so every flag is asked explicitly rather than inheriting whatever
 /// the broker's REST default happens to be (spec §12.3).
 pub const TOPIC_STATS_REQUEST_SCOPE: StatsRequestScope = StatsRequestScope {
     precise_backlog: false,
     subscription_backlog_size: false,
-    earliest_time_in_backlog: false,
+    earliest_time_in_backlog: true,
     exclude_publishers: false,
     exclude_consumers: false,
 };
+
+/// The per-topic fallback scope (spec §6.1 "Age cost"): identical to the
+/// shipped scope except that it does not ask for the backlog age.
+pub const TOPIC_STATS_NO_AGE_SCOPE: StatsRequestScope = StatsRequestScope {
+    earliest_time_in_backlog: false,
+    ..TOPIC_STATS_REQUEST_SCOPE
+};
+
+pub fn stats_scope_for(scope: crate::broker::ports::AgeScope) -> StatsRequestScope {
+    match scope {
+        crate::broker::ports::AgeScope::Measured => TOPIC_STATS_REQUEST_SCOPE,
+        crate::broker::ports::AgeScope::NotMeasured => TOPIC_STATS_NO_AGE_SCOPE,
+    }
+}
 
 /// The parsed subset of a Pulsar topic's `stats` payload.
 ///
@@ -361,6 +375,15 @@ pub struct ConsumerStats {
 /// because `subscriptions` is keyed by name and nests a `consumers` array —
 /// without a path, nothing tells a diagnosing engineer where to look.
 pub fn parse_topic_stats(raw: &serde_json::Value) -> Result<TopicStats, BrokerError> {
+    parse_topic_stats_with_scope(raw, TOPIC_STATS_REQUEST_SCOPE)
+}
+
+/// [`parse_topic_stats`] for a read issued under `scope`: the result is
+/// stamped with the scope that was actually requested.
+pub fn parse_topic_stats_with_scope(
+    raw: &serde_json::Value,
+    scope: StatsRequestScope,
+) -> Result<TopicStats, BrokerError> {
     let parsed: RawTopicStats = serde_path_to_error::deserialize(raw).map_err(|e| BrokerError {
         code: BrokerErrorCode::MalformedResponse,
         message: format!(
@@ -417,9 +440,10 @@ pub fn parse_topic_stats(raw: &serde_json::Value) -> Result<TopicStats, BrokerEr
         msg_in_counter: parsed.msg_in_counter,
         msg_out_counter: parsed.msg_out_counter,
         owner_broker: parsed.owner_broker,
-        oldest_backlog_message_age: normalize_backlog_age(
-            parsed.oldest_backlog_message_age_seconds,
-        ),
+        // Spec §6.1, Phase 0 V1/V4b: the topic-level field stayed -1 with a
+        // real backlog. It is never trusted, whatever the request scope; the
+        // backlog age of an opened topic is read per subscription.
+        oldest_backlog_message_age: BacklogAge::Unknown,
         publishers: parsed.publishers.map(|publishers| {
             publishers
                 .into_iter()
@@ -438,7 +462,7 @@ pub fn parse_topic_stats(raw: &serde_json::Value) -> Result<TopicStats, BrokerEr
                 .collect()
         }),
         subscriptions,
-        stats_request_scope: TOPIC_STATS_REQUEST_SCOPE,
+        stats_request_scope: scope,
     })
 }
 

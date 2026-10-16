@@ -119,8 +119,8 @@ fn get_topic_stats_requests_the_safe_scope_explicitly() {
         "expected subscriptionBacklogSize=false in {path}"
     );
     assert!(
-        path.contains("getEarliestTimeInBacklog=false"),
-        "expected getEarliestTimeInBacklog=false in {path}"
+        path.contains("getEarliestTimeInBacklog=true"),
+        "expected getEarliestTimeInBacklog=true in {path} (spec §6.1, Phase 0 V4b)"
     );
     assert!(
         path.contains("excludePublishers=false"),
@@ -148,7 +148,7 @@ fn the_url_carrying_those_parameters_passes_the_endpoint_guard() {
         PulsarAdminRest::stats_request_path(&fpms_topup())
     );
     assert!(url.contains(
-        "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&\
+        "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&\
          excludePublishers=false&excludeConsumers=false"
     ));
     guard
@@ -156,21 +156,16 @@ fn the_url_carrying_those_parameters_passes_the_endpoint_guard() {
         .expect("the guard must let the real request URL through");
 }
 
-/// Mutation check (this session's own caution, taken seriously): flipping
-/// any one of the five literal substrings above to `true` must make the
-/// first test fail. This is not a mutation *test* — it is here so a future
-/// edit to `stats_request_path` that silently drops a parameter has
-/// something failing loudly right next to the assertion it broke, and so
-/// this file records that the assertions above are not vacuous (a
-/// mis-escaped `contains` that always returns `true` would pass both tests
-/// above for the wrong reason).
+/// Spec §6.1 / Phase 0 V4b: the shipped scope deliberately asks for the
+/// backlog age and nothing else beyond the safe defaults.
 #[test]
-fn the_scope_backing_the_url_is_the_all_false_constant() {
+fn the_scope_backing_the_url_requests_only_the_backlog_age() {
     assert!(!TOPIC_STATS_REQUEST_SCOPE.precise_backlog);
     assert!(!TOPIC_STATS_REQUEST_SCOPE.subscription_backlog_size);
-    assert!(!TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog);
+    assert!(TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog);
     assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_publishers);
     assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_consumers);
+    assert!(!crate::broker::stats::TOPIC_STATS_NO_AGE_SCOPE.earliest_time_in_backlog);
 }
 
 #[tokio::test]
@@ -1293,9 +1288,7 @@ async fn the_recorded_multi_broker_307_fails_closed_on_every_phase1_summary_read
             .replace('\n', "\r\n");
     let topic = fpms_topup();
     for call in 0..8 {
-        let destination = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("destination");
+        let destination = TcpListener::bind("127.0.0.1:0").await.expect("destination");
         let origin = TcpListener::bind("127.0.0.1:0").await.expect("origin");
         let reply = recorded.replace(
             "http://broker-2.pulsar.internal:8080",

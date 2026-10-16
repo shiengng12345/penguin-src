@@ -19,10 +19,10 @@ The stable operation IDs are:
 | `listPersistentTopics` | GET | `/admin/v2/persistent/{tenant}/{namespace}` | none | topology |
 | `listPersistentPartitionedTopics` | GET | `/admin/v2/persistent/{tenant}/{namespace}/partitioned` | none | topology |
 | `listNonPersistentTopics` | GET | `/admin/v2/non-persistent/{tenant}/{namespace}` | none | topology |
-| `topicStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats` | all five safe flags explicitly `false` | topic |
+| `topicStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats` | all five safe flags explicit: `getEarliestTimeInBacklog=true` (Phase 1; `false` in the no-age fallback), the other four `false` | topic |
 | `topicInternalStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats` | none | topic |
 | `topicPartitions` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | topic |
-| `topicPartitionedStats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | mode-specific `perPartition=false` or `perPartition=true` | topic |
+| `topicPartitionedStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | mode-specific `perPartition=false` or `perPartition=true`; the opened-topic aggregate adds the five `/stats` flags (`getEarliestTimeInBacklog=true`, or `false` in the no-age fallback) | topic |
 | `latestSchema` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | none | schema |
 | `schemaVersion` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | none | schema |
 | `namespaceRetention` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/retention` | none | namespace policy |
@@ -55,8 +55,8 @@ semantics, permissions, response shape, and scale budget.
 |---|---|---|---|---|---|---|---|
 | `listNonPersistentTopics` | registered | implemented | `GET /admin/v2/non-persistent/{tenant}/{namespace}` | `none` | success, empty, invalid JSON, missing-shape `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Separate non-persistent discovery; capability-gated and `external deferred`; `synthetic-unverified` |
 | `topicPartitions` | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Explicitly disables auto-creation probing in the query; `external deferred`; `synthetic-unverified` |
-| `topicPartitionedStats` (aggregate) | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=false` | aggregate success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Aggregate is requested explicitly; no sum/inference from partitions; a response declaring/returning >256 partitions is rejected at parse time, never truncated; `external deferred`; `synthetic-unverified` |
-| `topicPartitionedStats` (perPartition) | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=true` | per-partition success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Per-partition mode is requested explicitly; returned partition count remains observable for B2 coverage; >256 is rejected, not truncated; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (aggregate) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=false` | aggregate success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Aggregate is requested explicitly; no sum/inference from partitions; a response declaring/returning >256 partitions is rejected at parse time, never truncated; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (perPartition) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=true` | per-partition success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Per-partition mode is requested explicitly; returned partition count remains observable for B2 coverage; >256 is rejected, not truncated; `external deferred`; `synthetic-unverified` |
 | `latestSchema` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Raw schema and missing version are preserved until version/shape proof; `external deferred`; `synthetic-unverified` |
 | `schemaVersion` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Only an explicitly requested version is sent; no default version is invented; `external deferred`; `synthetic-unverified` |
 | `namespaceRetention` | registered | implemented | `GET /admin/v2/namespaces/{tenant}/{namespace}/retention` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; namespace/raw-preservation test | 10s; 16 MiB | Namespace policy is labelled as namespace-scoped, not topic-owned; `external deferred`; `synthetic-unverified` |
@@ -257,7 +257,7 @@ D0 / Stage 0 的 canonical runner 是 `scripts/broker-d0-gate.mjs`。它消费�
 | `list_namespaces` | GET | `/admin/v2/namespaces/{tenant}` | 无 | 指定 Tenant 下的 Namespace 列表 | 是（"Tenant 下 Namespaces"一行，逐字匹配） |
 | `list_topics` | GET | `/admin/v2/persistent/{tenant}/{namespace}` | 无 | 展开列出该 Namespace 下的 Persistent Topic（含分区展开，折叠为逻辑 Topic 是调用方的工作） | 是（"Persistent Topics"一行，逐字匹配）—— non-persistent discovery 由 B1 的独立 capability-gated 操作负责 |
 | `list_partitioned_topics` | GET | `/admin/v2/persistent/{tenant}/{namespace}/partitioned` | 无 | 该 Namespace 下已分区 Topic 的名称列表，供列表页做"逻辑 Topic 归一化" | 是（"Partitioned Topics"一行，路径与用途逐字匹配） |
-| `get_topic_stats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/stats` | `getPreciseBacklog`、`subscriptionBacklogSize`、`getEarliestTimeInBacklog`、`excludePublishers`、`excludeConsumers`（全部显式 `false`，见第 3 节） | Topic/Subscription/Consumer/Producer 页面的主要数据来源 | 是（"普通 Topic Stats"一行） |
+| `get_topic_stats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/stats` | `getPreciseBacklog`、`subscriptionBacklogSize`、`getEarliestTimeInBacklog`、`excludePublishers`、`excludeConsumers`（`getEarliestTimeInBacklog=true`，其余显式 `false`，见第 3 节） | Topic/Subscription/Consumer/Producer 页面的主要数据来源 | 是（"普通 Topic Stats"一行） |
 | `get_topic_internal_stats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/internalStats` | 无 | 见下方「2. `internalStats`：调用了但 §12.2 没列」 | **未列出**（有意为之，理由见下节） |
 | ~~`list_subscriptions`~~ | — | ~~`/admin/v2/persistent/{tenant}/{namespace}/{topic}/subscriptions`~~ | — | **已删除**（D0 / Stage 0 任务 5 发现其为死代码，见 §5.1）。`stats` 响应已携带完整订阅列表，规格 §12.2 亦要求不重复请求。 |
 
@@ -317,18 +317,18 @@ D0 / Stage 0 的 canonical runner 是 `scripts/broker-d0-gate.mjs`。它消费�
 GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
     ?getPreciseBacklog=false
     &subscriptionBacklogSize=false
-    &getEarliestTimeInBacklog=false
+    &getEarliestTimeInBacklog=true
     &excludePublishers=false
     &excludeConsumers=false
 ```
 
-取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（D0 / Stage 0 任务 1 的产物），与规格 §12.3 的参考请求逐字段一致。五个参数为什么都显式写 `false`，而不是干脆不传、让 broker 走它自己的默认值：
+取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（D0 / Stage 0 任务 1 的产物），与规格 §12.3 的参考请求逐字段一致。五个参数为什么都显式写出（Phase 1 起 `getEarliestTimeInBacklog` 为 `true`，其余为 `false`），而不是干脆不传、让 broker 走它自己的默认值：
 
 | 参数 | 取值 | 理由 |
 |---|---|---|
 | `getPreciseBacklog` | `false` | 精确计算走 Ledger 遍历，代价高；规格 §12.3 把它定为"仅手动、低频"，默认轮询不用。 |
 | `subscriptionBacklogSize` | `false` | **规格 §12.3 明确警告**：v4.0.0 的 REST 实现里，这个参数可能对繁忙 Topic 取 Ledger 锁（源码注释本身提醒高流量时要谨慎）。这是它被设为 `false` 的直接原因，而不是随手挑的默认值。 |
-| `getEarliestTimeInBacklog` | `false` | 按需读取，不进入默认统计。 |
+| `getEarliestTimeInBacklog` | `true`（Phase 1） | 已打开 Topic 的工作区读取需要每个订阅的 `earliestMsgPublishTimeInBacklog`（规格 §6.1，Phase 0 V4b）；单次读取慢于刷新间隔时，该 Topic 改用 `false` 的无年龄范围（`TOPIC_STATS_NO_AGE_SCOPE`）。Topic 级 `oldestBacklogMessageAgeSeconds` 从不被采信（V1）。 |
 | `excludePublishers` | `false` | 规格默认策略是"精简视图可 true，需要实例详情时 false"——本产品的 Topic 详情页需要完整的 Publisher 实例信息，所以显式要求 `false`。 |
 | `excludeConsumers` | `false` | 同上是"需要实例详情"的选择，但这里还有一层更关键的理由：**`excludeConsumers=true` 时 Pulsar 返回 `consumers: []`，这与"这个订阅真的一个 Consumer 都没有"在响应形状上完全无法区分**（`stats.rs` 模块文档 fix round 2 的记录）。`broker::anomaly` 的异常引擎正是从"空数组"这一事实推导出 `BacklogWithNoConsumer`（积压且无 Consumer）这条告警的。如果为了减小响应体而把这个参数设成 `true`，就会把"我们没请求这份数据"伪造成"broker confirmed 没有 Consumer"，凭空制造一次不存在的故障。这正是它被显式钉在 `false` 的理由，也是为什么 `StatsRequestScope`（下方）要把这个标志一路带进异常判断逻辑，而不是让 `anomaly.rs` 自己再猜一次。 |
 
@@ -350,7 +350,7 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
 | Schema 相关端点（`/schemas/{tenant}/{namespace}/{topic}/schema`、`/schema/{version}`） | **B1：registry 已登记；adapter 已实现** | 路径、版本参数和 `GET` 预算见上方 `latestSchema`/`schemaVersion` 行；本地响应仅为 `synthetic-unverified`，真实版本/shape/权限保持 `external deferred`。 |
 | Namespace Retention / TTL / Backlog Quota（`/retention`、`/messageTTL`、`/backlogQuotaMap`） | **B1：registry 已登记；adapter 已实现** | 三个 namespace-scoped `GET` 均保留 raw payload；本地响应仅为 `synthetic-unverified`，真实 policy shape 保持 `external deferred`。 |
 | 分区元数据（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions`） | **B1：registry 已登记；adapter 已实现** | 使用 `checkAllowAutoCreation=false`，并有缺字段/raw/预算证据；真实 Broker 路由保持 `external deferred`，本地 payload 为 `synthetic-unverified`。 |
-| 分区 Topic Stats（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats`） | **B1：registry 已登记；adapter 已实现** | aggregate 与 perPartition 分别使用显式 query，受 partition/响应预算约束；真实聚合 shape 保持 `external deferred`，本地 payload 为 `synthetic-unverified`。 |
+| 分区 Topic Stats（`/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats`） | **B1：registry 已登记；adapter 已实现** | aggregate 与 perPartition 分别使用显式 query，受 partition/响应预算约束；真实聚合 shape 保持 `external deferred`，本地 payload 为 `synthetic-unverified`。 |
 
 ### 5.1 `/subscriptions`：本文档发现它是死代码，已随即删除
 

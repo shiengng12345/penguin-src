@@ -227,13 +227,14 @@ fn stats_request_scope_serialises_to_the_pinned_wire_shape() {
     // Fix round 1: spec §12.3 lists five parameters, not three —
     // `excludePublishers`/`excludeConsumers` were missing from the original
     // task brief's paraphrase. Both are pinned here alongside the original
-    // three, all five `false` (this codebase needs full instance detail).
+    // three. Phase 1 (spec §6.1, Phase 0 V4b) deliberately asks for the
+    // backlog age; the other four stay `false` (full instance detail).
     assert_eq!(
         serde_json::to_value(TOPIC_STATS_REQUEST_SCOPE).unwrap(),
         serde_json::json!({
             "preciseBacklog": false,
             "subscriptionBacklogSize": false,
-            "earliestTimeInBacklog": false,
+            "earliestTimeInBacklog": true,
             "excludePublishers": false,
             "excludeConsumers": false,
         })
@@ -251,7 +252,7 @@ fn parsed_stats_carry_the_actual_request_scope() {
     assert_eq!(stats.stats_request_scope, TOPIC_STATS_REQUEST_SCOPE);
     assert!(!stats.stats_request_scope.precise_backlog);
     assert!(!stats.stats_request_scope.subscription_backlog_size);
-    assert!(!stats.stats_request_scope.earliest_time_in_backlog);
+    assert!(stats.stats_request_scope.earliest_time_in_backlog);
 }
 
 /// Whole-stage review item 4: `SHIPPED_SCOPE` in
@@ -620,4 +621,65 @@ fn a_counter_reset_has_no_negative_rate_or_fabricated_anomaly_delta() {
     assert_eq!(counter_rate(Some(120), Some(100), 1_000), None);
     assert_eq!(counter_rate(Some(100), Some(100), 1_000), Some(0.0));
     assert_eq!(counter_rate(Some(100), Some(120), 0), None);
+}
+
+/// Phase 1 (spec §6.1, Phase 0 V1/V4b): the topic-level
+/// `oldestBacklogMessageAgeSeconds` is not a usable source — it stayed `-1`
+/// with a 20-entry backlog — so it is never parsed into a measured value.
+/// Absent, `-1`, `-7`, `42` and `null` all leave the age `Unknown` under
+/// either request scope; opened topics read the age per subscription
+/// (`backlog_age.rs`).
+#[test]
+fn the_topic_level_backlog_age_is_never_trusted() {
+    for reported in [
+        None,
+        Some(serde_json::json!(-1)),
+        Some(serde_json::json!(-7)),
+        Some(serde_json::json!(42)),
+        Some(serde_json::Value::Null),
+    ] {
+        let mut raw = real_fixture();
+        match &reported {
+            None => {
+                raw.as_object_mut()
+                    .unwrap()
+                    .remove("oldestBacklogMessageAgeSeconds");
+            }
+            Some(value) => raw["oldestBacklogMessageAgeSeconds"] = value.clone(),
+        }
+        for scope in [
+            crate::broker::ports::AgeScope::Measured,
+            crate::broker::ports::AgeScope::NotMeasured,
+        ] {
+            let stats = parse_topic_stats_with_scope(&raw, stats_scope_for(scope)).unwrap();
+            assert_eq!(
+                stats.oldest_backlog_message_age,
+                BacklogAge::Unknown,
+                "reported {reported:?} under {scope:?}"
+            );
+        }
+        assert_eq!(
+            parse_topic_stats(&raw).unwrap().oldest_backlog_message_age,
+            BacklogAge::Unknown,
+            "reported {reported:?} through parse_topic_stats"
+        );
+    }
+}
+
+#[test]
+fn parse_with_scope_stamps_the_scope_that_was_actually_requested() {
+    let raw = real_fixture();
+    let measured = parse_topic_stats_with_scope(
+        &raw,
+        stats_scope_for(crate::broker::ports::AgeScope::Measured),
+    )
+    .unwrap();
+    assert!(measured.stats_request_scope.earliest_time_in_backlog);
+    let fallback = parse_topic_stats_with_scope(
+        &raw,
+        stats_scope_for(crate::broker::ports::AgeScope::NotMeasured),
+    )
+    .unwrap();
+    assert!(!fallback.stats_request_scope.earliest_time_in_backlog);
+    assert_eq!(parse_topic_stats(&raw).unwrap(), measured);
 }

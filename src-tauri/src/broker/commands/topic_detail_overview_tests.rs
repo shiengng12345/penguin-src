@@ -563,12 +563,9 @@ async fn sample_overview_counts_exactly_the_topics_whose_stats_fetch_failed() {
         sample_overview(&PartlyUnavailableAdmin, "public", "default", &items).await;
 
     assert!(anomalies.is_empty(), "got {anomalies:?}");
-    // Whole-stage review item 2: the "ok" topic's stats go through the real
-    // `TOPIC_STATS_REQUEST_SCOPE` (earliest_time_in_backlog: false), so its
-    // `oldestBacklogMessageAgeSeconds: -1` reading is not trusted as
-    // measured and surfaces as indeterminate — unrelated to the "unavailable"
-    // topic under test here, but what the real pipeline now always does for
-    // any topic whose stats fetch succeeds.
+    // The topic-level backlog age is never trusted (Phase 1, spec §6.1), so
+    // the "ok" topic's threshold check is indeterminate — unrelated to the
+    // "unavailable" topic under test.
     assert_eq!(indeterminate.len(), 1, "got {indeterminate:?}");
     assert_eq!(
         indeterminate[0].kind,

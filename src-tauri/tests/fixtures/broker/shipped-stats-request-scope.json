@@ -1,7 +1,7 @@
 {
   "preciseBacklog": false,
   "subscriptionBacklogSize": false,
-  "earliestTimeInBacklog": false,
+  "earliestTimeInBacklog": true,
   "excludePublishers": false,
   "excludeConsumers": false
 }

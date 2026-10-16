@@ -35,7 +35,7 @@ describe("SHIPPED_SCOPE matches the Rust TOPIC_STATS_REQUEST_SCOPE constant", ()
     expect(SHIPPED_SCOPE).toEqual(fixture);
   });
 
-  it("every flag is false — the actual shipped configuration", () => {
+  it("only the backlog age is requested — the actual shipped configuration (spec §6.1)", () => {
     // Spelled out explicitly, not just via the fixture equality above: a
     // reader should not have to open the JSON file to know what
     // SHIPPED_SCOPE means. If this ever needs to change, it must change
@@ -43,7 +43,7 @@ describe("SHIPPED_SCOPE matches the Rust TOPIC_STATS_REQUEST_SCOPE constant", ()
     expect(SHIPPED_SCOPE).toEqual({
       preciseBacklog: false,
       subscriptionBacklogSize: false,
-      earliestTimeInBacklog: false,
+      earliestTimeInBacklog: true,
       excludePublishers: false,
       excludeConsumers: false,
     });

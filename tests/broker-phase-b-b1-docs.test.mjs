@@ -29,7 +29,7 @@ const b1Operations = [
   },
   {
     id: 'topicPartitionedStats',
-    path: '/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats',
+    path: '/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats',
     query: ['perPartition=false', 'perPartition=true'],
   },
   {

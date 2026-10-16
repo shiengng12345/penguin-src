@@ -16,57 +16,12 @@ fn real_fixture() -> serde_json::Value {
     serde_json::from_str(raw).expect("fixture is valid JSON")
 }
 
-#[test]
-fn a_missing_optional_field_yields_a_default_not_an_error() {
-    // Absence is not an error, but it is also not the same fact as Pulsar's
-    // own "no backlog has ever existed" sentinel (see the dedicated tests
-    // below) — an absent field means we genuinely do not know.
-    let mut raw = real_fixture();
-    raw.as_object_mut()
-        .unwrap()
-        .remove("oldestBacklogMessageAgeSeconds");
-    let stats = parse_topic_stats(&raw).expect("still parses");
-    assert_eq!(stats.oldest_backlog_message_age, BacklogAge::Unknown);
-}
-
-/// The live broker sends `-1` for this field on `fpms_topup` today
-/// (see the captured fixture, unmodified). `-1` is Pulsar's documented
-/// sentinel for "no backlog has ever existed" — a determinate, healthy
-/// fact, not a negative duration one second short of zero, and (fix round
-/// 1) not the same thing as the field being absent either: an earlier
-/// version of this test asserted `None`, collapsing "verified clean" into
-/// the same value as "we could not tell" and flooding the anomaly panel's
-/// indeterminate list with perfectly healthy topics.
-#[test]
-fn pulsars_negative_one_backlog_age_sentinel_becomes_no_backlog_not_unknown() {
-    let stats = parse_topic_stats(&real_fixture()).expect("parses");
-    assert_eq!(stats.oldest_backlog_message_age, BacklogAge::NoBacklog);
-}
-
-/// Only `-1` carries Pulsar's documented "no backlog" meaning. A different
-/// negative value has no documented meaning at all, so guessing it means
-/// the same thing as `-1` would repeat the exact mistake fix round 1
-/// corrects, just for a different number — it must fall back to `Unknown`.
-#[test]
-fn a_different_negative_backlog_age_is_unknown_not_no_backlog() {
-    let mut raw = real_fixture();
-    raw["oldestBacklogMessageAgeSeconds"] = serde_json::json!(-7);
-    let stats = parse_topic_stats(&raw).expect("parses");
-    assert_eq!(stats.oldest_backlog_message_age, BacklogAge::Unknown);
-}
-
-/// A genuine, positive backlog age is carried through as a plain number of
-/// seconds — the ordinary case neither sentinel nor absence touches.
-#[test]
-fn a_positive_backlog_age_is_carried_through_as_seconds() {
-    let mut raw = real_fixture();
-    raw["oldestBacklogMessageAgeSeconds"] = serde_json::json!(42);
-    let stats = parse_topic_stats(&raw).expect("parses");
-    assert_eq!(
-        stats.oldest_backlog_message_age,
-        BacklogAge::Seconds { seconds: 42 }
-    );
-}
+// Phase 1 (spec §6.1, Phase 0 V1/V4b): the topic-level
+// `oldestBacklogMessageAgeSeconds` is no longer parsed into a measured value,
+// so the four tests that pinned its sentinels here are gone. Their
+// replacement, `the_topic_level_backlog_age_is_never_trusted` in
+// `stats_tests.rs`, pins that absent, `-1`, `-7`, `42` and `null` all leave
+// the age `Unknown` under either request scope.
 
 #[test]
 fn backlog_age_serialises_to_the_pinned_wire_shape() {

@@ -13,7 +13,7 @@
 //! query parameters, non-GET methods, and dot-segment traversal.
 
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
-use crate::broker::ports::{encode_rest_path_segment, PartitionedStatsMode, TopicRef};
+use crate::broker::ports::{encode_rest_path_segment, AgeScope, PartitionedStatsMode, TopicRef};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 /// Availability of an observation. `partial` is intentionally not a member:
@@ -352,7 +352,14 @@ const TOPIC_STATS_QUERY: &[&str] = &[
     "excludeConsumers",
 ];
 const PARTITION_METADATA_QUERY: &[&str] = &["checkAllowAutoCreation"];
-const PARTITIONED_STATS_QUERY: &[&str] = &["perPartition"];
+const PARTITIONED_STATS_QUERY: &[&str] = &[
+    "perPartition",
+    "getPreciseBacklog",
+    "subscriptionBacklogSize",
+    "getEarliestTimeInBacklog",
+    "excludePublishers",
+    "excludeConsumers",
+];
 const INACTIVE_POLICIES_APPLIED_QUERY: &[&str] = &["applied"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -421,6 +428,9 @@ pub enum AdminQueryProfile {
     PartitionedStatsAggregate,
     PartitionedStatsPerPartition,
     InactivePoliciesApplied,
+    TopicStatsNoAge,
+    PartitionedStatsAggregateWithAge,
+    PartitionedStatsAggregateNoAge,
 }
 
 impl AdminQueryProfile {
@@ -432,6 +442,9 @@ impl AdminQueryProfile {
             Self::PartitionedStatsAggregate => "partitioned-stats-aggregate",
             Self::PartitionedStatsPerPartition => "partitioned-stats-per-partition",
             Self::InactivePoliciesApplied => "inactive-policies-applied",
+            Self::TopicStatsNoAge => "topic-stats-no-age",
+            Self::PartitionedStatsAggregateWithAge => "partitioned-stats-aggregate-with-age",
+            Self::PartitionedStatsAggregateNoAge => "partitioned-stats-aggregate-no-age",
         }
     }
 
@@ -439,12 +452,21 @@ impl AdminQueryProfile {
         match self {
             Self::None => "",
             Self::TopicStatsSafe => {
-                "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+                "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
             }
             Self::PartitionMetadataSafe => "checkAllowAutoCreation=false",
             Self::PartitionedStatsAggregate => "perPartition=false",
             Self::PartitionedStatsPerPartition => "perPartition=true",
             Self::InactivePoliciesApplied => "applied=true",
+            Self::TopicStatsNoAge => {
+                "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+            }
+            Self::PartitionedStatsAggregateWithAge => {
+                "perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
+            }
+            Self::PartitionedStatsAggregateNoAge => {
+                "perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+            }
         }
     }
 }
@@ -589,7 +611,7 @@ impl AdminOperationId {
                 AdminResourceScope::Topic,
             ),
             Self::TopicPartitionedStats => (
-                "/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats",
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats",
                 PARTITIONED_STATS_QUERY,
                 AdminResourceScope::Topic,
             ),
@@ -810,6 +832,20 @@ impl AdminRequest {
         )
     }
 
+    pub(crate) fn topic_stats_scoped(
+        topic: &TopicRef,
+        scope: AgeScope,
+    ) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::TopicStats,
+            format!("/admin/v2/{}/stats", topic.rest_path()),
+            match scope {
+                AgeScope::Measured => AdminQueryProfile::TopicStatsSafe,
+                AgeScope::NotMeasured => AdminQueryProfile::TopicStatsNoAge,
+            },
+        )
+    }
+
     pub(crate) fn topic_internal_stats(topic: &TopicRef) -> Result<Self, BrokerError> {
         Self::build(
             AdminOperationId::TopicInternalStats,
@@ -848,6 +884,22 @@ impl AdminRequest {
             AdminOperationId::TopicPartitionedStats,
             format!("/admin/v2/{}/partitioned-stats", topic.rest_path()),
             query_profile,
+        )
+    }
+
+    /// Both domains: Pulsar serves `partitioned-stats` for persistent and
+    /// non-persistent partitioned topics alike (spec §4.6/§6.2 create both).
+    pub(crate) fn topic_partitioned_stats_aggregate_scoped(
+        topic: &TopicRef,
+        scope: AgeScope,
+    ) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::TopicPartitionedStats,
+            format!("/admin/v2/{}/partitioned-stats", topic.rest_path()),
+            match scope {
+                AgeScope::Measured => AdminQueryProfile::PartitionedStatsAggregateWithAge,
+                AgeScope::NotMeasured => AdminQueryProfile::PartitionedStatsAggregateNoAge,
+            },
         )
     }
 
@@ -1074,11 +1126,21 @@ fn expected_query_profile(operation: AdminOperationId) -> &'static str {
 }
 
 fn query_matches_registered_profile(operation: AdminOperationId, query: &str) -> bool {
-    if operation == AdminOperationId::TopicPartitionedStats {
-        return query == AdminQueryProfile::PartitionedStatsAggregate.query_string()
-            || query == AdminQueryProfile::PartitionedStatsPerPartition.query_string();
+    match operation {
+        AdminOperationId::TopicStats => {
+            query == AdminQueryProfile::TopicStatsSafe.query_string()
+                || query == AdminQueryProfile::TopicStatsNoAge.query_string()
+        }
+        AdminOperationId::TopicPartitionedStats => [
+            AdminQueryProfile::PartitionedStatsAggregate,
+            AdminQueryProfile::PartitionedStatsPerPartition,
+            AdminQueryProfile::PartitionedStatsAggregateWithAge,
+            AdminQueryProfile::PartitionedStatsAggregateNoAge,
+        ]
+        .iter()
+        .any(|profile| query == profile.query_string()),
+        _ => query == expected_query_profile(operation),
     }
-    query == expected_query_profile(operation)
 }
 
 fn path_matches_template(template: &str, path: &str) -> bool {

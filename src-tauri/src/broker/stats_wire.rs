@@ -42,8 +42,6 @@ pub(super) struct RawTopicStats {
     pub(super) msg_out_counter: Option<u64>,
     #[serde(default)]
     pub(super) owner_broker: Option<String>,
-    #[serde(default)]
-    pub(super) oldest_backlog_message_age_seconds: Option<i64>,
     // `None` means the Broker omitted publisher detail; `Some(vec![])` is an
     // explicit empty publisher list and must remain distinguishable.
     #[serde(default)]

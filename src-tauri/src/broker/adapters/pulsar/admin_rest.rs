@@ -459,6 +459,26 @@ impl BrokerAdmin for PulsarAdminRest {
         self.get_json(AdminRequest::topic_stats(topic)?).await
     }
 
+    async fn get_topic_stats_scoped(
+        &self,
+        topic: &TopicRef,
+        scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_stats_scoped(topic, scope)?)
+            .await
+    }
+
+    async fn get_partitioned_stats_aggregate_scoped(
+        &self,
+        topic: &TopicRef,
+        scope: crate::broker::ports::AgeScope,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_partitioned_stats_aggregate_scoped(
+            topic, scope,
+        )?)
+        .await
+    }
+
     async fn get_topic_internal_stats(
         &self,
         topic: &TopicRef,
