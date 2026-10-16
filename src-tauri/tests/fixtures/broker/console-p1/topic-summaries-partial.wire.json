@@ -1,0 +1,236 @@
+{
+  "coverage": {
+    "idle": 1,
+    "loaded": 4,
+    "partial": 1,
+    "partitionsDeleted": 1,
+    "total": 7,
+    "unknown": 0
+  },
+  "namespace": "p1",
+  "nonPersistent": "listed",
+  "rows": [
+    {
+      "fullName": "non-persistent://public/p1/live",
+      "loadState": "loaded",
+      "metrics": {
+        "consumerCount": 0,
+        "maxBacklog": null,
+        "msgRateIn": 3.0,
+        "msgRateOut": 3.0,
+        "partitionsLoaded": 0,
+        "publisherCount": 1,
+        "storageSize": null,
+        "subscriptions": []
+      },
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": false,
+      "shortName": "live",
+      "tenant": "public",
+      "unknownReasons": {
+        "storageSize": "The snapshot entry for non-persistent://public/p1/live omits storageSize."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/events",
+      "loadState": "loaded",
+      "metrics": {
+        "consumerCount": 2,
+        "maxBacklog": {
+          "msgBacklog": 7,
+          "subscription": "s"
+        },
+        "msgRateIn": 3.0,
+        "msgRateOut": 2.0,
+        "partitionsLoaded": 2,
+        "publisherCount": 1,
+        "storageSize": "300",
+        "subscriptions": [
+          {
+            "consumerCount": 2,
+            "msgBacklog": 7,
+            "msgRateOut": 2.0,
+            "name": "s",
+            "subType": {
+              "name": "Failover",
+              "state": "named"
+            }
+          }
+        ]
+      },
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 2,
+      "persistent": true,
+      "shortName": "events",
+      "tenant": "public",
+      "unknownReasons": {}
+    },
+    {
+      "fullName": "persistent://public/p1/ghost",
+      "loadState": "partitionsDeleted",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "ghost",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Partitions deleted by the broker; only the partitioned metadata remains."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/half",
+      "loadState": "partial",
+      "metrics": {
+        "consumerCount": 1,
+        "maxBacklog": {
+          "msgBacklog": 3,
+          "subscription": "s"
+        },
+        "msgRateIn": 1.0,
+        "msgRateOut": 0.5,
+        "partitionsLoaded": 1,
+        "publisherCount": 1,
+        "storageSize": "100",
+        "subscriptions": [
+          {
+            "consumerCount": 1,
+            "msgBacklog": 3,
+            "msgRateOut": 0.5,
+            "name": "s",
+            "subType": {
+              "name": "Failover",
+              "state": "named"
+            }
+          }
+        ]
+      },
+      "metricsAreLowerBounds": true,
+      "namespace": "p1",
+      "partitioned": true,
+      "partitionsListed": 2,
+      "persistent": true,
+      "shortName": "half",
+      "tenant": "public",
+      "unknownReasons": {
+        "partitions": "1 of 2 partitions are in this broker's stats snapshot; metrics are lower bounds, since the others still hold storage and backlog it does not report."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/idle",
+      "loadState": "idle",
+      "metrics": null,
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "idle",
+      "tenant": "public",
+      "unknownReasons": {
+        "metrics": "Not loaded on this broker; opening it may load it."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/no-publishers",
+      "loadState": "loaded",
+      "metrics": {
+        "consumerCount": null,
+        "maxBacklog": {
+          "msgBacklog": 5,
+          "subscription": "x"
+        },
+        "msgRateIn": 0.0,
+        "msgRateOut": 0.0,
+        "partitionsLoaded": 0,
+        "publisherCount": null,
+        "storageSize": "0",
+        "subscriptions": [
+          {
+            "consumerCount": null,
+            "msgBacklog": 5,
+            "msgRateOut": 0.0,
+            "name": "x",
+            "subType": {
+              "name": "Shared",
+              "state": "named"
+            }
+          }
+        ]
+      },
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "no-publishers",
+      "tenant": "public",
+      "unknownReasons": {
+        "consumerCount": "The snapshot entry for persistent://public/p1/no-publishers omits consumers of subscription x.",
+        "publisherCount": "The snapshot entry for persistent://public/p1/no-publishers omits publishers."
+      }
+    },
+    {
+      "fullName": "persistent://public/p1/orders",
+      "loadState": "loaded",
+      "metrics": {
+        "consumerCount": 1,
+        "maxBacklog": {
+          "msgBacklog": 14,
+          "subscription": "billing"
+        },
+        "msgRateIn": 2.5,
+        "msgRateOut": 1.0,
+        "partitionsLoaded": 0,
+        "publisherCount": 1,
+        "storageSize": "4096",
+        "subscriptions": [
+          {
+            "consumerCount": 1,
+            "msgBacklog": 6,
+            "msgRateOut": 0.0,
+            "name": "audit",
+            "subType": {
+              "state": "unset"
+            }
+          },
+          {
+            "consumerCount": 0,
+            "msgBacklog": 14,
+            "msgRateOut": 1.0,
+            "name": "billing",
+            "subType": {
+              "name": "Shared",
+              "state": "named"
+            }
+          }
+        ]
+      },
+      "metricsAreLowerBounds": false,
+      "namespace": "p1",
+      "partitioned": false,
+      "partitionsListed": 0,
+      "persistent": true,
+      "shortName": "orders",
+      "tenant": "public",
+      "unknownReasons": {}
+    }
+  ],
+  "snapshot": {
+    "observedAt": "2026-10-16T08:00:00+00:00",
+    "scope": "connectionBroker",
+    "state": "available"
+  },
+  "statsUpdateFrequency": {
+    "assumed": false,
+    "seconds": 60
+  },
+  "tenant": "public"
+}

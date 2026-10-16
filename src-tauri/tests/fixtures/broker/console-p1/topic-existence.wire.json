@@ -1,0 +1,20 @@
+{
+  "absent": {
+    "exists": false,
+    "fullName": "persistent://public/p1/missing",
+    "partitioned": false,
+    "partitionsListed": 0
+  },
+  "partitioned": {
+    "exists": true,
+    "fullName": "persistent://public/p1/events",
+    "partitioned": true,
+    "partitionsListed": 2
+  },
+  "partitionsDeleted": {
+    "exists": true,
+    "fullName": "persistent://public/p1/ghost",
+    "partitioned": true,
+    "partitionsListed": 0
+  }
+}

@@ -294,3 +294,36 @@ async fn a_failed_non_persistent_name_list_is_one_warning_not_a_silent_gap() {
         listing.warnings
     );
 }
+
+#[tokio::test]
+async fn existence_wire_shape_matches_the_golden_file() {
+    let admin = strict(Ok(fixture()));
+    let mut cases = serde_json::Map::new();
+    for (case, name) in [
+        ("partitioned", "events"),
+        ("partitionsDeleted", "ghost"),
+        ("absent", "missing"),
+    ] {
+        let topic = TopicRef {
+            tenant: "public".into(),
+            namespace: "p1".into(),
+            topic: name.into(),
+            persistent: true,
+        };
+        let dto = find_topic_in_lists(&admin, &topic).await.unwrap();
+        cases.insert(case.into(), serde_json::to_value(dto).unwrap());
+    }
+    crate::broker::wire_golden::assert_golden("topic-existence.wire.json", &Value::Object(cases));
+}
+
+#[tokio::test]
+async fn topic_names_wire_shape_matches_the_golden_file() {
+    let admin = strict(Ok(fixture()));
+    let listing = list_topic_names(&admin, "public", "p1", true)
+        .await
+        .unwrap();
+    crate::broker::wire_golden::assert_golden(
+        "topic-names.wire.json",
+        &serde_json::to_value(listing.names).unwrap(),
+    );
+}

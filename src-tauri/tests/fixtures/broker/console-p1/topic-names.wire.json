@@ -1,0 +1,32 @@
+[
+  {
+    "fullName": "non-persistent://public/p1/live",
+    "partitioned": false,
+    "persistent": false,
+    "shortName": "live"
+  },
+  {
+    "fullName": "persistent://public/p1/events",
+    "partitioned": true,
+    "persistent": true,
+    "shortName": "events"
+  },
+  {
+    "fullName": "persistent://public/p1/ghost",
+    "partitioned": true,
+    "persistent": true,
+    "shortName": "ghost"
+  },
+  {
+    "fullName": "persistent://public/p1/idle",
+    "partitioned": false,
+    "persistent": true,
+    "shortName": "idle"
+  },
+  {
+    "fullName": "persistent://public/p1/orders",
+    "partitioned": false,
+    "persistent": true,
+    "shortName": "orders"
+  }
+]

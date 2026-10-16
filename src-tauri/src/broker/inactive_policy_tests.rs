@@ -212,3 +212,30 @@ fn negative_and_fractional_max_inactive_durations_parse_to_unknown() {
         assert_eq!(parsed.max_inactive_seconds, None);
     }
 }
+
+#[test]
+fn effective_policy_wire_shape_matches_the_golden_file() {
+    let value = resolve_before_open(&Ok(None), Some(&v6b_settings()))
+        .value
+        .unwrap();
+    crate::broker::wire_golden::assert_golden(
+        "effective-inactive-policy.wire.json",
+        &serde_json::to_value(&value).unwrap(),
+    );
+}
+
+#[test]
+fn mixed_source_policy_wire_shape_matches_the_golden_file() {
+    let namespace = Ok(Some(InactiveTopicPolicies {
+        mode: Some(InactiveTopicDeleteMode::DeleteWhenSubscriptionsCaughtUp),
+        max_inactive_seconds: Some(900),
+        delete_while_inactive: None,
+    }));
+    let value = resolve_before_open(&namespace, Some(&v6b_settings()))
+        .value
+        .unwrap();
+    crate::broker::wire_golden::assert_golden(
+        "effective-inactive-policy-mixed.wire.json",
+        &serde_json::to_value(&value).unwrap(),
+    );
+}

@@ -28,4 +28,6 @@ pub mod store;
 pub mod topic_folding;
 pub mod topic_summary;
 mod topic_summary_join;
+#[cfg(test)]
+mod wire_golden;
 mod wire_u64;

@@ -1,0 +1,8 @@
+{
+  "deleteInactivePartitionedTopicMetadataEnabled": false,
+  "deleteInactiveTopicsEnabled": true,
+  "deleteInactiveTopicsFrequencySecs": 60,
+  "deleteInactiveTopicsMaxInactiveDurationSecs": 60,
+  "deleteInactiveTopicsMode": "delete_when_no_subscriptions",
+  "statsUpdateFrequencySecs": 60
+}

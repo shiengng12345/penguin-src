@@ -1,0 +1,8 @@
+{
+  "checkFrequencySeconds": 60,
+  "deletes": true,
+  "maxInactiveSeconds": 60,
+  "mode": "delete_when_no_subscriptions",
+  "partitionedMetadataDeleted": false,
+  "source": "broker"
+}

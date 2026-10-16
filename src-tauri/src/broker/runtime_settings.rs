@@ -138,6 +138,15 @@ mod tests {
     }
 
     #[test]
+    fn runtime_settings_wire_shape_matches_the_golden_file() {
+        let settings = reduce_runtime_configuration(&v6b_runtime()).unwrap();
+        crate::broker::wire_golden::assert_golden(
+            "broker-runtime-settings.wire.json",
+            &serde_json::to_value(&settings).unwrap(),
+        );
+    }
+
+    #[test]
     fn an_unset_max_inactive_duration_falls_back_to_the_check_frequency() {
         // Pulsar's fallback; Phase 0 V6b read `maxInactiveDurationSeconds: 60`
         // through `?applied=true` with this key empty and frequency 60.
