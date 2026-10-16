@@ -367,3 +367,18 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
 ## 附：五个「不做」的硬性约束覆盖情况（规格 §1.3）
 
 本文档聚焦 Admin REST 的 GET 调用清单，不重复整张 B-01~B-10 表格；仅指出与本清单直接相关的三条已在上文验证：B-06（不用发消息再收消息做连接检查——见第 5 节）、B-07（不提供创建/删除等写操作——见第 5 节）、B-08（"不把读取成功包装成整个集群健康"——`capability.rs` 的 `CapabilitySnapshot` 字段与警告文案均以"未测量"而非"健康"措辞，例如 `can_write_probed` 的三态设计）。其余约束（B-01~B-05、B-09、B-10）涉及 Producer/Consumer 二进制协议与部署环境，不在 Admin REST 端点清单的范围内。
+
+## Phase 1 console registry additions (2026-10-16)
+
+Spec: `docs/superpowers/specs/2026-10-16-penguin-broker-console-redesign-design.md` §6.1–§6.2, §9 Invariant 9.
+Every operation now carries a load class (Phase 0 V6c). Non-loading reads leave the broker's set of
+loaded topics unchanged; loading reads are issued only for a topic opened in this session. A per-topic
+read V6c did not prove non-loading is classified loading. The golden list is
+`src-tauri/tests/fixtures/broker/admin-operation-registry.json`, mirrored by `ADMIN_OPERATION_LOAD_CLASS`.
+
+| Operation ID | Method | Path template | Query profile | Load class |
+|---|---|---|---|---|
+| `brokerStatsTopics` | GET | `/admin/v2/broker-stats/topics` | none | non-loading (V6c) |
+| `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to six named keys, never logged, cached or exported | non-loading |
+| `namespaceInactiveTopicPolicies` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies` | none; 200 with an empty body means unset | non-loading |
+| `topicInactiveTopicPoliciesApplied` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies` | `applied=true` | loading (unprobed) |

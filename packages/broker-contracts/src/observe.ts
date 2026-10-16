@@ -51,6 +51,7 @@ export const ADMIN_OPERATION_IDS = [
   "listPersistentTopics",
   "listPersistentPartitionedTopics",
   "listNonPersistentTopics",
+  "listNonPersistentPartitionedTopics",
   "topicStats",
   "topicInternalStats",
   "topicPartitions",
@@ -60,9 +61,41 @@ export const ADMIN_OPERATION_IDS = [
   "namespaceRetention",
   "namespaceMessageTtl",
   "namespaceBacklogQuotaMap",
+  "brokerStatsTopics",
+  "brokerRuntimeConfiguration",
+  "namespaceInactiveTopicPolicies",
+  "topicInactiveTopicPoliciesApplied",
 ] as const;
 
 export type AdminOperationId = (typeof ADMIN_OPERATION_IDS)[number];
+
+/** Phase 0 V6c read classes; mirrors `AdminOperationId::load_class` in Rust
+ *  and `src-tauri/tests/fixtures/broker/admin-operation-registry.json`. */
+export type TopicLoadClass = "nonLoading" | "loading" | "write";
+
+export const ADMIN_OPERATION_LOAD_CLASS: Readonly<Record<AdminOperationId, TopicLoadClass>> = {
+  brokerVersion: "nonLoading",
+  listClusters: "nonLoading",
+  listTenants: "nonLoading",
+  listNamespaces: "nonLoading",
+  listPersistentTopics: "nonLoading",
+  listPersistentPartitionedTopics: "nonLoading",
+  listNonPersistentTopics: "nonLoading",
+  listNonPersistentPartitionedTopics: "nonLoading",
+  topicStats: "loading",
+  topicInternalStats: "loading",
+  topicPartitions: "loading",
+  topicPartitionedStats: "loading",
+  latestSchema: "loading",
+  schemaVersion: "loading",
+  namespaceRetention: "nonLoading",
+  namespaceMessageTtl: "nonLoading",
+  namespaceBacklogQuotaMap: "nonLoading",
+  brokerStatsTopics: "nonLoading",
+  brokerRuntimeConfiguration: "nonLoading",
+  namespaceInactiveTopicPolicies: "nonLoading",
+  topicInactiveTopicPoliciesApplied: "loading",
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

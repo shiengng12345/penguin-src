@@ -1,0 +1,23 @@
+[
+  {"id":"brokerVersion","method":"GET","pathTemplate":"/admin/v2/brokers/version","loadClass":"nonLoading"},
+  {"id":"listClusters","method":"GET","pathTemplate":"/admin/v2/clusters","loadClass":"nonLoading"},
+  {"id":"listTenants","method":"GET","pathTemplate":"/admin/v2/tenants","loadClass":"nonLoading"},
+  {"id":"listNamespaces","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}","loadClass":"nonLoading"},
+  {"id":"listPersistentTopics","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}","loadClass":"nonLoading"},
+  {"id":"listPersistentPartitionedTopics","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/partitioned","loadClass":"nonLoading"},
+  {"id":"listNonPersistentTopics","method":"GET","pathTemplate":"/admin/v2/non-persistent/{tenant}/{namespace}","loadClass":"nonLoading"},
+  {"id":"listNonPersistentPartitionedTopics","method":"GET","pathTemplate":"/admin/v2/non-persistent/{tenant}/{namespace}/partitioned","loadClass":"nonLoading"},
+  {"id":"topicStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats","loadClass":"loading"},
+  {"id":"topicInternalStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats","loadClass":"loading"},
+  {"id":"topicPartitions","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions","loadClass":"loading"},
+  {"id":"topicPartitionedStats","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats","loadClass":"loading"},
+  {"id":"latestSchema","method":"GET","pathTemplate":"/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema","loadClass":"loading"},
+  {"id":"schemaVersion","method":"GET","pathTemplate":"/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}","loadClass":"loading"},
+  {"id":"namespaceRetention","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/retention","loadClass":"nonLoading"},
+  {"id":"namespaceMessageTtl","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/messageTTL","loadClass":"nonLoading"},
+  {"id":"namespaceBacklogQuotaMap","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/backlogQuotaMap","loadClass":"nonLoading"},
+  {"id":"brokerStatsTopics","method":"GET","pathTemplate":"/admin/v2/broker-stats/topics","loadClass":"nonLoading"},
+  {"id":"brokerRuntimeConfiguration","method":"GET","pathTemplate":"/admin/v2/brokers/configuration/runtime","loadClass":"nonLoading"},
+  {"id":"namespaceInactiveTopicPolicies","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies","loadClass":"nonLoading"},
+  {"id":"topicInactiveTopicPoliciesApplied","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies","loadClass":"loading"}
+]

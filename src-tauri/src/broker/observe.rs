@@ -336,6 +336,7 @@ const TOPIC_STATS_QUERY: &[&str] = &[
 ];
 const PARTITION_METADATA_QUERY: &[&str] = &["checkAllowAutoCreation"];
 const PARTITIONED_STATS_QUERY: &[&str] = &["perPartition"];
+const INACTIVE_POLICIES_APPLIED_QUERY: &[&str] = &["applied"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdminHttpMethod {
@@ -344,6 +345,18 @@ pub enum AdminHttpMethod {
     Put,
     Patch,
     Delete,
+}
+
+impl AdminHttpMethod {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Patch => "PATCH",
+            Self::Delete => "DELETE",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -360,6 +373,29 @@ pub enum AdminOperationSafety {
     ObserveAdminReadOnlyNoReceive,
 }
 
+/// Phase 0 V6c split every topic read into two classes. A *non-loading*
+/// read leaves the broker's set of loaded topics unchanged (topic lists,
+/// `broker-stats/topics`, broker- and namespace-level reads); a *loading*
+/// read can load an idle topic and expose a subscription-less one to
+/// inactive-topic GC. A per-topic read V6c did not prove non-loading is
+/// loading (spec §6.1). `Write` is the create-topic family (Plan 1b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TopicLoadClass {
+    NonLoading,
+    Loading,
+    Write,
+}
+
+impl TopicLoadClass {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NonLoading => "nonLoading",
+            Self::Loading => "loading",
+            Self::Write => "write",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdminQueryProfile {
     None,
@@ -367,6 +403,7 @@ pub enum AdminQueryProfile {
     PartitionMetadataSafe,
     PartitionedStatsAggregate,
     PartitionedStatsPerPartition,
+    InactivePoliciesApplied,
 }
 
 impl AdminQueryProfile {
@@ -377,6 +414,7 @@ impl AdminQueryProfile {
             Self::PartitionMetadataSafe => "partition-metadata-safe",
             Self::PartitionedStatsAggregate => "partitioned-stats-aggregate",
             Self::PartitionedStatsPerPartition => "partitioned-stats-per-partition",
+            Self::InactivePoliciesApplied => "inactive-policies-applied",
         }
     }
 
@@ -389,6 +427,7 @@ impl AdminQueryProfile {
             Self::PartitionMetadataSafe => "checkAllowAutoCreation=false",
             Self::PartitionedStatsAggregate => "perPartition=false",
             Self::PartitionedStatsPerPartition => "perPartition=true",
+            Self::InactivePoliciesApplied => "applied=true",
         }
     }
 }
@@ -412,6 +451,10 @@ pub enum AdminOperationId {
     NamespaceRetention,
     NamespaceMessageTtl,
     NamespaceBacklogQuotaMap,
+    BrokerStatsTopics,
+    BrokerRuntimeConfiguration,
+    NamespaceInactiveTopicPolicies,
+    TopicInactiveTopicPoliciesApplied,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +489,10 @@ impl AdminOperationId {
             Self::NamespaceRetention,
             Self::NamespaceMessageTtl,
             Self::NamespaceBacklogQuotaMap,
+            Self::BrokerStatsTopics,
+            Self::BrokerRuntimeConfiguration,
+            Self::NamespaceInactiveTopicPolicies,
+            Self::TopicInactiveTopicPoliciesApplied,
         ]
     }
 
@@ -468,6 +515,10 @@ impl AdminOperationId {
             Self::NamespaceRetention => "namespaceRetention",
             Self::NamespaceMessageTtl => "namespaceMessageTtl",
             Self::NamespaceBacklogQuotaMap => "namespaceBacklogQuotaMap",
+            Self::BrokerStatsTopics => "brokerStatsTopics",
+            Self::BrokerRuntimeConfiguration => "brokerRuntimeConfiguration",
+            Self::NamespaceInactiveTopicPolicies => "namespaceInactiveTopicPolicies",
+            Self::TopicInactiveTopicPoliciesApplied => "topicInactiveTopicPoliciesApplied",
         }
     }
 
@@ -550,6 +601,26 @@ impl AdminOperationId {
                 NO_QUERY,
                 AdminResourceScope::NamespacePolicy,
             ),
+            Self::BrokerStatsTopics => (
+                "/admin/v2/broker-stats/topics",
+                NO_QUERY,
+                AdminResourceScope::Broker,
+            ),
+            Self::BrokerRuntimeConfiguration => (
+                "/admin/v2/brokers/configuration/runtime",
+                NO_QUERY,
+                AdminResourceScope::Broker,
+            ),
+            Self::NamespaceInactiveTopicPolicies => (
+                "/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies",
+                NO_QUERY,
+                AdminResourceScope::NamespacePolicy,
+            ),
+            Self::TopicInactiveTopicPoliciesApplied => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies",
+                INACTIVE_POLICIES_APPLIED_QUERY,
+                AdminResourceScope::Topic,
+            ),
         };
         AdminOperationSpec {
             id: self.as_str(),
@@ -560,6 +631,32 @@ impl AdminOperationId {
             max_response_bytes: ADMIN_RESPONSE_BODY_LIMIT_BYTES,
             resource_scope,
             safety: AdminOperationSafety::ObserveAdminReadOnlyNoReceive,
+        }
+    }
+
+    pub const fn load_class(self) -> TopicLoadClass {
+        match self {
+            Self::BrokerVersion
+            | Self::ListClusters
+            | Self::ListTenants
+            | Self::ListNamespaces
+            | Self::ListPersistentTopics
+            | Self::ListPersistentPartitionedTopics
+            | Self::ListNonPersistentTopics
+            | Self::ListNonPersistentPartitionedTopics
+            | Self::NamespaceRetention
+            | Self::NamespaceMessageTtl
+            | Self::NamespaceBacklogQuotaMap
+            | Self::BrokerStatsTopics
+            | Self::BrokerRuntimeConfiguration
+            | Self::NamespaceInactiveTopicPolicies => TopicLoadClass::NonLoading,
+            Self::TopicStats
+            | Self::TopicInternalStats
+            | Self::TopicPartitions
+            | Self::TopicPartitionedStats
+            | Self::LatestSchema
+            | Self::SchemaVersion
+            | Self::TopicInactiveTopicPoliciesApplied => TopicLoadClass::Loading,
         }
     }
 }
@@ -806,6 +903,47 @@ impl AdminRequest {
         )
     }
 
+    pub(crate) fn broker_stats_topics() -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::BrokerStatsTopics,
+            "/admin/v2/broker-stats/topics".to_string(),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn broker_runtime_configuration() -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::BrokerRuntimeConfiguration,
+            "/admin/v2/brokers/configuration/runtime".to_string(),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn namespace_inactive_topic_policies(
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::NamespaceInactiveTopicPolicies,
+            format!(
+                "/admin/v2/namespaces/{}/{}/inactiveTopicPolicies",
+                encode_rest_path_segment(tenant),
+                encode_rest_path_segment(namespace)
+            ),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn topic_inactive_topic_policies_applied(
+        topic: &TopicRef,
+    ) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::TopicInactiveTopicPoliciesApplied,
+            format!("/admin/v2/{}/inactiveTopicPolicies", topic.rest_path()),
+            AdminQueryProfile::InactivePoliciesApplied,
+        )
+    }
+
     pub(crate) fn operation(&self) -> AdminOperationId {
         self.operation
     }
@@ -885,11 +1023,34 @@ pub(crate) fn validate_registered_request(
     Ok(())
 }
 
+/// Maps an HTTP method + request target (path and optional query) back to
+/// the registered operation it is, or `None` when it is not a registered
+/// request. Used by recording-transport tests to prove which load class every
+/// request a command issued belongs to.
+pub fn classify_request_target(method: &str, target: &str) -> Option<AdminOperationId> {
+    let method = match method {
+        "GET" => AdminHttpMethod::Get,
+        "PUT" => AdminHttpMethod::Put,
+        "POST" => AdminHttpMethod::Post,
+        "PATCH" => AdminHttpMethod::Patch,
+        "DELETE" => AdminHttpMethod::Delete,
+        _ => return None,
+    };
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    AdminOperationId::all()
+        .iter()
+        .copied()
+        .find(|operation| validate_registered_request(*operation, method, path, query).is_ok())
+}
+
 fn expected_query_profile(operation: AdminOperationId) -> &'static str {
     match operation {
         AdminOperationId::TopicStats => AdminQueryProfile::TopicStatsSafe.query_string(),
         AdminOperationId::TopicPartitions => {
             AdminQueryProfile::PartitionMetadataSafe.query_string()
+        }
+        AdminOperationId::TopicInactiveTopicPoliciesApplied => {
+            AdminQueryProfile::InactivePoliciesApplied.query_string()
         }
         _ => AdminQueryProfile::None.query_string(),
     }
@@ -1132,6 +1293,20 @@ fn request_matches_cache_identity(
                 && topic.is_none()
                 && domain == ObserveDomain::Broker
         }
+        AdminOperationId::BrokerStatsTopics => {
+            segments == ["broker-stats", "topics"]
+                && tenant.is_empty()
+                && namespace.is_empty()
+                && topic.is_none()
+                && domain == ObserveDomain::Broker
+        }
+        AdminOperationId::BrokerRuntimeConfiguration => {
+            segments == ["brokers", "configuration", "runtime"]
+                && tenant.is_empty()
+                && namespace.is_empty()
+                && topic.is_none()
+                && domain == ObserveDomain::Broker
+        }
         AdminOperationId::ListClusters => {
             segments == ["clusters"]
                 && tenant.is_empty()
@@ -1183,7 +1358,8 @@ fn request_matches_cache_identity(
         AdminOperationId::TopicStats
         | AdminOperationId::TopicInternalStats
         | AdminOperationId::TopicPartitions
-        | AdminOperationId::TopicPartitionedStats => {
+        | AdminOperationId::TopicPartitionedStats
+        | AdminOperationId::TopicInactiveTopicPoliciesApplied => {
             let expected_domain = match segments.first().copied() {
                 Some("persistent") => ObserveDomain::Persistent,
                 Some("non-persistent") => ObserveDomain::NonPersistent,
@@ -1194,6 +1370,7 @@ fn request_matches_cache_identity(
                 AdminOperationId::TopicInternalStats => "internalStats",
                 AdminOperationId::TopicPartitions => "partitions",
                 AdminOperationId::TopicPartitionedStats => "partitioned-stats",
+                AdminOperationId::TopicInactiveTopicPoliciesApplied => "inactiveTopicPolicies",
                 _ => return false,
             };
             segments.len() == 5
@@ -1224,7 +1401,8 @@ fn request_matches_cache_identity(
         }
         AdminOperationId::NamespaceRetention
         | AdminOperationId::NamespaceMessageTtl
-        | AdminOperationId::NamespaceBacklogQuotaMap => {
+        | AdminOperationId::NamespaceBacklogQuotaMap
+        | AdminOperationId::NamespaceInactiveTopicPolicies => {
             segments.len() == 4
                 && segments[0] == "namespaces"
                 && encoded(tenant, segments.get(1))

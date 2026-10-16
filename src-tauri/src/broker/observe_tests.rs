@@ -2,10 +2,10 @@
 //! registry boundary, and cache identity before the implementation exists.
 
 use super::observe::{
-    canonical_query_profile, observe_status_for_error, validate_registered_request,
-    AdminHttpMethod, AdminOperationId, AdminOperationSafety, AdminRequest, ObserveCacheIdentity,
+    canonical_query_profile, classify_request_target, observe_status_for_error,
+    validate_registered_request, AdminHttpMethod, AdminOperationId, AdminOperationSafety, AdminRequest, ObserveCacheIdentity,
     ObserveCoverage, ObserveDomain, ObserveFreshness, ObserveStatus, ObserveValue,
-    ADMIN_OPERATION_TIMEOUT_MS,
+    TopicLoadClass, ADMIN_OPERATION_TIMEOUT_MS,
 };
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use crate::broker::ports::{PartitionedStatsMode, TopicRef};
@@ -731,5 +731,120 @@ fn configured_admin_timeout_cannot_exceed_the_registered_operation_budget() {
     assert_eq!(
         super::observe::effective_admin_timeout_ms(60_000),
         ADMIN_OPERATION_TIMEOUT_MS
+    );
+}
+
+#[test]
+fn registry_matches_the_checked_in_operation_fixture() {
+    let fixture: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../tests/fixtures/broker/admin-operation-registry.json"
+    ))
+    .expect("registry fixture is JSON");
+    let actual: Vec<serde_json::Value> = AdminOperationId::all()
+        .iter()
+        .map(|operation| {
+            let spec = operation.spec();
+            serde_json::json!({
+                "id": spec.id,
+                "method": spec.method.as_str(),
+                "pathTemplate": spec.path_template,
+                "loadClass": operation.load_class().as_str(),
+            })
+        })
+        .collect();
+    assert_eq!(actual, fixture, "update the fixture and the TS ids together");
+}
+
+#[test]
+fn phase1_reads_build_exact_get_requests() {
+    assert_eq!(
+        AdminRequest::broker_stats_topics().unwrap().path_and_query(),
+        "/admin/v2/broker-stats/topics"
+    );
+    assert_eq!(
+        AdminRequest::broker_runtime_configuration().unwrap().path_and_query(),
+        "/admin/v2/brokers/configuration/runtime"
+    );
+    assert_eq!(
+        AdminRequest::namespace_inactive_topic_policies("public", "p 1")
+            .unwrap()
+            .path_and_query(),
+        "/admin/v2/namespaces/public/p%201/inactiveTopicPolicies"
+    );
+    assert_eq!(
+        AdminRequest::topic_inactive_topic_policies_applied(&topic())
+            .unwrap()
+            .path_and_query(),
+        "/admin/v2/persistent/public/default/orders/inactiveTopicPolicies?applied=true"
+    );
+    let non_persistent = topic_named("public", "default", "np", false);
+    assert_eq!(
+        AdminRequest::topic_inactive_topic_policies_applied(&non_persistent)
+            .unwrap()
+            .path_and_query(),
+        "/admin/v2/non-persistent/public/default/np/inactiveTopicPolicies?applied=true"
+    );
+}
+
+#[test]
+fn applied_policy_query_cannot_be_dropped_or_changed() {
+    let path = "/admin/v2/persistent/public/default/orders/inactiveTopicPolicies";
+    for query in ["", "applied=false", "applied=true&applied=true", "applied=true&isGlobal=true"] {
+        assert!(
+            validate_registered_request(
+                AdminOperationId::TopicInactiveTopicPoliciesApplied,
+                AdminHttpMethod::Get,
+                path,
+                query
+            )
+            .is_err(),
+            "query {query:?} must be rejected"
+        );
+    }
+}
+
+#[test]
+fn classify_request_target_recognises_every_typed_request() {
+    let samples = [
+        AdminRequest::broker_version().unwrap(),
+        AdminRequest::list_persistent_topics("public", "default").unwrap(),
+        AdminRequest::list_persistent_partitioned_topics("public", "default").unwrap(),
+        AdminRequest::list_non_persistent_topics("public", "default").unwrap(),
+        AdminRequest::list_non_persistent_partitioned_topics("public", "default").unwrap(),
+        AdminRequest::topic_stats(&topic()).unwrap(),
+        AdminRequest::topic_internal_stats(&topic()).unwrap(),
+        AdminRequest::broker_stats_topics().unwrap(),
+        AdminRequest::broker_runtime_configuration().unwrap(),
+        AdminRequest::namespace_inactive_topic_policies("public", "default").unwrap(),
+        AdminRequest::topic_inactive_topic_policies_applied(&topic()).unwrap(),
+    ];
+    for request in samples {
+        assert_eq!(
+            classify_request_target("GET", &request.path_and_query()),
+            Some(request.operation()),
+            "{}",
+            request.path_and_query()
+        );
+    }
+    assert_eq!(classify_request_target("GET", "/admin/v2/persistent/public/default/orders/subscription/s/position/1"), None);
+    assert_eq!(classify_request_target("DELETE", "/admin/v2/tenants"), None);
+}
+
+#[test]
+fn only_list_snapshot_and_namespace_reads_are_non_loading() {
+    let non_loading: Vec<&str> = AdminOperationId::all()
+        .iter()
+        .filter(|operation| operation.load_class() == TopicLoadClass::NonLoading)
+        .map(|operation| operation.as_str())
+        .collect();
+    for id in &non_loading {
+        assert!(
+            !id.starts_with("topic") && !id.contains("Schema") && *id != "schemaVersion",
+            "{id} is a per-topic read and must be classified loading"
+        );
+    }
+    assert_eq!(
+        AdminOperationId::TopicInactiveTopicPoliciesApplied.load_class(),
+        TopicLoadClass::Loading
     );
 }
