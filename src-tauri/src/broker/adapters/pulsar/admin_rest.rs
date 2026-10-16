@@ -8,9 +8,17 @@
 //! `WriteGuard`/`WritePermit` (see `security.rs`) — there is nothing here to
 //! authorize.
 
-use crate::broker::envelope::{is_success, map_http_error, map_reqwest_error, BrokerError, BrokerErrorCode};
-use crate::broker::ports::{BrokerAdmin, TopicRef};
-use crate::broker::security::EndpointGuard;
+use crate::broker::envelope::{
+    is_success, map_http_error, map_reqwest_error, BrokerError, BrokerErrorCode,
+};
+use crate::broker::observe::{
+    effective_admin_timeout_ms, AdminRequest, ADMIN_RESPONSE_BODY_LIMIT_BYTES,
+};
+#[cfg(test)]
+use crate::broker::ports::encode_rest_path_segment;
+use crate::broker::ports::{BrokerAdmin, PartitionedStatsMode, TopicRef};
+use crate::broker::security::{redact, EndpointGuard};
+#[cfg(test)]
 use crate::broker::stats::TOPIC_STATS_REQUEST_SCOPE;
 
 pub struct PulsarAdminRest {
@@ -18,6 +26,7 @@ pub struct PulsarAdminRest {
     base: String,
     token: Option<String>,
     guard: EndpointGuard,
+    response_body_limit_bytes: u64,
 }
 
 /// Generous upper bound on an Admin REST response body. Pulsar's admin
@@ -27,7 +36,11 @@ pub struct PulsarAdminRest {
 /// real response while still bounding how much memory a misbehaving or
 /// compromised broker — or an enormous `/stats` call — can force this
 /// process to buffer.
-const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+// Kept as a private alias for the existing adapter test fixture. The runtime
+// budget is owned by the B0 operation registry and read from each request's
+// registered spec.
+#[cfg(test)]
+const MAX_RESPONSE_BYTES: u64 = ADMIN_RESPONSE_BODY_LIMIT_BYTES;
 
 /// Manual `Debug`: the derived form would print `token` verbatim. Bearer
 /// tokens must never appear in a `Debug` dump, a log line, or an error
@@ -54,8 +67,45 @@ impl PulsarAdminRest {
         tls_verify: bool,
         token: Option<String>,
     ) -> Result<Self, BrokerError> {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_millis(timeout_ms))
+        Self::new_with_ca(admin_url, timeout_ms, tls_verify, token, None)
+    }
+
+    /// Same client as `new`, with an optional PEM CA bundle for private
+    /// Admin HTTPS endpoints. The path is trusted configuration; the PEM
+    /// bytes never cross IPC and are never included in an error.
+    pub fn new_with_ca(
+        admin_url: String,
+        timeout_ms: u64,
+        tls_verify: bool,
+        token: Option<String>,
+        tls_ca_path: Option<&str>,
+    ) -> Result<Self, BrokerError> {
+        let parsed_base = url::Url::parse(&admin_url).map_err(|_| BrokerError {
+            code: BrokerErrorCode::ReadOnlyBlocked,
+            message: "Admin URL must be an absolute http(s) origin".to_string(),
+            retryable: false,
+        })?;
+        if !matches!(parsed_base.scheme(), "http" | "https") || parsed_base.host_str().is_none() {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "Admin URL must be an absolute http(s) origin".to_string(),
+                retryable: false,
+            });
+        }
+        if !parsed_base.path().is_empty() && parsed_base.path() != "/"
+            || parsed_base.query().is_some()
+            || parsed_base.fragment().is_some()
+        {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "Admin URL must not contain a path, query, or fragment".to_string(),
+                retryable: false,
+            });
+        }
+        let mut builder = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_millis(
+                effective_admin_timeout_ms(timeout_ms),
+            ))
             .danger_accept_invalid_certs(!tls_verify)
             // Redirects are refused, never followed. `admin_url` is whatever
             // a user typed into a connection form — untrusted input — and
@@ -64,36 +114,57 @@ impl PulsarAdminRest {
             // guard never saw, which is exactly the SSRF shape the guard
             // exists to prevent. Do not re-enable redirects without giving
             // the guard a way to see and approve the target first.
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| map_reqwest_error(&e))?;
+            .redirect(reqwest::redirect::Policy::none());
+        if let Some(path) = tls_ca_path {
+            let pem = std::fs::read(path).map_err(|_| BrokerError {
+                code: BrokerErrorCode::TlsError,
+                message: "configured CA could not be loaded".to_string(),
+                retryable: false,
+            })?;
+            let certificate = reqwest::Certificate::from_pem(&pem).map_err(|_| BrokerError {
+                code: BrokerErrorCode::TlsError,
+                message: "configured CA is not valid PEM".to_string(),
+                retryable: false,
+            })?;
+            builder = builder.add_root_certificate(certificate);
+        }
+        let client = builder.build().map_err(|e| map_reqwest_error(&e))?;
         let guard = EndpointGuard::new(&admin_url)?;
         Ok(Self {
             client,
             base: admin_url.trim_end_matches('/').to_string(),
             token,
             guard,
+            response_body_limit_bytes: ADMIN_RESPONSE_BODY_LIMIT_BYTES,
         })
+    }
+
+    #[cfg(test)]
+    fn with_test_response_body_limit(mut self, limit: u64) -> Self {
+        self.response_body_limit_bytes = limit;
+        self
     }
 
     /// Best-effort extraction of Pulsar's `{"reason": "..."}` error body
     /// shape. Used identically on every endpoint's error path, including
     /// `broker_version`'s — a non-JSON success body does not mean the error
     /// body is non-JSON too, so that endpoint gets no less scrutiny than the
-    /// rest.
+    /// rest. The response is broker-controlled and untrusted, so redact any
+    /// credential-shaped material before it reaches the public error envelope.
     fn extract_reason(body: &str) -> Option<String> {
         serde_json::from_str::<serde_json::Value>(body)
             .ok()
-            .and_then(|v| v.get("reason").and_then(|r| r.as_str()).map(str::to_string))
+            .and_then(|v| v.get("reason").and_then(|r| r.as_str()).map(redact))
     }
 
-    /// Sends a GET to `path` under `base`, checking the endpoint guard
+    /// Sends a validated, registered GET under `base`, checking the endpoint guard
     /// against the fully-built URL before the request ever goes out, and
     /// returns the raw response body on success. Every `BrokerAdmin` method
     /// on this adapter routes through here (or `get_json`, which wraps it),
     /// so there is exactly one place that builds a URL and exactly one place
     /// that decides whether it may be sent.
-    async fn get_raw(&self, path: &str) -> Result<String, BrokerError> {
+    async fn get_raw(&self, request: &AdminRequest) -> Result<String, BrokerError> {
+        let path = request.path_and_query();
         let url = format!("{}{}", self.base, path);
         self.guard.check(&url)?;
 
@@ -112,24 +183,48 @@ impl PulsarAdminRest {
         // below as if it were an ordinary failure. The guard never saw the
         // `Location` this would point to.
         if (300..400).contains(&status) {
+            let response_kind = if status == 304 {
+                "not-modified"
+            } else {
+                "redirect"
+            };
+            let policy_message = if status == 304 {
+                "this module does not use cached responses"
+            } else {
+                "this module does not follow redirects because the endpoint guard cannot validate a target it never sees"
+            };
             return Err(BrokerError {
-                code: BrokerErrorCode::Forbidden,
+                code: BrokerErrorCode::ReadOnlyBlocked,
                 message: format!(
-                    "endpoint refused: server responded with a redirect ({status}) for {path}; \
-                     this module does not follow redirects because the endpoint guard cannot \
-                     validate a target it never sees"
+                    "endpoint refused: server responded with {response_kind} status ({status}) for {path}; {policy_message}"
                 ),
                 retryable: false,
             });
         }
 
         // Reject up front when the server is honest about an oversized body.
+        let registered_response_bytes = request.spec().max_response_bytes;
+        if registered_response_bytes != ADMIN_RESPONSE_BODY_LIMIT_BYTES {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "Admin operation body budget is not registered".to_string(),
+                retryable: false,
+            });
+        }
+        // The adapter's production limit is fixed by the operation registry.
+        // The private test-only override exists only to exercise a streaming
+        // close-delimited response without making the test spend seconds
+        // transferring 16 MiB on a contended CI/desktop loopback.
+        let max_response_bytes = self.response_body_limit_bytes;
         if let Some(len) = res.content_length() {
-            if len > MAX_RESPONSE_BYTES {
+            if len > max_response_bytes {
+                if !is_success(status) {
+                    return Err(map_http_error(status, None, &path));
+                }
                 return Err(BrokerError {
                     code: BrokerErrorCode::MalformedResponse,
                     message: format!(
-                        "response exceeded {MAX_RESPONSE_BYTES} bytes (Content-Length: {len}) for {path}"
+                        "response exceeded {max_response_bytes} bytes (Content-Length: {len}) for {path}"
                     ),
                     retryable: false,
                 });
@@ -142,10 +237,14 @@ impl PulsarAdminRest {
         // above is an optimization, not the real guarantee.
         let mut body = Vec::new();
         while let Some(chunk) = res.chunk().await.map_err(|e| map_reqwest_error(&e))? {
-            if body.len() + chunk.len() > MAX_RESPONSE_BYTES as usize {
+            let remaining = (max_response_bytes as usize).saturating_sub(body.len());
+            if chunk.len() > remaining {
+                if !is_success(status) {
+                    return Err(map_http_error(status, None, &path));
+                }
                 return Err(BrokerError {
                     code: BrokerErrorCode::MalformedResponse,
-                    message: format!("response exceeded {MAX_RESPONSE_BYTES} bytes for {path}"),
+                    message: format!("response exceeded {max_response_bytes} bytes for {path}"),
                     retryable: false,
                 });
             }
@@ -160,27 +259,55 @@ impl PulsarAdminRest {
         // A corrupted version string presented as the broker's real version
         // is exactly the "inference presented as fact" this project's spec
         // forbids, so an invalid body must become an error, not a string.
-        let body = String::from_utf8(body).map_err(|_| BrokerError {
-            code: BrokerErrorCode::MalformedResponse,
-            message: format!("response body for {path} was not valid UTF-8"),
-            retryable: false,
-        })?;
+        let body = match String::from_utf8(body) {
+            Ok(body) => body,
+            Err(_) if !is_success(status) => {
+                // Preserve the authoritative HTTP classification even when a
+                // hostile or broken error body is not UTF-8. Otherwise a
+                // 401/403/429/503 could be misreported as MalformedResponse
+                // solely because the broker's diagnostic body was malformed.
+                return Err(map_http_error(status, None, &path));
+            }
+            Err(_) => {
+                return Err(BrokerError {
+                    code: BrokerErrorCode::MalformedResponse,
+                    message: format!("response body for {path} was not valid UTF-8"),
+                    retryable: false,
+                });
+            }
+        };
 
         if !is_success(status) {
             let reason = Self::extract_reason(&body);
-            return Err(map_http_error(status, reason.as_deref(), path));
+            return Err(map_http_error(status, reason.as_deref(), &path));
         }
 
         Ok(body)
     }
 
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, BrokerError> {
-        let body = self.get_raw(path).await?;
+    async fn get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        request: AdminRequest,
+    ) -> Result<T, BrokerError> {
+        let body = self.get_raw(&request).await?;
         serde_json::from_str(&body).map_err(|e| BrokerError {
             code: BrokerErrorCode::MalformedResponse,
             message: e.to_string(),
             retryable: false,
         })
+    }
+
+    /// Checks the non-persistent partitioned-topic registry without exposing
+    /// a raw path to callers. This is used only by the Phase C send preflight.
+    pub(crate) async fn list_non_persistent_partitioned_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        self.get_json(AdminRequest::list_non_persistent_partitioned_topics(
+            tenant, namespace,
+        )?)
+        .await
     }
 
     /// The path + query string `get_topic_stats` requests. Pulled out as its
@@ -208,18 +335,11 @@ impl PulsarAdminRest {
     /// scope the UI (and `broker::anomaly`) are told to trust can never
     /// drift apart (see that constant's own doc, and `StatsRequestScope`'s,
     /// for why this exists at all instead of a `quality` tag per field).
+    #[cfg(test)]
     fn stats_request_path(topic: &TopicRef) -> String {
-        let scope = TOPIC_STATS_REQUEST_SCOPE;
-        format!(
-            "/admin/v2/{}/stats?getPreciseBacklog={}&subscriptionBacklogSize={}&getEarliestTimeInBacklog={}&\
-             excludePublishers={}&excludeConsumers={}",
-            topic.rest_path(),
-            scope.precise_backlog,
-            scope.subscription_backlog_size,
-            scope.earliest_time_in_backlog,
-            scope.exclude_publishers,
-            scope.exclude_consumers,
-        )
+        AdminRequest::topic_stats(topic)
+            .expect("topic stats is a statically registered operation")
+            .path_and_query()
     }
 }
 
@@ -230,40 +350,117 @@ impl BrokerAdmin for PulsarAdminRest {
         // error path is handled by the same `get_raw` every other endpoint
         // uses, so a non-2xx here is just as carefully mapped as anywhere
         // else.
-        let body = self.get_raw("/admin/v2/brokers/version").await?;
+        let body = self.get_raw(&AdminRequest::broker_version()?).await?;
         Ok(body.trim().to_string())
     }
 
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError> {
-        self.get_json("/admin/v2/clusters").await
+        self.get_json(AdminRequest::list_clusters()?).await
     }
 
     async fn list_tenants(&self) -> Result<Vec<String>, BrokerError> {
-        self.get_json("/admin/v2/tenants").await
+        self.get_json(AdminRequest::list_tenants()?).await
     }
 
     async fn list_namespaces(&self, tenant: &str) -> Result<Vec<String>, BrokerError> {
-        self.get_json(&format!("/admin/v2/namespaces/{tenant}")).await
+        self.get_json(AdminRequest::list_namespaces(tenant)?).await
     }
 
     async fn list_topics(&self, tenant: &str, namespace: &str) -> Result<Vec<String>, BrokerError> {
         // Returns expanded partitions (V-A6). Callers fold with list_partitioned_topics.
-        self.get_json(&format!("/admin/v2/persistent/{tenant}/{namespace}")).await
+        self.get_json(AdminRequest::list_persistent_topics(tenant, namespace)?)
+            .await
     }
 
-    async fn list_partitioned_topics(&self, tenant: &str, namespace: &str) -> Result<Vec<String>, BrokerError> {
-        self.get_json(&format!("/admin/v2/persistent/{tenant}/{namespace}/partitioned"))
+    async fn list_partitioned_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        self.get_json(AdminRequest::list_persistent_partitioned_topics(
+            tenant, namespace,
+        )?)
+        .await
+    }
+
+    async fn list_non_persistent_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        self.get_json(AdminRequest::list_non_persistent_topics(tenant, namespace)?)
             .await
     }
 
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
-        self.get_json(&Self::stats_request_path(topic)).await
+        self.get_json(AdminRequest::topic_stats(topic)?).await
     }
 
-    async fn get_topic_internal_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
-        self.get_json(&format!("/admin/v2/{}/internalStats", topic.rest_path())).await
+    async fn get_topic_internal_stats(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_internal_stats(topic)?)
+            .await
     }
 
+    async fn get_topic_partition_metadata(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_partitions(topic)?).await
+    }
+
+    async fn get_topic_partitioned_stats(
+        &self,
+        topic: &TopicRef,
+        mode: PartitionedStatsMode,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_partitioned_stats(topic, mode)?)
+            .await
+    }
+
+    async fn get_latest_schema(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::latest_schema(topic)?).await
+    }
+
+    async fn get_schema_version(
+        &self,
+        topic: &TopicRef,
+        version: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::schema_version(topic, version)?)
+            .await
+    }
+
+    async fn get_namespace_retention(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::namespace_retention(tenant, namespace)?)
+            .await
+    }
+
+    async fn get_namespace_message_ttl(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::namespace_message_ttl(tenant, namespace)?)
+            .await
+    }
+
+    async fn get_namespace_backlog_quota_map(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::namespace_backlog_quota_map(
+            tenant, namespace,
+        )?)
+        .await
+    }
 }
 
 #[cfg(test)]

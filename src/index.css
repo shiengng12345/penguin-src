@@ -282,6 +282,11 @@ body {
   }
 }
 
+@keyframes penguin-progress {
+  0% { left: -30%; }
+  100% { left: 100%; }
+}
+
 .animate-transport-swap {
   display: inline-block;
   animation: transport-swap 180ms ease-out;

@@ -264,13 +264,12 @@ export function formatSubscriptionType(value: SubscriptionType): string {
 /** `CapabilitySnapshot.canWrite`/`canWriteProbed` (Stage 0 Task 2).
  *  `capability.rs` no longer attempts an actual write to learn `canWrite` —
  *  the spec (B-07, §11.9, §14.3) forbids creating or deleting a topic just
- *  to probe permissions. Write capability is inferred from a read-only
- *  admin call instead: a 401/403 there IS a conclusive measurement
- *  (`canWriteProbed: true`), but a successful read is NOT evidence of write
- *  access (`canWriteProbed: false`). This must render as three distinct
- *  states, and in particular `canWriteProbed: false` must read "Not
- *  measured", never "Cannot write" — collapsing the two would present an
- *  inference as a fact, exactly what this project's spec forbids. */
+ *  to probe permissions. D0 therefore leaves write authorization unmeasured:
+ *  even a 401/403 from a read-only Admin call cannot establish a separate
+ *  Producer/topic-write ACL result. This must render as three distinct
+ *  states for the future explicit probe, and in particular
+ *  `canWriteProbed: false` must read "Not measured", never "Cannot write" —
+ *  collapsing the two would present an inference as a fact. */
 export function formatWriteCapability(canWrite: boolean, canWriteProbed: boolean): string {
   if (!canWriteProbed) return "Not measured";
   return canWrite ? "Can write" : "Cannot write";

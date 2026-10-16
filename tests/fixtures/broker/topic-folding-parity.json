@@ -1,0 +1,219 @@
+[
+  {
+    "allTopics": [
+      "persistent://public/default/events",
+      "persistent://public/default/events",
+      "persistent://public/default/events-partition-0",
+      "persistent://public/default/events-partition-0",
+      "persistent://public/default/events-partition-1"
+    ],
+    "partitionedTopics": [
+      "persistent://public/default/events",
+      "persistent://public/default/events"
+    ],
+    "expected": [
+      {
+        "fullName": "persistent://public/default/events",
+        "shortName": "events",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 2,
+        "partitionNames": [
+          "persistent://public/default/events-partition-0",
+          "persistent://public/default/events-partition-1"
+        ]
+      }
+    ]
+  },
+  {
+    "allTopics": [
+      "non-persistent://public/default/events",
+      "non-persistent://public/default/events-partition-0",
+      "persistent://public/default/events-partition-",
+      "persistent://public/default/events-partition-x",
+      "persistent://public/default/orphan-partition-0"
+    ],
+    "partitionedTopics": ["persistent://public/default/events"],
+    "expected": [
+      {
+        "fullName": "non-persistent://public/default/events",
+        "shortName": "events",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": false,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "non-persistent://public/default/events-partition-0",
+        "shortName": "events-partition-0",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": false,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/events",
+        "shortName": "events",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/events-partition-",
+        "shortName": "events-partition-",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/events-partition-x",
+        "shortName": "events-partition-x",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/orphan-partition-0",
+        "shortName": "orphan-partition-0",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      }
+    ]
+  },
+  {
+    "allTopics": [],
+    "partitionedTopics": ["persistent://public/default/empty"],
+    "expected": [
+      {
+        "fullName": "persistent://public/default/empty",
+        "shortName": "empty",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      }
+    ]
+  },
+  {
+    "allTopics": [
+      "persistent://public/default/Zeta",
+      "persistent://public/default/alpha",
+      "persistent://public/default/a_b",
+      "persistent://public/default/a-b",
+      "persistent://public/default/ab",
+      "persistent://public/default/éclair",
+      "persistent://public/default/multiple://marker"
+    ],
+    "partitionedTopics": [],
+    "expected": [
+      {
+        "fullName": "persistent://public/default/Zeta",
+        "shortName": "Zeta",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/a-b",
+        "shortName": "a-b",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/a_b",
+        "shortName": "a_b",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/ab",
+        "shortName": "ab",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/alpha",
+        "shortName": "alpha",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/multiple://marker",
+        "shortName": "multiple://marker",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      },
+      {
+        "fullName": "persistent://public/default/éclair",
+        "shortName": "éclair",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      }
+    ]
+  },
+  {
+    "allTopics": [
+      "persistent://public/default/events",
+      "persistent://public/default/events-partition-2",
+      "persistent://public/default/events-partition-18446744073709551615",
+      "persistent://public/default/events-partition-18446744073709551616"
+    ],
+    "partitionedTopics": ["persistent://public/default/events"],
+    "expected": [
+      {
+        "fullName": "persistent://public/default/events",
+        "shortName": "events",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 2,
+        "partitionNames": [
+          "persistent://public/default/events-partition-2",
+          "persistent://public/default/events-partition-18446744073709551615"
+        ]
+      },
+      {
+        "fullName": "persistent://public/default/events-partition-18446744073709551616",
+        "shortName": "events-partition-18446744073709551616",
+        "tenant": "public",
+        "namespace": "default",
+        "persistent": true,
+        "partitions": 0,
+        "partitionNames": []
+      }
+    ]
+  }
+]

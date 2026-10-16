@@ -4,7 +4,7 @@
     "contractVersion": "2",
     "buildId": "local",
     "capabilityHash": "612319c1e6048355cc469bb7ad1efb1a2b01afe34ea585897cbad9fd028e1d26",
-    "modelHash": "4193e4f88c3f16239a6853400ae2765b4b0903e97c80fcbfd814af24dd2a01e5",
+    "modelHash": "unknown",
     "capabilities": [
       {
         "id": "knowledge.repository.register",

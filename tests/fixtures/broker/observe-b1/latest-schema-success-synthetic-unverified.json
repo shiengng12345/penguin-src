@@ -1,0 +1,8 @@
+{
+  "type": "JSON",
+  "schema": "{\"type\":\"record\",\"name\":\"Synthetic\"}",
+  "properties": {
+    "field": "string"
+  },
+  "version": 7
+}

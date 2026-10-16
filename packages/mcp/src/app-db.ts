@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { ownedContext } from "@penguin/knowledge-core";
+import { OwnedAppDb, appDbBoundaryError, isAppDbBoundaryError } from "./owned-app-db.js";
 
 export type DesktopProtocol = "grpc-web" | "grpc" | "sdk" | "rest";
 
@@ -94,8 +96,25 @@ function defaultPenguinRoot(): string {
   return next;
 }
 
-export function penguinDbPath(root = defaultPenguinRoot()): string {
-  return join(root, "penguin.sqlite3");
+export function penguinDbPath(root?: string): string {
+  const context = ownedContext();
+  if (context) {
+    const parent = join(context.home, ".penguin");
+    if (root !== undefined && root !== parent) appDbBoundaryError("outside or aliased desktop root override");
+    return join(parent, "penguin.sqlite3");
+  }
+  return join(root ?? defaultPenguinRoot(), "penguin.sqlite3");
+}
+
+function withAppDb<T>(supplied: string | undefined, read: (path: string, boundary: OwnedAppDb | null) => T): T {
+  const boundary = OwnedAppDb.fromEnvironment(supplied);
+  try {
+    const path = boundary?.dbPath ?? supplied ?? penguinDbPath();
+    boundary?.check();
+    const value = read(path, boundary);
+    boundary?.check();
+    return value;
+  } finally { boundary?.close(); }
 }
 
 function sqliteErrorMessage(error: unknown): string {
@@ -107,22 +126,27 @@ function readSqliteRows(
   sql: string,
   params: string[] = [],
   cliTimeoutMs = SQLITE_CLI_TIMEOUT_MS,
+  boundary: OwnedAppDb | null = null,
 ): Record<string, unknown>[] {
-  if (!existsSync(dbPath)) return [];
+  if (!(boundary ? boundary.check() : existsSync(dbPath))) return [];
 
   const Driver = sqliteDriver();
   if (Driver) {
     let db: SqliteDriverDb | undefined;
     try {
+      boundary?.check();
       db = new Driver(dbPath, { readonly: true, fileMustExist: true });
-      return db
-        .prepare(sql)
-        .all(...params)
-        .filter((item): item is Record<string, unknown> => isRecord(item));
+      boundary?.check();
+      const statement = db.prepare(sql);
+      boundary?.check();
+      const rows = statement.all(...params);
+      boundary?.check();
+      return rows.filter((item): item is Record<string, unknown> => isRecord(item));
     } catch (error) {
+      if (isAppDbBoundaryError(error)) throw error;
       throw new Error(`SQLite read failed for ${dbPath}: ${sqliteErrorMessage(error)}`);
     } finally {
-      db?.close();
+      try { db?.close(); } finally { boundary?.check(); }
     }
   }
 
@@ -140,19 +164,24 @@ function readSqliteRows(
     .map((part, i) => (i === 0 ? part : sqlQuote(params[i - 1]) + part))
     .join("");
   try {
-    const raw = execFileSync(sqliteBinary(), ["-json", dbPath, inlined], {
+    const binary = sqliteBinary();
+    boundary?.check();
+    const raw = execFileSync(binary, ["-readonly", "-json", dbPath, inlined], {
       encoding: "utf8",
       maxBuffer: SQLITE_MAX_BUFFER,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: cliTimeoutMs,
       killSignal: "SIGKILL",
     }).trim();
+    boundary?.check();
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
       ? parsed.filter((item): item is Record<string, unknown> => isRecord(item))
       : [];
   } catch (error) {
+    boundary?.check();
+    if (isAppDbBoundaryError(error)) throw error;
     throw new Error(`SQLite read failed for ${dbPath}: ${sqliteErrorMessage(error)}`);
   }
 }
@@ -301,10 +330,13 @@ export function filterStoredRequests(
 // every value to answer a single-key question is what made desktop-state
 // reads pathologically slow.
 export function readAppValues(
-  dbPath = penguinDbPath(),
+  dbPath: string | undefined,
   keys: readonly string[],
   cliTimeoutMs?: number,
 ): Record<string, string> {
+  return withAppDb(dbPath, (path, boundary) => readAppValuesBound(path, keys, cliTimeoutMs, boundary));
+}
+function readAppValuesBound(dbPath: string, keys: readonly string[], cliTimeoutMs: number | undefined, boundary: OwnedAppDb | null): Record<string, string> {
   const wanted = keys.filter((key) => key && !isSensitiveAppValueKey(key));
   if (wanted.length === 0) return {};
   const placeholders = wanted.map(() => "?").join(", ");
@@ -313,6 +345,7 @@ export function readAppValues(
     `SELECT key, value FROM app_kv WHERE key IN (${placeholders})`,
     [...wanted],
     cliTimeoutMs,
+    boundary,
   );
   const values: Record<string, string> = {};
   for (const row of rows) {
@@ -324,8 +357,11 @@ export function readAppValues(
 }
 
 /** Key names only — values are never loaded, so giant rows cost nothing. */
-export function listAppValueKeys(dbPath = penguinDbPath()): string[] {
-  return readSqliteRows(dbPath, "SELECT key FROM app_kv")
+export function listAppValueKeys(dbPath?: string): string[] {
+  return withAppDb(dbPath, (path, boundary) => listAppValueKeysBound(path, boundary));
+}
+function listAppValueKeysBound(dbPath: string, boundary: OwnedAppDb | null): string[] {
+  return readSqliteRows(dbPath, "SELECT key FROM app_kv", [], undefined, boundary)
     .map((row) => asString(row.key))
     .filter((key) => key && !isSensitiveAppValueKey(key));
 }
@@ -340,24 +376,27 @@ export function readDefaultHeaders(options: {
 
 // v1.9+ desktop versions keep history as rows in request_history (full
 // response archived per row); older versions used a single app_kv blob.
-function readHistoryEntries(dbPath: string): Record<string, unknown>[] {
+function readHistoryEntries(dbPath: string, boundary: OwnedAppDb | null): Record<string, unknown>[] {
   try {
     const rows = readSqliteRows(
       dbPath,
       "SELECT entry_json FROM request_history ORDER BY timestamp DESC LIMIT 500",
+      [], undefined, boundary,
     );
     const entries = rows
       .map((row) => asString(row.entry_json))
       .flatMap((raw) => parseJsonArray(`[${raw}]`));
     if (entries.length > 0) return entries;
-  } catch {
+  } catch (error) {
+    if (isAppDbBoundaryError(error)) throw error;
+    boundary?.check();
     // Table missing (pre-v1.9 desktop) — fall through to the legacy blob.
   }
   // Legacy pre-v1.9 blob: the whole history is ONE app_kv value that can run
   // to several MB. Through the CLI fallback that's the known quadratic-escape
   // hot spot, so give this specific read a longer leash than the 10s default —
   // slow-but-finishes beats a hard SIGKILL for a migration-era read.
-  const values = readAppValues(dbPath, [APP_VALUE_KEYS.history], 30_000);
+  const values = readAppValuesBound(dbPath, [APP_VALUE_KEYS.history], 30_000, boundary);
   return parseJsonArray(values[APP_VALUE_KEYS.history]);
 }
 
@@ -367,8 +406,7 @@ export function readRequestHistory(options: {
   query?: string;
   limit?: number;
 } = {}): StoredRequestSummary[] {
-  const entries = readHistoryEntries(options.dbPath ?? penguinDbPath());
-  return filterStoredRequests(entries, options);
+  return withAppDb(options.dbPath, (path, boundary) => filterStoredRequests(readHistoryEntries(path, boundary), options));
 }
 
 export function readSavedRequests(options: {
@@ -377,18 +415,20 @@ export function readSavedRequests(options: {
   query?: string;
   limit?: number;
 } = {}): StoredRequestSummary[] {
-  const dbPath = options.dbPath ?? penguinDbPath();
+  return withAppDb(options.dbPath, (dbPath, boundary) => {
   const rows = readSqliteRows(
     dbPath,
     "SELECT entry_json FROM saved_requests ORDER BY saved_at DESC LIMIT 500",
+    [], undefined, boundary,
   );
   const entries = rows
     .map((row) => asString(row.entry_json))
     .flatMap((raw) => parseJsonArray(`[${raw}]`));
   return filterStoredRequests(entries, options);
+  });
 }
 
-export function desktopStateStatus(dbPath = penguinDbPath()): {
+export function desktopStateStatus(supplied?: string): {
   dbPath: string;
   exists: boolean;
   ok: boolean;
@@ -398,26 +438,29 @@ export function desktopStateStatus(dbPath = penguinDbPath()): {
   savedRequestCount: number;
   sqliteBinary: string;
 } {
+  return withAppDb(supplied, (dbPath, boundary) => {
   const base = {
     dbPath,
-    exists: existsSync(dbPath),
+    exists: boundary ? boundary.check() : existsSync(dbPath),
     sqliteBinary: sqliteBinary(),
   };
 
   try {
-    const appValueKeys = listAppValueKeys(dbPath).sort();
-    const savedRows = readSqliteRows(dbPath, "SELECT COUNT(*) AS count FROM saved_requests");
+    const appValueKeys = listAppValueKeysBound(dbPath, boundary).sort();
+    const savedRows = readSqliteRows(dbPath, "SELECT COUNT(*) AS count FROM saved_requests", [], undefined, boundary);
     const count = savedRows[0]?.count;
     let historyCount = 0;
     try {
-      const historyRows = readSqliteRows(dbPath, "SELECT COUNT(*) AS count FROM request_history");
+      const historyRows = readSqliteRows(dbPath, "SELECT COUNT(*) AS count FROM request_history", [], undefined, boundary);
       const tableCount = historyRows[0]?.count;
       if (typeof tableCount === "number") historyCount = tableCount;
-    } catch {
+    } catch (error) {
+      if (isAppDbBoundaryError(error)) throw error;
+      boundary?.check();
       // Table missing (pre-v1.9 desktop) — fall back to the legacy blob.
     }
     if (historyCount === 0 && appValueKeys.includes(APP_VALUE_KEYS.history)) {
-      const values = readAppValues(dbPath, [APP_VALUE_KEYS.history]);
+      const values = readAppValuesBound(dbPath, [APP_VALUE_KEYS.history], undefined, boundary);
       historyCount = parseJsonArray(values[APP_VALUE_KEYS.history]).length;
     }
     return {
@@ -428,6 +471,8 @@ export function desktopStateStatus(dbPath = penguinDbPath()): {
       savedRequestCount: typeof count === "number" ? count : 0,
     };
   } catch (error) {
+    if (isAppDbBoundaryError(error)) throw error;
+    boundary?.check();
     return {
       ...base,
       ok: false,
@@ -437,4 +482,5 @@ export function desktopStateStatus(dbPath = penguinDbPath()): {
       savedRequestCount: 0,
     };
   }
+  });
 }

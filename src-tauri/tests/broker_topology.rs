@@ -1,5 +1,6 @@
 //! Live test against the unauthenticated broker on localhost:8080.
 use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
+use penguin_lib::broker::cache::{namespace_scope_key, tenant_scope_key};
 use penguin_lib::broker::ports::BrokerAdmin;
 
 const ADMIN: &str = "http://localhost:8080";
@@ -19,7 +20,10 @@ async fn lists_the_brokers_real_tenants() {
 async fn namespaces_come_back_fully_qualified() {
     // Pulsar returns "public/default", not "default" — a caller that assumes
     // the bare name will build a wrong topic path.
-    let namespaces = adapter().list_namespaces("public").await.expect("namespaces");
+    let namespaces = adapter()
+        .list_namespaces("public")
+        .await
+        .expect("namespaces");
     assert!(
         namespaces.iter().any(|n| n == "public/default"),
         "expected a fully-qualified name, got {namespaces:?}"
@@ -38,7 +42,10 @@ async fn an_unknown_tenant_is_not_found_rather_than_an_empty_list() {
         .list_namespaces("no-such-tenant-broker-probe")
         .await
         .expect_err("unknown tenant must error");
-    assert_eq!(err.code, penguin_lib::broker::envelope::BrokerErrorCode::NotFound);
+    assert_eq!(
+        err.code,
+        penguin_lib::broker::envelope::BrokerErrorCode::NotFound
+    );
 }
 
 // --- Command-layer tests: broker_list_tenants / broker_list_namespaces ---
@@ -59,6 +66,8 @@ fn seed_connection(conn: &rusqlite::Connection, id: &str) {
     let row = store::ConnectionRow {
         id: id.into(),
         kind: "pulsar".into(),
+        environment_kind: "unknown".into(),
+        config_version: 1,
         name: "Local".into(),
         color: "green".into(),
         admin_url: ADMIN.to_string(),
@@ -69,6 +78,7 @@ fn seed_connection(conn: &rusqlite::Connection, id: &str) {
         default_namespace: "default".into(),
         read_only: true,
         tls_verify: true,
+        tls_ca_path: None,
         timeout_ms: 10_000,
         last_status: "unknown".into(),
         last_checked_at: None,
@@ -87,7 +97,10 @@ fn scratch_db_path() -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
         "penguin-broker-topology-test-{}-{}-{n}.sqlite3",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ))
 }
 
@@ -99,23 +112,39 @@ fn open_scratch(path: &std::path::Path) -> rusqlite::Connection {
 
 #[tokio::test]
 async fn tenants_second_read_is_a_real_cache_hit() {
-    if reqwest::get(format!("{ADMIN}/admin/v2/tenants")).await.is_err() {
-        eprintln!("SKIPPING tenants_second_read_is_a_real_cache_hit: broker at {ADMIN} is unreachable");
+    if reqwest::get(format!("{ADMIN}/admin/v2/tenants"))
+        .await
+        .is_err()
+    {
+        eprintln!(
+            "SKIPPING tenants_second_read_is_a_real_cache_hit: broker at {ADMIN} is unreachable"
+        );
         return;
     }
 
     let path = scratch_db_path();
     let seed = open_scratch(&path);
     seed_connection(&seed, "c-tenants");
-    let row = store::get_connection(&seed, "c-tenants").unwrap().expect("seeded row");
+    let row = store::get_connection(&seed, "c-tenants")
+        .unwrap()
+        .expect("seeded row");
     drop(seed);
 
     // Call 1: nothing cached -> must read from the broker.
     let first = commands::list_tenants_through_cache(open_scratch(&path), &row, false, None)
         .await
         .expect("first call should succeed");
-    assert_eq!(first.source, BrokerSource::AdminRest, "nothing was cached; must read from the broker");
-    let names: Vec<String> = first.data.expect("data").into_iter().map(|t| t.name).collect();
+    assert_eq!(
+        first.source,
+        BrokerSource::AdminRest,
+        "nothing was cached; must read from the broker"
+    );
+    let names: Vec<String> = first
+        .data
+        .expect("data")
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
     assert!(names.contains(&"public".to_string()), "got {names:?}");
 
     // Call 2: no refresh -> must be a genuine cache hit. `source ==
@@ -126,15 +155,26 @@ async fn tenants_second_read_is_a_real_cache_hit() {
     let second = commands::list_tenants_through_cache(open_scratch(&path), &row, false, None)
         .await
         .expect("second call should succeed");
-    assert_eq!(second.source, BrokerSource::Cache, "an immediate second read must be served from the cache");
-    assert!(second.freshness_ms > 0, "a real cache hit has a non-zero measured age; got {}", second.freshness_ms);
+    assert_eq!(
+        second.source,
+        BrokerSource::Cache,
+        "an immediate second read must be served from the cache"
+    );
+    assert!(
+        second.freshness_ms > 0,
+        "a real cache hit has a non-zero measured age; got {}",
+        second.freshness_ms
+    );
 
     let _ = std::fs::remove_file(&path);
 }
 
 #[tokio::test]
 async fn namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name() {
-    if reqwest::get(format!("{ADMIN}/admin/v2/namespaces/public")).await.is_err() {
+    if reqwest::get(format!("{ADMIN}/admin/v2/namespaces/public"))
+        .await
+        .is_err()
+    {
         eprintln!(
             "SKIPPING namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name: \
              broker at {ADMIN} is unreachable"
@@ -145,24 +185,39 @@ async fn namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name()
     let path = scratch_db_path();
     let seed = open_scratch(&path);
     seed_connection(&seed, "c-namespaces");
-    let row = store::get_connection(&seed, "c-namespaces").unwrap().expect("seeded row");
+    let row = store::get_connection(&seed, "c-namespaces")
+        .unwrap()
+        .expect("seeded row");
     drop(seed);
 
-    let first = commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
-        .await
-        .expect("first call should succeed");
+    let first =
+        commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
+            .await
+            .expect("first call should succeed");
     assert_eq!(first.source, BrokerSource::AdminRest);
     let data = first.data.expect("data");
-    let default_ns = data.iter().find(|n| n.full == "public/default").expect("public/default present");
+    let default_ns = data
+        .iter()
+        .find(|n| n.full == "public/default")
+        .expect("public/default present");
     assert_eq!(default_ns.tenant, "public");
     assert_eq!(default_ns.name, "default");
 
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let second = commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
-        .await
-        .expect("second call should succeed");
-    assert_eq!(second.source, BrokerSource::Cache, "an immediate second read must be served from the cache");
-    assert!(second.freshness_ms > 0, "a real cache hit has a non-zero measured age; got {}", second.freshness_ms);
+    let second =
+        commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
+            .await
+            .expect("second call should succeed");
+    assert_eq!(
+        second.source,
+        BrokerSource::Cache,
+        "an immediate second read must be served from the cache"
+    );
+    assert!(
+        second.freshness_ms > 0,
+        "a real cache hit has a non-zero measured age; got {}",
+        second.freshness_ms
+    );
 
     let _ = std::fs::remove_file(&path);
 }
@@ -176,12 +231,21 @@ async fn a_skewed_tenant_snapshot_is_served_with_a_warning_naming_the_skew_not_a
     let path = scratch_db_path();
     let seed = open_scratch(&path);
     seed_connection(&seed, "c-skewed-tenants");
-    let row = store::get_connection(&seed, "c-skewed-tenants").unwrap().expect("seeded row");
-    store::put_snapshot(&seed, &row.id, "tenants", "*", r#"["public","pulsar"]"#).unwrap();
+    let row = store::get_connection(&seed, "c-skewed-tenants")
+        .unwrap()
+        .expect("seeded row");
+    store::put_snapshot(
+        &seed,
+        &row.id,
+        "tenants",
+        &tenant_scope_key(&row),
+        r#"["public","pulsar"]"#,
+    )
+    .unwrap();
     let observed_at = epoch_ms() + 5_000; // stamped 5s ahead of "now"
     seed.execute(
         "UPDATE broker_topology_snapshots SET observed_at = ?1 WHERE connection_id = ?2 AND scope = ?3 AND scope_key = ?4",
-        rusqlite::params![observed_at, row.id, "tenants", "*"],
+        rusqlite::params![observed_at, row.id, "tenants", tenant_scope_key(&row)],
     )
     .unwrap();
     drop(seed);
@@ -190,7 +254,11 @@ async fn a_skewed_tenant_snapshot_is_served_with_a_warning_naming_the_skew_not_a
         .await
         .expect("a skewed cache read must still succeed");
 
-    assert_eq!(result.source, BrokerSource::Cache, "skewed data is still served from the cache");
+    assert_eq!(
+        result.source,
+        BrokerSource::Cache,
+        "skewed data is still served from the cache"
+    );
     assert_eq!(
         result.freshness_ms, 0,
         "age is genuinely unknowable when the row is stamped ahead of the clock — must not report a fabricated age"
@@ -203,7 +271,12 @@ async fn a_skewed_tenant_snapshot_is_served_with_a_warning_naming_the_skew_not_a
         "must name the skew, not report a misleading age: {:?}",
         result.warnings
     );
-    let names: Vec<String> = result.data.expect("skewed data must still be served").into_iter().map(|t| t.name).collect();
+    let names: Vec<String> = result
+        .data
+        .expect("skewed data must still be served")
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
     assert!(names.contains(&"public".to_string()));
 
     let _ = std::fs::remove_file(&path);
@@ -222,13 +295,22 @@ async fn a_two_minute_old_tenant_snapshot_is_still_fresh_because_tenants_use_the
     let path = scratch_db_path();
     let seed = open_scratch(&path);
     seed_connection(&seed, "c-tenant-ttl");
-    let row = store::get_connection(&seed, "c-tenant-ttl").unwrap().expect("seeded row");
-    store::put_snapshot(&seed, &row.id, "tenants", "*", r#"["public","pulsar"]"#).unwrap();
+    let row = store::get_connection(&seed, "c-tenant-ttl")
+        .unwrap()
+        .expect("seeded row");
+    store::put_snapshot(
+        &seed,
+        &row.id,
+        "tenants",
+        &tenant_scope_key(&row),
+        r#"["public","pulsar"]"#,
+    )
+    .unwrap();
     // 120s old: past the 60s Topics TTL, well inside the 300s Tenants TTL.
     let observed_at = epoch_ms() - 120_000;
     seed.execute(
         "UPDATE broker_topology_snapshots SET observed_at = ?1 WHERE connection_id = ?2 AND scope = ?3 AND scope_key = ?4",
-        rusqlite::params![observed_at, row.id, "tenants", "*"],
+        rusqlite::params![observed_at, row.id, "tenants", tenant_scope_key(&row)],
     )
     .unwrap();
     drop(seed);
@@ -237,7 +319,11 @@ async fn a_two_minute_old_tenant_snapshot_is_still_fresh_because_tenants_use_the
         .await
         .expect("a cached tenant read must succeed");
 
-    assert_eq!(result.source, BrokerSource::Cache, "must be served from the cache, not refetched");
+    assert_eq!(
+        result.source,
+        BrokerSource::Cache,
+        "must be served from the cache, not refetched"
+    );
     assert!(
         result.warnings.is_empty(),
         "120s is inside the 300s tenants TTL, so this is Fresh — a staleness warning here would be unearned: {:?}",
@@ -253,7 +339,10 @@ async fn a_two_minute_old_tenant_snapshot_is_still_fresh_because_tenants_use_the
 }
 
 fn epoch_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 /// A namespace string arriving without a "/" must not panic and must not be
@@ -264,16 +353,34 @@ async fn a_namespace_without_a_slash_becomes_a_bare_name_with_a_warning_not_a_pa
     let path = scratch_db_path();
     let seed = open_scratch(&path);
     seed_connection(&seed, "c-bare-ns");
-    let row = store::get_connection(&seed, "c-bare-ns").unwrap().expect("seeded row");
-    store::put_snapshot(&seed, &row.id, "namespaces", "weird-tenant", r#"["no-slash-here"]"#).unwrap();
+    let row = store::get_connection(&seed, "c-bare-ns")
+        .unwrap()
+        .expect("seeded row");
+    store::put_snapshot(
+        &seed,
+        &row.id,
+        "namespaces",
+        &namespace_scope_key(&row, "weird-tenant"),
+        r#"["no-slash-here"]"#,
+    )
+    .unwrap();
     drop(seed);
 
-    let result = commands::list_namespaces_through_cache(open_scratch(&path), &row, "weird-tenant", false, None)
-        .await
-        .expect("must not panic or hard-error on a malformed cached entry");
+    let result = commands::list_namespaces_through_cache(
+        open_scratch(&path),
+        &row,
+        "weird-tenant",
+        false,
+        None,
+    )
+    .await
+    .expect("must not panic or hard-error on a malformed cached entry");
     assert_eq!(result.source, BrokerSource::Cache);
     let data = result.data.expect("data");
-    let entry = data.iter().find(|n| n.full == "no-slash-here").expect("entry present");
+    let entry = data
+        .iter()
+        .find(|n| n.full == "no-slash-here")
+        .expect("entry present");
     assert_eq!(entry.tenant, "");
     assert_eq!(entry.name, "no-slash-here");
     assert!(

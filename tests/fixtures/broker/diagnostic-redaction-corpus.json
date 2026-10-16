@@ -1,0 +1,102 @@
+[
+  {
+    "input": "Authorization: Bearer jwt-value",
+    "expected": "Authorization: [REDACTED]"
+  },
+  {
+    "input": "basic YWJjMTIz",
+    "expected": "basic [REDACTED]"
+  },
+  {
+    "input": "token=abc123",
+    "expected": "token=[REDACTED]"
+  },
+  {
+    "input": "API_KEY: secret-123",
+    "expected": "API_KEY: [REDACTED]"
+  },
+  {
+    "input": "session=abc123",
+    "expected": "session=[REDACTED]"
+  },
+  {
+    "input": "dsn: [postgres://user:pass@db.example.test:5432/app]",
+    "expected": "dsn: [REDACTED]"
+  },
+  {
+    "input": "auth: [opaque-secret]",
+    "expected": "auth: [REDACTED]"
+  },
+  {
+    "input": "token=abc https://broker.example.test:6650",
+    "expected": "token=[REDACTED] [REDACTED_URL]"
+  },
+  {
+    "input": "password=abc[def",
+    "expected": "password=[REDACTED]"
+  },
+  {
+    "input": "Cookie: session=abc123; refresh=def456",
+    "expected": "Cookie: [REDACTED]"
+  },
+  {
+    "input": "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.signature",
+    "expected": "jwt [REDACTED_TOKEN]"
+  },
+  {
+    "input": "connect 10.1.2.3:6650",
+    "expected": "connect [REDACTED_HOST]"
+  },
+  {
+    "input": "https://user:pass@broker.example.test:6651/path",
+    "expected": "[REDACTED_URL]"
+  },
+  {
+    "input": "[::1]:8080",
+    "expected": "[REDACTED_HOST]"
+  },
+  {
+    "input": "connect broker:6650",
+    "expected": "connect [REDACTED_HOST]"
+  },
+  {
+    "input": "consumer stalled at 2026-09-20T10:30:00Z; retry at 09:05; ratio 3:20",
+    "expected": "consumer stalled at 2026-09-20T10:30:00Z; retry at 09:05; ratio 3:20"
+  },
+  {
+    "input": "unicode-like label Kbroker:6650 and ſerver:8080",
+    "expected": "unicode-like label Kbroker:6650 and ſerver:8080"
+  },
+  {
+    "input": "Baſic abc",
+    "expected": "Baſic abc"
+  },
+  {
+    "input": "Kookie: abc",
+    "expected": "Kookie: abc"
+  },
+  {
+    "input": "连接broker.example.test:6650失败",
+    "expected": "连接[REDACTED_HOST]失败"
+  },
+  {
+    "input": "使用Bearer abc",
+    "expected": "使用Bearer [REDACTED]"
+  },
+  {
+    "input": "连接https://broker.example.test:6650失败",
+    "expected": "连接[REDACTED_URL]失败"
+  },
+  {
+    "input": "连接broker:6650失败",
+    "expected": "连接broker:6650失败"
+  },
+  {
+    "input": "https://broker.example.test:6650 后续",
+    "expected": "[REDACTED_URL] 后续"
+  },
+  {
+    "input": "Bearer https://broker.example.test:6650",
+    "expected": "Bearer [REDACTED_URL]"
+  }
+]

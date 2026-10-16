@@ -1,5 +1,7 @@
 # Penguin Broker Phase A Implementation Plan
 
+> **历史执行计划**：这里的 `Phase A` 是旧的 Console 控制塔实现计划，不是产品规格 §20 的协议与安全 Phase A。实现结果、剩余 GUI gate 和后续顺序以 [`pulsar-panel-progress.md`](../../pulsar-panel-progress.md) 与 [`penguin-pulsar-panel-conformance.md`](../specs/2026-09-16-penguin-pulsar-panel-conformance.md) 为准；本文件的原始 checkbox 不应被当作当前进度。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Turn "a topic is backing up" into a few clicks — navigate tenants and namespaces, open a topic, see its subscriptions' lag and its consumers' real state — all read-only, on the foundation Phase 0 validated.

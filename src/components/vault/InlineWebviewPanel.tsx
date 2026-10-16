@@ -422,9 +422,6 @@ export function InlineWebviewPanel(props: InlineWebviewPanelProps): ReactElement
                 }}
               />
             </div>
-            <style>{
-              "@keyframes penguin-progress { 0% { left: -30%; } 100% { left: 100%; } }"
-            }</style>
           </div>
         )}
       </div>

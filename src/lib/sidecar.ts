@@ -8,6 +8,7 @@
 // If the cached path goes stale (node upgraded/removed mid-session, exit
 // 127), we re-resolve through a login shell and retry once.
 import { Command } from "@tauri-apps/plugin-shell";
+import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 
 // Single source of truth — previously duplicated in package-manager.ts and
 // vault-lark.ts (Sprint 4 DEC #115 / Sprint 5 DEC #126).
@@ -50,6 +51,12 @@ async function resolveNodePathViaLoginShell(): Promise<string | null> {
 // Resolve (and cache) the absolute node path. Concurrent callers share one
 // login-shell resolution instead of each spawning their own.
 export async function getNodePath(): Promise<string | null> {
+  const owned = await getOwnedChildContext();
+  if (owned) {
+    const out = await ownedChildCommand(owned, "node-path", []).execute();
+    const path = out.stdout.trim();
+    return out.code === 0 && path.startsWith("/") ? path : null;
+  }
   if (cachedNodePath) return cachedNodePath;
   if (!resolveInFlight) {
     resolveInFlight = resolveNodePathViaLoginShell().finally(() => {
@@ -82,6 +89,10 @@ async function runShell(args: string[], signal?: AbortSignal): Promise<SidecarRe
   const cmd = args[0] === "-l"
     ? Command.create("node-eval-login", args)
     : Command.create("node-eval", args);
+  return runCommand(cmd, signal);
+}
+
+async function runCommand(cmd: Command<string>, signal?: AbortSignal): Promise<SidecarResult> {
   let stdout = "";
   let stderr = "";
   cmd.stdout.on("data", (d: string) => { stdout += d; });
@@ -129,6 +140,8 @@ async function runShell(args: string[], signal?: AbortSignal): Promise<SidecarRe
 // process on abort. Matches @penguin/core's SidecarRunner signature when the
 // signal is bound via closure.
 export async function runNodeScript(script: string, signal?: AbortSignal): Promise<SidecarResult> {
+  const owned = await getOwnedChildContext();
+  if (owned) return runCommand(ownedChildCommand(owned, "node-eval", [script]), signal);
   const b64 = encodeScript(script);
 
   const nodePath = await getNodePath();

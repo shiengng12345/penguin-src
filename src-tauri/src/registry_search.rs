@@ -30,20 +30,54 @@ const AUTH_HINT: &str = "请到 Settings → Package Registry 检查凭据";
 // （小写、仅保留字母数字）后与名单精确匹配，兼容 camelCase↔kebab-case
 // （aiChat ↔ ai-chat、offlineCasino ↔ offline-casino）。
 const ALLOWED_CLIENT_FAMILIES: &[&str] = &[
-    "admin", "aichat", "auth", "biztreats", "ccms", "cms", "internal",
-    "livechat", "offlinecasino", "packet", "payment", "player", "promotion",
-    "proposal", "provider", "push", "recommend", "riskcontrol",
-    "socialengagement", "telesales", "userengagement",
+    "admin",
+    "aichat",
+    "auth",
+    "biztreats",
+    "ccms",
+    "cms",
+    "internal",
+    "livechat",
+    "offlinecasino",
+    "packet",
+    "payment",
+    "player",
+    "promotion",
+    "proposal",
+    "provider",
+    "push",
+    "recommend",
+    "riskcontrol",
+    "socialengagement",
+    "telesales",
+    "userengagement",
 ];
 
 // 同一批 family 的「真实包名 casing」——用来直连拉 packument（最快路径）。
 // registry 里的包名大小写就是这里的写法（如 @snsoft/riskControl-grpc-web）；
 // 直连时还会额外试一遍全小写变体，兜住个别 casing 记不准的情况。
 const CLIENT_FAMILY_NAMES: &[&str] = &[
-    "admin", "aiChat", "auth", "biztreats", "ccms", "CMS", "internal",
-    "livechat", "offlineCasino", "packet", "payment", "player", "promotion",
-    "proposal", "provider", "push", "recommend", "riskControl",
-    "socialEngagement", "telesales", "userEngagement",
+    "admin",
+    "aiChat",
+    "auth",
+    "biztreats",
+    "ccms",
+    "CMS",
+    "internal",
+    "livechat",
+    "offlineCasino",
+    "packet",
+    "payment",
+    "player",
+    "promotion",
+    "proposal",
+    "provider",
+    "push",
+    "recommend",
+    "riskControl",
+    "socialEngagement",
+    "telesales",
+    "userEngagement",
 ];
 
 // 由 family 名单推导出要直连的完整包名：每个 family × {-grpc, -grpc-web} ×
@@ -1060,12 +1094,12 @@ mod tests {
     #[test]
     fn is_allowed_client_package_rejects_backend_and_off_list() {
         for name in [
-            "@snsoft/order-service-grpc", // 名单外后端
-            "@snsoft/gateway-grpc-web",   // 名单外
+            "@snsoft/order-service-grpc",  // 名单外后端
+            "@snsoft/gateway-grpc-web",    // 名单外
             "@snsoft/player-account-grpc", // 子包，family=playeraccount
-            "@snsoft/some-backend",       // 裸包
-            "@snsoft/player-grpc-json",   // 非客户端协议
-            "@snsoft/player-coco-grpc",   // coco
+            "@snsoft/some-backend",        // 裸包
+            "@snsoft/player-grpc-json",    // 非客户端协议
+            "@snsoft/player-coco-grpc",    // coco
             "express",                     // 非 @snsoft
         ] {
             assert!(!is_allowed_client_package(name), "should reject {name}");
@@ -1132,10 +1166,7 @@ mod tests {
             description: None,
             tags: vec!["master".to_string()],
             versions: vec!["1.0.0-20260707000000".to_string()],
-            dist_tags: HashMap::from([(
-                "master".to_string(),
-                "1.0.0-20260707000000".to_string(),
-            )]),
+            dist_tags: HashMap::from([("master".to_string(), "1.0.0-20260707000000".to_string())]),
         };
         direct_cache().lock().unwrap().insert(
             name.to_string(),

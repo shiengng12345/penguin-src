@@ -1,0 +1,257 @@
+# R1 — Claude Code 独立意见
+
+日期：2026-10-09。CLI 2.1.294；returned modelUsage：`claude-opus-5-5`；plan 模式、工具禁用。
+
+输入见 [R1 packet](r1-input.md)，SHA-256 `5eb46ae43e707c82db4328cbb785605899f9b6bebc578d7c8c64673f17559fac`。以下正文保留原意见；Codex 采纳范围与分歧见[裁决](README.md#codex-裁决)。评审只讨论输入，没有运行构建、实验或测试。
+
+原始正文：5336 bytes，SHA-256 `2d08fa572d2e091c22da1c937d9c1a3be8e9f6aac3906961ac341bcf82f50ec5`。
+
+## 完整意见
+
+````````text
+# Penguin Pulsar 模块下一步方案审查（只讨论，不实施）
+
+## 1) VERDICT: REVISE_NEXT_STEP
+
+大方向没问题。需要改的有三处：XPC 归属要先做可行性验证并设好失败出口；E1/E2 的出口语义要先和合同对齐；20 轮正式测量要等 XPC 有结论之后再跑。本意见不构成 Phase E PASS。
+
+## 2) 前三个问题
+
+**① XPC 还停在"步骤 2 补上就行"的写法，没有失败出口**
+- 证实：plan:124、128 要求有 `phase-e-native-process-ownership-v1` 产物，scope 是 `tauri-app-plus-webkit-xpc`。native.mjs:85-88 缺这个产物会直接失败。native-run:698-700 目前只能输出 `ppid-descendants-only`。process-sample:53-75 只会沿 PPID 树找进程。
+- 推断：没有这个产物，20 轮怎么跑都只能是 blocked，所以步骤 3 必须等步骤 2 的结论。
+
+**② E1 出口被改严了，E2 出口被改错了**
+- 待验证：plan:51 写的 E1 出口，是采样命令能产出有界证据，**或者**明确报告环境受阻。Codex 的写法是"p95≤100 且全部预算通过才关闭 E1"，比合同多出一个门禁。
+- 这不等于降标准。plan:242 要求 Phase E 完成前仍必须对齐 §15.7 的全部预算，正式性能达标是绕不过去的。正式达标算 E1 出口还是 Phase E 终验，需要 owner 定，不能由我们自己改。
+- 证实：plan:52 规定 Windows 不可用时独立记录。Codex 把"Windows 验证"写成关闭 E2 的条件，和合同不符。plan:52 还要求 8 小时长跑标准在执行前冻结，Codex 的方案里没有这一步。
+
+**③ 改了源码后，复跑范围和证据边界没说清**
+- 证实：debounce 改成 50 之后，真实 WebView 复跑因屏幕锁定失败（plan:236）。改后效果未知，旧计数不能沿用。
+- 待验证："11 步 GUI 走查"不在本材料里，来源和步骤没法核对。"20 轮"这个数字也不在本材料里，plan:138 只写了"按冻结统计跑够次数"。样本数和 p95 的算法应以 E0 指标字典为准。
+
+## 3) 推荐执行顺序
+
+| # | 工作 | 依赖 | 证据出口 |
+|---|---|---|---|
+| M1a | 解锁桌面，重建 Release，跑一次 short smoke，做 GUI 走查 | 无 | debounce50 的方向性数据，记为 blocked/观察，不是正式证据 |
+| M1b | XPC 可行性验证（和 M1a 用同一构建，可并行） | 无 | 得到原型归属产物，或者得到带具体原因的 blocked |
+| 2 | 冻结 C 项全部内容 | M1a、M1b 都有结论 | 冻结清单经机器检查 |
+| 3 | 正式 20 轮 | 2，且 M1b 成功 | reference-performance 记录，或 blocked |
+| 并行 | 写 disk-full/WebView 故障测试（先写会失败的测试）、冻结长跑标准 | 不需要 E1，但计入证据要等 E1 关闭（plan:52 的入口） | 测试和标准就绪 |
+| 4 | 故障、8 小时长跑、Windows（Windows 不可用就独立记录） | E1 关闭 | 每个场景都有 expected/actual/cleanup |
+| 5 | E3 发布检查，CC/DS 评同一个候选版本 | E2 关闭 | 签名/公证不自动执行；双审意见不当作运行时证据 |
+
+**C 项要冻结的内容：**
+- 源码 commit 和 dirty diff 的哈希；可执行文件和 Info.plist 的 SHA-256。
+- fixture：1,000 个 Topic，最多 50 个缓存快照，run-scoped，记录 dataSource。
+- 参考机条件：Apple Silicon、24GB、电源状态、屏幕不锁定。
+- 冷启动/热态窗口和预热丢弃规则；样本数、p95 算法，以及失败样本算不算进分母。
+- 归属 scope 和清理时限；所有原始 runs 都落盘，包括 blocked 的。
+
+**三种证据各自证明什么：**
+- short smoke：只证明整条链路能通、给出趋势。
+- GUI 走查：只证明产品行为符合规格，比如 `/` 聚焦、Esc 清空。
+- 正式 20 轮：唯一可能计入 §15.7 的证据。
+
+## 4) XPC 可行性分支
+
+两个候选途径。两者是否可行、可读性和可靠性都还不确定：
+
+- **途径 A：查操作系统记录的"责任进程"关系。** 需要先确认有没有公开接口、普通权限能不能读到。
+- **途径 B：由 App 内的 WKWebView 拿到 WebContent/Networking/GPU 进程的 PID，经 nonce 绑定的 IPC 上报，runner 再用进程表核对生命周期。** 风险是这多半要用私有接口，而且仍属 App 自报，可信度待评。
+
+**可行性验证的出口：**
+- 成功：连续 3 次启动，每个被归属的 WebKit 进程都有操作系统给出的绑定关系，不靠名称、时间或字符串。同时启动一个独立 fixture 实例作对照，它的 XPC 进程必须**不**被归到被测 App 名下。受控退出后，所有被归属的 PID 都在时限内消失。
+- 失败：接口不存在、需要提权，或对照实例被误归属。这时保留 blocked，原因写成"标准权限下无法证明归属"，不跑正式 20 轮。
+
+**普通权限证明不了时：** 把三个选项交给 owner 决定：提权、在 VM 里做、或正式修改合同。我们不自行选择，也不用 PPID 或全局 RSS 顶替。
+
+**缺失的输入：** 以上 A/B 两种机制在本机能否用普通权限读到；参考机是否允许提权；E1 出口的语义由 owner 确认。
+
+## 5) 最关键的一句话
+
+先用同一个构建做"smoke + XPC 可行性验证"这个最小里程碑。XPC 归属没证明之前跑 20 轮，结果只能是 blocked，等于白跑。
+````````
+
+## 原始回执
+
+````````json
+{
+  "exit_code": 0,
+  "timed_out": false,
+  "is_error": false,
+  "terminal_reason": "completed",
+  "stop_reason": "end_turn",
+  "model_usage": [
+    "claude-opus-5-5"
+  ],
+  "session_id": "7d2430df-8dd5-412e-8355-7ec8a21bdc3c",
+  "packet_sha256": "5eb46ae43e707c82db4328cbb785605899f9b6bebc578d7c8c64673f17559fac",
+  "response_sha256": "ad8ed00978a0c3e0d09cb8bcc4ee5ce4acc51e69246d5b3b6888a314a4365369"
+}
+````````
+
+## 原始响应封存
+
+原始 `claude-tool-response.json`：8898 bytes，SHA-256 `ad8ed00978a0c3e0d09cb8bcc4ee5ce4acc51e69246d5b3b6888a314a4365369`；以下 base64 可解码恢复原始响应字节。只封存响应，不包含请求脚本或凭据。
+
+````````base64
+eyJjb250ZW50IjpbeyJ0eXBlIjoidGV4dCIsInRleHQiOiJ7XG4gIFwiY29tbWFuZFwiOiBcIi9V
+c2Vycy9zaGllbmcvLmxvY2FsL2Jpbi9jbGF1ZGVcIixcbiAgXCJhcmdzXCI6IFtcbiAgICBcIi1w
+XCIsXG4gICAgXCItLW91dHB1dC1mb3JtYXRcIixcbiAgICBcImpzb25cIixcbiAgICBcIi0tcGVy
+bWlzc2lvbi1tb2RlXCIsXG4gICAgXCJwbGFuXCIsXG4gICAgXCItLWRpc2FsbG93ZWRUb29sc1wi
+LFxuICAgIFwiQmFzaCxFZGl0LFdyaXRlLE5vdGVib29rRWRpdCxSZWFkLEdsb2IsR3JlcCxUYXNr
+LEFnZW50LFdlYkZldGNoLFdlYlNlYXJjaFwiLFxuICAgIFwiLS1uby1zZXNzaW9uLXBlcnNpc3Rl
+bmNlXCIsXG4gICAgXCJbcHJvbXB0XVwiXG4gIF0sXG4gIFwiY3dkXCI6IFwiL1VzZXJzL3NoaWVu
+Zy9EZXNrdG9wL1Blbmd1aW5EZXZlbG9wbWVudC9wZW5ndWluLWFwcFwiLFxuICBcImV4aXRDb2Rl
+XCI6IDAsXG4gIFwic2lnbmFsXCI6IG51bGwsXG4gIFwidGltZWRPdXRcIjogZmFsc2UsXG4gIFwi
+c3Rkb3V0XCI6IFwie1xcXCJkdXJhdGlvbl9hcGlfbXNcXFwiOjUyNTAxLFxcXCJzdG9wX3JlYXNv
+blxcXCI6XFxcImVuZF90dXJuXFxcIixcXFwic2Vzc2lvbl9pZFxcXCI6XFxcIjdkMjQzMGRmLThk
+ZDUtNDEyZS04MzU1LTdlYzhhMjFiZGMzY1xcXCIsXFxcInRvdGFsX2Nvc3RfdXNkXFxcIjowLjQx
+NDMzNixcXFwidXNhZ2VcXFwiOntcXFwiaW5wdXRfdG9rZW5zXFxcIjoyLFxcXCJjYWNoZV9jcmVh
+dGlvbl9pbnB1dF90b2tlbnNcXFwiOjQwNzYxLFxcXCJjYWNoZV9yZWFkX2lucHV0X3Rva2Vuc1xc
+XCI6MCxcXFwib3V0cHV0X3Rva2Vuc1xcXCI6NDQxMixcXFwib3V0cHV0X3Rva2Vuc19kZXRhaWxz
+XFxcIjp7XFxcInRoaW5raW5nX3Rva2Vuc1xcXCI6MjA5OX0sXFxcInNlcnZlcl90b29sX3VzZVxc
+XCI6e1xcXCJ3ZWJfc2VhcmNoX3JlcXVlc3RzXFxcIjowLFxcXCJ3ZWJfZmV0Y2hfcmVxdWVzdHNc
+XFwiOjB9LFxcXCJzZXJ2aWNlX3RpZXJcXFwiOlxcXCJzdGFuZGFyZFxcXCIsXFxcImNhY2hlX2Ny
+ZWF0aW9uXFxcIjp7XFxcImVwaGVtZXJhbF8xaF9pbnB1dF90b2tlbnNcXFwiOjQwNzYxLFxcXCJl
+cGhlbWVyYWxfNW1faW5wdXRfdG9rZW5zXFxcIjowfSxcXFwiaW5mZXJlbmNlX2dlb1xcXCI6XFxc
+Im5vdF9hdmFpbGFibGVcXFwiLFxcXCJpdGVyYXRpb25zXFxcIjpbe1xcXCJpbnB1dF90b2tlbnNc
+XFwiOjIsXFxcIm91dHB1dF90b2tlbnNcXFwiOjQ0MTIsXFxcImNhY2hlX3JlYWRfaW5wdXRfdG9r
+ZW5zXFxcIjowLFxcXCJjYWNoZV9jcmVhdGlvbl9pbnB1dF90b2tlbnNcXFwiOjQwNzYxLFxcXCJj
+YWNoZV9jcmVhdGlvblxcXCI6e1xcXCJlcGhlbWVyYWxfNW1faW5wdXRfdG9rZW5zXFxcIjowLFxc
+XCJlcGhlbWVyYWxfMWhfaW5wdXRfdG9rZW5zXFxcIjo0MDc2MX0sXFxcInR5cGVcXFwiOlxcXCJt
+ZXNzYWdlXFxcIn1dLFxcXCJzcGVlZFxcXCI6XFxcInN0YW5kYXJkXFxcIixcXFwiZmFsbGJhY2tf
+Y3JlZGl0XFxcIjpudWxsfSxcXFwibW9kZWxVc2FnZVxcXCI6e1xcXCJjbGF1ZGUtb3B1cy01LTVc
+XFwiOntcXFwiaW5wdXRUb2tlbnNcXFwiOjIsXFxcIm91dHB1dFRva2Vuc1xcXCI6NDQxMixcXFwi
+Y2FjaGVSZWFkSW5wdXRUb2tlbnNcXFwiOjAsXFxcImNhY2hlQ3JlYXRpb25JbnB1dFRva2Vuc1xc
+XCI6NDA3NjEsXFxcIndlYlNlYXJjaFJlcXVlc3RzXFxcIjowLFxcXCJjb3N0VVNEXFxcIjowLjQx
+NDMzNixcXFwiY29udGV4dFdpbmRvd1xcXCI6MTAwMDAwMCxcXFwibWF4T3V0cHV0VG9rZW5zXFxc
+IjoxMjgwMDAsXFxcInRoaW5raW5nVG9rZW5zXFxcIjoyMDk5LFxcXCJjYW5vbmljYWxNb2RlbFxc
+XCI6XFxcImNsYXVkZS1vcHVzLTUtNVxcXCIsXFxcInByb3ZpZGVyXFxcIjpcXFwiZmlyc3RQYXJ0
+eVxcXCIsXFxcImNvc3RCYXNpc1xcXCI6XFxcImxpc3RcXFwifX0sXFxcInBlcm1pc3Npb25fZGVu
+aWFsc1xcXCI6W10sXFxcInRlcm1pbmFsX3JlYXNvblxcXCI6XFxcImNvbXBsZXRlZFxcXCIsXFxc
+ImZhc3RfbW9kZV9zdGF0ZVxcXCI6XFxcIm9mZlxcXCIsXFxcImZhc3RfbW9kZV9kaXNhYmxlZF9y
+ZWFzb25cXFwiOlxcXCJzZGtfb3B0X2luX3JlcXVpcmVkXFxcIixcXFwic3ViYWdlbnRfc3RhdHNc
+XFwiOntcXFwic3Bhd25lZFxcXCI6MCxcXFwicmVxdWVzdGVkXFxcIjp7XFxcImJhY2tncm91bmRc
+XFwiOjAsXFxcImZvcmVncm91bmRcXFwiOjAsXFxcInVuc2V0XFxcIjowfSxcXFwic3RhcnRlZF9p
+bl9iYWNrZ3JvdW5kXFxcIjowLFxcXCJtYXhfZGVwdGhcXFwiOjAsXFxcInNwYXduZWRfYnlfc3Vi
+YWdlbnRzXFxcIjowLFxcXCJjb21wbGV0ZWRcXFwiOjAsXFxcImZhaWxlZFxcXCI6MCxcXFwia2ls
+bGVkXFxcIjp7XFxcInBhcmVudFxcXCI6MCxcXFwidXNlclxcXCI6MCxcXFwic3lzdGVtXFxcIjow
+fSxcXFwicmVmdXNlZFxcXCI6e1xcXCJkZXB0aF9saW1pdFxcXCI6MCxcXFwiY29uY3VycmVuY3lf
+bGltaXRcXFwiOjAsXFxcImJ1ZGdldFxcXCI6MH0sXFxcImJ5X3R5cGVcXFwiOnt9fSxcXFwic2Fm
+ZXR5X3N0b3BzXFxcIjowLFxcXCJpc19lcnJvclxcXCI6ZmFsc2UsXFxcIm51bV90dXJuc1xcXCI6
+MSxcXFwic3VidHlwZVxcXCI6XFxcInN1Y2Nlc3NcXFwiLFxcXCJhcGlfZXJyb3Jfc3RhdHVzXFxc
+IjpudWxsLFxcXCJyZXN1bHRcXFwiOlxcXCIjIFBlbmd1aW4gUHVsc2FyIOaooeWdl+S4i+S4gOat
+peaWueahiOWuoeafpe+8iOWPquiuqOiuuu+8jOS4jeWunuaWve+8iVxcXFxuXFxcXG4jIyAxKSBW
+RVJESUNUOiBSRVZJU0VfTkVYVF9TVEVQXFxcXG5cXFxcbuWkp+aWueWQkeayoemXrumimOOAgumc
+gOimgeaUueeahOacieS4ieWkhO+8mlhQQyDlvZLlsZ7opoHlhYjlgZrlj6/ooYzmgKfpqozor4Hl
+ubborr7lpb3lpLHotKXlh7rlj6PvvJtFMS9FMiDnmoTlh7rlj6Por63kuYnopoHlhYjlkozlkIjl
+kIzlr7npvZDvvJsyMCDova7mraPlvI/mtYvph4/opoHnrYkgWFBDIOaciee7k+iuuuS5i+WQjuWG
+jei3keOAguacrOaEj+ingeS4jeaehOaIkCBQaGFzZSBFIFBBU1PjgIJcXFxcblxcXFxuIyMgMikg
+5YmN5LiJ5Liq6Zeu6aKYXFxcXG5cXFxcbioq4pGgIFhQQyDov5jlgZzlnKhcXFxcXFxcIuatpemq
+pCAyIOihpeS4iuWwseihjFxcXFxcXFwi55qE5YaZ5rOV77yM5rKh5pyJ5aSx6LSl5Ye65Y+jKipc
+XFxcbi0g6K+B5a6e77yacGxhbjoxMjTjgIExMjgg6KaB5rGC5pyJIGBwaGFzZS1lLW5hdGl2ZS1w
+cm9jZXNzLW93bmVyc2hpcC12MWAg5Lqn54mp77yMc2NvcGUg5pivIGB0YXVyaS1hcHAtcGx1cy13
+ZWJraXQteHBjYOOAgm5hdGl2ZS5tanM6ODUtODgg57y66L+Z5Liq5Lqn54mp5Lya55u05o6l5aSx
+6LSl44CCbmF0aXZlLXJ1bjo2OTgtNzAwIOebruWJjeWPquiDvei+k+WHuiBgcHBpZC1kZXNjZW5k
+YW50cy1vbmx5YOOAgnByb2Nlc3Mtc2FtcGxlOjUzLTc1IOWPquS8muayvyBQUElEIOagkeaJvui/
+m+eoi+OAglxcXFxuLSDmjqjmlq3vvJrmsqHmnInov5nkuKrkuqfnianvvIwyMCDova7mgI7kuYjo
+t5Hpg73lj6rog73mmK8gYmxvY2tlZO+8jOaJgOS7peatpemqpCAzIOW/hemhu+etieatpemqpCAy
+IOeahOe7k+iuuuOAglxcXFxuXFxcXG4qKuKRoSBFMSDlh7rlj6PooqvmlLnkuKXkuobvvIxFMiDl
+h7rlj6PooqvmlLnplJnkuoYqKlxcXFxuLSDlvoXpqozor4HvvJpwbGFuOjUxIOWGmeeahCBFMSDl
+h7rlj6PvvIzmmK/ph4fmoLflkb3ku6Tog73kuqflh7rmnInnlYzor4Hmja7vvIwqKuaIluiAhSoq
+5piO56Gu5oql5ZGK546v5aKD5Y+X6Zi744CCQ29kZXgg55qE5YaZ5rOV5pivXFxcXFxcXCJwOTXi
+iaQxMDAg5LiU5YWo6YOo6aKE566X6YCa6L+H5omN5YWz6ZetIEUxXFxcXFxcXCLvvIzmr5TlkIjl
+kIzlpJrlh7rkuIDkuKrpl6jnpoHjgIJcXFxcbi0g6L+Z5LiN562J5LqO6ZmN5qCH5YeG44CCcGxh
+bjoyNDIg6KaB5rGCIFBoYXNlIEUg5a6M5oiQ5YmN5LuN5b+F6aG75a+56b2QIMKnMTUuNyDnmoTl
+hajpg6jpooTnrpfvvIzmraPlvI/mgKfog73ovr7moIfmmK/nu5XkuI3ov4fljrvnmoTjgILmraPl
+vI/ovr7moIfnrpcgRTEg5Ye65Y+j6L+Y5pivIFBoYXNlIEUg57uI6aqM77yM6ZyA6KaBIG93bmVy
+IOWumu+8jOS4jeiDveeUseaIkeS7rOiHquW3seaUueOAglxcXFxuLSDor4Hlrp7vvJpwbGFuOjUy
+IOinhOWumiBXaW5kb3dzIOS4jeWPr+eUqOaXtueLrOeri+iusOW9leOAgkNvZGV4IOaKilxcXFxc
+XFwiV2luZG93cyDpqozor4FcXFxcXFxcIuWGmeaIkOWFs+mXrSBFMiDnmoTmnaHku7bvvIzlkozl
+kIjlkIzkuI3nrKbjgIJwbGFuOjUyIOi/mOimgeaxgiA4IOWwj+aXtumVv+i3keagh+WHhuWcqOaJ
+p+ihjOWJjeWGu+e7k++8jENvZGV4IOeahOaWueahiOmHjOayoeaciei/meS4gOatpeOAglxcXFxu
+XFxcXG4qKuKRoiDmlLnkuobmupDnoIHlkI7vvIzlpI3ot5HojIPlm7Tlkozor4Hmja7ovrnnlYzm
+sqHor7TmuIUqKlxcXFxuLSDor4Hlrp7vvJpkZWJvdW5jZSDmlLnmiJAgNTAg5LmL5ZCO77yM55yf
+5a6eIFdlYlZpZXcg5aSN6LeR5Zug5bGP5bmV6ZSB5a6a5aSx6LSl77yIcGxhbjoyMzbvvInjgILm
+lLnlkI7mlYjmnpzmnKrnn6XvvIzml6forqHmlbDkuI3og73msr/nlKjjgIJcXFxcbi0g5b6F6aqM
+6K+B77yaXFxcXFxcXCIxMSDmraUgR1VJIOi1sOafpVxcXFxcXFwi5LiN5Zyo5pys5p2Q5paZ6YeM
+77yM5p2l5rqQ5ZKM5q2l6aqk5rKh5rOV5qC45a+544CCXFxcXFxcXCIyMCDova5cXFxcXFxcIui/
+meS4quaVsOWtl+S5n+S4jeWcqOacrOadkOaWmemHjO+8jHBsYW46MTM4IOWPquWGmeS6hlxcXFxc
+XFwi5oyJ5Ya757uT57uf6K6h6LeR5aSf5qyh5pWwXFxcXFxcXCLjgILmoLfmnKzmlbDlkowgcDk1
+IOeahOeul+azleW6lOS7pSBFMCDmjIfmoIflrZflhbjkuLrlh4bjgIJcXFxcblxcXFxuIyMgMykg
+5o6o6I2Q5omn6KGM6aG65bqPXFxcXG5cXFxcbnwgIyB8IOW3peS9nCB8IOS+nei1liB8IOivgeaN
+ruWHuuWPoyB8XFxcXG58LS0tfC0tLXwtLS18LS0tfFxcXFxufCBNMWEgfCDop6PplIHmoYzpnaLv
+vIzph43lu7ogUmVsZWFzZe+8jOi3keS4gOasoSBzaG9ydCBzbW9rZe+8jOWBmiBHVUkg6LWw5p+l
+IHwg5pegIHwgZGVib3VuY2U1MCDnmoTmlrnlkJHmgKfmlbDmja7vvIzorrDkuLogYmxvY2tlZC/o
+p4Llr5/vvIzkuI3mmK/mraPlvI/or4Hmja4gfFxcXFxufCBNMWIgfCBYUEMg5Y+v6KGM5oCn6aqM
+6K+B77yI5ZKMIE0xYSDnlKjlkIzkuIDmnoTlu7rvvIzlj6/lubbooYzvvIkgfCDml6AgfCDlvpfl
+iLDljp/lnovlvZLlsZ7kuqfnianvvIzmiJbogIXlvpfliLDluKblhbfkvZPljp/lm6DnmoQgYmxv
+Y2tlZCB8XFxcXG58IDIgfCDlhrvnu5MgQyDpobnlhajpg6jlhoXlrrkgfCBNMWHjgIFNMWIg6YO9
+5pyJ57uT6K66IHwg5Ya757uT5riF5Y2V57uP5py65Zmo5qOA5p+lIHxcXFxcbnwgMyB8IOato+W8
+jyAyMCDova4gfCAy77yM5LiUIE0xYiDmiJDlip8gfCByZWZlcmVuY2UtcGVyZm9ybWFuY2Ug6K6w
+5b2V77yM5oiWIGJsb2NrZWQgfFxcXFxufCDlubbooYwgfCDlhpkgZGlzay1mdWxsL1dlYlZpZXcg
+5pWF6Zqc5rWL6K+V77yI5YWI5YaZ5Lya5aSx6LSl55qE5rWL6K+V77yJ44CB5Ya757uT6ZW/6LeR
+5qCH5YeGIHwg5LiN6ZyA6KaBIEUx77yM5L2G6K6h5YWl6K+B5o2u6KaB562JIEUxIOWFs+mXre+8
+iHBsYW46NTIg55qE5YWl5Y+j77yJIHwg5rWL6K+V5ZKM5qCH5YeG5bCx57uqIHxcXFxcbnwgNCB8
+IOaVhemanOOAgTgg5bCP5pe26ZW/6LeR44CBV2luZG93c++8iFdpbmRvd3Mg5LiN5Y+v55So5bCx
+54us56uL6K6w5b2V77yJIHwgRTEg5YWz6ZetIHwg5q+P5Liq5Zy65pmv6YO95pyJIGV4cGVjdGVk
+L2FjdHVhbC9jbGVhbnVwIHxcXFxcbnwgNSB8IEUzIOWPkeW4g+ajgOafpe+8jENDL0RTIOivhOWQ
+jOS4gOS4quWAmemAieeJiOacrCB8IEUyIOWFs+mXrSB8IOetvuWQjS/lhazor4HkuI3oh6rliqjm
+iafooYzvvJvlj4zlrqHmhI/op4HkuI3lvZPkvZzov5DooYzml7bor4Hmja4gfFxcXFxuXFxcXG4q
+KkMg6aG56KaB5Ya757uT55qE5YaF5a6577yaKipcXFxcbi0g5rqQ56CBIGNvbW1pdCDlkowgZGly
+dHkgZGlmZiDnmoTlk4jluIzvvJvlj6/miafooYzmlofku7blkowgSW5mby5wbGlzdCDnmoQgU0hB
+LTI1NuOAglxcXFxuLSBmaXh0dXJl77yaMSwwMDAg5LiqIFRvcGlj77yM5pyA5aSaIDUwIOS4que8
+k+WtmOW/q+eFp++8jHJ1bi1zY29wZWTvvIzorrDlvZUgZGF0YVNvdXJjZeOAglxcXFxuLSDlj4Lo
+gIPmnLrmnaHku7bvvJpBcHBsZSBTaWxpY29u44CBMjRHQuOAgeeUtea6kOeKtuaAgeOAgeWxj+W5
+leS4jemUgeWumuOAglxcXFxuLSDlhrflkK/liqgv54Ot5oCB56qX5Y+j5ZKM6aKE54Ot5Lii5byD
+6KeE5YiZ77yb5qC35pys5pWw44CBcDk1IOeul+azle+8jOS7peWPiuWksei0peagt+acrOeul+S4
+jeeul+i/m+WIhuavjeOAglxcXFxuLSDlvZLlsZ4gc2NvcGUg5ZKM5riF55CG5pe26ZmQ77yb5omA
+5pyJ5Y6f5aeLIHJ1bnMg6YO96JC955uY77yM5YyF5ousIGJsb2NrZWQg55qE44CCXFxcXG5cXFxc
+bioq5LiJ56eN6K+B5o2u5ZCE6Ieq6K+B5piO5LuA5LmI77yaKipcXFxcbi0gc2hvcnQgc21va2Xv
+vJrlj6ror4HmmI7mlbTmnaHpk77ot6/og73pgJrjgIHnu5nlh7rotovlir/jgIJcXFxcbi0gR1VJ
+IOi1sOafpe+8muWPquivgeaYjuS6p+WTgeihjOS4uuespuWQiOinhOagvO+8jOavlOWmgiBgL2Ag
+6IGa54Sm44CBRXNjIOa4heepuuOAglxcXFxuLSDmraPlvI8gMjAg6L2u77ya5ZSv5LiA5Y+v6IO9
+6K6h5YWlIMKnMTUuNyDnmoTor4Hmja7jgIJcXFxcblxcXFxuIyMgNCkgWFBDIOWPr+ihjOaAp+WI
+huaUr1xcXFxuXFxcXG7kuKTkuKrlgJnpgInpgJTlvoTjgILkuKTogIXmmK/lkKblj6/ooYzjgIHl
+j6/or7vmgKflkozlj6/pnaDmgKfpg73ov5jkuI3noa7lrprvvJpcXFxcblxcXFxuLSAqKumAlOW+
+hCBB77ya5p+l5pON5L2c57O757uf6K6w5b2V55qEXFxcXFxcXCLotKPku7vov5vnqItcXFxcXFxc
+IuWFs+ezu+OAgioqIOmcgOimgeWFiOehruiupOacieayoeacieWFrOW8gOaOpeWPo+OAgeaZrumA
+muadg+mZkOiDveS4jeiDveivu+WIsOOAglxcXFxuLSAqKumAlOW+hCBC77ya55SxIEFwcCDlhoXn
+moQgV0tXZWJWaWV3IOaLv+WIsCBXZWJDb250ZW50L05ldHdvcmtpbmcvR1BVIOi/m+eoi+eahCBQ
+SUTvvIznu48gbm9uY2Ug57uR5a6a55qEIElQQyDkuIrmiqXvvIxydW5uZXIg5YaN55So6L+b56iL
+6KGo5qC45a+555Sf5ZG95ZGo5pyf44CCKiog6aOO6Zmp5piv6L+Z5aSa5Y2K6KaB55So56eB5pyJ
+5o6l5Y+j77yM6ICM5LiU5LuN5bGeIEFwcCDoh6rmiqXvvIzlj6/kv6HluqblvoXor4TjgIJcXFxc
+blxcXFxuKirlj6/ooYzmgKfpqozor4HnmoTlh7rlj6PvvJoqKlxcXFxuLSDmiJDlip/vvJrov57n
+u60gMyDmrKHlkK/liqjvvIzmr4/kuKrooqvlvZLlsZ7nmoQgV2ViS2l0IOi/m+eoi+mDveacieaT
+jeS9nOezu+e7n+e7meWHuueahOe7keWumuWFs+ezu++8jOS4jemdoOWQjeensOOAgeaXtumXtOaI
+luWtl+espuS4suOAguWQjOaXtuWQr+WKqOS4gOS4queLrOeriyBmaXh0dXJlIOWunuS+i+S9nOWv
+ueeFp++8jOWug+eahCBYUEMg6L+b56iL5b+F6aG7KirkuI0qKuiiq+W9kuWIsOiiq+a1iyBBcHAg
+5ZCN5LiL44CC5Y+X5o6n6YCA5Ye65ZCO77yM5omA5pyJ6KKr5b2S5bGe55qEIFBJRCDpg73lnKjm
+l7bpmZDlhoXmtojlpLHjgIJcXFxcbi0g5aSx6LSl77ya5o6l5Y+j5LiN5a2Y5Zyo44CB6ZyA6KaB
+5o+Q5p2D77yM5oiW5a+554Wn5a6e5L6L6KKr6K+v5b2S5bGe44CC6L+Z5pe25L+d55WZIGJsb2Nr
+ZWTvvIzljp/lm6DlhpnmiJBcXFxcXFxcIuagh+WHhuadg+mZkOS4i+aXoOazleivgeaYjuW9kuWx
+nlxcXFxcXFwi77yM5LiN6LeR5q2j5byPIDIwIOi9ruOAglxcXFxuXFxcXG4qKuaZrumAmuadg+mZ
+kOivgeaYjuS4jeS6huaXtu+8mioqIOaKiuS4ieS4qumAiemhueS6pOe7mSBvd25lciDlhrPlrprv
+vJrmj5DmnYPjgIHlnKggVk0g6YeM5YGa44CB5oiW5q2j5byP5L+u5pS55ZCI5ZCM44CC5oiR5Lus
+5LiN6Ieq6KGM6YCJ5oup77yM5Lmf5LiN55SoIFBQSUQg5oiW5YWo5bGAIFJTUyDpobbmm7/jgIJc
+XFxcblxcXFxuKirnvLrlpLHnmoTovpPlhaXvvJoqKiDku6XkuIogQS9CIOS4pOenjeacuuWItuWc
+qOacrOacuuiDveWQpueUqOaZrumAmuadg+mZkOivu+WIsO+8m+WPguiAg+acuuaYr+WQpuWFgeiu
+uOaPkOadg++8m0UxIOWHuuWPo+eahOivreS5ieeUsSBvd25lciDnoa7orqTjgIJcXFxcblxcXFxu
+IyMgNSkg5pyA5YWz6ZSu55qE5LiA5Y+l6K+dXFxcXG5cXFxcbuWFiOeUqOWQjOS4gOS4quaehOW7
+uuWBmlxcXFxcXFwic21va2UgKyBYUEMg5Y+v6KGM5oCn6aqM6K+BXFxcXFxcXCLov5nkuKrmnIDl
+sI/ph4znqIvnopHjgIJYUEMg5b2S5bGe5rKh6K+B5piO5LmL5YmN6LeRIDIwIOi9ru+8jOe7k+ae
+nOWPquiDveaYryBibG9ja2Vk77yM562J5LqO55m96LeR44CCXFxcIixcXFwidHRmdF9tc1xcXCI6
+Mjg3OTgsXFxcInR5cGVcXFwiOlxcXCJyZXN1bHRcXFwiLFxcXCJkdXJhdGlvbl9tc1xcXCI6NTQw
+NDcsXFxcInV1aWRcXFwiOlxcXCI5YTY5MGQyZi1kYzgyLTQyMTAtYTQyMy1iN2ZhMmM4YTkzNGJc
+XFwiLFxcXCJ0dGZ0X3N0cmVhbV9tc1xcXCI6NTE5MCxcXFwidGltZV90b19yZXF1ZXN0X21zXFxc
+IjoxNDI3LFxcXCJmaXJzdF9jb250ZW50X2ZyYW1lX21zXFxcIjo1MTkwLFxcXCJxdWV1ZWRfdHVy
+bl9jb3VudFxcXCI6MCxcXFwicmVzdWx0X2luZGV4XFxcIjowfVxcblwiLFxuICBcInN0ZGVyclwi
+OiBcIldhcm5pbmc6IG5vIHN0ZGluIGRhdGEgcmVjZWl2ZWQgaW4gM3MsIHByb2NlZWRpbmcgd2l0
+aG91dCBpdC4gSWYgcGlwaW5nIGZyb20gYSBzbG93IGNvbW1hbmQsIHJlZGlyZWN0IHN0ZGluIGV4
+cGxpY2l0bHk6IDwgL2Rldi9udWxsIHRvIHNraXAsIG9yIHdhaXQgbG9uZ2VyLlxcblwiLFxuICBc
+InRvdGFsU3Rkb3V0Qnl0ZXNcIjogNzIzMixcbiAgXCJ0b3RhbFN0ZGVyckJ5dGVzXCI6IDE1N1xu
+fSJ9XX0K
+````````

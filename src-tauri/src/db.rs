@@ -4,9 +4,99 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
 fn penguin_db_path() -> Result<PathBuf, String> {
+    // Unit-test binaries may use the same validated owned fixture as native
+    // experiments. This branch does not exist in a shipped product build.
+    #[cfg(test)]
+    if std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT").is_some() {
+        return owned_fixture_db_path();
+    }
     let home = dirs::home_dir().ok_or("Could not determine home directory")?;
     Ok(home.join(".penguin").join("penguin.sqlite3"))
+}
+
+#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db"))]
+fn penguin_db_path() -> Result<PathBuf, String> {
+    owned_fixture_db_path()
+}
+
+#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+pub(crate) fn owned_fixture_db_path() -> Result<PathBuf, String> {
+    // Keep an executable-content marker on the required-root error path so a
+    // fixture binary cannot be relabeled as a normal product release artifact.
+    let required_root_error = if cfg!(feature = "owned-fixture-db") {
+        "penguin-owned-fixture-db-only: fixture database requires an owned root"
+    } else {
+        "native fixture database requires an owned root"
+    };
+    let root = std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT")
+        .map(PathBuf::from)
+        .ok_or(required_root_error)?;
+    owned_fixture_db_path_from_root(root)
+}
+
+#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+pub(crate) fn owned_fixture_db_path_from_root(root: PathBuf) -> Result<PathBuf, String> {
+    use std::path::Component;
+
+    if !root.is_absolute() || root.components().any(|part| part == Component::ParentDir) {
+        return Err("native fixture root must be absolute without parent traversal".into());
+    }
+    let metadata = fs::symlink_metadata(&root).map_err(|error| error.to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("native fixture root must be a real directory".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        if metadata.permissions().mode() & 0o077 != 0
+            || metadata.uid() != unsafe { libc::geteuid() }
+        {
+            return Err("native fixture root must be private to its owner".into());
+        }
+    }
+    let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
+    if root.to_str().is_none() {
+        return Err("native fixture root must have an exact UTF-8 path".into());
+    }
+    let temp = fs::canonicalize(std::env::temp_dir()).map_err(|error| error.to_string())?;
+    if root.parent() != Some(temp.as_path())
+        || !root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("penguin-phase-e-"))
+    {
+        return Err("native fixture root must be an owned directory directly under OS temp".into());
+    }
+    for name in [
+        "penguin.sqlite3",
+        "penguin.sqlite3-wal",
+        "penguin.sqlite3-shm",
+        "penguin.sqlite3-journal",
+    ] {
+        match fs::symlink_metadata(root.join(name)) {
+            Ok(metadata) if !metadata.is_file() || metadata.file_type().is_symlink() => {
+                return Err("native fixture database files must be regular files".into());
+            }
+            Ok(metadata) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if metadata.nlink() != 1 || metadata.uid() != unsafe { libc::geteuid() } {
+                        return Err(
+                            "native fixture database files must be singly linked and owned".into(),
+                        );
+                    }
+                }
+                #[cfg(not(unix))]
+                let _ = metadata;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    Ok(root.join("penguin.sqlite3"))
 }
 
 const SCHEMA: &str = r#"
@@ -120,18 +210,17 @@ const SCHEMA: &str = r#"
             ON error_log(timestamp DESC);
         -- Broker module (Phase 0). Two tables:
         --   broker_connections       — one row per configured broker. NEVER holds a
-        --                              plaintext credential: `secret_handle_id` is a
-        --                              keychain-adapter reference (DEC #195). The
-        --                              plaintext itself lives in this same database,
-        --                              in `app_kv` (see `rest::keychain::SqliteKeychain`),
-        --                              not in an OS-level keychain — this table just
-        --                              never holds it.
+        --                              plaintext credential: `secret_handle_id` is an
+        --                              opaque reference to the platform credential
+        --                              store.
         --   broker_topology_snapshots — cached topology. Exists because Pulsar's Admin
         --                              REST ignores pagination entirely, so we page in
         --                              Rust over a snapshot rather than per request.
         CREATE TABLE IF NOT EXISTS broker_connections (
             id                TEXT PRIMARY KEY,
             kind              TEXT NOT NULL,
+            environment_kind  TEXT NOT NULL DEFAULT 'unknown',
+            config_version    INTEGER NOT NULL DEFAULT 1,
             name              TEXT NOT NULL,
             color             TEXT NOT NULL,
             admin_url         TEXT NOT NULL,
@@ -142,6 +231,7 @@ const SCHEMA: &str = r#"
             default_namespace TEXT NOT NULL,
             read_only         INTEGER NOT NULL DEFAULT 1,
             tls_verify        INTEGER NOT NULL DEFAULT 1,
+            tls_ca_path       TEXT,
             timeout_ms        INTEGER NOT NULL DEFAULT 10000,
             last_status       TEXT NOT NULL DEFAULT 'unknown',
             last_checked_at   INTEGER,
@@ -152,6 +242,58 @@ const SCHEMA: &str = r#"
         );
         CREATE INDEX IF NOT EXISTS idx_broker_connections_updated
             ON broker_connections(updated_at DESC);
+        -- Produce policy is deliberately separate from the Observe connection
+        -- row. Existing connections therefore migrate to an empty, fail-closed
+        -- write policy, and a Produce credential can never be mistaken for the
+        -- Observe credential by a generic connection reader.
+        CREATE TABLE IF NOT EXISTS broker_produce_policies (
+            connection_id                 TEXT PRIMARY KEY,
+            produce_secret_handle_id      TEXT,
+            namespace_allowlist_json      TEXT NOT NULL DEFAULT '[]',
+            topic_allowlist_json          TEXT NOT NULL DEFAULT '[]',
+            updated_at                    INTEGER NOT NULL,
+            FOREIGN KEY(connection_id) REFERENCES broker_connections(id) ON DELETE CASCADE
+        );
+        -- Send history deliberately stores metadata only. There is no payload
+        -- or plaintext confirmation-token column; prepared bytes live only in
+        -- the Rust process until the one-shot execute call.
+        CREATE TABLE IF NOT EXISTS broker_send_records (
+            request_id                    TEXT PRIMARY KEY,
+            status                        TEXT NOT NULL,
+            connection_id                 TEXT NOT NULL,
+            config_version                INTEGER NOT NULL DEFAULT 0,
+            environment_fingerprint      TEXT NOT NULL DEFAULT '',
+            tenant                        TEXT NOT NULL DEFAULT '',
+            namespace                     TEXT NOT NULL DEFAULT '',
+            topic                         TEXT NOT NULL DEFAULT '',
+            persistent                    INTEGER NOT NULL DEFAULT 1,
+            payload_encoding              TEXT NOT NULL DEFAULT 'utf8',
+            payload_length                INTEGER NOT NULL DEFAULT 0,
+            payload_sha256                TEXT NOT NULL DEFAULT '',
+            request_fingerprint            TEXT NOT NULL DEFAULT '',
+            key_present                   INTEGER NOT NULL DEFAULT 0,
+            key_length                    INTEGER NOT NULL DEFAULT 0,
+            property_count                INTEGER NOT NULL DEFAULT 0,
+            event_time_ms                 INTEGER,
+            producer_name                 TEXT,
+            allow_rule                    TEXT,
+            confirmation_hash             TEXT,
+            confirmation_expires_at      INTEGER,
+            created_at                    INTEGER NOT NULL DEFAULT 0,
+            started_at                    INTEGER,
+            ended_at                      INTEGER,
+            message_id                    TEXT,
+            partition_id                 INTEGER,
+            close_confirmed              INTEGER,
+            error_code                    TEXT,
+            error_message                 TEXT,
+            error_retryable               INTEGER,
+            error_may_have_published      INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_broker_send_records_created
+            ON broker_send_records(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_broker_send_records_status
+            ON broker_send_records(status, created_at DESC);
         CREATE TABLE IF NOT EXISTS broker_topology_snapshots (
             id            TEXT PRIMARY KEY,
             connection_id TEXT NOT NULL,
@@ -166,7 +308,83 @@ const SCHEMA: &str = r#"
 
 /// Applies the full schema. Idempotent — every statement is CREATE ... IF NOT EXISTS.
 pub fn apply_schema(conn: &rusqlite::Connection) -> Result<(), String> {
-    conn.execute_batch(SCHEMA).map_err(|e| e.to_string())
+    conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    migrate_broker_connection_columns(conn)?;
+    migrate_broker_send_record_columns(conn)
+}
+
+/// Adds columns introduced after the first broker-module schema without
+/// requiring a destructive database reset. `CREATE TABLE IF NOT EXISTS` does
+/// not alter an existing user's table, so every new connection field needs an
+/// explicit idempotent migration here.
+fn migrate_broker_connection_columns(conn: &rusqlite::Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('broker_connections')")
+        .map_err(|e| e.to_string())?;
+    let columns: std::collections::HashSet<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())?;
+
+    if !columns.contains("tls_ca_path") {
+        // Multiple commands can open the product DB during startup. Two
+        // connections may both observe the old schema before either ALTER
+        // commits; the loser reports a duplicate-column error, which is a
+        // successful outcome for an idempotent migration, not corruption.
+        if let Err(error) = conn.execute(
+            "ALTER TABLE broker_connections ADD COLUMN tls_ca_path TEXT",
+            [],
+        ) {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.to_string());
+            }
+        }
+    }
+    if !columns.contains("environment_kind") {
+        if let Err(error) = conn.execute(
+            "ALTER TABLE broker_connections ADD COLUMN environment_kind TEXT NOT NULL DEFAULT 'unknown'",
+            [],
+        ) {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.to_string());
+            }
+        }
+    }
+    if !columns.contains("config_version") {
+        if let Err(error) = conn.execute(
+            "ALTER TABLE broker_connections ADD COLUMN config_version INTEGER NOT NULL DEFAULT 1",
+            [],
+        ) {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn migrate_broker_send_record_columns(conn: &rusqlite::Connection) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare("SELECT name FROM pragma_table_info('broker_send_records')")
+        .map_err(|e| e.to_string())?;
+    let columns: std::collections::HashSet<String> = stmt
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| e.to_string())?;
+
+    if !columns.contains("environment_fingerprint") {
+        if let Err(error) = conn.execute(
+            "ALTER TABLE broker_send_records ADD COLUMN environment_fingerprint TEXT NOT NULL DEFAULT ''",
+            [],
+        ) {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 fn open_product_db_at(path: &Path) -> Result<Connection, String> {
@@ -188,6 +406,16 @@ fn open_product_db() -> Result<Connection, String> {
     open_product_db_at(&path)
 }
 
+#[cfg(test)]
+pub(crate) fn open_owned_test_db(root: &Path) -> Result<Connection, String> {
+    open_product_db_at(&root.join("penguin.sqlite3"))
+}
+
+#[cfg(test)]
+pub(crate) fn product_db_path_for_tests() -> Result<PathBuf, String> {
+    penguin_db_path()
+}
+
 // Re-exported for sibling modules (e.g. rest::cookie_store) that need a
 // connection but don't want to re-implement the path / migration plumbing.
 pub(crate) fn open_product_db_shared() -> Result<Connection, String> {
@@ -198,10 +426,15 @@ pub(crate) fn open_product_db_shared() -> Result<Connection, String> {
 // and truncate it. Best-effort — TRUNCATE needs no active readers, so a busy
 // moment just means the next launch gets it.
 pub(crate) fn checkpoint_product_db() {
-    if let Ok(conn) = open_product_db() {
-        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
-    }
+    let _ = crate::startup::task("checkpoint_product_db", checkpoint_product_db_checked);
 }
+
+pub(crate) fn checkpoint_product_db_checked() -> Result<(), String> {
+        let conn = open_product_db()?;
+        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0)).map_err(|e| e.to_string())?;
+        if busy != 0 { return Err("WAL checkpoint busy with active reader".into()); }
+        Ok(())
+    }
 
 fn unix_millis() -> i64 {
     SystemTime::now()
@@ -213,11 +446,10 @@ fn unix_millis() -> i64 {
 const SENSITIVE_APP_VALUE_PREFIXES: &[&str] = &["rest:secret:", "redis:secret:"];
 
 /// Broker secrets happen to also start with `rest:secret:` today, because
-/// `SqliteKeychain::kv_key` hardcodes a `rest:` prefix for every service
-/// (see `rest::keychain`). That's an implementation detail, not a
-/// guarantee, so broker keys get their own explicit, prefix-independent
-/// check — a future refactor that namespaced keys per service must not
-/// silently stop excluding them here.
+/// Legacy keychain migrations used a `rest:` prefix for every service (see
+/// `rest::keychain`). Broker keys get their own explicit, prefix-independent
+/// check as well, so a future credential-store refactor cannot accidentally
+/// stream a broker token to the renderer.
 const BROKER_SECRET_KEY_MARKER: &str = "penguin-broker";
 
 fn is_sensitive_app_value_key(key: &str) -> bool {
@@ -287,12 +519,9 @@ pub(crate) fn db_get_app_value(key: String) -> Result<Option<String>, String> {
 pub(crate) fn db_list_app_values() -> Result<HashMap<String, String>, String> {
     let conn = open_product_db()?;
     // The `rest:secret:%` guard below happens to also cover broker tokens
-    // today, because `SqliteKeychain::kv_key` hardcodes a `rest:` prefix for
-    // every service including `penguin-broker` (see `rest::keychain`).
-    // That's an implementation detail, not a guarantee, so `penguin-broker`
-    // (`BROKER_SECRET_KEY_MARKER`) gets its own explicit clause — a future
-    // refactor that namespaced keys per service must not silently start
-    // streaming broker tokens to the webview.
+    // Legacy app_kv entries used a `rest:` prefix, but broker secrets also
+    // get an explicit service marker clause so old and future formats cannot
+    // stream broker tokens to the webview.
     let query = format!(
         "SELECT key, value FROM app_kv \
          WHERE key NOT LIKE 'rest:secret:%' \
@@ -803,7 +1032,9 @@ mod product_db_tests {
 
     #[test]
     fn app_kv_sensitive_key_guard_covers_rest_redis_and_broker_secrets() {
-        assert!(is_sensitive_app_value_key("rest:secret:penguin-rest::req-1"));
+        assert!(is_sensitive_app_value_key(
+            "rest:secret:penguin-rest::req-1"
+        ));
         assert!(is_sensitive_app_value_key("redis:secret:redis-123"));
         // Broker secrets are shaped `rest:secret:penguin-broker::conn:<id>` today
         // (see `BROKER_SECRET_KEY_MARKER`'s doc comment) — asserted independent of
@@ -851,5 +1082,153 @@ mod product_db_tests {
         assert_eq!(count, 1);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+}
+
+#[cfg(all(
+    test,
+    any(feature = "phase-e-native-harness", feature = "owned-fixture-db")
+))]
+mod native_fixture_tests {
+    use super::penguin_db_path;
+    use crate::startup::test_support::OwnedFixture;
+    use std::env;
+    use std::path::PathBuf;
+
+    const ROOT_ENV: &str = "BROKER_PHASE_E_NATIVE_FIXTURE_ROOT";
+    static ROOT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    struct RestoreRoot(Option<std::ffi::OsString>);
+    impl Drop for RestoreRoot {
+        fn drop(&mut self) {
+            if let Some(value) = &self.0 {
+                env::set_var(ROOT_ENV, value);
+            } else {
+                env::remove_var(ROOT_ENV);
+            }
+        }
+    }
+
+    #[test]
+    fn native_fixture_database_never_falls_back_to_user_home() {
+        let _lock = ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = RestoreRoot(env::var_os(ROOT_ENV));
+        env::remove_var(ROOT_ENV);
+        assert!(
+            penguin_db_path().is_err(),
+            "missing fixture root must fail closed"
+        );
+        env::set_var(ROOT_ENV, "relative-fixture");
+        assert!(penguin_db_path().is_err());
+        env::set_var(ROOT_ENV, env::temp_dir());
+        assert!(
+            penguin_db_path().is_err(),
+            "shared temp root is not an owned fixture"
+        );
+    }
+
+    #[test]
+    fn native_fixture_database_is_confined_to_owned_temp_root() {
+        let _lock = ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = RestoreRoot(env::var_os(ROOT_ENV));
+        let root = OwnedFixture::new();
+        env::set_var(ROOT_ENV, root.path());
+        let canonical = std::fs::canonicalize(root.path()).unwrap();
+        assert_eq!(
+            penguin_db_path().unwrap(),
+            canonical.join("penguin.sqlite3")
+        );
+        let outside = OwnedFixture::new();
+        let alias = root.path().join("penguin.sqlite3");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path().join("user-data.sqlite3"), alias).unwrap();
+            assert!(
+                penguin_db_path().is_err(),
+                "fixture database symlink must be rejected"
+            );
+        }
+        env::set_var(ROOT_ENV, PathBuf::from(root.path()).join(".."));
+        assert!(penguin_db_path().is_err());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn native_fixture_database_rejects_aliased_files_and_shared_roots() {
+        use std::os::unix::fs::PermissionsExt;
+        let _lock = ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = RestoreRoot(env::var_os(ROOT_ENV));
+        let root = OwnedFixture::new();
+        let outside = OwnedFixture::new();
+        let source = outside.path().join("untouched.sqlite3");
+        std::fs::write(&source, b"outside marker").unwrap();
+        env::set_var(ROOT_ENV, root.path());
+        let target = root.path().join("penguin.sqlite3");
+        std::fs::hard_link(&source, &target).unwrap();
+        assert!(
+            penguin_db_path().is_err(),
+            "hard links can alias an outside database"
+        );
+        std::fs::remove_file(&target).unwrap();
+        for name in [
+            "penguin.sqlite3-wal",
+            "penguin.sqlite3-shm",
+            "penguin.sqlite3-journal",
+        ] {
+            let alias = root.path().join(name);
+            std::os::unix::fs::symlink(&source, &alias).unwrap();
+            assert!(
+                penguin_db_path().is_err(),
+                "SQLite sidecars must stay owned"
+            );
+            std::fs::remove_file(alias).unwrap();
+        }
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            penguin_db_path().is_err(),
+            "shared root is not a private fixture"
+        );
+        std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let alias = outside.path().join("penguin-phase-e-alias");
+        std::os::unix::fs::symlink(root.path(), &alias).unwrap();
+        env::set_var(ROOT_ENV, &alias);
+        assert!(penguin_db_path().is_err(), "root symlink must be rejected");
+        assert_eq!(std::fs::read(source).unwrap(), b"outside marker");
+    }
+
+    #[test]
+    fn native_fixture_database_schema_and_rows_stay_in_owned_root() {
+        let _lock = ROOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _restore = RestoreRoot(env::var_os(ROOT_ENV));
+        let root = OwnedFixture::new();
+        env::set_var(ROOT_ENV, root.path());
+        let path = penguin_db_path().unwrap();
+        assert_eq!(
+            path.parent().unwrap(),
+            std::fs::canonicalize(root.path()).unwrap()
+        );
+        {
+            let db = super::open_product_db().unwrap();
+            db.execute(
+                "INSERT INTO app_kv(key,value,updated_at) VALUES ('fixture','owned',1)",
+                [],
+            )
+            .unwrap();
+        }
+        let db = super::open_product_db().unwrap();
+        let value: String = db
+            .query_row("SELECT value FROM app_kv WHERE key='fixture'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(value, "owned");
+        assert!(path.is_file());
     }
 }

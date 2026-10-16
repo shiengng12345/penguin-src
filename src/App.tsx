@@ -1,4 +1,4 @@
-import { useEffect, useCallback, useState, lazy, Suspense } from "react";
+import { useEffect, useCallback, useRef, useState, lazy, Suspense } from "react";
 import { protocolFromSnsoftPackageSpec } from "@penguin/core";
 import { useAppStore, useActiveTab, getDefaultHeadersForProtocol, visibleProtocolForTab, type ProtocolTab } from "@/lib/store";
 import { usePackages } from "@/hooks/usePackages";
@@ -17,6 +17,7 @@ import { ApiDocsPage } from "@/components/docs/ApiDocsPage";
 import { RestPage } from "@/components/rest/RestPage";
 import { WikiPage } from "@/components/wiki/WikiPage";
 import { BrokerPage } from "@/components/broker/BrokerPage";
+import type { BrokerNavigationGuard } from "@/components/broker/workspace/BrokerConnections";
 import { MainSidebar, type MainModule } from "@/components/layout/MainSidebar";
 import { getPersistedValue, setPersistedValue } from "@/lib/app-persistence";
 import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
@@ -156,6 +157,8 @@ export default function App() {
   const [restOpen, setRestOpen] = useState(initialModule === "rest");
   const [wikiOpen, setWikiOpen] = useState(initialModule === "wiki");
   const [brokerOpen, setBrokerOpen] = useState(initialModule === "broker");
+  const brokerExitGuard = useRef<BrokerNavigationGuard | null>(null);
+  const registerBrokerExitGuard = useCallback((guard: BrokerNavigationGuard | null) => { brokerExitGuard.current = guard; }, []);
   const openSettings = useCallback(() => {
     setSettingsInitialSection(null);
     setSettingsOpen(true);
@@ -274,6 +277,7 @@ export default function App() {
   ]);
   const handleModuleSelect = useCallback(
     (m: MainModule) => {
+      const proceed = () => {
       // Picking a primary module exits the Extras page (which overlays content).
       useSubmoduleStore.getState().closeLauncher();
       if (m === "client") selectApiClient();
@@ -283,10 +287,18 @@ export default function App() {
       else if (m === "wiki") selectWiki();
       else if (m === "broker") selectBroker();
       else selectApiClient();
+      };
+      if (brokerOpen && m !== "broker" && brokerExitGuard.current) brokerExitGuard.current(proceed);
+      else proceed();
     },
-    [selectApiClient, selectVaultFromHome, selectDocsFromHome, selectRest, selectWiki, selectBroker],
+    [brokerOpen, selectApiClient, selectVaultFromHome, selectDocsFromHome, selectRest, selectWiki, selectBroker],
   );
   const appUpdate = useAppUpdateScheduler(openSettings);
+  const handleOpenExtras = useCallback(() => {
+    const proceed = () => useSubmoduleStore.getState().openLauncher();
+    if (brokerOpen && brokerExitGuard.current) brokerExitGuard.current(proceed);
+    else proceed();
+  }, [brokerOpen]);
   // Background registry refresh for admins/super-admins — keeps the cache warm
   // while the installer is closed (strictly gated inside the hook).
   useRegistryAutoRefresh();
@@ -663,13 +675,18 @@ export default function App() {
   // to the API Client — the default module.
   useEffect(() => {
     const handleGoHome = (): void => {
+      if (brokerOpen) {
+        if (brokerExitGuard.current) brokerExitGuard.current(selectApiClient);
+        else selectApiClient();
+        return;
+      }
       setVaultOpen(false);
       setDocsOpen(false);
       setRestOpen(false);
     };
     document.addEventListener(PENGUIN_GO_HOME_EVENT, handleGoHome);
     return () => document.removeEventListener(PENGUIN_GO_HOME_EVENT, handleGoHome);
-  }, []);
+  }, [brokerOpen, selectApiClient]);
 
   useEffect(() => {
     document.documentElement.setAttribute(
@@ -732,6 +749,7 @@ export default function App() {
       <div className="relative z-10 flex h-full flex-col">
         <Header
           onOpenSettings={openSettings}
+          onOpenExtras={handleOpenExtras}
           appUpdate={appUpdate}
           showClientControls={activeModule === "client"}
         />
@@ -763,7 +781,7 @@ export default function App() {
             ) : wikiOpen ? (
               <WikiPage onClose={closeWiki} />
             ) : brokerOpen ? (
-              <BrokerPage onClose={closeBroker} />
+              <BrokerPage onClose={closeBroker} onRegisterExitGuard={registerBrokerExitGuard} />
             ) : (
               <>
                 <TabBar

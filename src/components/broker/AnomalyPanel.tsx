@@ -45,128 +45,89 @@
 // asserts exactly one `role="status"` node when both lists are empty), and
 // the truncation notice, which `TopicDetailPanel` has no equivalent of
 // (a single-topic view has nothing to truncate).
-import type { Anomaly, IndeterminateCheck } from "@penguin/broker-contracts";
+import type { Anomaly, AnomalyKind, IndeterminateCheck } from "@penguin/broker-contracts";
 import type { DataTableState } from "@/components/ui/data-table-types";
 import { Button } from "@/components/ui/button";
 import { ALERT_CLASS, INDETERMINATE_CLASS, NOTE_CLASS, STATUS_CLASS } from "./broker-panel-styles";
-
 export interface AnomalyPanelProps {
-  anomalies: Anomaly[];
-  /** Checks that could not run at all — never a duplicate of `Anomaly`.
-   *  Required, not optional, mirroring `OverviewReport.indeterminate`
-   *  (non-optional in the contract on purpose): an omitted prop must be a
-   *  compile error, not a silent `[]` that reads as "confirmed every check
-   *  ran" when the caller simply forgot to pass it. See the module doc's
-   *  state 2 — a caller that forgets this is exactly how the sentence "no
-   *  anomalies" gets produced while checks silently did not run. */
-  indeterminate: IndeterminateCheck[];
-  topicsSampled?: number;
-  topicsTotal?: number;
-  truncated?: boolean;
-  /** How many sampled topics' stats fetches failed. Required, not optional,
-   *  for the same reason `indeterminate` is (R23/R31): `0` is a real answer
-   *  ("every sampled topic's stats were readable"), and an optional field
-   *  would let a caller forget to pass a real report's count, silently
-   *  restoring the exact claim this fix removes. See the module doc. */
-  topicsUnavailable: number;
-  state: DataTableState;
-  errorMessage?: string;
-  /** Warnings attached to a `"stale"`/`"partial"` result, same shape as
-   *  `TopicDetailPanel`'s `warnings` prop. */
-  warnings?: string[];
-  onRefresh: () => void;
+    /** The Dashboard supplies its own heading, refresh and empty composition. */
+    compact?: boolean;
+    anomalies: Anomaly[];
+    /** Checks that could not run at all — never a duplicate of `Anomaly`.
+     *  Required, not optional, mirroring `OverviewReport.indeterminate`
+     *  (non-optional in the contract on purpose): an omitted prop must be a
+     *  compile error, not a silent `[]` that reads as "confirmed every check
+     *  ran" when the caller simply forgot to pass it. See the module doc's
+     *  state 2 — a caller that forgets this is exactly how the sentence "no
+     *  anomalies" gets produced while checks silently did not run. */
+    indeterminate: IndeterminateCheck[];
+    topicsSampled?: number;
+    topicsTotal?: number;
+    truncated?: boolean;
+    /** How many sampled topics' stats fetches failed. Required, not optional,
+     *  for the same reason `indeterminate` is (R23/R31): `0` is a real answer
+     *  ("every sampled topic's stats were readable"), and an optional field
+     *  would let a caller forget to pass a real report's count, silently
+     *  restoring the exact claim this fix removes. See the module doc. */
+    topicsUnavailable: number;
+    state: DataTableState;
+    errorMessage?: string;
+    /** Warnings attached to a `"stale"`/`"partial"` result, same shape as
+     *  `TopicDetailPanel`'s `warnings` prop. */
+    warnings?: string[];
+    onRefresh: () => void;
+    evidenceUncertain?: boolean;
+    topicAction?: (topic: string) => (() => void) | undefined;
 }
-
-export function AnomalyPanel({
-  anomalies,
-  indeterminate,
-  topicsSampled,
-  topicsTotal,
-  truncated = false,
-  topicsUnavailable,
-  state,
-  errorMessage,
-  warnings = [],
-  onRefresh,
-}: AnomalyPanelProps) {
-  return (
-    <div className="flex flex-col gap-4">
-      <PanelHeader onRefresh={onRefresh} />
-
-      {state === "error" ? (
-        <div role="alert" className={ALERT_CLASS}>
-          {errorMessage ?? "Failed to load the overview."}
-        </div>
-      ) : state === "loading" ? (
-        <div role="status" className={STATUS_CLASS}>
-          Loading overview…
-        </div>
-      ) : state === "empty" ? (
-        // Fix round 1, item 2: zero topics is not "every check ran and
-        // found nothing" — zero checks ran because there was nothing to
-        // check. That sentence is vacuously true in the misleading way: it
-        // asserts a sweep happened. Named separately so it can never say so.
-        <div role="status" className={STATUS_CLASS}>
-          This namespace has no topics. Nothing was checked.
-        </div>
-      ) : (
-        <>
-          {(state === "stale" || state === "partial") && warnings.length > 0 && (
-            <div role="status" className={STATUS_CLASS}>
+export function AnomalyPanel({ compact = false, anomalies, indeterminate, topicsSampled, topicsTotal, truncated = false, topicsUnavailable, state, errorMessage, warnings = [], onRefresh, evidenceUncertain = false, topicAction, }: AnomalyPanelProps) {
+    return (<div className={`broker-anomaly-panel flex flex-col gap-4${compact ? " broker-anomaly-compact" : ""}`}>
+      {!compact && <PanelHeader onRefresh={onRefresh}/>}
+          {warnings.length > 0 && (<div role="status" className={STATUS_CLASS}>
               <ul className="list-disc pl-4">
-                {warnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
+                {warnings.map((warning, index) => (<li key={`${warning}-${index}`}>{warning}</li>))}
               </ul>
-            </div>
-          )}
+            </div>)}
 
-          <TruncationNotice truncated={truncated} topicsSampled={topicsSampled} topicsTotal={topicsTotal} />
-          <FindingsSection
-            anomalies={anomalies}
-            indeterminate={indeterminate}
-            truncated={truncated}
-            topicsUnavailable={topicsUnavailable}
-          />
-        </>
-      )}
-    </div>
-  );
+      {state === "error" ? (<div role="alert" className={ALERT_CLASS}>
+          {errorMessage ?? "Failed to load the overview."}
+        </div>) : state === "loading" ? (<div role="status" className={STATUS_CLASS}>
+          Loading overview…
+        </div>) : (<>
+          {!compact && (state === "empty" || topicsSampled === 0) && <div role="status" className={STATUS_CLASS}>
+            {topicsTotal === 0 ? (evidenceUncertain || state === "stale" || state === "partial" ? "The saved observation contains no topics." : "This namespace has no topics.") : "No topics were sampled."} No topic checks ran. Namespace findings are reported separately below.
+          </div>}
+
+          <TruncationNotice truncated={truncated} topicsSampled={topicsSampled} topicsTotal={topicsTotal}/>
+          {(anomalies.length > 0 || indeterminate.length > 0 || (state !== "empty" && topicsSampled !== 0)) && <FindingsSection anomalies={anomalies} indeterminate={indeterminate} truncated={truncated} topicsUnavailable={topicsUnavailable} evidenceUncertain={evidenceUncertain || state === "stale" || state === "partial"} topicAction={topicAction}/>}
+        </>)}
+    </div>);
 }
-
-function PanelHeader({ onRefresh }: { onRefresh: () => void }) {
-  return (
-    <div className="flex items-center justify-between">
+function PanelHeader({ onRefresh }: {
+    onRefresh: () => void;
+}) {
+    return (<div className="flex items-center justify-between">
       <h2 className="text-sm font-medium">Anomalies</h2>
       <Button type="button" size="sm" variant="outline" onClick={onRefresh}>
         Refresh
       </Button>
-    </div>
-  );
+    </div>);
 }
-
 /** A partial sample is not a claim about the whole namespace. Rendered
  *  independently of whether any anomaly was found — an empty `anomalies`
  *  array over a truncated sample is the exact case this notice exists to
  *  keep from being misread as "the namespace is clean". */
-function TruncationNotice({
-  truncated,
-  topicsSampled,
-  topicsTotal,
-}: {
-  truncated: boolean;
-  topicsSampled?: number;
-  topicsTotal?: number;
+function TruncationNotice({ truncated, topicsSampled, topicsTotal, }: {
+    truncated: boolean;
+    topicsSampled?: number;
+    topicsTotal?: number;
 }) {
-  if (!truncated) return null;
-  return (
-    <p role="note" className={NOTE_CLASS}>
+    if (!truncated)
+        return null;
+    return (<p role="note" className={NOTE_CLASS}>
       Showing the first {topicsSampled ?? "some"} of {topicsTotal ?? "an unknown number of"} topics in this
       namespace. This is a partial sample, not a full sweep — anomalies outside it would not appear here.
-    </p>
-  );
+    </p>);
 }
-
 /** Phase A final review, finding 1: says what actually happened instead of
  *  claiming a sweep completed when it did not. `truncated` means the
  *  namespace itself was only partially sampled; `topicsUnavailable > 0`
@@ -174,16 +135,15 @@ function TruncationNotice({
  *  ran" false, so this never returns the all-clear sentence when it holds —
  *  it names the specific reason instead. */
 function incompleteSweepReason(truncated: boolean, topicsUnavailable: number): string | null {
-  const reasons: string[] = [];
-  if (truncated) {
-    reasons.push("only a partial sample of the namespace was swept");
-  }
-  if (topicsUnavailable > 0) {
-    reasons.push(`${topicsUnavailable} sampled topic${topicsUnavailable === 1 ? "" : "s"} could not be checked`);
-  }
-  return reasons.length === 0 ? null : reasons.join(" and ");
+    const reasons: string[] = [];
+    if (truncated) {
+        reasons.push("only a partial sample of the namespace was swept");
+    }
+    if (topicsUnavailable > 0) {
+        reasons.push(`${topicsUnavailable} sampled topic${topicsUnavailable === 1 ? "" : "s"} could not be checked`);
+    }
+    return reasons.length === 0 ? null : reasons.join(" and ");
 }
-
 /** The one place the three findings states (all-clear / could-not-tell /
  *  found problems) resolve into what's on screen. Collapses to a single
  *  `role="status"` node only when both `anomalies` and `indeterminate` are
@@ -192,76 +152,75 @@ function incompleteSweepReason(truncated: boolean, topicsUnavailable: number): s
  *  panel, so it can never be misread as good news. Same treatment for
  *  `truncated`/`topicsUnavailable` (finding 1): an incomplete sweep gets
  *  its own honest sentence instead of "every check ran". */
-function FindingsSection({
-  anomalies,
-  indeterminate,
-  truncated,
-  topicsUnavailable,
-}: {
-  anomalies: Anomaly[];
-  indeterminate: IndeterminateCheck[];
-  truncated: boolean;
-  topicsUnavailable: number;
+function FindingsSection({ anomalies, indeterminate, truncated, topicsUnavailable, evidenceUncertain, topicAction, }: {
+    evidenceUncertain: boolean;
+    topicAction?: AnomalyPanelProps["topicAction"];
+    anomalies: Anomaly[];
+    indeterminate: IndeterminateCheck[];
+    truncated: boolean;
+    topicsUnavailable: number;
 }) {
-  if (anomalies.length === 0 && indeterminate.length === 0) {
-    const incomplete = incompleteSweepReason(truncated, topicsUnavailable);
-    return (
-      <div role="status" className={STATUS_CLASS}>
+    if (anomalies.length === 0 && indeterminate.length === 0) {
+        const incomplete = incompleteSweepReason(truncated, topicsUnavailable) ?? (evidenceUncertain ? "the observation is stale, partial or clock-skewed" : null);
+        return (<div role="status" className={STATUS_CLASS}>
         {incomplete
-          ? `No anomalies found among the topics that were checked — ${incomplete}, so this is not a complete sweep.`
-          : "No anomalies found. Every check ran and found nothing wrong."}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {anomalies.length > 0 && <AnomaliesSection anomalies={anomalies} />}
-      {indeterminate.length > 0 && <IndeterminateSection checks={indeterminate} />}
-    </div>
-  );
+                ? `No anomalies found among the topics that were checked — ${incomplete}, so this is not a complete sweep.`
+                : "No anomalies found. Every check ran and found nothing wrong."}
+      </div>);
+    }
+    return (<div className="flex flex-col gap-4">
+      {anomalies.length > 0 && <AnomaliesSection anomalies={anomalies} topicAction={topicAction}/>}
+      {indeterminate.length > 0 && <IndeterminateSection checks={indeterminate} topicAction={topicAction}/>}
+    </div>);
 }
-
-/** Concrete, evidenced problems. Only rendered when non-empty — the empty
- *  case is handled once, above, by `FindingsSection`, together with
- *  `indeterminate`, so this component never has to speak for "clean". */
-function AnomaliesSection({ anomalies }: { anomalies: Anomaly[] }) {
-  return (
-    <div className="flex flex-col gap-2">
+// The same rule can produce an observed finding or remain unevaluated.
+// Keep those labels separate so a missing input never becomes a broker fact.
+const FINDING_NAMES: Record<AnomalyKind, string> = {
+    backlogWithNoConsumer: "Backlog without a connected consumer",
+    consumerBlockedOnUnacked: "Consumer blocked by unacknowledged messages",
+    backlogOlderThanThreshold: "Backlog exceeds age threshold",
+    capabilityProbeFailed: "Namespace capability check failed",
+};
+const CHECK_NAMES: Record<AnomalyKind, string> = {
+    backlogWithNoConsumer: "Backlog and consumer check",
+    consumerBlockedOnUnacked: "Consumer blocking check",
+    backlogOlderThanThreshold: "Backlog age check",
+    capabilityProbeFailed: "Namespace capability check",
+};
+function FindingEvidence({value, unevaluated = false}: {value: Anomaly | IndeterminateCheck; unevaluated?: boolean}) {
+    return <details className="broker-finding-evidence"><summary>{unevaluated ? "Check evidence" : "Finding evidence"}</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>;
+}
+/** Concrete, evidenced problems. Only rendered when non-empty. */
+function AnomaliesSection({ anomalies, topicAction }: {
+    anomalies: Anomaly[];
+    topicAction?: AnomalyPanelProps["topicAction"];
+}) {
+    return (<div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Anomalies</h3>
       <ul role="alert" className={`${ALERT_CLASS} flex flex-col gap-1`}>
-        {anomalies.map((anomaly, index) => (
-          <li key={`${anomaly.kind}-${anomaly.subscription ?? "topic"}-${index}`}>
-            <span className="font-medium">{anomaly.kind}</span> on{" "}
-            <span className="font-medium">{anomaly.topic}</span>
-            {anomaly.subscription && <span> ({anomaly.subscription})</span>}: {anomaly.detail} — observed{" "}
-            {anomaly.observedValue}
-          </li>
-        ))}
+        {anomalies.map((anomaly, index) => (<li key={`${anomaly.kind}-${anomaly.subscription ?? "topic"}-${index}`}>
+            <div className="font-medium">{FINDING_NAMES[anomaly.kind]}</div>
+            <div>{anomaly.topic}{anomaly.subscription && <span> · {anomaly.subscription}</span>}</div>
+            {anomaly.kind !== "capabilityProbeFailed" && topicAction?.(anomaly.topic) && <button type="button" className="broker-topic-action underline" onClick={topicAction(anomaly.topic)}>Open topic</button>}
+            <FindingEvidence value={anomaly}/>
+          </li>))}
       </ul>
-    </div>
-  );
+    </div>);
 }
-
-/** Checks that could not be evaluated — never a problem found, never
- *  `role="alert"`. Only rendered when non-empty for the same reason
- *  `AnomaliesSection` is: the empty case is spoken for once, by
- *  `FindingsSection`. Styled and worded exactly per
- *  `TopicDetailPanel.IndeterminateSection`: amber, "could not run", its
- *  own heading, never claiming a problem exists. */
-function IndeterminateSection({ checks }: { checks: IndeterminateCheck[] }) {
-  return (
-    <div className="flex flex-col gap-2">
+/** Missing inputs are explicitly unevaluated, never an observed problem. */
+function IndeterminateSection({ checks, topicAction }: {
+    checks: IndeterminateCheck[];
+    topicAction?: AnomalyPanelProps["topicAction"];
+}) {
+    return (<div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Checks that could not run</h3>
       <ul role="status" className={`${INDETERMINATE_CLASS} flex flex-col gap-1`}>
-        {checks.map((check, index) => (
-          <li key={`${check.kind}-${check.subscription ?? "topic"}-${index}`}>
-            <span className="font-medium">{check.kind}</span> on <span className="font-medium">{check.topic}</span>
-            {check.subscription && <span> ({check.subscription})</span>} could not be evaluated:{" "}
-            {check.reason}
-          </li>
-        ))}
+        {checks.map((check, index) => (<li key={`${check.kind}-${check.subscription ?? "topic"}-${index}`}>
+            <div className="font-medium">{CHECK_NAMES[check.kind]} — not evaluated</div>
+            <div>{check.topic}{check.subscription && <span> · {check.subscription}</span>}</div>
+            {check.kind !== "capabilityProbeFailed" && topicAction?.(check.topic) && <button type="button" className="broker-topic-action underline" onClick={topicAction(check.topic)}>Open topic</button>}
+            <FindingEvidence value={check} unevaluated/>
+          </li>))}
       </ul>
-    </div>
-  );
+    </div>);
 }

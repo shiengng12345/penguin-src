@@ -12,6 +12,11 @@ export interface WalkedFile {
   sizeBytes: number;
 }
 
+export interface DiscoveryOptions extends Partial<CoveragePolicy> {
+  /** Omit decoded content when the consumer ingests files one at a time. */
+  includeContent?: boolean;
+}
+
 const ALWAYS_IGNORE = new Set([
   ".git", "node_modules", "target", "dist", "build", ".next", ".turbo",
   "vendor", "bower_components", "coverage", ".nyc_output",
@@ -138,16 +143,17 @@ function failedFile(absolutePath: string, relativePath: string, gitState: Discov
 
 export function discoverRepoFiles(
   rootPath: string,
-  options: Partial<CoveragePolicy> = {},
+  options: DiscoveryOptions = {},
 ): DiscoveredFile[] {
   return discoverRepoCoverage(rootPath, options).files;
 }
 
 export function discoverRepoCoverage(
   rootPath: string,
-  options: Partial<CoveragePolicy> = {},
+  options: DiscoveryOptions = {},
 ): DiscoveryReport {
-  const policy = { ...DEFAULT_COVERAGE_POLICY, ...options };
+  const { includeContent = true, ...coverageOptions } = options;
+  const policy = { ...DEFAULT_COVERAGE_POLICY, ...coverageOptions };
   const tracked = new Set(gitPaths(rootPath, ["ls-files", "--cached", "-z"]));
   const gitlinks = gitlinkPaths(rootPath);
   const candidates = gitPaths(rootPath, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
@@ -182,7 +188,7 @@ export function discoverRepoCoverage(
         reason: classification.reason,
         ...(classification.encoding ? { encoding: classification.encoding } : {}),
         ...(classification.lineCount !== undefined ? { lineCount: classification.lineCount } : {}),
-        ...(classification.text !== undefined ? { content: classification.text } : {}),
+        ...(includeContent && classification.text !== undefined ? { content: classification.text } : {}),
       });
     }
     return { files: result.sort((a, b) => a.relativePath.localeCompare(b.relativePath)), warnings: [] };
@@ -238,7 +244,7 @@ export function discoverRepoCoverage(
       reason: classification.reason,
       ...(classification.encoding ? { encoding: classification.encoding } : {}),
       ...(classification.lineCount !== undefined ? { lineCount: classification.lineCount } : {}),
-      ...(classification.text !== undefined ? { content: classification.text } : {}),
+      ...(includeContent && classification.text !== undefined ? { content: classification.text } : {}),
     });
   };
   for (const filePath of candidates) {

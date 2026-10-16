@@ -86,7 +86,11 @@ impl RuntimeManager {
                     if want_active { "ENGAGED" } else { "RELEASED" },
                     source
                 );
-                Ok(if want_active { RuntimeTransition::Engaged } else { RuntimeTransition::Released })
+                Ok(if want_active {
+                    RuntimeTransition::Engaged
+                } else {
+                    RuntimeTransition::Released
+                })
             }
             Err(e) => {
                 eprintln!("[runtime] error: controller transition failed: {e}");
@@ -129,11 +133,17 @@ impl RuntimeManager {
         self.apply_delta_inner(source, delta).await
     }
 
-    pub async fn register_source(&self, source: RuntimeSource) -> Result<RuntimeTransition, RuntimeError> {
+    pub async fn register_source(
+        &self,
+        source: RuntimeSource,
+    ) -> Result<RuntimeTransition, RuntimeError> {
         self.apply_delta(source, 1).await
     }
 
-    pub async fn unregister_source(&self, source: RuntimeSource) -> Result<RuntimeTransition, RuntimeError> {
+    pub async fn unregister_source(
+        &self,
+        source: RuntimeSource,
+    ) -> Result<RuntimeTransition, RuntimeError> {
         self.apply_delta(source, -1).await
     }
 
@@ -149,7 +159,11 @@ impl RuntimeManager {
 
         let currently = {
             let st = self.state.lock().await;
-            st.per_source.get(&RuntimeSource::Manual).copied().unwrap_or(0) > 0
+            st.per_source
+                .get(&RuntimeSource::Manual)
+                .copied()
+                .unwrap_or(0)
+                > 0
         };
 
         if enabled && !currently {
@@ -166,7 +180,13 @@ impl RuntimeManager {
     }
 
     pub async fn active_sources(&self) -> Vec<(RuntimeSource, u32)> {
-        self.state.lock().await.per_source.iter().map(|(k, v)| (*k, *v)).collect()
+        self.state
+            .lock()
+            .await
+            .per_source
+            .iter()
+            .map(|(k, v)| (*k, *v))
+            .collect()
     }
 
     /// Reconcile local state with the controller before clearing counts:
@@ -240,7 +260,9 @@ mod tests {
 
     impl FailingEngageController {
         fn new() -> Self {
-            Self { engage_attempts: AtomicU32::new(0) }
+            Self {
+                engage_attempts: AtomicU32::new(0),
+            }
         }
         fn engage_attempts(&self) -> u32 {
             self.engage_attempts.load(Ordering::SeqCst)
@@ -268,13 +290,19 @@ mod tests {
 
         // First attempt fails; count must roll back to keep `active` and
         // `per_source` consistent.
-        assert_eq!(mgr.set_manual(true).await.unwrap(), RuntimeTransition::Failed);
+        assert_eq!(
+            mgr.set_manual(true).await.unwrap(),
+            RuntimeTransition::Failed
+        );
         assert!(!mgr.is_prevent_sleep_enabled().await);
         assert!(mgr.active_sources().await.is_empty());
 
         // Second attempt must ALSO invoke engage (not Noop) — proving the
         // rollback actually cleared the count so a retry is possible.
-        assert_eq!(mgr.set_manual(true).await.unwrap(), RuntimeTransition::Failed);
+        assert_eq!(
+            mgr.set_manual(true).await.unwrap(),
+            RuntimeTransition::Failed
+        );
 
         assert_eq!(controller.engage_attempts(), 2);
     }
@@ -282,8 +310,14 @@ mod tests {
     #[tokio::test]
     async fn zero_to_one_engages_once() {
         let (mgr, fake) = manager();
-        assert_eq!(mgr.register_source(RuntimeSource::Flow).await.unwrap(), RuntimeTransition::Engaged);
-        assert_eq!(mgr.register_source(RuntimeSource::Ai).await.unwrap(), RuntimeTransition::Noop);
+        assert_eq!(
+            mgr.register_source(RuntimeSource::Flow).await.unwrap(),
+            RuntimeTransition::Engaged
+        );
+        assert_eq!(
+            mgr.register_source(RuntimeSource::Ai).await.unwrap(),
+            RuntimeTransition::Noop
+        );
         assert!(mgr.is_prevent_sleep_enabled().await);
         assert_eq!(fake.engage_calls(), 1);
     }
@@ -293,8 +327,14 @@ mod tests {
         let (mgr, fake) = manager();
         mgr.register_source(RuntimeSource::Flow).await.unwrap();
         mgr.register_source(RuntimeSource::Ai).await.unwrap();
-        assert_eq!(mgr.unregister_source(RuntimeSource::Flow).await.unwrap(), RuntimeTransition::Noop);
-        assert_eq!(mgr.unregister_source(RuntimeSource::Ai).await.unwrap(), RuntimeTransition::Released);
+        assert_eq!(
+            mgr.unregister_source(RuntimeSource::Flow).await.unwrap(),
+            RuntimeTransition::Noop
+        );
+        assert_eq!(
+            mgr.unregister_source(RuntimeSource::Ai).await.unwrap(),
+            RuntimeTransition::Released
+        );
         assert!(!mgr.is_prevent_sleep_enabled().await);
         assert_eq!(fake.release_calls(), 1);
     }
@@ -302,7 +342,10 @@ mod tests {
     #[tokio::test]
     async fn unregister_without_register_is_noop_and_underflow_safe() {
         let (mgr, fake) = manager();
-        assert_eq!(mgr.unregister_source(RuntimeSource::Docker).await.unwrap(), RuntimeTransition::Noop);
+        assert_eq!(
+            mgr.unregister_source(RuntimeSource::Docker).await.unwrap(),
+            RuntimeTransition::Noop
+        );
         assert!(!mgr.is_prevent_sleep_enabled().await);
         assert_eq!(fake.release_calls(), 0);
     }
@@ -310,9 +353,15 @@ mod tests {
     #[tokio::test]
     async fn manual_toggle_engages_and_releases() {
         let (mgr, fake) = manager();
-        assert_eq!(mgr.set_manual(true).await.unwrap(), RuntimeTransition::Engaged);
+        assert_eq!(
+            mgr.set_manual(true).await.unwrap(),
+            RuntimeTransition::Engaged
+        );
         assert_eq!(mgr.set_manual(true).await.unwrap(), RuntimeTransition::Noop);
-        assert_eq!(mgr.set_manual(false).await.unwrap(), RuntimeTransition::Released);
+        assert_eq!(
+            mgr.set_manual(false).await.unwrap(),
+            RuntimeTransition::Released
+        );
         assert_eq!(fake.engage_calls(), 1);
         assert_eq!(fake.release_calls(), 1);
     }
@@ -321,11 +370,20 @@ mod tests {
     async fn concurrent_registers_engage_exactly_once() {
         let (mgr, fake) = manager();
         let mut handles = Vec::new();
-        for src in [RuntimeSource::Flow, RuntimeSource::Ai, RuntimeSource::Backend, RuntimeSource::Docker] {
+        for src in [
+            RuntimeSource::Flow,
+            RuntimeSource::Ai,
+            RuntimeSource::Backend,
+            RuntimeSource::Docker,
+        ] {
             let m = mgr.clone();
-            handles.push(tokio::spawn(async move { m.register_source(src).await.unwrap() }));
+            handles.push(tokio::spawn(async move {
+                m.register_source(src).await.unwrap()
+            }));
         }
-        for h in handles { h.await.unwrap(); }
+        for h in handles {
+            h.await.unwrap();
+        }
         assert!(mgr.is_prevent_sleep_enabled().await);
         assert_eq!(fake.engage_calls(), 1);
         // Stronger: prove the MANAGER only invoked engage once (not just
@@ -348,7 +406,8 @@ mod tests {
         mgr.set_policy(PreventSleepPolicy {
             mode: PreventSleepMode::Auto,
             auto_conditions: vec![RuntimeSource::Flow, RuntimeSource::Ai],
-        }).await;
+        })
+        .await;
         assert!(mgr.auto_wants(RuntimeSource::Flow).await);
         assert!(mgr.auto_wants(RuntimeSource::Ai).await);
         assert!(!mgr.auto_wants(RuntimeSource::Backend).await);

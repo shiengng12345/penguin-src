@@ -59,6 +59,13 @@ async function bootstrap(): Promise<void> {
   const { default: App } = await import("./App");
   const { ErrorBoundary } = await import("./components/error-log/ErrorBoundary");
 
+  // Compile-time false in the ordinary R9 build; the owned diagnostic build
+  // uses the same normal mount and real Tauri dispatch. No store/auth mutation.
+  if (__PHASE_E_NORMAL_OBSERVER__) {
+    const { observeNormalApp } = await import("./diagnostics/phase-e-normal-observer");
+    void observeNormalApp();
+  }
+
   ReactDOM.createRoot(document.getElementById("root")!).render(
     <ErrorBoundary>
       <App />

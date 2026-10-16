@@ -7,7 +7,94 @@
 //! figure is not slightly-old information — it is actively misleading
 //! (spec ruling D-A2).
 
+use sha2::{Digest, Sha256};
 use std::time::Duration;
+
+use crate::broker::store::ConnectionRow;
+
+/// Builds a stable, non-secret fingerprint for the target and security
+/// context that produced a topology snapshot. The secret value itself never
+/// enters the fingerprint; only its keychain handle is included. Connection
+/// IDs are not sufficient because a saved connection may be edited in place
+/// from environment A to B and later back to A.
+pub fn environment_fingerprint(row: &ConnectionRow) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"penguin-broker-cache-environment-v1\0");
+
+    fn add_text(hasher: &mut Sha256, value: &str) {
+        hasher.update((value.len() as u64).to_le_bytes());
+        hasher.update(value.as_bytes());
+        hasher.update([0]);
+    }
+
+    fn add_optional(hasher: &mut Sha256, value: Option<&str>) {
+        match value {
+            Some(value) => {
+                hasher.update([1]);
+                add_text(hasher, value);
+            }
+            None => hasher.update([0]),
+        }
+    }
+
+    add_text(&mut hasher, &row.admin_url);
+    add_text(&mut hasher, &row.broker_url);
+    add_text(&mut hasher, &row.auth_type);
+    add_optional(&mut hasher, row.secret_handle_id.as_deref());
+    hasher.update([row.read_only as u8, row.tls_verify as u8]);
+    add_optional(&mut hasher, row.tls_ca_path.as_deref());
+    hasher.update(row.timeout_ms.to_le_bytes());
+    // Probe output is deliberately excluded. A health check must not move a
+    // connection into a different environment identity or invalidate local
+    // templates merely because the observed broker version/capabilities changed.
+
+    format!("{:x}", hasher.finalize())
+}
+
+/// Cache key for the persistent logical-topic list. The environment
+/// fingerprint is part of the key so editing one connection cannot make a
+/// fresh read from environment B look like a cached read from A. The saved
+/// monotonic revision separately prevents credential/display edits and A→B→A
+/// saves from reusing observations made under an older saved revision.
+pub fn topic_scope_key(row: &ConnectionRow, tenant: &str, namespace: &str) -> String {
+    format!(
+        "v2|connection={}|revision={}|environment={}|domain=persistent|tenant={}|namespace={}|topic=none|operation=topics.list|query=profile:v1",
+        key_component(&row.id),
+        row.config_version,
+        environment_fingerprint(row),
+        key_component(tenant),
+        key_component(namespace),
+    )
+}
+
+/// Cache key for the tenant topology list. Keep operation and query-profile
+/// labels explicit even though both are currently fixed: a future endpoint
+/// must not accidentally reuse a snapshot with a different request contract.
+pub fn tenant_scope_key(row: &ConnectionRow) -> String {
+    format!(
+        "v2|connection={}|revision={}|environment={}|domain=topology|resource=tenants|tenant=none|namespace=none|topic=none|operation=tenants.list|query=profile:v1",
+        key_component(&row.id),
+        row.config_version,
+        environment_fingerprint(row),
+    )
+}
+
+/// Cache key for one tenant's namespace topology list.
+pub fn namespace_scope_key(row: &ConnectionRow, tenant: &str) -> String {
+    format!(
+        "v2|connection={}|revision={}|environment={}|domain=topology|resource=namespaces|tenant={}|namespace=none|topic=none|operation=namespaces.list|query=profile:v1",
+        key_component(&row.id),
+        row.config_version,
+        environment_fingerprint(row),
+        key_component(tenant),
+    )
+}
+
+/// Length-prefix user-controlled identity components so delimiters in a
+/// future valid name cannot create an ambiguous cache key.
+fn key_component(value: &str) -> String {
+    format!("{}:{value}", value.len())
+}
 
 /// The kinds of topology data that are cached. The string form is the
 /// `scope` column in `broker_topology_snapshots`, so it is part of the
@@ -57,14 +144,20 @@ impl CacheScope {
 /// about is worse than marking it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freshness {
-    Fresh { age_ms: u64 },
-    Stale { age_ms: u64 },
+    Fresh {
+        age_ms: u64,
+    },
+    Stale {
+        age_ms: u64,
+    },
     /// The row is stamped ahead of this machine's clock, so its age cannot be
     /// computed at all. This is deliberately NOT folded into `Fresh { age_ms: 0 }`:
     /// that would hand the operator the most reassuring answer available at the
     /// exact moment the data is least trustworthy, and it would erase the only
     /// evidence that a clock somewhere is wrong. `ahead_ms` is how far ahead.
-    Skewed { ahead_ms: u64 },
+    Skewed {
+        ahead_ms: u64,
+    },
     Absent,
 }
 
@@ -177,5 +270,100 @@ mod tests {
         assert_eq!(CacheScope::Tenants.scope_name(), "tenants");
         assert_eq!(CacheScope::Namespaces.scope_name(), "namespaces");
         assert_eq!(CacheScope::Topics.scope_name(), "topics");
+    }
+
+    #[test]
+    fn environment_fingerprint_changes_with_target_or_security_context_and_is_stable_for_a_to_b_to_a(
+    ) {
+        let mut a = crate::broker::store::ConnectionRow {
+            id: "same-id".into(),
+            kind: "pulsar".into(),
+            environment_kind: "unknown".into(),
+            config_version: 1,
+            name: "A".into(),
+            color: "blue".into(),
+            admin_url: "https://qat.example.test".into(),
+            broker_url: "pulsar+ssl://qat.example.test:6651".into(),
+            auth_type: "jwt".into(),
+            secret_handle_id: Some("secret-a".into()),
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only: true,
+            tls_verify: true,
+            tls_ca_path: Some("/tmp/qat-ca.pem".into()),
+            timeout_ms: 10_000,
+            last_status: "unknown".into(),
+            last_checked_at: None,
+            broker_version: Some("4.0.0".into()),
+            capabilities_json: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        let a_fingerprint = environment_fingerprint(&a);
+        let a_key = topic_scope_key(&a, "public", "default");
+
+        a.admin_url = "https://uat.example.test".into();
+        a.broker_url = "pulsar+ssl://uat.example.test:6651".into();
+        a.secret_handle_id = Some("secret-b".into());
+        let b_fingerprint = environment_fingerprint(&a);
+        let b_key = topic_scope_key(&a, "public", "default");
+
+        a.admin_url = "https://qat.example.test".into();
+        a.broker_url = "pulsar+ssl://qat.example.test:6651".into();
+        a.secret_handle_id = Some("secret-a".into());
+
+        assert_ne!(a_fingerprint, b_fingerprint);
+        assert_ne!(a_key, b_key);
+        assert_eq!(a_key, topic_scope_key(&a, "public", "default"));
+    }
+
+    #[test]
+    fn topic_scope_key_keeps_domain_and_namespace_separate_from_environment_fingerprint() {
+        let row = crate::broker::store::ConnectionRow {
+            id: "same-id".into(),
+            kind: "pulsar".into(),
+            environment_kind: "unknown".into(),
+            config_version: 1,
+            name: "A".into(),
+            color: "blue".into(),
+            admin_url: "https://qat.example.test".into(),
+            broker_url: "pulsar+ssl://qat.example.test:6651".into(),
+            auth_type: "none".into(),
+            secret_handle_id: None,
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only: true,
+            tls_verify: true,
+            tls_ca_path: None,
+            timeout_ms: 10_000,
+            last_status: "unknown".into(),
+            last_checked_at: None,
+            broker_version: None,
+            capabilities_json: None,
+            created_at: 1,
+            updated_at: 1,
+        };
+        assert_ne!(
+            topic_scope_key(&row, "public", "default"),
+            topic_scope_key(&row, "public", "other")
+        );
+        assert_ne!(
+            topic_scope_key(&row, "public", "default"),
+            topic_scope_key(&row, "other", "default")
+        );
+
+        let topic_key = topic_scope_key(&row, "public", "default");
+        assert!(topic_key.contains("connection=7:same-id"));
+        assert!(topic_key.contains("domain=persistent"));
+        assert!(topic_key.contains("topic=none"));
+        assert!(topic_key.contains("operation=topics.list"));
+        assert!(topic_key.contains("query=profile:v1"));
+
+        let tenant_key = tenant_scope_key(&row);
+        let namespace_key = namespace_scope_key(&row, "public");
+        assert!(tenant_key.contains("resource=tenants"));
+        assert!(namespace_key.contains("resource=namespaces"));
+        assert!(namespace_key.contains("tenant=6:public"));
+        assert_ne!(tenant_key, namespace_key);
     }
 }

@@ -1,0 +1,4 @@
+# Keep local builds within a small memory budget on the shared development Mac.
+[build]
+jobs = 1
+incremental = false

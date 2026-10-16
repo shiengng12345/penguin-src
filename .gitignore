@@ -4,6 +4,9 @@ node_modules/
 
 # Build output
 dist/
+dist-phase-e-native/
+dist-phase-e-native-reference/
+dist-phase-e-normal/
 src-tauri/target/
 
 # OS

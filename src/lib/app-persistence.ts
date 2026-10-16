@@ -60,6 +60,18 @@ export function setPersistedValue(key: string, value: string): void {
   enqueueWrite(key, () => setAppValueInDatabase(key, value));
 }
 
+/** Explicit durable write for sensitive user-initiated saves. Existing optimistic
+ * metadata callers keep setPersistedValue. A failed write never enters cache. */
+export async function setPersistedValueConfirmed(key: string, value: string): Promise<void> {
+  const previous = writeTails.get(key) ?? Promise.resolve();
+  const next = previous.catch(() => undefined).then(async () => {
+    if (!await setAppValueInDatabase(key, value)) throw new Error("Could not persist the template. The previous saved value is retained.");
+    cache[key] = value;
+  });
+  writeTails.set(key, next);
+  try { await next; } finally { if (writeTails.get(key) === next) writeTails.delete(key); }
+}
+
 export function deletePersistedValue(key: string): void {
   delete cache[key];
   enqueueWrite(key, () => deleteAppValueFromDatabase(key));

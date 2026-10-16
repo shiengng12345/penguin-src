@@ -68,6 +68,7 @@ import {
   renderAmbiguousSymbols,
   requireRevisionContext,
   parseWorkspaceRoots,
+  ownedRepositoryRoots,
   assertWorkspacePath,
   canonicalPathForCheck,
   RevisionResolutionError,
@@ -1030,7 +1031,7 @@ export async function dispatchCliCommand(argv: string[], deps: CliDeps, parsed =
         let rootPath: string;
         try {
           const configuredRoots = process.env.PENGUIN_KNOWLEDGE_ALLOWED_ROOTS;
-          const roots = configuredRoots === undefined ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
+          const roots = configuredRoots === undefined && ownedRepositoryRoots() === null ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
           rootPath = roots
             ? assertWorkspacePath(pos[2] ?? deps.cwd, roots, "reset root")
             : canonicalPathForCheck(pos[2] ?? deps.cwd);
@@ -1234,7 +1235,7 @@ export async function dispatchCliCommand(argv: string[], deps: CliDeps, parsed =
     let corpusRoot: string;
     try {
       const configuredRoots = process.env.PENGUIN_KNOWLEDGE_ALLOWED_ROOTS;
-      const roots = configuredRoots === undefined ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
+      const roots = configuredRoots === undefined && ownedRepositoryRoots() === null ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
       corpusRoot = roots
         ? assertWorkspacePath(pos[1] ?? deps.cwd, roots, "corpus root")
         : canonicalPathForCheck(pos[1] ?? deps.cwd);
@@ -1371,7 +1372,7 @@ export async function dispatchCliCommand(argv: string[], deps: CliDeps, parsed =
   // write verbs
   if (verb === "init" || verb === "index" || verb === "rebuild") {
     const configuredRoots = process.env.PENGUIN_KNOWLEDGE_ALLOWED_ROOTS;
-    const roots = configuredRoots === undefined ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
+    const roots = configuredRoots === undefined && ownedRepositoryRoots() === null ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
     let rootPath: string;
     try { rootPath = roots ? assertWorkspacePath(pos[0] ?? deps.cwd, roots, "index root") : canonicalPathForCheck(pos[0] ?? deps.cwd); }
     catch (error) { deps.err((error as Error).message); return 2; }
@@ -1495,7 +1496,7 @@ export async function dispatchCliCommand(argv: string[], deps: CliDeps, parsed =
   if (verb === "watch") {
     if (!deps.storeExists()) { deps.err("no knowledge database — run `penguin init` first"); return 3; }
     const configuredRoots = process.env.PENGUIN_KNOWLEDGE_ALLOWED_ROOTS;
-    const roots = configuredRoots === undefined ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
+    const roots = configuredRoots === undefined && ownedRepositoryRoots() === null ? null : parseWorkspaceRoots(configuredRoots, deps.cwd);
     let rootPath: string;
     try { rootPath = roots ? assertWorkspacePath(pos[0] ?? deps.cwd, roots, "watch root") : canonicalPathForCheck(pos[0] ?? deps.cwd); }
     catch (error) { deps.err((error as Error).message); return 2; }
@@ -1515,6 +1516,9 @@ export async function dispatchCliCommand(argv: string[], deps: CliDeps, parsed =
     // could have that very first change silently missed.
     for (let i = 0; i < 200 && !handle.status().watching; i++) {
       await new Promise((r) => setTimeout(r, 25));
+    }
+    if (!handle.status().watching) {
+      await handle.stop(); store.close(); deps.err(handle.status().lastError ?? "watcher did not become ready"); return 1;
     }
     if (emitEvents) emitProgress(deps, { phase: "watch-started", rootPath });
     return new Promise<number>((resolve) => {

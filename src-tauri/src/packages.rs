@@ -7,6 +7,29 @@ use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
 
+#[cfg(all(
+    unix,
+    any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+))]
+#[path = "owned_packages.rs"]
+mod owned;
+
+#[cfg(all(test, unix))]
+#[path = "owned_legacy_migration_tests.rs"]
+pub(crate) mod owned_legacy_migration_tests;
+
+macro_rules! owned_dispatch {
+    ($command:ident($($argument:expr),* $(,)?)) => {
+        #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+        if crate::app_paths::uses_owned_home() {
+            #[cfg(unix)]
+            return owned::$command($($argument),*);
+            #[cfg(not(unix))]
+            return Err("owned package operations require Unix no-follow validation".into());
+        }
+    };
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProtoFile {
     pub name: String,
@@ -22,7 +45,8 @@ pub struct InstalledPackage {
 }
 
 pub(crate) fn penguin_packages_dir(protocol: &str) -> Result<PathBuf, String> {
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
+    owned_dispatch!(package_dir(protocol));
+    let home = crate::app_paths::home_dir().ok_or("Could not determine home directory")?;
     Ok(home.join(".penguin").join(protocol))
 }
 
@@ -32,7 +56,19 @@ pub(crate) fn penguin_packages_dir(protocol: &str) -> Result<PathBuf, String> {
 // preserves inodes (so npm's cached extraction symlinks stay valid). Failures
 // are logged but never fatal — worst case the user reinstalls a few packages.
 pub(crate) fn migrate_legacy_pengvi_dir() {
-    let Some(home) = dirs::home_dir() else { return };
+    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    if crate::app_paths::uses_owned_home() {
+        #[cfg(unix)]
+        if let Err(error) = crate::startup::task("migrate_legacy_pengvi_dir", owned::migrate_legacy_pengvi_dir) {
+            eprintln!("Failed owned ~/.pengvi -> ~/.penguin migration: {error}");
+        }
+        #[cfg(not(unix))]
+        eprintln!("Owned legacy migration requires Unix no-follow validation");
+        return;
+    }
+    let Some(home) = crate::app_paths::home_dir() else {
+        return;
+    };
     let new_dir = home.join(".penguin");
     let old_dir = home.join(".pengvi");
     if new_dir.exists() || !old_dir.exists() {
@@ -46,6 +82,7 @@ pub(crate) fn migrate_legacy_pengvi_dir() {
 
 #[tauri::command]
 pub(crate) fn ensure_packages_dir(protocol: String) -> Result<String, String> {
+    owned_dispatch!(ensure(&protocol));
     let dir = penguin_packages_dir(&protocol)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -60,7 +97,7 @@ pub(crate) fn ensure_packages_dir(protocol: String) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
     }
 
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::app_paths::home_dir() {
         mirror_npmrc(&home.join(".npmrc"), &dir.join(".npmrc"));
     }
 
@@ -112,6 +149,7 @@ fn read_file_content(path: &std::path::Path) -> Result<String, String> {
 
 #[tauri::command]
 pub(crate) fn list_installed_packages(protocol: String) -> Result<Vec<InstalledPackage>, String> {
+    owned_dispatch!(list(&protocol));
     let base_dir = penguin_packages_dir(&protocol)?;
     let node_modules = base_dir.join("node_modules");
 
@@ -225,9 +263,9 @@ fn discover_package_files(
 
         // *_connect.d.ts and *_pb.d.ts in dist/
         for pattern in &["**/*_connect.d.ts", "**/*_pb.d.ts"] {
-            for p in
-                (glob::glob(dist.join(pattern).to_str().unwrap()).map_err(|e| e.to_string())?)
-                    .flatten()
+            for p in (glob::glob(dist.join(pattern).to_str().unwrap())
+                .map_err(|e| e.to_string())?)
+            .flatten()
             {
                 if p.is_file() {
                     let name = p
@@ -251,9 +289,9 @@ fn discover_package_files(
         // those files to populate requestFields, so keep them in the payload.
         // Send the relative path from dist/ as `name` so the parser can apply
         // its own "is this a class file or an interface file?" filter.
-        for p in
-            (glob::glob(dist.join("**/*.d.ts").to_str().unwrap()).map_err(|e| e.to_string())?)
-                .flatten()
+        for p in (glob::glob(dist.join("**/*.d.ts").to_str().unwrap())
+            .map_err(|e| e.to_string())?)
+        .flatten()
         {
             if !p.is_file() {
                 continue;
@@ -294,6 +332,7 @@ pub(crate) fn read_package_bundle(
     protocol: String,
     package_name: String,
 ) -> Result<String, String> {
+    owned_dispatch!(bundle(&protocol, &package_name));
     let base_dir = penguin_packages_dir(&protocol)?;
     let pkg_path = if package_name.starts_with('@') {
         let parts: Vec<&str> = package_name.splitn(2, '/').collect();
@@ -333,6 +372,7 @@ pub(crate) fn read_package_bundle(
 
 #[tauri::command]
 pub(crate) fn clear_all_packages() -> Result<String, String> {
+    owned_dispatch!(clear());
     let protocols = ["grpc-web", "grpc", "sdk"];
     let mut cleared = Vec::new();
 
@@ -368,63 +408,100 @@ pub(crate) fn clear_all_packages() -> Result<String, String> {
 // without a manual reload. Events are coalesced with a 500ms quiet window —
 // `npm install` produces thousands of file events per package and we only want
 // a single refresh once the dust settles.
-pub(crate) fn start_package_watcher<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
-    let Some(home) = dirs::home_dir() else { return };
-    let penguin_root = home.join(".penguin");
-    if let Err(e) = fs::create_dir_all(&penguin_root) {
-        eprintln!("watcher: cannot create {}: {}", penguin_root.display(), e);
-        return;
+#[derive(Default)]
+pub(crate) struct PackageWatcher {
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+impl PackageWatcher {
+    pub(crate) fn stop(&self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(thread) = self.thread.lock().unwrap().take() { let _ = thread.join(); }
     }
+}
+impl Drop for PackageWatcher { fn drop(&mut self) { self.stop(); } }
 
-    std::thread::spawn(move || {
-        let (tx, rx) = channel::<notify::Result<notify::Event>>();
-        let mut watcher = match notify::recommended_watcher(move |res| {
-            let _ = tx.send(res);
-        }) {
-            Ok(w) => w,
-            Err(e) => {
-                eprintln!("watcher: failed to create: {}", e);
-                return;
-            }
-        };
-
-        if let Err(e) = watcher.watch(&penguin_root, RecursiveMode::Recursive) {
-            eprintln!("watcher: failed to watch {}: {}", penguin_root.display(), e);
-            return;
+fn package_watch_roots() -> Result<Vec<PathBuf>, String> {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+        let mut roots = Vec::new();
+        for relative in [".penguin/node_modules", ".penguin/grpc/node_modules", ".penguin/grpc-web/node_modules", ".penguin/sdk/node_modules"] {
+            roots.push(io.ensure_dir(relative)?); io.validate_tree(relative)?;
         }
+        return Ok(roots);
+    }
+    let root = crate::app_paths::home_dir().ok_or("package watcher home missing")?.join(".penguin");
+    fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    Ok(vec![root])
+}
 
+pub(crate) fn start_package_watcher<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    if let Err(error) = crate::startup::task("start_package_watcher", || install_package_watcher(app)) { eprintln!("package watcher failed: {error}"); }
+}
+
+pub(crate) fn install_package_watcher<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<(), String> {
+    use tauri::Manager;
+    let emit = app.clone();
+    let handle = checked_package_watcher(move || { let _ = emit.emit("packages-changed", ()); })?;
+    if let Some(prior) = app.try_state::<PackageWatcher>() { prior.stop(); return Err("package watcher already installed".into()); }
+    app.manage(handle);
+    Ok(())
+}
+
+pub(crate) fn checked_package_watcher(changed: impl Fn() + Send + 'static) -> Result<PackageWatcher, String> {
+    spawn_package_watcher(package_watch_roots()?, changed)
+}
+
+fn spawn_package_watcher(roots: Vec<PathBuf>, changed: impl Fn() + Send + 'static) -> Result<PackageWatcher, String> {
+    #[cfg(unix)]
+    let identities = roots.iter().map(|path| {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        Ok((metadata.dev(), metadata.ino()))
+    }).collect::<Result<Vec<_>, String>>()?;
+    let (tx, rx) = channel::<notify::Result<notify::Event>>();
+    let mut watcher = notify::recommended_watcher(move |res| { let _ = tx.send(res); }).map_err(|e| e.to_string())?;
+    for root in &roots { watcher.watch(root, RecursiveMode::Recursive).map_err(|e| e.to_string())?; }
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || {
+        let _watcher = watcher;
         let debounce = Duration::from_millis(500);
         let mut pending = false;
         let mut last_event = Instant::now();
-
-        loop {
-            match rx.recv_timeout(debounce) {
-                Ok(Ok(event)) => {
-                    if matches!(event.kind, EventKind::Access(_)) {
-                        continue;
-                    }
-                    let touched_node_modules = event
-                        .paths
-                        .iter()
-                        .any(|p| p.components().any(|c| c.as_os_str() == "node_modules"));
-                    if touched_node_modules {
-                        pending = true;
-                        last_event = Instant::now();
-                    }
+        while !stop.load(std::sync::atomic::Ordering::Acquire) {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(Ok(event)) if !matches!(event.kind, EventKind::Access(_)) => {
+                    if event.paths.iter().any(|p| roots.iter().any(|root| p.starts_with(root)) && p.components().any(|c| c.as_os_str() == "node_modules")) { pending = true; last_event = Instant::now(); }
                 }
-                Ok(Err(e)) => {
-                    eprintln!("watcher: event error: {}", e);
-                }
-                Err(RecvTimeoutError::Timeout) => {
-                    if pending && last_event.elapsed() >= debounce {
-                        let _ = app.emit("packages-changed", ());
-                        pending = false;
+                Ok(Ok(_)) => {},
+                Ok(Err(error)) => { eprintln!("package watcher event error: {error}"); break; },
+                Err(RecvTimeoutError::Timeout) if pending && last_event.elapsed() >= debounce => {
+                    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+                    if crate::app_paths::uses_owned_home() {
+                        let safe = (|| {
+                            use std::os::unix::fs::MetadataExt;
+                            let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+                            for (root, identity) in roots.iter().zip(&identities) {
+                                let relative = io.relative(root)?;
+                                if !io.directory_exists(&relative)? { return Err("owned watcher root disappeared".into()); }
+                                io.validate_tree(&relative)?;
+                                let metadata = fs::symlink_metadata(root).map_err(|e| e.to_string())?;
+                                if (metadata.dev(), metadata.ino()) != *identity { return Err("owned watcher root replaced".into()); }
+                            }
+                            Ok::<_, String>(())
+                        })();
+                        if let Err(error) = safe { eprintln!("owned package watcher rejected change: {error}"); break; }
                     }
+                    changed(); pending = false;
                 }
+                Err(RecvTimeoutError::Timeout) => {},
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
     });
+    Ok(PackageWatcher { cancel, thread: std::sync::Mutex::new(Some(thread)) })
 }
 
 #[cfg(test)]

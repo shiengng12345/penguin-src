@@ -20,6 +20,8 @@ import { cn } from "@/lib/utils";
 
 interface HeaderProps {
   onOpenSettings: () => void;
+  /** App supplies its current module's unsaved-draft continuation. */
+  onOpenExtras?: () => void;
   appUpdate: AppUpdateController;
   showClientControls: boolean;
 }
@@ -53,7 +55,7 @@ function setActiveEnvForProtocolState(
   else state.setRestActiveEnvId(activeEnvId);
 }
 
-const PenguinBrand = memo(function PenguinBrand() {
+const PenguinBrand = memo(function PenguinBrand({ onOpenExtras }: Pick<HeaderProps, "onOpenExtras">) {
   const greeting = useGreeting();
   const { time, isLunch, lunchMsg } = useClock();
 
@@ -61,7 +63,7 @@ const PenguinBrand = memo(function PenguinBrand() {
     <div className="flex items-center gap-2 min-w-0">
       <button
         type="button"
-        onClick={() => useSubmoduleStore.getState().openLauncher()}
+        onClick={onOpenExtras ?? (() => useSubmoduleStore.getState().openLauncher())}
         title="Extras"
         aria-label="Open Extras"
         className="shrink-0 rounded-md outline-none transition-transform hover:scale-105 focus-visible:ring-2 focus-visible:ring-ring"
@@ -92,7 +94,7 @@ const PenguinBrand = memo(function PenguinBrand() {
   );
 });
 
-export function Header({ onOpenSettings, appUpdate, showClientControls }: HeaderProps) {
+export function Header({ onOpenSettings, onOpenExtras, appUpdate, showClientControls }: HeaderProps) {
   const { theme, setTheme } = useAppStore();
   const {
     environments,
@@ -143,7 +145,7 @@ export function Header({ onOpenSettings, appUpdate, showClientControls }: Header
 
   return (
     <header className="relative z-40 flex h-10 shrink-0 items-center justify-between border-b border-border bg-card px-4">
-      <PenguinBrand />
+      <PenguinBrand onOpenExtras={onOpenExtras} />
 
       <div className="flex items-center gap-2">
         {showClientControls ? (

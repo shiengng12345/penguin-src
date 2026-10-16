@@ -24,6 +24,7 @@ import { isAllowedSnsoftPackageSpec, normalizePackageSpec, protocolFromSnsoftPac
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { writeClipboard } from "@/lib/clipboard";
 import { useAppStore, type InstalledPackage } from "@/lib/store";
 import {
   canBackgroundRefreshRegistry,
@@ -484,9 +485,10 @@ export function PackageInstaller({ onInstall, onClose, packages }: PackageInstal
   // 复制该行的完整安装规格（@snsoft/x-grpc-web@版本），带 1.5s「已复制」反馈。
   const copySpec = async (key: string, spec: string) => {
     try {
-      await navigator.clipboard.writeText(spec);
+      await writeClipboard(spec);
     } catch {
-      // 剪贴板不可用时静默失败——不打断安装流程
+      // 保留安装流程；复制失败时不显示成功反馈。
+      return;
     }
     setCopiedKey(key);
     setCopyToast(spec);

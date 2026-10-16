@@ -3,6 +3,8 @@
 
 **定位：观察现有 Pulsar 状态 + 手动发送测试消息。不是 Consumer 应用。**
 
+> **文档角色**：这是产品需求与技术规格基线，不是实现进度报告。本文第 20 节的 Phase A–E 是唯一的产品阶段命名；仓库中的 `Stage 0`、`D0` 和“旧 Console Phase A”属于实施历史或实施映射，详见 [`pulsar-panel-progress.md`](../../pulsar-panel-progress.md) 与 [`penguin-pulsar-panel-conformance.md`](./2026-09-16-penguin-pulsar-panel-conformance.md)。
+
 | 文档信息 | 内容 |
 |---|---|
 | 文档版本 | 1.0 |

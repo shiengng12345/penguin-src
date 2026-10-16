@@ -1,0 +1,98 @@
+/* One editor owner and one result scroll area; the Topic chooser owns no background reads. */
+.broker-workspace-content[data-broker-destination="playground"] {display:flex;flex-direction:column;overflow:hidden;}
+.broker-workspace .broker-playground {display:flex;flex:1;flex-direction:column;gap:12px;min-width:0;min-height:0;font-size:13px;}
+.broker-playground h3 {font-size:13px;font-weight:600;}
+.broker-playground p {overflow-wrap:anywhere;}
+.broker-playground [role="alert"] {color:var(--broker-danger);}
+.broker-target-context {display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;min-height:44px;padding:8px 12px;background:var(--broker-panel);border:1px solid var(--broker-border);border-radius:8px;flex-shrink:0;}
+.broker-target-context>div {display:flex;align-items:center;gap:12px;min-width:0;}
+.broker-target-context span {font-size:12px;color:var(--broker-support);}
+.broker-target-context strong {font-family:monospace;font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.broker-target-context button {flex-shrink:0;height:28px;min-height:28px;}
+.broker-send-lock {display:flex;align-items:center;gap:8px;min-height:28px;flex-shrink:0;color:var(--broker-support);}
+.broker-send-lock p {font-size:12px;}
+.broker-send-lock button {margin-left:auto;height:28px;min-height:28px;font-size:12px;}
+.broker-pane-controls {display:flex;align-items:center;justify-content:flex-end;min-height:0;}
+.broker-pane-controls:empty {display:none;}
+.broker-compact-pane-switch {display:none;}
+.broker-playground-split {flex:1;border:1px solid var(--broker-border);border-radius:10px;background:var(--broker-panel);}
+.broker-playground-split .broker-split-handle {background:var(--broker-secondary);}
+.broker-playground-split .broker-split-primary,.broker-playground-split .broker-split-secondary {display:flex;flex-direction:column;}
+.broker-playground-draft,.broker-playground-results {display:flex;flex:1;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}
+.broker-editor-toolbar {display:flex;align-items:center;gap:4px;flex-shrink:0;padding:8px 10px;border-bottom:1px solid var(--broker-border);overflow-x:auto;}
+.broker-editor-toolbar label {display:flex;align-items:center;gap:6px;font-size:12px;color:var(--broker-support);}
+.broker-editor-toolbar select {width:74px;height:28px;padding:0 6px;border:1px solid var(--broker-border);border-radius:5px;background:var(--broker-secondary);color:var(--broker-text);font-size:12px;}
+.broker-editor-toolbar .broker-control {height:28px;min-height:28px;padding:0 8px;font-size:12px;white-space:nowrap;}
+.broker-message-editor {flex:1;min-width:0;min-height:160px;overflow:hidden;}
+.broker-draft-secondary {flex-shrink:1;min-height:52px;max-height:160px;overflow:auto;border-top:1px solid var(--broker-border);padding:4px 12px;}
+.broker-message-options,.broker-template-menu {padding:4px 0;font-size:12px;}
+.broker-playground summary {cursor:pointer;color:var(--broker-support);}
+.broker-playground fieldset {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0;min-width:0;}
+.broker-playground input:not([type="checkbox"]),.broker-playground textarea,.broker-playground fieldset select {width:100%;min-width:0;border:1px solid var(--broker-border);border-radius:6px;background:var(--broker-panel);color:var(--broker-text);padding:5px 8px;font-size:13px;}
+.broker-playground fieldset label {display:flex;flex-direction:column;gap:4px;color:var(--broker-support);}
+.broker-playground fieldset label:has(input[type="checkbox"]) {flex-direction:row;align-items:center;}
+.broker-option-properties {grid-column:1/-1;}
+.broker-playground fieldset button {padding:4px 8px;border:1px solid var(--broker-border);border-radius:6px;color:var(--broker-text);font-size:12px;}
+.broker-playground-actions {display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex-shrink:0;padding:10px 12px;border-top:1px solid var(--broker-border);background:var(--broker-panel);}
+.broker-playground-actions>span {font-size:12px;color:var(--broker-support);}
+.broker-validation {font-size:12px;padding:4px 12px;color:var(--broker-support);}
+.broker-results-toolbar {display:flex;align-items:center;justify-content:space-between;gap:4px;padding:8px 10px;border-bottom:1px solid var(--broker-border);flex-shrink:0;}
+.broker-results-toolbar [role="tablist"] {display:flex;gap:4px;}
+.broker-results-toolbar [role="tab"] {height:28px;font-size:12px;padding:0 8px;border-radius:5px;white-space:nowrap;}
+.broker-results-toolbar [aria-selected="true"] {color:var(--broker-text-action);background:var(--broker-selected);}
+.broker-results-toolbar .broker-control {height:28px;min-height:28px;font-size:12px;padding:0 8px;}
+.broker-results-body {flex:1;min-height:0;overflow:auto;padding:12px;}
+.broker-result-empty {display:flex;flex-direction:column;justify-content:center;align-items:center;gap:8px;min-height:180px;height:100%;text-align:center;padding:16px;}
+.broker-result-empty p {font-size:12px;color:var(--broker-support);max-width:270px;}
+.broker-prepared-preview,.broker-send-receipt {border:1px solid var(--broker-border);border-radius:8px;padding:12px;margin-bottom:12px;}
+.broker-prepared-preview {border-color:var(--broker-text-action);}
+.broker-prepared-preview p,.broker-send-receipt p {font-size:12px;margin-block:8px;overflow-wrap:anywhere;}
+.broker-prepared-preview dl {display:grid;grid-template-columns:112px minmax(0,1fr);gap:6px;font-size:12px;}
+.broker-prepared-preview dt {color:var(--broker-support);}.broker-prepared-preview dd {overflow-wrap:anywhere;}
+.broker-prepared-preview pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:12px;}
+.broker-prepared-preview details {margin-block:12px;}
+.broker-prepared-preview>.broker-playground-actions {position:sticky;bottom:0;margin:12px -12px -12px;padding:10px 12px;border-radius:0 0 8px 8px;}
+.broker-results-collapsed {grid-template-columns:minmax(0,1fr)!important;}
+.broker-results-collapsed>.broker-split-secondary,.broker-results-collapsed>.broker-split-handle {display:none;}
+.broker-topic-chooser {max-width:680px;width:calc(100% - 32px);background:var(--broker-panel);color:var(--broker-text);border-color:var(--broker-border);padding:24px;}
+.broker-topic-chooser p {font-size:12px;color:var(--broker-support);margin-block:8px;}
+.broker-topic-chooser ul {padding-left:20px;list-style:disc;font-size:13px;margin:16px 0;}
+.broker-target-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px;}
+.broker-target-fields label {display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--broker-support);min-width:0;}
+.broker-target-fields :is(input,select) {height:32px;min-width:0;max-width:100%;border:1px solid var(--broker-border);border-radius:6px;padding:0 8px;background:var(--broker-panel);color:var(--broker-text);font-size:13px;}
+.broker-target-fields>div {grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;}
+.broker-target-fields>label:last-of-type {grid-column:1/-1;}
+.broker-target-fields button {padding:5px 8px;border:1px solid var(--broker-border);border-radius:6px;}
+.broker-chooser-footer {display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--broker-border);margin-top:20px;padding-top:16px;}
+@media(max-width:1050px){
+ .broker-playground {gap:8px;}
+ .broker-pane-controls {justify-content:flex-start;}
+ .broker-compact-pane-switch {display:flex;gap:4px;}
+ .broker-compact-pane-switch .broker-control {height:28px;min-height:28px;font-size:12px;}
+ .broker-compact-pane-switch [aria-pressed="true"] {background:var(--broker-selected);color:var(--broker-text-action);}
+ .broker-playground-split {grid-template-columns:minmax(0,1fr)!important;}
+ .broker-playground-split>.broker-split-handle {display:none;}
+ .broker-compact-editor>.broker-split-secondary,.broker-compact-results>.broker-split-primary {display:none;}
+ .broker-collapse-results {display:none;}
+ .broker-message-editor {min-height:140px;}
+ .broker-topic-chooser {padding:20px;}
+}
+
+.broker-frozen-topic {font-family:monospace;color:var(--broker-text);overflow-wrap:anywhere;}
+.broker-technical-value {font-family:monospace;}
+.broker-send-receipt details {margin-top:12px;}
+.broker-receipt-metadata,.broker-history-metadata {display:grid;grid-template-columns:104px minmax(0,1fr);gap:6px;margin-top:12px;font-size:12px;}
+.broker-receipt-metadata dt,.broker-history-metadata dt {color:var(--broker-support);}
+.broker-receipt-metadata dd,.broker-history-metadata dd {overflow-wrap:anywhere;}
+.broker-unknown-outcome {color:var(--broker-warning);}
+.broker-send-history h3,.broker-history-detail h3 {font-size:13px;font-weight:600;}
+.broker-history-detail {border-top:1px solid var(--broker-border);padding-top:16px;margin-top:16px;}
+.broker-topic-chooser h2,.broker-dirty-dialog h2 {font-size:20px;font-weight:600;color:var(--broker-text);}
+
+/* Syntax text uses its own palette; the global accent/status colours keep
+ * their existing UI roles. Deepen inherited mascot hues for 13px payloads. */
+:is([data-theme="penguin"],[data-theme="duck"],[data-theme="cat"],[data-theme="black-cat"],[data-theme="hamster"],[data-theme="rabbit"]) .broker-message-editor {
+ --broker-syntax-property:color-mix(in srgb,var(--broker-accent) 66%,black);
+ --broker-syntax-string:color-mix(in srgb,var(--broker-success) 66%,black);
+ --broker-syntax-literal:color-mix(in srgb,var(--broker-warning) 66%,black);
+}

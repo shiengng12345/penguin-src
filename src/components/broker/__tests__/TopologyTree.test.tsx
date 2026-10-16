@@ -135,10 +135,28 @@ describe("TopologyTree", () => {
   });
 
   it("marks the tree partial without hiding the data that did succeed", () => {
-    setup({ state: "partial", warnings: ["namespace list unavailable"] });
+    setup({
+      state: "partial",
+      subjects: ["namespaces"],
+      warnings: ["namespace list unavailable"],
+    });
     expect(screen.getByText("public")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/partial/i);
-    expect(screen.getByRole("status")).toHaveTextContent(/namespace list unavailable/);
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(/partial/i);
+    expect(status).toHaveTextContent(/namespace list unavailable/);
+    expect(status).toHaveTextContent(/namespaces may be missing/i);
+    expect(status).not.toHaveTextContent(/tenants may be missing/i);
+  });
+
+  it("keeps partial wording neutral when both subjects contribute", () => {
+    setup({
+      state: "partial",
+      subjects: ["tenants", "namespaces"],
+      warnings: ["both lists contributed warnings"],
+    });
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Showing partial results — some tenants or namespaces may be missing.");
+    expect(status).not.toHaveTextContent(/Showing partial results — some (?:tenants|namespaces) may be missing/i);
   });
 
   // Fix round 2, item 1: the reviewer's key case. A selected tenant with no

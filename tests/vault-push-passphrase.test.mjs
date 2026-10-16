@@ -41,6 +41,12 @@ const LEAF_MOCKS = {
     };
   `,
   "@/lib/sidecar": 'export const NODE_PATH_SETUP = "";',
+  "@tauri-apps/api/core": `
+    export async function invoke(command) {
+      if (command === "application_child_context") return null;
+      throw new Error("unexpected native command: " + command);
+    }
+  `,
   "@/lib/store": `
     const state = {
       setVaultLarkUrl: () => {},
@@ -77,6 +83,13 @@ function transpile(source) {
 }
 
 async function loadVaultPushModule() {
+  // Keep the real ownership decision in the dependency graph; the IPC leaf
+  // supplies the ordinary-build null context without launching a native child.
+  const ownedSource = await readFile(
+    new URL("../src/lib/owned-child.ts", import.meta.url),
+    "utf8",
+  );
+  const ownedOut = transpile(patchImports(ownedSource, LEAF_MOCKS));
   // 1. Build the REAL vault-lark module with its leaf deps mocked.
   const larkSource = await readFile(
     new URL("../src/components/vault/vault-lark.ts", import.meta.url),
@@ -84,6 +97,7 @@ async function loadVaultPushModule() {
   );
   const larkMocks = {
     ...LEAF_MOCKS,
+    "@/lib/owned-child": ownedOut,
     "@/lib/dev-mode-store": "export function getInMemoryDevToken() { return null; }",
     "./vault-storage": `
       export function parseVaultJson() { return { success: true, projects: [] }; }

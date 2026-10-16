@@ -2,10 +2,53 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
-import { probe, probeAuth } from "../scripts/broker-capability-probe.mjs";
+import {
+  combineProbeFailures,
+  createRunScopedPrefix,
+  isOwnedCreateStatus,
+  isAcceptedDeleteStatus,
+  probe,
+  probeAuth,
+} from "../scripts/broker-capability-probe.mjs";
 
 const ADMIN = process.env.BROKER_ADMIN_URL ?? "http://localhost:8080";
 const SECURE = process.env.BROKER_SECURE_URL ?? "http://localhost:8081";
+
+test("each capability probe uses a unique broker-probe prefix", () => {
+  const first = createRunScopedPrefix();
+  const second = createRunScopedPrefix();
+
+  assert.match(first, /^broker-probe-[^-]+-[^-]+-[0-9a-f-]+$/);
+  assert.notEqual(first, second, "scratch names must not be reused across probe runs");
+  assert.match(`${first}-plain`, /^broker-probe-.+-plain$/);
+});
+
+test("cleanup accepts only 2xx and already-absent 404 DELETE responses", () => {
+  for (const status of [200, 204, 299, 404]) {
+    assert.equal(isAcceptedDeleteStatus(status), true, `HTTP ${status} should be accepted`);
+  }
+  for (const status of [null, 199, 300, 409, 500]) {
+    assert.equal(isAcceptedDeleteStatus(status), false, `HTTP ${status} should fail cleanup`);
+  }
+});
+
+test("only a 204 create response grants cleanup ownership", () => {
+  assert.equal(isOwnedCreateStatus(204), true);
+  for (const status of [200, 201, 202, 203, 409, 500, null]) {
+    assert.equal(isOwnedCreateStatus(status), false, `HTTP ${status} must not grant ownership`);
+  }
+});
+
+test("cleanup failure fails closed without hiding the primary probe failure", () => {
+  const primary = new Error("partitioned response was not JSON");
+  const cleanup = new Error("DELETE returned HTTP 500");
+  const failure = combineProbeFailures(primary, [{ name: "delete run-scoped-part", error: cleanup }]);
+
+  assert.ok(failure instanceof AggregateError);
+  assert.deepEqual(failure.errors, [primary, cleanup]);
+  assert.match(failure.message, /primary failure: partitioned response was not JSON/);
+  assert.match(failure.message, /cleanup failure.*delete run-scoped-part.*DELETE returned HTTP 500/);
+});
 
 test("broker capability probe reproduces the Phase 0 findings", async () => {
   const report = await probe(ADMIN);
@@ -30,20 +73,30 @@ test("peeking never advances the cursor (V-B2 — empty-topic proof only)", asyn
 });
 
 test("probe leaves no scratch resources behind", async () => {
-  const res = await fetch(`${ADMIN}/admin/v2/persistent/public/default`);
-  const topics = await res.json();
-  assert.equal(topics.filter((t) => t.includes("broker-probe")).length, 0);
+  const runPrefix = createRunScopedPrefix();
+  await probe(ADMIN, { runPrefix });
+
+  const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/public/default`);
+  const topics = await topicsRes.json();
+  assert.equal(topics.filter((t) => t.includes(runPrefix)).length, 0,
+    "this probe's scratch topics survived normal cleanup");
+
+  const tenantsRes = await fetch(`${ADMIN}/admin/v2/tenants`);
+  const tenants = await tenantsRes.json();
+  assert.equal(tenants.some((tenant) => tenant.startsWith(`${runPrefix}-`)), false,
+    "this probe's scratch tenant survived normal cleanup");
 });
 
 test("cleanup runs even when the probe throws mid-run (forced non-JSON response)", async () => {
   // Stub fetch so the V-A6 `/partitioned` call — which the probe issues
-  // *after* creating the broker-probe-plain and broker-probe-part scratch
+  // *after* creating the run-scoped broker-probe-* scratch
   // topics but *before* the V-E6 tenant/namespace ever get created — returns
   // a non-JSON body. The probe's own unguarded `JSON.parse` on that response
   // throws, which must send the function through its `finally` cleanup
-  // instead of leaving broker-probe-plain/broker-probe-part (or, on a
-  // differently-timed failure, the broker-probe-t tenant/namespace) orphaned
+  // instead of leaving the run-scoped topics (or, on a
+  // differently-timed failure, the run-scoped tenant/namespace) orphaned
   // on the broker. Every other call passes through to the real broker.
+  const runPrefix = createRunScopedPrefix();
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
     const href = typeof url === "string" ? url : String(url);
@@ -54,20 +107,20 @@ test("cleanup runs even when the probe throws mid-run (forced non-JSON response)
   };
 
   try {
-    await assert.rejects(() => probe(ADMIN));
+    await assert.rejects(() => probe(ADMIN, { runPrefix }));
   } finally {
     globalThis.fetch = originalFetch;
   }
 
   const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/public/default`);
   const topics = await topicsRes.json();
-  assert.equal(topics.filter((t) => t.includes("broker-probe")).length, 0,
-    "a scratch topic survived a mid-probe failure");
+  assert.equal(topics.filter((t) => t.includes(runPrefix)).length, 0,
+    "this probe's scratch topic survived a mid-probe failure");
 
   const tenantsRes = await fetch(`${ADMIN}/admin/v2/tenants`);
   const tenants = await tenantsRes.json();
-  assert.equal(tenants.includes("broker-probe-t"), false,
-    "the scratch tenant survived a mid-probe failure");
+  assert.equal(tenants.some((tenant) => tenant.startsWith(`${runPrefix}-`)), false,
+    "this probe's scratch tenant survived a mid-probe failure");
 });
 
 // Decode a JWT's `exp` claim (seconds since epoch) without verifying the
@@ -95,7 +148,24 @@ async function authShapes() {
   return probeAuth(SECURE, { nobody, expired });
 }
 
-test("local-secure profile produces real 401/403 shapes across superuser and scoped operations", async () => {
+// The full open-broker Node suite intentionally runs with the secure fixture
+// stopped. Only a transport failure means the optional fixture is absent; any
+// HTTP response proves the endpoint is present and must flow into the real
+// auth assertions below (including non-2xx/401/403 responses).
+async function skipIfSecureTransportUnavailable(t) {
+  try {
+    await fetch(`${SECURE}/admin/v2/brokers/version`, {
+      signal: AbortSignal.timeout(2_000),
+    });
+    return false;
+  } catch {
+    t.skip(`secure fixture at ${SECURE} is transport-unreachable`);
+    return true;
+  }
+}
+
+test("local-secure profile produces real 401/403 shapes across superuser and scoped operations", async (t) => {
+  if (await skipIfSecureTransportUnavailable(t)) return;
   // V-F1 / V-F2 — the local-open broker has no auth provider, so it can never
   // produce these rejections. This is the only place in the module these
   // shapes are ever observed, which is why Task 8's error map is built from
@@ -124,7 +194,8 @@ test("local-secure profile produces real 401/403 shapes across superuser and sco
     "the scoped 403's reason must be extractable and non-empty");
 });
 
-test("expired, missing and malformed tokens are indistinguishable at the HTTP layer (V-F1)", async () => {
+test("expired, missing and malformed tokens are indistinguishable at the HTTP layer (V-F1)", async (t) => {
+  if (await skipIfSecureTransportUnavailable(t)) return;
   // Controller ruling C: this is not a limitation to work around — it is
   // itself the finding the module's error map must respect. Pulsar returns
   // byte-identical 401 responses for no token, a malformed token, and an

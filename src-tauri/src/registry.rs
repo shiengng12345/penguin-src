@@ -122,10 +122,24 @@ fn find_snsoft_registry_auth(content: &str) -> Option<(String, String)> {
 // 只回用户名不回凭据，故单独提供。返回 (带尾斜线的 registry url, base64 _auth 值)。
 pub(crate) fn read_registry_connection() -> Option<(String, String)> {
     eprintln!("INFO read_registry_connection - entry");
-    let home = dirs::home_dir()?;
+    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    if crate::app_paths::uses_owned_home() {
+        #[cfg(unix)]
+        return crate::app_paths::owned_io::OwnedHomeIo::from_environment()
+            .ok()?
+            .read_text(REGISTRY_NPMRC_FILE)
+            .ok()?
+            .and_then(|content| find_snsoft_registry_auth(&content));
+        #[cfg(not(unix))]
+        return None;
+    }
+    let home = crate::app_paths::home_dir()?;
     let content = fs::read_to_string(home.join(REGISTRY_NPMRC_FILE)).ok()?;
     let result = find_snsoft_registry_auth(&content);
-    eprintln!("INFO read_registry_connection - exit found={}", result.is_some());
+    eprintln!(
+        "INFO read_registry_connection - exit found={}",
+        result.is_some()
+    );
     result
 }
 
@@ -201,6 +215,22 @@ fn write_registry_npmrc_into(
         .ok_or_else(|| format!("npmrc 路径没有父目录: {}", npmrc_path.display()))?;
     let tmp_path = dir_path.join(REGISTRY_NPMRC_TMP_FILE);
     let content = read_optional_registry_npmrc(npmrc_path)?;
+    let output = render_registry_npmrc(&content, auth_key, auth_line, scope_lines);
+    fs::write(&tmp_path, output).map_err(|error| error.to_string())?;
+    fs::rename(&tmp_path, npmrc_path).map_err(|error| error.to_string())?;
+    eprintln!(
+        "INFO write_registry_npmrc_into - exit path={}",
+        npmrc_path.display()
+    );
+    Ok(())
+}
+
+fn render_registry_npmrc(
+    content: &str,
+    auth_key: &str,
+    auth_line: &str,
+    scope_lines: &[String; 2],
+) -> String {
     let mut auth_replaced = false;
     let mut lines: Vec<String> = Vec::new();
 
@@ -228,8 +258,10 @@ fn write_registry_npmrc_into(
         let is_stale_snsoft_dev_scope_line =
             line.starts_with(REGISTRY_SNSOFT_DEV_SCOPE_PREFIX) && line != scope_lines[1];
         let is_stale_scope_line = is_stale_snsoft_scope_line || is_stale_snsoft_dev_scope_line;
-        let is_stale_auth_line =
-            !is_auth_line && stale_auth_keys.iter().any(|key| line.starts_with(key.as_str()));
+        let is_stale_auth_line = !is_auth_line
+            && stale_auth_keys
+                .iter()
+                .any(|key| line.starts_with(key.as_str()));
         // 业务原因：Sonatype token 轮换后必须覆盖旧 _auth 行，避免 npm 继续用失效凭证。
         if is_auth_line {
             eprintln!("WARN write_registry_npmrc_into - 替换旧 registry auth");
@@ -267,14 +299,33 @@ fn write_registry_npmrc_into(
         }
     }
 
-    let output = format!("{}\n", lines.join("\n"));
-    fs::write(&tmp_path, output).map_err(|error| error.to_string())?;
-    fs::rename(&tmp_path, npmrc_path).map_err(|error| error.to_string())?;
-    eprintln!(
-        "INFO write_registry_npmrc_into - exit path={}",
-        npmrc_path.display()
-    );
-    Ok(())
+    format!("{}\n", lines.join("\n"))
+}
+
+fn write_application_registry_npmrc(
+    auth_key: &str,
+    auth_line: &str,
+    scope_lines: &[String; 2],
+) -> Result<(), String> {
+    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    if crate::app_paths::uses_owned_home() {
+        #[cfg(unix)]
+        {
+            let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+            let content = io.read_text(REGISTRY_NPMRC_FILE)?.unwrap_or_default();
+            let output = render_registry_npmrc(&content, auth_key, auth_line, scope_lines);
+            return io.atomic_write(REGISTRY_NPMRC_FILE, output.as_bytes());
+        }
+        #[cfg(not(unix))]
+        return Err("owned registry writes require Unix no-follow validation".into());
+    }
+    let home = crate::app_paths::home_dir().ok_or("无法定位用户主目录")?;
+    write_registry_npmrc_into(
+        &home.join(REGISTRY_NPMRC_FILE),
+        auth_key,
+        auth_line,
+        scope_lines,
+    )
 }
 
 #[tauri::command]
@@ -345,9 +396,7 @@ pub(crate) fn write_registry_npmrc(
 
     // 业务原因：~/.npmrc 是唯一事实来源——mirror_npmrc 在每次安装前都会用它
     // 覆盖各协议目录的 .npmrc，配置只有写在这里才能存活到下一次安装。
-    let home = dirs::home_dir().ok_or("无法定位用户主目录")?;
-    let global_npmrc = home.join(REGISTRY_NPMRC_FILE);
-    write_registry_npmrc_into(&global_npmrc, &auth_key, &auth_line, &scope_lines)?;
+    write_application_registry_npmrc(&auth_key, &auth_line, &scope_lines)?;
 
     let mut errors: Vec<String> = Vec::new();
     for protocol in REGISTRY_PROTOCOLS {
@@ -418,8 +467,19 @@ fn registry_status_from_content(content: &str) -> ConfiguredStatus {
 
 fn read_registry_npmrc_status_inner() -> ConfiguredStatus {
     eprintln!("INFO read_registry_npmrc_status_inner - entry");
+    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    if crate::app_paths::uses_owned_home() {
+        #[cfg(unix)]
+        return crate::app_paths::owned_io::OwnedHomeIo::from_environment()
+            .ok()
+            .and_then(|io| io.read_text(REGISTRY_NPMRC_FILE).ok().flatten())
+            .map(|content| registry_status_from_content(&content))
+            .unwrap_or_else(registry_unconfigured_status);
+        #[cfg(not(unix))]
+        return registry_unconfigured_status();
+    }
     // 业务原因：配置的事实来源是 ~/.npmrc（协议目录里的只是镜像副本），状态必须从源头读。
-    let home = match dirs::home_dir() {
+    let home = match crate::app_paths::home_dir() {
         Some(home) => home,
         None => {
             eprintln!("WARN read_registry_npmrc_status_inner - 无法定位用户主目录");
@@ -617,8 +677,14 @@ mod registry_auth_tests {
             .expect("write into fresh npmrc");
 
         let content = fs::read_to_string(&npmrc).expect("npmrc created");
-        assert!(content.contains(&scope_lines[0]), "missing scope: {content:?}");
-        assert!(content.contains(&scope_lines[1]), "missing dev scope: {content:?}");
+        assert!(
+            content.contains(&scope_lines[0]),
+            "missing scope: {content:?}"
+        );
+        assert!(
+            content.contains(&scope_lines[1]),
+            "missing dev scope: {content:?}"
+        );
         assert!(content.contains(&auth_line), "missing auth: {content:?}");
     }
 
@@ -654,7 +720,10 @@ mod registry_auth_tests {
             !content.contains("old.example.com"),
             "stale scope line survived: {content:?}"
         );
-        assert!(content.contains(&scope_lines[0]), "missing scope: {content:?}");
+        assert!(
+            content.contains(&scope_lines[0]),
+            "missing scope: {content:?}"
+        );
         assert!(content.contains(&auth_line), "missing auth: {content:?}");
     }
 

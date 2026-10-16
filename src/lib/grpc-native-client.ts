@@ -8,20 +8,28 @@ import type { GrpcNativeCallParams, SidecarRunner } from "@penguin/core";
 import type { ResponseState } from "@penguin/core";
 import { ensurePackagesDir } from "./package-manager";
 import { NODE_PATH_SETUP, runNodeScript } from "./sidecar";
+import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 
 let depsInstalled = false;
+let installedDirectory: string | null = null;
 
 async function ensureGrpcDeps(): Promise<void> {
-  if (depsInstalled) return;
+  const owned = await getOwnedChildContext();
+  if (depsInstalled && !owned) return;
 
   const dir = await ensurePackagesDir("grpc");
+  const context = owned ? await getOwnedChildContext(dir) : null;
+  if (owned && !context) throw new Error("Owned child context changed during gRPC dependency validation");
+  if (context && depsInstalled && installedDirectory === dir) return;
   // NODE_PATH_SETUP so npm resolves even when launched from the Dock with a
   // .zshrc-only nvm setup (same fix as package-manager.ts, v1.8.0).
   const checkDeps = () =>
-    Command.create("grpc-deps", [
+    (context ? ownedChildCommand(context, "grpc-deps-check", [
+      "ls", "@grpc/grpc-js", "@grpc/proto-loader", "--json",
+    ], dir) : Command.create("grpc-deps", [
       "-l", "-c",
       `${NODE_PATH_SETUP}; cd ${JSON.stringify(dir)} && npm ls @grpc/grpc-js @grpc/proto-loader --json`,
-    ]).execute();
+    ])).execute();
 
   const out = await checkDeps();
   const needsInstall =
@@ -30,7 +38,9 @@ async function ensureGrpcDeps(): Promise<void> {
     !out.stdout.includes("@grpc/proto-loader");
 
   if (needsInstall) {
-    const install = Command.create("grpc-deps", [
+    const install = context ? ownedChildCommand(context, "grpc-deps-install", [
+      "install", "--save", "--prefer-offline", "--no-audit", "--no-fund", "@grpc/grpc-js", "@grpc/proto-loader",
+    ], dir) : Command.create("grpc-deps", [
       "-l", "-c",
       `${NODE_PATH_SETUP}; cd ${JSON.stringify(dir)} && npm install --save --prefer-offline --no-audit --no-fund @grpc/grpc-js @grpc/proto-loader`,
     ]);
@@ -49,6 +59,7 @@ async function ensureGrpcDeps(): Promise<void> {
     }
   }
   depsInstalled = true;
+  installedDirectory = dir;
 }
 
 export async function callGrpcNative(

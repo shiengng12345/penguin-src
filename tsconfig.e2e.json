@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "@playwright/test"],
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src/vite-env.d.ts",
+    "e2e/**/*.tsx",
+    "playwright.config.ts",
+    "tests/e2e/**/*.ts"
+  ]
+}

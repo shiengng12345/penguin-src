@@ -1,0 +1,10 @@
+/* Dialogs remain descendants of the inherited Broker token scope. */
+.broker-command-palette,.broker-shortcut-help { width:calc(100% - 32px); font-size:12px; }
+.broker-command-palette input { width:100%; padding:8px; border:1px solid var(--broker-border); border-radius:4px; background:var(--broker-surface); margin-block:10px; }
+.broker-command-palette p,.broker-shortcut-help p { font-size:11px; color:var(--broker-support); margin-block:8px; }
+.broker-command-results { max-height: min(320px,45vh); overflow:auto; }
+.broker-command-results [role="option"] { padding:8px; cursor:pointer; border-radius:4px; overflow-wrap:anywhere; }
+.broker-command-results [aria-selected="true"] { background:var(--broker-muted); outline:1px solid var(--broker-accent); outline-offset:-1px; }
+.broker-command-results span,.broker-command-results small { display:block; }.broker-command-results small { color:var(--broker-support); }
+.broker-shortcut-help dl { display:grid; grid-template-columns:140px minmax(0,1fr); gap:10px; }.broker-shortcut-help dt { font-weight:600; }
+.broker-workspace input:focus-visible { outline:2px solid var(--broker-accent); outline-offset:2px; }

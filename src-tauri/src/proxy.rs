@@ -46,8 +46,7 @@ pub(crate) fn http_proxy_abort(request_id: String) {
 pub(crate) async fn http_proxy(req: HttpProxyRequest) -> HttpProxyResponse {
     eprintln!(
         "[penguin-http-proxy] entered method={} url={}",
-        req.method,
-        req.url,
+        req.method, req.url,
     );
     let request_id = req.request_id.clone();
     let rx = request_id.as_ref().map(|id| {
@@ -132,8 +131,14 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
             && value
                 .split(';')
                 .next()
-                .map(|content_type| content_type.trim().eq_ignore_ascii_case("application/grpc-web+proto")
-                    || content_type.trim().eq_ignore_ascii_case("application/grpc-web-text"))
+                .map(|content_type| {
+                    content_type
+                        .trim()
+                        .eq_ignore_ascii_case("application/grpc-web+proto")
+                        || content_type
+                            .trim()
+                            .eq_ignore_ascii_case("application/grpc-web-text")
+                })
                 .unwrap_or(false)
     });
     let mut request_builder = client.request(method, &req.url);
@@ -193,7 +198,10 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
                         r
                     }
                     Err(http1_error) => {
-                        eprintln!("[penguin-http-proxy] HTTP/1.1 fallback failed error={}", http1_error);
+                        eprintln!(
+                            "[penguin-http-proxy] HTTP/1.1 fallback failed error={}",
+                            http1_error
+                        );
                         return HttpProxyResponse {
                             status: 0,
                             headers: HashMap::new(),
@@ -260,7 +268,10 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
     let content_type = headers.get("content-type").cloned().unwrap_or_default();
     let content_encoding = headers.get("content-encoding").cloned().unwrap_or_default();
     let content_length = headers.get("content-length").cloned().unwrap_or_default();
-    let transfer_encoding = headers.get("transfer-encoding").cloned().unwrap_or_default();
+    let transfer_encoding = headers
+        .get("transfer-encoding")
+        .cloned()
+        .unwrap_or_default();
     let connection = headers.get("connection").cloned().unwrap_or_default();
     eprintln!(
         "[penguin-http-proxy] framing content_length={} transfer_encoding={} connection={}",
@@ -269,7 +280,10 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
     headers.insert("x-penguin-http-status".to_string(), status.to_string());
     headers.insert("x-penguin-http-version".to_string(), http_version.clone());
     headers.insert("x-penguin-content-type".to_string(), content_type.clone());
-    headers.insert("x-penguin-content-encoding".to_string(), content_encoding.clone());
+    headers.insert(
+        "x-penguin-content-encoding".to_string(),
+        content_encoding.clone(),
+    );
     headers.insert("x-penguin-content-length".to_string(), content_length);
     headers.insert("x-penguin-transfer-encoding".to_string(), transfer_encoding);
     headers.insert("x-penguin-connection".to_string(), connection);
@@ -288,7 +302,10 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
             };
         }
     };
-    eprintln!("[penguin-http-proxy] response body read bytes={}", bytes.len());
+    eprintln!(
+        "[penguin-http-proxy] response body read bytes={}",
+        bytes.len()
+    );
 
     let body_str = String::from_utf8_lossy(&bytes).to_string();
     let body_base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -305,7 +322,10 @@ async fn http_proxy_inner(req: HttpProxyRequest) -> HttpProxyResponse {
         bytes.len(),
         prefix_hex,
     );
-    headers.insert("x-penguin-response-bytes".to_string(), bytes.len().to_string());
+    headers.insert(
+        "x-penguin-response-bytes".to_string(),
+        bytes.len().to_string(),
+    );
     headers.insert("x-penguin-response-prefix".to_string(), prefix_hex);
 
     HttpProxyResponse {

@@ -1,0 +1,80 @@
+{
+  "request": {
+    "format": "markdown",
+    "document": {
+      "exportVersion": "phase-d-developer-v1-sanitizer-1-limits-1",
+      "generatedAt": "2026-09-20T00:00:00.000Z",
+      "environment": {
+        "connectionId": "conn-1",
+        "configVersion": 1,
+        "environmentKind": "fixture",
+        "displayName": "Fixture broker",
+        "fingerprint": "fixture-fingerprint"
+      },
+      "topicSnapshot": {
+        "schemaVersion": "phase-b-topic-v1",
+        "connectionId": "conn-1",
+        "topic": {
+          "tenant": "public",
+          "namespace": "default",
+          "shortName": "orders",
+          "persistent": true
+        },
+        "source": "pulsar-admin-rest",
+        "state": "ready",
+        "observedAt": "2026-09-20T00:00:00.000Z",
+        "freshnessMs": 0,
+        "warnings": [],
+        "observe": {}
+      },
+      "summary": {
+        "scope": {
+          "connectionId": "conn-1",
+          "fullTopic": "persistent://public/default/orders",
+          "tenant": "public",
+          "namespace": "default",
+          "domain": "persistent",
+          "source": "pulsar-admin-rest",
+          "state": "ready",
+          "statsRequestScope": {
+            "preciseBacklog": false,
+            "subscriptionBacklogSize": true,
+            "earliestTimeInBacklog": false,
+            "excludePublishers": false,
+            "excludeConsumers": false
+          },
+          "partitionCoverage": {
+            "status": "notRequested",
+            "reason": "partitioned stats were not requested"
+          }
+        },
+        "timing": {
+          "observedAt": "2026-09-20T00:00:00.000Z",
+          "freshnessMs": 0,
+          "rateWindow": "broker-reported"
+        },
+        "backlog": {
+          "topicBytes": { "status": "known", "value": "0" },
+          "oldestMessageAge": { "status": "notRequested", "reason": "oldest backlog age was not requested" },
+          "maximumSubscriptionMessages": { "status": "notApplicable", "reason": "no subscriptions" },
+          "totalSubscriptionMessages": { "status": "notApplicable", "reason": "no subscriptions" },
+          "subscriptions": []
+        },
+        "instances": {
+          "producerCount": { "status": "known", "value": 0 },
+          "consumerCount": { "status": "notApplicable", "reason": "no subscriptions" },
+          "subscriptionCount": { "status": "known", "value": 0 }
+        },
+        "errors": { "warnings": [], "anomalies": [], "indeterminate": [] },
+        "versions": {
+          "brokerVersion": { "status": "unknown", "reason": "not measured" },
+          "latestSchemaVersion": { "status": "notRequested", "reason": "not requested" },
+          "schemaVersion": { "status": "notRequested", "reason": "not requested" }
+        }
+      },
+      "capabilityMatrix": [],
+      "schemaDiff": [],
+      "policyEvidence": []
+    }
+  }
+}

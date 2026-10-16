@@ -42,6 +42,69 @@ beforeEach(() => {
 });
 
 describe("BrokerOverviewTab", () => {
+  it.each([{ warnings: [] }, { warnings: ["Cached empty topic list"] }])("keeps a real namespace capability failure in an empty Dashboard sample ($warnings)", async ({ warnings }) => {
+    getOverviewMock.mockResolvedValue(envelope({ warnings, data: { ...envelope().data!, topicsSampled: 0, topicsTotal: 0, anomalies: [{ kind: "capabilityProbeFailed", topic: "public/default", subscription: null, detail: "Namespace version probe was denied", observedValue: "Forbidden" }] } }));
+    render(<BrokerOverviewTab connectionId="conn-1"/>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Namespace version probe was denied");
+    expect(screen.getByText(/No topic checks ran/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was checked|Every check ran/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open topic" })).not.toBeInTheDocument();
+  });
+  it("keeps unknown cache freshness and error warnings visible", async () => {
+    getOverviewMock.mockResolvedValueOnce(envelope({ source: "cache" }));
+    const user = userEvent.setup();
+    render(<BrokerOverviewTab connectionId="conn-1"/>);
+    await screen.findByText("public/default");
+    expect(screen.getByText(/cache freshness unknown/i)).toBeInTheDocument();
+    expect(screen.queryByText(/every check ran/i)).not.toBeInTheDocument();
+    getOverviewMock.mockResolvedValueOnce(envelope({ data: undefined, warnings: ["Read permission changed"], error: { code: "FORBIDDEN", message: "Read denied", retryable: false } }));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByText("Read permission changed")).toBeInTheDocument();
+  });
+  it.each(["stale", "skewed"] as const)("never claims current all-clear for %s cache even without warnings", async (freshness) => {
+    getOverviewMock.mockResolvedValue(envelope({ cacheObservation: { servedAt: "2026-10-14T00:00:00Z", freshness, ageMs: null, identity: "fixture" } }));
+    render(<BrokerOverviewTab connectionId="conn-1"/>);
+    await screen.findByText("public/default");
+    expect(screen.queryByText(/every check ran/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/healthy/i)).not.toBeInTheDocument();
+  });
+  it("shows unavailable counts and exact denial after an error envelope", async () => {
+    getOverviewMock.mockResolvedValue(envelope({ data: undefined, error: { code: "FORBIDDEN", message: "Read denied", retryable: false } }));
+    render(<BrokerOverviewTab connectionId="conn-1"/>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("FORBIDDEN: Read denied");
+    const coverage = screen.getByRole("region", { name: "Namespace coverage" });
+    expect(coverage).toHaveTextContent("Unavailable");
+    expect(coverage).not.toHaveTextContent("0");
+    expect(screen.queryByText(/every check ran|healthy/i)).not.toBeInTheDocument();
+  });
+  it("opens an anomaly's exact opaque topic reference and refuses a mismatching namespace", async () => {
+    const report = envelope().data!;
+    getOverviewMock.mockResolvedValue(envelope({ data: { ...report, anomalies: [
+      { kind: "backlogWithNoConsumer", topic: "订单/%2F #", subscription: "s", detail: "Backlog", observedValue: "9007199254740993" },
+      { kind: "backlogWithNoConsumer", topic: "persistent://other/ns/topic", subscription: "s", detail: "Other scope", observedValue: "1" },
+      { kind: "capabilityProbeFailed", topic: "public/default", subscription: null, detail: "Probe error", observedValue: "false" },
+    ] } }));
+    const onOpenTopic = vi.fn();
+    const connection = { id: "conn-1", configVersion: 7, environmentFingerprint: "fp", name: "Fixture", lastStatus: "unknown", lastCheckedAt: null, readOnly: true } as import("@penguin/broker-contracts").BrokerConnection;
+    render(<BrokerOverviewTab connectionId="conn-1" configVersion={7} environmentFingerprint="fp" connection={connection} onOpenTopic={onOpenTopic}/>);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Open topic" }));
+    expect(onOpenTopic).toHaveBeenCalledExactlyOnceWith({ connectionId: "conn-1", configVersion: 7, environmentFingerprint: "fp", tenant: "public", namespace: "default", shortName: "订单/%2F #", fullName: "persistent://public/default/订单/%2F #", persistent: true });
+  });
+  it("retains warnings on an empty sample without claiming checks ran", async () => {
+    getOverviewMock.mockResolvedValue(envelope({ data: { ...envelope().data!, topicsSampled: 0, topicsTotal: 0 }, warnings: ["Empty cached scope is stale"] }));
+    render(<BrokerOverviewTab connectionId="conn-1"/>);
+    expect(await screen.findByText("Empty cached scope is stale")).toBeInTheDocument();
+    expect(screen.getByText(/no topic checks ran/i)).toBeInTheDocument();
+    expect(screen.queryByText(/no anomalies/i)).not.toBeInTheDocument();
+  });
+  it("keeps stale cache time and namespace coverage without claiming every check ran", async () => {
+    getOverviewMock.mockResolvedValue(envelope({ cacheObservation: { ageMs: 0, identity: "fixture", servedAt: "2026-10-14T00:00:00Z", freshness: "stale" }, warnings: ["Old namespace cache"] }));
+    render(<BrokerOverviewTab connectionId="conn-1" />);
+    expect(await screen.findByText("public/default")).toBeInTheDocument();
+    expect(screen.getByText(/2026-09-16T00:00:00.000Z/)).toBeInTheDocument();
+    expect(screen.queryByText(/every check ran/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/complete cluster aggregate has not been observed/i)).toBeInTheDocument();
+  });
   it("guides the user when no connection is active, without pretending a namespace was checked", () => {
     render(<BrokerOverviewTab connectionId={null} />);
     expect(screen.getByRole("status")).toHaveTextContent(/no active connection/i);
@@ -171,4 +234,18 @@ describe("BrokerOverviewTab", () => {
     await user.click(screen.getByRole("button", { name: /refresh/i }));
     await waitFor(() => expect(getOverviewMock).toHaveBeenCalledTimes(2));
   });
+});
+
+
+it.each([false,true])("distinguishes fresh measured zero from old zero (old=%s)",async(old)=>{
+ const observedAt=new Date(Date.now()-(old?3600000:1000)).toISOString();
+ getOverviewMock.mockResolvedValue(envelope({observedAt,data:{...envelope().data!,topicsTotal:0,topicsSampled:0}}));
+ render(<BrokerOverviewTab connectionId="conn-1"/>);
+ expect(await screen.findByRole("heading",{name:old?"No topics in the saved observation":"No topics observed"})).toBeInTheDocument();
+ expect(screen.getByText(/No topic checks ran/)).toBeInTheDocument();expect(screen.queryByText(/Every check ran/)).not.toBeInTheDocument();
+});
+it("does not claim empty for a zero-sample report with nonzero namespace total",async()=>{
+ getOverviewMock.mockResolvedValue(envelope({observedAt:new Date().toISOString(),data:{...envelope().data!,topicsTotal:10,topicsSampled:0}}));
+ render(<BrokerOverviewTab connectionId="conn-1"/>);
+ expect(await screen.findByRole("heading",{name:"No topic sample available"})).toBeInTheDocument();expect(screen.queryByText(/namespace has no topics/i)).not.toBeInTheDocument();
 });

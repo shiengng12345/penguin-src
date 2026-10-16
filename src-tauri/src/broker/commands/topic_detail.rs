@@ -67,11 +67,15 @@ use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::anomaly::{self, Anomaly, AnomalyKind, IndeterminateCheck};
 use crate::broker::envelope::{BrokerError, BrokerErrorCode, BrokerSource, ResultEnvelope};
 use crate::broker::internal_stats::{self, InternalStats};
-use crate::broker::ports::{BrokerAdmin, TopicRef};
+use crate::broker::observe::{
+    observe_status_for_error, ObserveFreshness, ObserveStatus, ObserveValue,
+};
+use crate::broker::ports::{BrokerAdmin, PartitionedStatsMode, TopicRef};
 use crate::broker::stats::{self, TopicStats};
 use crate::broker::store::ConnectionRow;
 use crate::broker::topic_folding::{PageQueryDto, TopicSummaryDto};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{load_row, resolve_secret};
 
@@ -88,6 +92,344 @@ pub const OLDEST_BACKLOG_THRESHOLD_SECS: i64 = 3600;
 /// costs one topic-list call plus 100 stats calls, never 10k — see the
 /// module doc.
 pub const MAX_OVERVIEW_TOPICS_SAMPLED: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NamespacePolicyScope {
+    Namespace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NamespacePolicyKind {
+    Retention,
+    MessageTtl,
+    BacklogQuotaMap,
+}
+
+/// B1 preserves the Broker's schema payload verbatim because the target
+/// Broker version/shape is not yet SRE-whitelisted. `reported_version` is
+/// optional evidence from the payload; its absence is not version zero.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchemaObservationDto {
+    /// Schema versions are broker-controlled `u64` values. Keep the IPC
+    /// representation precision-safe for the same reason as topic counters.
+    #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
+    pub requested_version: Option<u64>,
+    #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
+    pub reported_version: Option<u64>,
+    pub raw: Value,
+}
+
+/// Namespace policy responses remain explicitly scoped to the namespace.
+/// The raw JSON is retained because the target Broker's exact policy shape is
+/// synthetic-unverified in this phase; missing policy fields are not filled
+/// with zeroes or empty maps.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamespacePolicyDto {
+    pub scope: NamespacePolicyScope,
+    pub kind: NamespacePolicyKind,
+    pub raw: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicObserveRequestDto {
+    #[serde(default)]
+    pub non_persistent_topics: bool,
+    #[serde(default)]
+    pub non_persistent_capability_known: bool,
+    #[serde(default)]
+    pub partition_metadata: bool,
+    #[serde(default)]
+    pub partitioned_stats_mode: Option<PartitionedStatsMode>,
+    #[serde(default)]
+    pub schema_capability_known: bool,
+    #[serde(default)]
+    pub latest_schema: bool,
+    /// Accept both the legacy numeric IPC form and the precision-safe decimal
+    /// string form. The TS contract emits the string form; accepting a number
+    /// keeps direct Rust callers and older clients backwards-compatible.
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
+    pub schema_version: Option<u64>,
+    #[serde(default)]
+    pub namespace_policies: bool,
+}
+
+fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    match value {
+        None => Ok(None),
+        Some(Value::Number(number)) => number.as_u64().map(Some).ok_or_else(|| {
+            serde::de::Error::custom("schemaVersion must be a non-negative integer")
+        }),
+        Some(Value::String(version)) => version
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| serde::de::Error::custom("schemaVersion must be a decimal u64 string")),
+        Some(_) => Err(serde::de::Error::custom(
+            "schemaVersion must be a decimal u64 string or integer",
+        )),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicObserveDto {
+    pub non_persistent_topics: ObserveValue<Vec<String>>,
+    pub partition_metadata: ObserveValue<stats::TopicPartitionMetadata>,
+    pub partitioned_stats: ObserveValue<stats::PartitionedTopicStats>,
+    pub latest_schema: ObserveValue<SchemaObservationDto>,
+    pub schema_version: ObserveValue<SchemaObservationDto>,
+    pub namespace_retention: ObserveValue<NamespacePolicyDto>,
+    pub namespace_message_ttl: ObserveValue<NamespacePolicyDto>,
+    pub namespace_backlog_quota_map: ObserveValue<NamespacePolicyDto>,
+}
+
+impl TopicObserveDto {
+    pub fn not_requested() -> Self {
+        Self {
+            non_persistent_topics: ObserveValue::not_requested(
+                "non-persistent topic list was not requested",
+            ),
+            partition_metadata: ObserveValue::not_requested("partition metadata was not requested"),
+            partitioned_stats: ObserveValue::not_requested(
+                "partitioned stats require an explicit aggregate or per-partition mode",
+            ),
+            latest_schema: ObserveValue::not_requested("latest schema was not requested"),
+            schema_version: ObserveValue::not_requested("schema version was not requested"),
+            namespace_retention: ObserveValue::not_requested(
+                "namespace retention was not requested",
+            ),
+            namespace_message_ttl: ObserveValue::not_requested(
+                "namespace message TTL was not requested",
+            ),
+            namespace_backlog_quota_map: ObserveValue::not_requested(
+                "namespace backlog quota map was not requested",
+            ),
+        }
+    }
+}
+
+/// Preserve the unverified schema response instead of projecting it into a
+/// guessed default shape. A schema response must be an object for the local
+/// DTO, but an absent `version` remains `None` and the original object is
+/// still available in `raw`.
+pub fn parse_schema_observation(
+    raw: &Value,
+    requested_version: Option<u64>,
+) -> Result<SchemaObservationDto, BrokerError> {
+    if !raw.is_object() {
+        return Err(BrokerError {
+            code: BrokerErrorCode::MalformedResponse,
+            message: "schema response must be a JSON object".to_string(),
+            retryable: false,
+        });
+    }
+    Ok(SchemaObservationDto {
+        requested_version,
+        reported_version: raw.get("version").and_then(parse_optional_u64),
+        raw: raw.clone(),
+    })
+}
+
+fn parse_optional_u64(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(value) => value.parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
+/// Policy fields are intentionally not guessed before the target Broker
+/// shape is verified. This wrapper records the policy level/kind and retains
+/// the exact JSON, including `{}` or `null` responses.
+pub fn parse_namespace_policy(
+    raw: &Value,
+    kind: NamespacePolicyKind,
+) -> Result<NamespacePolicyDto, BrokerError> {
+    Ok(NamespacePolicyDto {
+        scope: NamespacePolicyScope::Namespace,
+        kind,
+        raw: raw.clone(),
+    })
+}
+
+fn observation_now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+pub(crate) fn known_observation<T>(value: T) -> ObserveValue<T> {
+    ObserveValue::known(value, ObserveFreshness::Live, observation_now())
+}
+
+pub(crate) fn observe_error_value<T>(
+    error: &BrokerError,
+    capability_known_unsupported: bool,
+) -> ObserveValue<T> {
+    let reason = format!("{:?}: {}", error.code, error.message);
+    match observe_status_for_error(error, capability_known_unsupported) {
+        ObserveStatus::Unauthorized => ObserveValue::unauthorized(reason),
+        ObserveStatus::Forbidden => ObserveValue::forbidden(reason),
+        ObserveStatus::Unsupported => ObserveValue::unsupported(reason, None, None),
+        ObserveStatus::NotRequested => ObserveValue::not_requested(reason),
+        ObserveStatus::Known | ObserveStatus::Unknown => ObserveValue::unknown(reason),
+    }
+}
+
+fn malformed_observation<T>(error: BrokerError) -> ObserveValue<T> {
+    observe_error_value(&error, false)
+}
+
+/// Performs only the B1 reads explicitly selected by the request. Every
+/// operation below calls the BrokerAdmin port; no command builds a path.
+pub async fn build_topic_detail_with_observe(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+    request: &TopicObserveRequestDto,
+) -> Result<TopicDetailDto, BrokerError> {
+    let mut detail = build_topic_detail(admin, topic_ref).await?;
+    detail.observe = build_topic_observations(admin, topic_ref, request).await;
+    Ok(detail)
+}
+
+pub async fn build_topic_observations(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+    request: &TopicObserveRequestDto,
+) -> TopicObserveDto {
+    let mut result = TopicObserveDto::not_requested();
+
+    if request.non_persistent_topics {
+        result.non_persistent_topics = if request.non_persistent_capability_known {
+            match admin
+                .list_non_persistent_topics(&topic_ref.tenant, &topic_ref.namespace)
+                .await
+            {
+                Ok(value) => known_observation(value),
+                Err(error) => observe_error_value(&error, false),
+            }
+        } else {
+            ObserveValue::unsupported(
+                "non-persistent topic-list capability is not established; request not sent",
+                None,
+                None,
+            )
+        };
+    }
+
+    if request.partition_metadata {
+        result.partition_metadata = if topic_ref.persistent {
+            match admin.get_topic_partition_metadata(topic_ref).await {
+                Ok(raw) => match stats::parse_topic_partition_metadata(&raw) {
+                    Ok(value) => known_observation(value),
+                    Err(error) => malformed_observation(error),
+                },
+                Err(error) => observe_error_value(&error, false),
+            }
+        } else {
+            ObserveValue::unsupported(
+                "partition metadata is only registered for persistent topics",
+                None,
+                None,
+            )
+        };
+    }
+
+    if let Some(mode) = request.partitioned_stats_mode {
+        result.partitioned_stats = if topic_ref.persistent {
+            match admin.get_topic_partitioned_stats(topic_ref, mode).await {
+                Ok(raw) => match stats::parse_partitioned_topic_stats(&raw, mode) {
+                    Ok(value) => known_observation(value),
+                    Err(error) => malformed_observation(error),
+                },
+                Err(error) => observe_error_value(&error, false),
+            }
+        } else {
+            ObserveValue::unsupported(
+                "partitioned stats are only registered for persistent topics",
+                None,
+                None,
+            )
+        };
+    }
+
+    if request.latest_schema {
+        result.latest_schema = if request.schema_capability_known {
+            match admin.get_latest_schema(topic_ref).await {
+                Ok(raw) => match parse_schema_observation(&raw, None) {
+                    Ok(value) => known_observation(value),
+                    Err(error) => malformed_observation(error),
+                },
+                Err(error) => observe_error_value(&error, false),
+            }
+        } else {
+            ObserveValue::unsupported(
+                "schema capability is not established; latest-schema request not sent",
+                None,
+                None,
+            )
+        };
+    }
+
+    if let Some(version) = request.schema_version {
+        result.schema_version = if request.schema_capability_known {
+            match admin.get_schema_version(topic_ref, version).await {
+                Ok(raw) => match parse_schema_observation(&raw, Some(version)) {
+                    Ok(value) => known_observation(value),
+                    Err(error) => malformed_observation(error),
+                },
+                Err(error) => observe_error_value(&error, false),
+            }
+        } else {
+            ObserveValue::unsupported(
+                "schema capability is not established; schema-version request not sent",
+                None,
+                None,
+            )
+        };
+    }
+
+    if request.namespace_policies {
+        result.namespace_retention = match admin
+            .get_namespace_retention(&topic_ref.tenant, &topic_ref.namespace)
+            .await
+        {
+            Ok(raw) => match parse_namespace_policy(&raw, NamespacePolicyKind::Retention) {
+                Ok(value) => known_observation(value),
+                Err(error) => malformed_observation(error),
+            },
+            Err(error) => observe_error_value(&error, false),
+        };
+        result.namespace_message_ttl = match admin
+            .get_namespace_message_ttl(&topic_ref.tenant, &topic_ref.namespace)
+            .await
+        {
+            Ok(raw) => match parse_namespace_policy(&raw, NamespacePolicyKind::MessageTtl) {
+                Ok(value) => known_observation(value),
+                Err(error) => malformed_observation(error),
+            },
+            Err(error) => observe_error_value(&error, false),
+        };
+        result.namespace_backlog_quota_map = match admin
+            .get_namespace_backlog_quota_map(&topic_ref.tenant, &topic_ref.namespace)
+            .await
+        {
+            Ok(raw) => match parse_namespace_policy(&raw, NamespacePolicyKind::BacklogQuotaMap) {
+                Ok(value) => known_observation(value),
+                Err(error) => malformed_observation(error),
+            },
+            Err(error) => observe_error_value(&error, false),
+        };
+    }
+
+    result
+}
 
 /// What `broker_get_topic_detail` returns. Mirrors `TopicDetail` in
 /// `packages/broker-contracts/src/topic-detail.ts`.
@@ -111,6 +453,7 @@ pub struct TopicDetailDto {
     pub internal: InternalStats,
     pub anomalies: Vec<Anomaly>,
     pub indeterminate: Vec<IndeterminateCheck>,
+    pub observe: TopicObserveDto,
 }
 
 /// What `broker_get_overview` returns. Mirrors `OverviewReport` in
@@ -160,7 +503,11 @@ pub async fn build_topic_detail(
     let raw_internal = admin.get_topic_internal_stats(topic_ref).await?;
     let parsed_internal = internal_stats::parse_internal_stats(&raw_internal)?;
 
-    let anomalies = anomaly::derive_anomalies(&topic_ref.topic, &parsed_stats, OLDEST_BACKLOG_THRESHOLD_SECS);
+    let anomalies = anomaly::derive_anomalies(
+        &topic_ref.topic,
+        &parsed_stats,
+        OLDEST_BACKLOG_THRESHOLD_SECS,
+    );
     let indeterminate = anomaly::derive_indeterminate_checks(&topic_ref.topic, &parsed_stats);
 
     Ok(TopicDetailDto {
@@ -169,6 +516,7 @@ pub async fn build_topic_detail(
         internal: parsed_internal,
         anomalies,
         indeterminate,
+        observe: TopicObserveDto::not_requested(),
     })
 }
 
@@ -182,11 +530,54 @@ pub async fn broker_get_topic_detail(
 ) -> Result<ResultEnvelope<TopicDetailDto>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = PulsarAdminRest::new(row.admin_url.clone(), row.timeout_ms as u64, row.tls_verify, token)
-        .map_err(|e| e.message)?;
+    let admin = PulsarAdminRest::new_with_ca(
+        row.admin_url.clone(),
+        row.timeout_ms as u64,
+        row.tls_verify,
+        token,
+        row.tls_ca_path.as_deref(),
+    )
+    .map_err(|e| e.message)?;
 
-    let topic_ref = TopicRef { tenant, namespace, topic, persistent };
+    let topic_ref = TopicRef {
+        tenant,
+        namespace,
+        topic,
+        persistent,
+    };
     match build_topic_detail(&admin, &topic_ref).await {
+        Ok(dto) => Ok(ResultEnvelope::ok(dto, BrokerSource::AdminRest)),
+        Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
+    }
+}
+
+#[tauri::command]
+pub async fn broker_get_topic_detail_observe(
+    connection_id: String,
+    tenant: String,
+    namespace: String,
+    topic: String,
+    persistent: bool,
+    request: TopicObserveRequestDto,
+) -> Result<ResultEnvelope<TopicDetailDto>, String> {
+    let row = load_row(&connection_id)?;
+    let token = resolve_secret(row.secret_handle_id.as_deref())?;
+    let admin = PulsarAdminRest::new_with_ca(
+        row.admin_url.clone(),
+        row.timeout_ms as u64,
+        row.tls_verify,
+        token,
+        row.tls_ca_path.as_deref(),
+    )
+    .map_err(|e| e.message)?;
+
+    let topic_ref = TopicRef {
+        tenant,
+        namespace,
+        topic,
+        persistent,
+    };
+    match build_topic_detail_with_observe(&admin, &topic_ref, &request).await {
         Ok(dto) => Ok(ResultEnvelope::ok(dto, BrokerSource::AdminRest)),
         Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
     }
@@ -224,7 +615,9 @@ fn capability_probe_anomaly(scope: &str, probe: Result<String, BrokerError>) -> 
 }
 
 #[tauri::command]
-pub async fn broker_get_overview(connection_id: String) -> Result<ResultEnvelope<OverviewReportDto>, String> {
+pub async fn broker_get_overview(
+    connection_id: String,
+) -> Result<ResultEnvelope<OverviewReportDto>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
     let conn = crate::db::open_product_db_shared()?;
@@ -250,9 +643,23 @@ pub async fn build_overview(
     // not a live number) — this is the one place `broker_get_overview` may
     // touch `broker::cache` at all. Every stats call made below this point
     // is live; see the module doc.
-    let query = PageQueryDto { offset: 0, limit: MAX_OVERVIEW_TOPICS_SAMPLED, search: None, sort_by: None, sort_dir: None };
-    let list_envelope =
-        super::topic::list_topics_through_cache(conn, row, &tenant, &namespace, &query, false, token.clone()).await?;
+    let query = PageQueryDto {
+        offset: 0,
+        limit: MAX_OVERVIEW_TOPICS_SAMPLED,
+        search: None,
+        sort_by: None,
+        sort_dir: None,
+    };
+    let list_envelope = super::topic::list_topics_through_cache(
+        conn,
+        row,
+        &tenant,
+        &namespace,
+        &query,
+        false,
+        token.clone(),
+    )
+    .await?;
 
     let Some(page) = list_envelope.data else {
         // Could not learn which topics exist at all (no cache, and the live
@@ -280,8 +687,14 @@ pub async fn build_overview(
         ));
     }
 
-    let admin = PulsarAdminRest::new(row.admin_url.clone(), row.timeout_ms as u64, row.tls_verify, token)
-        .map_err(|e| e.message)?;
+    let admin = PulsarAdminRest::new_with_ca(
+        row.admin_url.clone(),
+        row.timeout_ms as u64,
+        row.tls_verify,
+        token,
+        row.tls_ca_path.as_deref(),
+    )
+    .map_err(|e| e.message)?;
 
     let (anomalies, indeterminate, sample_warnings, topics_unavailable) =
         sample_overview(&admin, &tenant, &namespace, &page.items).await;
@@ -331,13 +744,18 @@ async fn sample_overview(
     // see the module doc for why this is `broker_version()` and not the
     // full write-capable `capability::discover`.
     let probe_result = admin.broker_version().await;
-    if let Some(anomaly) = capability_probe_anomaly(&format!("{tenant}/{namespace}"), probe_result) {
+    if let Some(anomaly) = capability_probe_anomaly(&format!("{tenant}/{namespace}"), probe_result)
+    {
         anomalies.push(anomaly);
     }
 
     for item in items {
-        let topic_ref =
-            TopicRef { tenant: item.tenant.clone(), namespace: item.namespace.clone(), topic: item.short_name.clone(), persistent: item.persistent };
+        let topic_ref = TopicRef {
+            tenant: item.tenant.clone(),
+            namespace: item.namespace.clone(),
+            topic: item.short_name.clone(),
+            persistent: item.persistent,
+        };
         match build_topic_detail(admin, &topic_ref).await {
             Ok(detail) => {
                 anomalies.extend(detail.anomalies);
@@ -347,7 +765,10 @@ async fn sample_overview(
                 // One topic's stats being unavailable does not invalidate
                 // the rest of the sample — see the module doc for why this
                 // is a warning, not an Anomaly/IndeterminateCheck.
-                warnings.push(format!("topic \"{}\": stats unavailable ({})", item.full_name, err.message));
+                warnings.push(format!(
+                    "topic \"{}\": stats unavailable ({})",
+                    item.full_name, err.message
+                ));
                 topics_unavailable += 1;
             }
         }

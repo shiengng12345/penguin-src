@@ -10,7 +10,7 @@
 // re-run so the connection list's status/version columns reflect the
 // connection an operator is about to act on rather than stale data from
 // whenever it was last tested.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BrokerConnection, BrokerConnectionDraft } from "@penguin/broker-contracts";
 import { deleteConnection, listConnections, testConnection, upsertConnection } from "@/lib/broker-client";
 import { getPersistedValue, setPersistedValue, deletePersistedValue } from "@/lib/app-persistence";
@@ -36,21 +36,35 @@ export function useBrokerConnections(): UseBrokerConnectionsResult {
   );
   const [state, setState] = useState<DataTableState>("loading");
   const [error, setError] = useState<string | undefined>(undefined);
+  const refreshSequence = useRef(0);
+  const mounted = useRef(true);
 
   const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current;
     try {
       const rows = await listConnections();
+      if (!mounted.current || sequence !== refreshSequence.current) return;
       setConnections(rows);
       setError(undefined);
       setState(rows.length === 0 ? "empty" : "ready");
+      setActiveIdState((current) => {
+        if (current && !rows.some((row) => row.id === current)) {
+          deletePersistedValue(ACTIVE_CONNECTION_KEY);
+          return null;
+        }
+        return current;
+      });
     } catch (err) {
+      if (!mounted.current || sequence !== refreshSequence.current) return;
       setError(err instanceof Error ? err.message : String(err));
       setState("error");
     }
   }, []);
 
   useEffect(() => {
+    mounted.current = true;
     void refresh();
+    return () => { mounted.current = false; refreshSequence.current += 1; };
   }, [refresh]);
 
   const setActive = useCallback((id: string | null) => {

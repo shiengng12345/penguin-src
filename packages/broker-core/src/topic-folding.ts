@@ -2,10 +2,40 @@
 import type { TopicSummary } from "@penguin/broker-contracts";
 
 const PARTITION_SUFFIX = /-partition-(\d+)$/;
+const MAX_U64 = 18_446_744_073_709_551_615n;
+const UTF8_ENCODER = new TextEncoder();
+
+interface PartitionSuffix {
+  parent: string;
+  index: bigint;
+}
+
+function parsePartitionSuffix(name: string): PartitionSuffix | null {
+  const match = name.match(PARTITION_SUFFIX);
+  if (!match || match.index === undefined) return null;
+  const index = BigInt(match[1]);
+  if (index > MAX_U64) return null;
+  return { parent: name.slice(0, match.index), index };
+}
+
+/** Rust's `String::cmp` compares UTF-8 bytes. JavaScript's `<` and
+ * `localeCompare` do not guarantee that order for non-ASCII or locale data,
+ * so the two implementations use this explicit deterministic comparator. */
+function compareUtf8Bytes(left: string, right: string): number {
+  const a = UTF8_ENCODER.encode(left);
+  const b = UTF8_ENCODER.encode(right);
+  const length = Math.min(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return a.length - b.length;
+}
 
 function parse(fullName: string): Omit<TopicSummary, "partitions" | "partitionNames"> {
   // persistent://tenant/namespace/short
-  const [scheme, rest] = fullName.split("://");
+  const separator = fullName.indexOf("://");
+  const scheme = separator >= 0 ? fullName.slice(0, separator) : fullName;
+  const rest = separator >= 0 ? fullName.slice(separator + 3) : "";
   const [tenant, namespace, ...shortParts] = (rest ?? "").split("/");
   return {
     fullName,
@@ -28,10 +58,21 @@ export function foldTopics(allTopics: string[], partitionedTopics: string[]): To
   const parents = new Set(partitionedTopics);
   const byParent = new Map<string, string[]>();
   const standalone: string[] = [];
+  const seenTopics = new Set<string>();
 
   for (const name of allTopics) {
-    const match = name.match(PARTITION_SUFFIX);
-    const candidateParent = match ? name.replace(PARTITION_SUFFIX, "") : null;
+    // Admin REST arrays can repeat entries during a concurrent topology
+    // change. A raw topic name is one physical identity, so consume it once.
+    if (seenTopics.has(name)) continue;
+    seenTopics.add(name);
+
+    // Some brokers return both the logical parent and its expanded
+    // partitions. The parent is represented by the folded row below; keeping
+    // it as a standalone row would duplicate one logical topic.
+    if (parents.has(name)) continue;
+
+    const suffix = parsePartitionSuffix(name);
+    const candidateParent = suffix?.parent ?? null;
 
     if (candidateParent && parents.has(candidateParent)) {
       const list = byParent.get(candidateParent) ?? [];
@@ -52,9 +93,9 @@ export function foldTopics(allTopics: string[], partitionedTopics: string[]): To
     // Rust port: this relies on Array.prototype.sort being a STABLE sort
     // (guaranteed by spec since ES2019). Use `sort_by`, not `sort_unstable_by`.
     const partitionNames = (byParent.get(parent) ?? []).sort((a, b) => {
-      const ai = Number(a.match(PARTITION_SUFFIX)?.[1] ?? 0);
-      const bi = Number(b.match(PARTITION_SUFFIX)?.[1] ?? 0);
-      return ai - bi;
+      const ai = parsePartitionSuffix(a)?.index ?? 0n;
+      const bi = parsePartitionSuffix(b)?.index ?? 0n;
+      return ai < bi ? -1 : ai > bi ? 1 : 0;
     });
     // A `/partitioned` entry with no matching expanded partitions in
     // `allTopics` (e.g. Admin REST returned it but the topic list call raced
@@ -65,11 +106,5 @@ export function foldTopics(allTopics: string[], partitionedTopics: string[]): To
     folded.push({ ...parse(parent), partitions: partitionNames.length, partitionNames });
   }
 
-  // `localeCompare` is locale-aware collation, not byte order. Rust's default
-  // `Ord` on `String` IS byte order. The Rust port must pick one explicitly
-  // (most likely byte order, to match Rust idiom) and both sides must agree
-  // on which one is "the" order, since callers may depend on it.
-  // Also relies on `Array.prototype.sort`'s stability guarantee (ES2019+) —
-  // Rust must use `sort_by`, not `sort_unstable_by`.
-  return folded.sort((a, b) => a.fullName.localeCompare(b.fullName));
+  return folded.sort((a, b) => compareUtf8Bytes(a.fullName, b.fullName));
 }

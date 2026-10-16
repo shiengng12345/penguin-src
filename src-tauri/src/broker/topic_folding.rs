@@ -6,11 +6,10 @@
 //!    rule for `<` between two `string | number` values. Rust has no such
 //!    coercion, so [`SortValue`] carries an explicit variant per type and
 //!    [`compare_sort_values`] matches on it rather than comparing blindly.
-//! 2. `topic-folding.ts`'s final sort uses `localeCompare` — locale-aware
-//!    collation, not byte order. Rust's default `Ord` on `String` IS byte
-//!    order. This port picks byte order deliberately (Rust's idiom, and
-//!    deterministic without locale data); `packages/broker-contracts` and
-//!    the TypeScript side must agree this is "the" order.
+//! 2. Topic folding uses explicit UTF-8 byte order in both languages. Rust's
+//!    default `Ord` on `String` is byte order, while JavaScript's
+//!    `localeCompare` depends on locale data; the TypeScript port uses a
+//!    `TextEncoder` comparator to match Rust deterministically.
 //! 3. Both TS files depend on `Array.prototype.sort`'s ES2019+ stability
 //!    guarantee (equal-key items keep their relative order). This port uses
 //!    `sort_by` / `sort_by_key` throughout — never `sort_unstable_by` — to
@@ -28,7 +27,7 @@ pub struct PageQueryDto {
     pub sort_dir: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicSummaryDto {
     pub full_name: String,
@@ -103,8 +102,23 @@ pub fn fold_topics(all_topics: &[String], partitioned_topics: &[String]) -> Vec<
     let parents: HashSet<&str> = partitioned_topics.iter().map(String::as_str).collect();
     let mut by_parent: HashMap<&str, Vec<String>> = HashMap::new();
     let mut standalone: Vec<String> = Vec::new();
+    let mut seen_topics: HashSet<&str> = HashSet::new();
 
     for name in all_topics {
+        // Admin REST arrays can repeat entries during a concurrent topology
+        // change. A raw topic name is one physical identity, so consume it
+        // once before deciding whether it belongs to a logical parent.
+        if !seen_topics.insert(name.as_str()) {
+            continue;
+        }
+
+        // Some brokers may return both the logical parent and its expanded
+        // partitions. The parent is represented exactly once by the folded
+        // row below; keeping it here would create a duplicate logical row.
+        if parents.contains(name.as_str()) {
+            continue;
+        }
+
         let candidate_parent = partition_suffix(name).map(|(parent, _)| parent);
         match candidate_parent {
             Some(parent) if parents.contains(parent) => {
@@ -114,8 +128,10 @@ pub fn fold_topics(all_topics: &[String], partitioned_topics: &[String]) -> Vec<
         }
     }
 
-    let mut folded: Vec<TopicSummaryDto> =
-        standalone.into_iter().map(|name| to_summary(&name, 0, Vec::new())).collect();
+    let mut folded: Vec<TopicSummaryDto> = standalone
+        .into_iter()
+        .map(|name| to_summary(&name, 0, Vec::new()))
+        .collect();
 
     for &parent in &parents {
         let mut partition_names = by_parent.remove(parent).unwrap_or_default();
@@ -155,7 +171,9 @@ fn sort_value<'a>(item: &'a TopicSummaryDto, key: &str) -> SortValue<'a> {
 fn compare_sort_values(a: &SortValue, b: &SortValue) -> std::cmp::Ordering {
     match (a, b) {
         (SortValue::Str(x), SortValue::Str(y)) => x.cmp(y),
-        (SortValue::Num(x), SortValue::Num(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+        (SortValue::Num(x), SortValue::Num(y)) => {
+            x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)
+        }
         // `sort_value` always returns one variant per key, so the variants
         // never actually mismatch in practice; no JS-style coercion here.
         _ => std::cmp::Ordering::Equal,
@@ -182,7 +200,11 @@ pub fn paginate(items: Vec<TopicSummaryDto>, query: &PageQueryDto) -> PageDto<To
         // `sort_by` (stable), never `sort_unstable_by` — module doc point 3.
         working.sort_by(|a, b| {
             let ord = compare_sort_values(&sort_value(a, sort_by), &sort_value(b, sort_by));
-            if desc { ord.reverse() } else { ord }
+            if desc {
+                ord.reverse()
+            } else {
+                ord
+            }
         });
     }
 
@@ -198,15 +220,47 @@ pub fn paginate(items: Vec<TopicSummaryDto>, query: &PageQueryDto) -> PageDto<To
     let limit = query.limit.max(1);
     let items = working.into_iter().skip(offset).take(limit).collect();
 
-    PageDto { items, total, offset, limit }
+    PageDto {
+        items,
+        total,
+        offset,
+        limit,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[derive(Debug, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct FoldingParityFixture {
+        all_topics: Vec<String>,
+        partitioned_topics: Vec<String>,
+        expected: Vec<TopicSummaryDto>,
+    }
+
     fn topics(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn shared_rust_typescript_folding_fixture_matches_expected_output() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/broker/topic-folding-parity.json"
+        );
+        let raw = std::fs::read_to_string(path).expect("shared folding fixture must exist");
+        let fixtures: Vec<FoldingParityFixture> =
+            serde_json::from_str(&raw).expect("shared folding fixture must be valid JSON");
+
+        for fixture in fixtures {
+            assert_eq!(
+                fold_topics(&fixture.all_topics, &fixture.partitioned_topics),
+                fixture.expected,
+                "Rust folding output diverged from the shared fixture"
+            );
+        }
     }
 
     #[test]
@@ -219,7 +273,11 @@ mod tests {
         ]);
         let partitioned = topics(&["persistent://public/default/events"]);
         let folded = fold_topics(&listed, &partitioned);
-        assert_eq!(folded.len(), 2, "4 listed entries collapse to 2 logical topics");
+        assert_eq!(
+            folded.len(),
+            2,
+            "4 listed entries collapse to 2 logical topics"
+        );
 
         let events = folded.iter().find(|t| t.short_name == "events").unwrap();
         assert_eq!(events.partitions, 3);
@@ -268,11 +326,17 @@ mod tests {
         let listed = topics(&["persistent://public/default/events-partition-0"]);
         let folded = fold_topics(&listed, &[]);
         assert_eq!(folded.len(), 1);
-        assert_eq!(folded[0].full_name, "persistent://public/default/events-partition-0");
+        assert_eq!(
+            folded[0].full_name,
+            "persistent://public/default/events-partition-0"
+        );
         assert_eq!(folded[0].short_name, "events-partition-0");
         assert_eq!(folded[0].partitions, 0);
         assert!(folded[0].partition_names.is_empty());
-        assert!(folded.iter().all(|t| t.short_name != "events"), "no phantom parent row");
+        assert!(
+            folded.iter().all(|t| t.short_name != "events"),
+            "no phantom parent row"
+        );
     }
 
     #[test]
@@ -284,14 +348,89 @@ mod tests {
         assert!(folded[0].partition_names.is_empty());
     }
 
+    #[test]
+    fn a_parent_and_duplicate_expanded_partitions_produce_one_logical_row() {
+        let listed = topics(&[
+            "persistent://public/default/events",
+            "persistent://public/default/events",
+            "persistent://public/default/events-partition-0",
+            "persistent://public/default/events-partition-0",
+            "persistent://public/default/events-partition-1",
+        ]);
+        let folded = fold_topics(
+            &listed,
+            &topics(&[
+                "persistent://public/default/events",
+                "persistent://public/default/events",
+            ]),
+        );
+
+        assert_eq!(
+            folded.len(),
+            1,
+            "parent and duplicate children cannot be duplicate rows"
+        );
+        assert_eq!(folded[0].full_name, "persistent://public/default/events");
+        assert_eq!(folded[0].partitions, 2);
+        assert_eq!(
+            folded[0].partition_names,
+            topics(&[
+                "persistent://public/default/events-partition-0",
+                "persistent://public/default/events-partition-1",
+            ])
+        );
+    }
+
+    #[test]
+    fn malformed_partition_suffixes_remain_explicit_and_non_persistent_topics_do_not_cross_fold() {
+        let listed = topics(&[
+            "persistent://public/default/events-partition-",
+            "persistent://public/default/events-partition-x",
+            "non-persistent://public/default/events",
+            "non-persistent://public/default/events-partition-0",
+        ]);
+        let folded = fold_topics(&listed, &topics(&["persistent://public/default/events"]));
+
+        assert!(folded.iter().any(|topic| {
+            topic.full_name == "persistent://public/default/events-partition-"
+                && topic.partitions == 0
+        }));
+        assert!(folded.iter().any(|topic| {
+            topic.full_name == "persistent://public/default/events-partition-x"
+                && topic.partitions == 0
+        }));
+        assert!(folded.iter().any(|topic| {
+            topic.full_name == "non-persistent://public/default/events"
+                && !topic.persistent
+                && topic.partitions == 0
+        }));
+        assert!(folded.iter().any(|topic| {
+            topic.full_name == "non-persistent://public/default/events-partition-0"
+                && !topic.persistent
+                && topic.partitions == 0
+        }));
+    }
+
     fn sample_page(n: usize) -> Vec<TopicSummaryDto> {
         (0..n)
-            .map(|i| to_summary(&format!("persistent://public/default/topic-{i:03}"), 0, Vec::new()))
+            .map(|i| {
+                to_summary(
+                    &format!("persistent://public/default/topic-{i:03}"),
+                    0,
+                    Vec::new(),
+                )
+            })
             .collect()
     }
 
     fn query(offset: usize, limit: usize) -> PageQueryDto {
-        PageQueryDto { offset, limit, search: None, sort_by: None, sort_dir: None }
+        PageQueryDto {
+            offset,
+            limit,
+            search: None,
+            sort_by: None,
+            sort_dir: None,
+        }
     }
 
     #[test]
@@ -336,7 +475,10 @@ mod tests {
             item.partitions = i;
         }
         let page = paginate(items, &q);
-        assert_eq!(page.items.iter().map(|t| t.partitions).collect::<Vec<_>>(), vec![4, 3, 2]);
+        assert_eq!(
+            page.items.iter().map(|t| t.partitions).collect::<Vec<_>>(),
+            vec![4, 3, 2]
+        );
     }
 
     #[test]

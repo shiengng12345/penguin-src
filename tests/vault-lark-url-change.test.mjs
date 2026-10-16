@@ -46,6 +46,7 @@ async function loadSaveLarkUrl(seed) {
       export const useAppStore = { getState: () => state };
     `,
     "@/lib/sidecar": 'export const NODE_PATH_SETUP = "";',
+    "@/lib/owned-child": "export const getOwnedChildContext = async () => null; export const runOwnedLark = () => { throw new Error('unexpected owned branch'); };",
     "./vault-storage": `
       export function parseVaultJson() { return { success: true, projects: [] }; }
       export function persistVaultToDisk() { return { success: true }; }

@@ -1,114 +1,154 @@
+#[cfg(not(fuzzing))]
 use std::fs;
-use std::path::PathBuf;
+#[cfg(not(fuzzing))]
 use tauri::Manager;
 
+// The production library is also the Tauri desktop crate, whose cdylib/staticlib
+// outputs cannot be linked with libFuzzer's coverage runtime on macOS. Fuzz
+// targets still compile the exact production broker parser sources, but expose
+// only their dependency-light module graph under cfg(fuzzing). This keeps the
+// fuzz harness focused on parser behavior instead of forcing WebKit/AppKit and
+// every desktop command into the fuzz binary.
+#[cfg(not(fuzzing))]
 pub mod broker;
+#[cfg(fuzzing)]
+pub mod broker {
+    #[path = "adapters/pulsar/batch_frame.rs"]
+    pub mod batch_frame;
+    #[path = "envelope.rs"]
+    pub mod envelope;
+    #[path = "ports.rs"]
+    pub mod ports;
+    #[path = "adapters/pulsar/producer_input.rs"]
+    pub mod producer_input;
+    #[path = "stats.rs"]
+    pub mod stats;
+    #[path = "stats_sentinels.rs"]
+    mod stats_sentinels;
+    #[path = "stats_wire.rs"]
+    mod stats_wire;
+    #[path = "wire_u64.rs"]
+    mod wire_u64;
+}
+
+#[cfg(not(fuzzing))]
+mod app_paths;
+#[cfg(all(not(fuzzing), test))]
+mod app_paths_tests;
+#[cfg(not(fuzzing))]
 pub mod db;
+#[cfg(not(fuzzing))]
 mod inline_webview;
+#[cfg(not(fuzzing))]
 mod knowledge;
+#[cfg(not(fuzzing))]
 mod mcp;
+#[cfg(all(test, unix))]
+mod owned_packages_tests;
+#[cfg(not(fuzzing))]
 mod packages;
+#[cfg(not(fuzzing))]
+mod png_clipboard;
+#[cfg(not(fuzzing))]
 mod proxy;
+#[cfg(not(fuzzing))]
 mod registry;
+#[cfg(not(fuzzing))]
 mod registry_search;
+#[cfg(not(fuzzing))]
 mod rest;
+#[cfg(not(fuzzing))]
 mod runtime;
+#[cfg(not(fuzzing))]
+mod startup;
+#[cfg(not(fuzzing))]
 mod wallpaper;
 
+#[cfg(not(fuzzing))]
 pub use packages::{InstalledPackage, ProtoFile};
+#[cfg(not(fuzzing))]
 pub use proxy::{HttpProxyRequest, HttpProxyResponse};
 
+#[cfg(not(fuzzing))]
 #[tauri::command]
-fn read_config<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> String {
-    let mut paths_to_try: Vec<PathBuf> = Vec::new();
-
-    if let Some(home) = dirs::home_dir() {
-        paths_to_try.push(home.join(".penguin").join("config.json"));
-        paths_to_try.push(home.join(".penguin.config.json"));
-        // Legacy: users who still have the pre-rename file in their home.
-        paths_to_try.push(home.join(".pengvi.config.json"));
+fn read_config<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Result<String, String> {
+    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    if app_paths::uses_owned_home() {
+        // Missing/invalid fixture inputs must never fall through to product,
+        // bundled, cwd or executable-adjacent configuration.
+        return app_paths::owned_configuration_response(app_paths::read_owned_configuration());
     }
-
-    if let Ok(resource_dir) = app.path().resource_dir() {
-        // Tauri rewrites `../foo` resource paths to `_up_/foo` inside the
-        // bundled .app's Resources dir, so users installing the shipped DMG
-        // need this path probed first. Without it the env dropdown comes up
-        // empty for everyone except the developer who has the file in $HOME.
-        paths_to_try.push(resource_dir.join("_up_").join(".penguin.config.json"));
-        paths_to_try.push(resource_dir.join("_up_").join(".pengvi.config.json"));
-        paths_to_try.push(resource_dir.join(".penguin.config.json"));
-        paths_to_try.push(resource_dir.join(".pengvi.config.json"));
-    }
-
-    if let Ok(cwd) = std::env::current_dir() {
-        paths_to_try.push(cwd.join(".penguin.config.json"));
-    }
-
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            paths_to_try.push(parent.join(".penguin.config.json"));
-            if let Some(grandparent) = parent.parent() {
-                paths_to_try.push(grandparent.join(".penguin.config.json"));
-                paths_to_try.push(
-                    grandparent
-                        .join("Resources")
-                        .join("_up_")
-                        .join(".penguin.config.json"),
-                );
-                paths_to_try.push(grandparent.join("Resources").join(".penguin.config.json"));
-            }
-        }
-    }
+    let paths_to_try = app_paths::configuration_candidates(
+        app_paths::home_dir(),
+        app.path().resource_dir().ok(),
+        std::env::current_dir().ok(),
+        std::env::current_exe().ok(),
+    );
 
     for path in &paths_to_try {
         if path.exists() {
             if let Ok(content) = fs::read_to_string(path) {
-                return content;
+                return Ok(content);
             }
         }
     }
 
-    String::new()
+    Ok(String::new())
 }
 
+#[cfg(not(fuzzing))]
 #[tauri::command]
-fn copy_png_to_clipboard(base64_data: String) -> Result<(), String> {
-    use base64::Engine;
-    let png_bytes = base64::engine::general_purpose::STANDARD
-        .decode(&base64_data)
-        .map_err(|e| e.to_string())?;
+fn copy_png_to_clipboard(
+    base64_data: String,
+    clipboard: tauri::State<'_, png_clipboard::OwnedClipboard>,
+) -> Result<(), String> {
+    png_clipboard::copy_png(&base64_data, clipboard.inner())
+}
 
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let tmp_path = format!("/tmp/penguin-doc-{}.png", millis);
+#[cfg(not(fuzzing))]
+#[tauri::command]
+fn copy_text_to_clipboard(
+    app: tauri::AppHandle,
+    text: String,
+    clipboard: tauri::State<'_, png_clipboard::OwnedClipboard>,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
 
-    std::fs::write(&tmp_path, &png_bytes).map_err(|e| e.to_string())?;
-
-    let output = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(format!(
-            "set the clipboard to (read (POSIX file \"{}\") as \u{00AB}class PNGf\u{00BB})",
-            tmp_path
-        ))
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    let _ = std::fs::remove_file(&tmp_path);
-
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&output.stderr).to_string())
-    }
+    png_clipboard::copy_text(&text, clipboard.inner(), |text| {
+        app.clipboard()
+            .write_text(text)
+            .map_err(|error| error.to_string())
+    })
 }
 
 // Tauri-spawned processes inherit launchd's bare PATH, missing tools like
 // lark-cli / pnpm global / nvm-installed npm. Login shells (`zsh -l`) source
 // .zprofile but not .zshrc, where most users put PATH/nvm/fnm init — so we
 // run an interactive+login shell once at startup and pin the result.
+#[cfg(not(fuzzing))]
 fn capture_user_path() -> Option<String> {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if app_paths::uses_owned_home() {
+        let io = app_paths::owned_io::OwnedHomeIo::from_environment().ok()?;
+        // Use zsh's actual independently sourced login/interactive profiles.
+        // -d suppresses later system rc files; /etc/zshenv is an unavoidable
+        // system-tool startup dependency. HOME/ZDOTDIR remain the checked home.
+        let mut profiles = Vec::new();
+        for profile in [".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"] {
+            // zsh can prefer a newer compiled sidecar over the checked text.
+            if io.read(&format!("{profile}.zwc")).ok()?.is_some() { return None; }
+            let bytes = io.read(profile).ok()?;
+            if bytes.is_none() && (profile == ".zprofile" || profile == ".zshrc") { return None; }
+            profiles.push((profile, bytes));
+        }
+        let output = app_paths::child_command("/bin/zsh").ok()?.args(["-d", "-ilc", "printf %s \"$PATH\""]).output().ok()?;
+        for (profile, before) in profiles {
+            if io.read(profile).ok()? != before || io.read(&format!("{profile}.zwc")).ok()?.is_some() { return None; }
+        }
+        if !output.status.success() { return None; }
+        let value = String::from_utf8(output.stdout).ok()?;
+        return (!value.trim().is_empty()).then(|| value.trim().to_string());
+    }
     let output = std::process::Command::new("zsh")
         .args(["-ilc", "printf %s \"$PATH\""])
         .output()
@@ -125,31 +165,132 @@ fn capture_user_path() -> Option<String> {
     }
 }
 
+#[cfg(all(not(fuzzing), feature = "phase-e-native-harness"))]
+const PHASE_E_NATIVE_DIAGNOSTIC_SCRIPT: &str = r#"
+(() => {
+    if (window.__PENGUIN_PHASE_E_NATIVE_DIAGNOSTICS__) return;
+    window.__PENGUIN_PHASE_E_NATIVE_DIAGNOSTICS__ = true;
+
+    const report = async (kind, details = {}) => {
+        try {
+            const invoke = window.__TAURI_INTERNALS__?.invoke;
+            if (typeof invoke !== "function") {
+                console.error("native-js-invoke-unavailable", kind);
+                return false;
+            }
+            await invoke("phase_e_native_report", {
+                payload: {
+                    kind,
+                    phase: "E",
+                    stage: "E1",
+                    environment: "native-macos",
+                    claimClass: "diagnostic",
+                    ...details,
+                },
+            });
+            return true;
+        } catch (_) {
+            console.error("native-js-report-failed", kind);
+            return false;
+        }
+    };
+
+    window.addEventListener("error", (event) => {
+        void report("native-js-error", {
+            message: String(event?.message ?? "unknown"),
+            filename: String(event?.filename ?? ""),
+            line: Number(event?.lineno ?? 0),
+            column: Number(event?.colno ?? 0),
+        });
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+        void report("native-js-unhandled-rejection", {
+            reason: String(event?.reason ?? "unknown"),
+        });
+    });
+
+    const bootstrap = (attempt = 0) => {
+        if (typeof window.__TAURI_INTERNALS__?.invoke !== "function") {
+            if (attempt < 40) {
+                window.setTimeout(() => bootstrap(attempt + 1), 25);
+            } else {
+                console.error("native-js-invoke-unavailable", "native-js-bootstrap");
+            }
+            return;
+        }
+        void report("native-js-bootstrap");
+    };
+    bootstrap();
+})();
+"#;
+
+#[cfg(not(fuzzing))]
 pub fn run() {
-    packages::migrate_legacy_pengvi_dir();
-    match capture_user_path() {
+    startup::full_startup_enabled().expect("invalid owned full-startup context");
+    startup::run_product_services(packages::migrate_legacy_pengvi_dir);
+    startup::run_product_services(|| match startup::task("capture_user_path", || capture_user_path().ok_or_else(|| "PATH profile capture failed".into())).ok() {
         Some(user_path) => std::env::set_var("PATH", user_path),
         None => eprintln!(
             "[pengvi] warning: could not capture user PATH from zsh -ilc; \
              subprocess will use bundled NODE_PATH_SETUP fallback only"
         ),
-    }
-    tauri::Builder::default()
+    });
+    startup::run_product_services(knowledge::cleanup_legacy_orphan_watchers);
+    #[cfg(feature = "phase-e-native-harness")]
+    broker::phase_e_native::phase_e_native_process_started();
+
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(png_clipboard::OwnedClipboard::default())
         .manage(knowledge::WatchRegistry::default())
         .manage(knowledge::QueryRuntimeState::default())
         .manage(runtime::new_state())
-        .manage(wallpaper::WallpaperManager::default())
+        .manage(wallpaper::WallpaperManager::default());
+
+    #[cfg(feature = "phase-e-native-harness")]
+    let builder = builder.on_page_load(|webview, payload| {
+        broker::phase_e_native::phase_e_native_page_load(
+            webview.label(),
+            &format!("{:?}", payload.event()),
+            payload.url().as_str(),
+        );
+        if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+            if let Err(error) = webview.eval(PHASE_E_NATIVE_DIAGNOSTIC_SCRIPT) {
+                broker::phase_e_native::phase_e_native_eval_failed(&error.to_string());
+            }
+            if let Some(script) = broker::phase_e_native::clipboard_probe_script(webview.label()) {
+                if let Err(error) = webview.eval(&script) {
+                    broker::phase_e_native::phase_e_native_eval_failed(&error.to_string());
+                }
+            }
+        }
+    });
+
+    builder
         .setup(|app| {
+            // The native Phase E runner normally starts the unsigned app through
+            // LaunchServices, but a fresh WebView can still attach in a
+            // background application state even though the process and page
+            // are alive. Make the measurement window genuinely visible and
+            // focused; this is feature-gated and therefore cannot change the
+            // shipped product startup behavior.
+            #[cfg(feature = "phase-e-native-harness")]
+            if let Some(window) = app.get_webview_window("main") {
+                window.show()?;
+                window.set_focus()?;
+            }
+
             // WAL maintenance off the main thread: fold + truncate the WAL
             // once per launch so it can't silently grow to multiples of the
             // main DB again (checkpoint starvation under long-lived readers).
-            std::thread::spawn(db::checkpoint_product_db);
+            startup::run_product_services(|| {
+                std::thread::spawn(db::checkpoint_product_db);
+            });
 
             // macOS' default menu binds ⌘W to "Close Window", which quits this
             // single-window app before the webview ever sees the key. Replace it
@@ -214,31 +355,36 @@ pub fn run() {
                         &PredefinedMenuItem::maximize(h, None)?,
                     ],
                 )?;
-                let menu = Menu::with_items(
-                    h,
-                    &[&app_menu, &edit_menu, &view_menu, &window_menu],
-                )?;
+                let menu = Menu::with_items(h, &[&app_menu, &edit_menu, &view_menu, &window_menu])?;
                 app.set_menu(menu)?;
             }
-            packages::start_package_watcher(app.handle().clone());
+            startup::run_product_services(|| {
+                packages::start_package_watcher(app.handle().clone());
+            });
             // Install one verified, immutable CLI+MCP generation before the
             // background warmup and launcher migration can resolve it.
-            knowledge::sync_knowledge_runtime_on_startup(app.handle().clone());
+            startup::run_product_services(|| {
+                knowledge::sync_knowledge_runtime_on_startup(app.handle().clone());
+            });
             // Warm the knowledge CLI (node resolution + cold-start + DB) in the
             // background so first entry into the Wiki isn't slow (perf).
-            knowledge::prewarm(app.handle().clone());
+            startup::run_product_services(|| knowledge::prewarm(app.handle().clone()));
             // Auto-install the `penguin` CLI onto ~/.local/bin so a fresh user can
             // use it in a terminal without any manual step (no chicken-and-egg
             // `penguin install`). Idempotent, off-main-thread, self-healing.
-            knowledge::install_cli_command(app.handle().clone());
+            startup::run_product_services(|| knowledge::install_cli_command(app.handle().clone()));
             // Refresh ~/.penguin/mcp/ from the installed bundle on every launch
             // so app updates reach Claude/Codex without the user opening
             // Settings. Idempotent (copy-if-different), off the main thread.
-            mcp::sync_stable_mcp_server_on_startup(app.handle().clone());
+            startup::run_product_services(|| {
+                mcp::sync_stable_mcp_server_on_startup(app.handle().clone());
+            });
             // Bring back the repos the user chose to live-index — watchers are
             // killed on app exit, and before this nothing restarted them, so
             // every launch silently ran with a progressively staler graph.
-            knowledge::restore_watch_autostart(app.handle().clone());
+            startup::run_product_services(|| {
+                knowledge::restore_watch_autostart(app.handle().clone())
+            });
             // Runtime Manager: if the persisted policy is "on startup", the
             // frontend calls runtime_set_prevent_sleep after hydrating settings.
             // No blocking DB read here — startup stays fast. (Frontend drives.)
@@ -246,6 +392,8 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_paths::application_child_context,
+            app_paths::owned_lark_command,
             knowledge::knowledge_query,
             knowledge::knowledge_query_once,
             knowledge::knowledge_query_canonical,
@@ -274,6 +422,7 @@ pub fn run() {
             packages::read_package_bundle,
             packages::clear_all_packages,
             copy_png_to_clipboard,
+            copy_text_to_clipboard,
             db::db_set_app_value,
             db::db_get_app_value,
             db::db_list_app_values,
@@ -332,20 +481,65 @@ pub fn run() {
             broker::commands::broker_delete_connection,
             broker::commands::broker_test_connection,
             broker::commands::broker_list_topics,
+            broker::commands::broker_list_non_persistent_topics,
             broker::commands::broker_list_tenants,
             broker::commands::broker_list_namespaces,
             broker::commands::broker_get_topic_detail,
+            broker::commands::broker_get_topic_detail_observe,
             broker::commands::broker_get_overview,
+            broker::commands::broker_send_prepare,
+            broker::commands::broker_send_execute,
+            broker::commands::broker_cancel_send,
+            broker::commands::broker_list_send_history,
+            broker::commands::broker_preview_diagnostics,
+            broker::commands::broker_export_diagnostics,
+            #[cfg(feature = "phase-e-native-harness")]
+            broker::phase_e_native::phase_e_native_report,
+            #[cfg(feature = "phase-e-native-harness")]
+            broker::phase_e_native::phase_e_normal_control,
+            #[cfg(feature = "phase-e-native-harness")]
+            broker::phase_e_native::phase_e_native_activate,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
+            // A macOS app can create a healthy window without becoming the
+            // frontmost application. Run the activation again after Tauri has
+            // entered its event loop so WebKit reports the real visible state
+            // to the native harness. This is strictly measurement-only and is
+            // not compiled into the product binary.
+            #[cfg(all(target_os = "macos", feature = "phase-e-native-harness"))]
+            if let tauri::RunEvent::Ready = event {
+                if let Some(mtm) = objc2::MainThreadMarker::new() {
+                    #[allow(deprecated)]
+                    objc2_app_kit::NSApplication::sharedApplication(mtm)
+                        .activateIgnoringOtherApps(true);
+                }
+                #[allow(deprecated)]
+                let _ = objc2_app_kit::NSRunningApplication::currentApplication()
+                    .activateWithOptions(
+                    objc2_app_kit::NSApplicationActivationOptions::ActivateAllWindows
+                        | objc2_app_kit::NSApplicationActivationOptions::ActivateIgnoringOtherApps,
+                );
+                if let Some(window) = app_handle.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+
             // An orphaned `penguin watch` child would otherwise keep running
             // (and writing to the DB) after the app that started it quits.
             if let tauri::RunEvent::Exit = event {
-                app_handle
-                    .state::<knowledge::WatchRegistry>()
-                    .stop_all();
+                #[cfg(all(unix, feature = "phase-e-native-harness"))]
+                app_handle.state::<knowledge::QueryRuntimeState>().stop_measurement();
+                if let Some(watcher) = app_handle.try_state::<packages::PackageWatcher>() { watcher.stop(); }
+                app_handle.state::<knowledge::WatchRegistry>().stop_all();
+                if let Err(error) = app_handle
+                    .state::<png_clipboard::OwnedClipboard>()
+                    .cleanup()
+                {
+                    eprintln!("Owned clipboard cleanup failed: {error}");
+                }
 
                 let runtime_state = app_handle.state::<runtime::RuntimeState>();
                 let rt = runtime_state.inner().clone();

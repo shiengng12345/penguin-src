@@ -77,7 +77,7 @@ import {
   reconcileCorpus,
   type CorpusCanonicalProjection,
 } from "@penguin/knowledge-core";
-import { CAPABILITIES, capabilityHash, listMcpRegistrations, CAPABILITY_ALIASES, canonicalInputSchema, knowledgeErrorEnvelope, normalizeKnowledgeError, scopeResolutionErrorEnvelope, KnowledgeContractError, validateSemanticStatusResponse, type EndpointProvenanceKind } from "@penguin/knowledge-contracts";
+import { CAPABILITIES, capabilityHash, listMcpRegistrations, CAPABILITY_ALIASES, canonicalInputSchema, knowledgeErrorEnvelope, normalizeKnowledgeError, scopeResolutionErrorEnvelope, KnowledgeContractError, validateSemanticStatusResponse, type EndpointProvenanceKind, type KnowledgeErrorEnvelope } from "@penguin/knowledge-contracts";
 import { analyzeRepository } from "./repository-analysis.js";
 import { preflightSearchTerms } from "./log-investigation-preflight.js";
 import { readConfig } from "./config.js";
@@ -279,9 +279,9 @@ export function createMutationConfirmationToken(capabilityId: string, input: Rec
 }
 
 export function mutationGuard(name: string, input: Record<string, unknown>): { capabilityId: string } | { error: string; capabilityId: string } | null {
-  const capabilityId = capabilityForTool(name);
-  const capability = CAPABILITIES.find((item) => item.id === capabilityId);
+  const capability = CAPABILITIES.find((item) => item.id === capabilityForTool(name));
   if (!capability?.mutating) return null;
+  const capabilityId = capability.id;
   if (process.env.PENGUIN_MCP_MUTATIONS !== "enabled") return { error: "MUTATION_DISABLED", capabilityId };
   const secret = process.env.PENGUIN_MCP_CONFIRMATION_SECRET;
   const token = typeof input.confirmation_token === "string" ? input.confirmation_token : "";
@@ -294,7 +294,7 @@ export function mutationGuard(name: string, input: Record<string, unknown>): { c
   if (!validSignature) return { error: "CONFIRMATION_TOKEN_INVALID", capabilityId };
   try {
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as { capabilityId?: string; scopeHash?: string; inputDigest?: string; expiresAt?: number };
-    if (payload.capabilityId !== capabilityId || payload.scopeHash !== mutationScopeHash(input) || payload.inputDigest !== mutationInputDigest(input) || !Number.isFinite(payload.expiresAt) || payload.expiresAt < Date.now()) return { error: "CONFIRMATION_TOKEN_INVALID", capabilityId };
+    if (payload.capabilityId !== capabilityId || payload.scopeHash !== mutationScopeHash(input) || payload.inputDigest !== mutationInputDigest(input) || typeof payload.expiresAt !== "number" || !Number.isFinite(payload.expiresAt) || payload.expiresAt < Date.now()) return { error: "CONFIRMATION_TOKEN_INVALID", capabilityId };
   } catch { return { error: "CONFIRMATION_TOKEN_INVALID", capabilityId }; }
   return { capabilityId };
 }
@@ -620,6 +620,7 @@ async function runKnowledgeToolUnsafe(name: string, a: Record<string, unknown>, 
       return notes.repairEvidence({ store, notesDir: evidenceNotesDir() });
     }
     if (["knowledge_note_create", "knowledge_note_append", "knowledge_note_list", "knowledge_note_reindex", "knowledge_incident_create", "knowledge_evidence_target_list", "knowledge_evidence_note_get", "knowledge_evidence_validate"].includes(routedName)) {
+      if (!store) return { error: "knowledge not initialized — open Penguin; the owner may register a repository with knowledge_repository_register" };
       const notesDir = evidenceNotesDir();
       if (routedName === "knowledge_note_create") return notes.createNote({ store, notesDir, title: String(a.title ?? ""), body: String(a.body ?? a.text ?? ""), frontmatter: { type: String(a.type ?? "note") } });
       if (routedName === "knowledge_incident_create") return notes.createIncident({ store, notesDir, title: String(a.title ?? ""), fields: (a.fields ?? {}) as never });
@@ -700,6 +701,7 @@ async function runKnowledgeToolUnsafe(name: string, a: Record<string, unknown>, 
           { capability: routedName, remediation: "retry the same MCP operation with confirmed=true after owner approval" },
         ) };
       }
+      if (!store) return { error: "knowledge not initialized — open Penguin; the owner may register a repository with knowledge_repository_register" };
       const indexer = await import("@penguin/knowledge-indexer");
       if (routedName === "knowledge_repository_remove") {
         const repoId = store.resolveRepoIds(String(a.repo ?? a.repo_id ?? ""))[0];
@@ -722,6 +724,7 @@ async function runKnowledgeToolUnsafe(name: string, a: Record<string, unknown>, 
       return report;
     }
     if (routedName === "knowledge_snapshot_materialize") {
+      if (!store) return { error: "knowledge not initialized — open Penguin; the owner may register a repository with knowledge_repository_register" };
       const repoSelector = String(a.repo ?? a.repo_id ?? "");
       const repoId = store.resolveRepoIds(repoSelector)[0];
       if (!repoId) return { error: "REPOSITORY_NOT_FOUND" };
@@ -804,7 +807,7 @@ function isSensitive(store: KnowledgeStore, nodeId: string): boolean {
 // query-scope.ts and additionally points the caller at `allow_fallback`,
 // since MCP clients read structured errors and retry rather than reading a
 // CLI --flag hint.
-function scopeResolutionErrorPayload(error: ScopeResolutionError): Record<string, unknown> {
+function scopeResolutionErrorPayload(error: ScopeResolutionError): KnowledgeErrorEnvelope {
   return scopeResolutionErrorEnvelope(error);
 }
 
@@ -822,7 +825,7 @@ function resolveMcpRevision(
   store: KnowledgeStore,
   args: Record<string, unknown>,
   inferredRepoId?: string | null,
-): { context?: RevisionContext; scope?: ResolvedQueryScope; error?: Record<string, unknown> } {
+): { context?: RevisionContext; scope?: ResolvedQueryScope; error?: KnowledgeErrorEnvelope } {
   const repoSelector = typeof args.repo === "string" ? args.repo : inferredRepoId ?? undefined;
   let repoId: string | undefined;
   if (repoSelector) {
@@ -1002,7 +1005,7 @@ interface PreparedMcpWorkingTreeSearch {
 async function prepareMcpWorkingTreeSearch(
   input: Record<string, unknown>,
   store: KnowledgeStore,
-): Promise<PreparedMcpWorkingTreeSearch | { error: Record<string, unknown> } | null> {
+): Promise<PreparedMcpWorkingTreeSearch | { error: KnowledgeErrorEnvelope } | null> {
   const normalized = normalizeMcpSearchInput(input);
   const scope = inputRecord(normalized.scope);
   const revisions = Array.isArray(scope.revisions) ? scope.revisions.map(inputRecord) : [];

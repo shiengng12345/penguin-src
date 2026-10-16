@@ -47,6 +47,8 @@ import { ConsumerTable } from "./ConsumerTable";
 import { formatConsumerCount, formatNumber, formatSubscriptionType } from "./broker-value";
 
 export interface SubscriptionTableProps {
+  /** Inspector provides the shared frame Refresh action. Legacy callers retain the header. */
+  showHeader?: boolean;
   subscriptions: SubscriptionStats[];
   /** `TopicStats.statsRequestScope` from the same `TopicDetail` these
    *  subscriptions came from — required, not defaulted, because the
@@ -60,6 +62,7 @@ export interface SubscriptionTableProps {
 }
 
 export function SubscriptionTable({
+  showHeader = true,
   subscriptions,
   scope,
   state,
@@ -72,7 +75,7 @@ export function SubscriptionTable({
   if (state === "empty") {
     return (
       <div className="flex flex-col gap-2">
-        <Header onRefresh={onRefresh} />
+        {showHeader && <Header onRefresh={onRefresh} />}
         <div
           role="status"
           className="rounded-md border border-border bg-muted/40 px-3 py-6 text-center text-sm text-muted-foreground"
@@ -129,7 +132,7 @@ export function SubscriptionTable({
 
   return (
     <div className="flex flex-col gap-2">
-      <Header onRefresh={onRefresh} />
+      {showHeader && <Header onRefresh={onRefresh} />}
       <DeliveryNotice variant="block" />
       <DataTable
         columns={columns}

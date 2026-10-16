@@ -172,7 +172,9 @@ pub(super) fn normalize_backlog_age(age: Option<i64>) -> BacklogAge {
     match age {
         None => BacklogAge::Unknown,
         Some(-1) => BacklogAge::NoBacklog,
-        Some(seconds) if seconds >= 0 => BacklogAge::Seconds { seconds: seconds as u64 },
+        Some(seconds) if seconds >= 0 => BacklogAge::Seconds {
+            seconds: seconds as u64,
+        },
         Some(_) => BacklogAge::Unknown,
     }
 }

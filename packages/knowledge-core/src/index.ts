@@ -126,7 +126,7 @@ export { buildDomainClaims, buildDomainFlow, explainDomain, DomainScopeError, ty
 export { EvidenceStore, type EvidenceRecord, type EvidenceStatus } from "./evidence-state.js";
 export { AuditStore } from "./audit.js";
 export { sanitizeUntrustedText, isPromptLikeContent, type SafeText } from "./content-safety.js";
-export { parseWorkspaceRoots, canonicalExistingPath, canonicalPathForCheck, isPathWithinWorkspace, assertWorkspacePath } from "./workspace-scope.js";
+export { parseWorkspaceRoots, canonicalExistingPath, canonicalPathForCheck, isPathWithinWorkspace, assertWorkspacePath, assertOwnedRepository, ownedRepositoryRoots } from "./workspace-scope.js";
 export { exportKnowledgeArtifact, previewKnowledgeArtifact, type ArtifactExportOptions, type ArtifactPreview } from "./artifact-export.js";
 export { importKnowledgeArtifact, inspectKnowledgeArtifact, restoreKnowledgeArtifact, type ArtifactImportResult, type ArtifactConflictReport } from "./artifact-import.js";
 export type { KnowledgeArtifactManifest } from "./artifact-manifest.js";
@@ -194,6 +194,7 @@ export {
   CORPUS_RECONCILIATION_VERSION,
   readPersistedCorpusTruth,
   reconcileCorpus,
+  type CorpusCanonicalProjection,
   type CorpusCountVector,
   type CorpusEndpointReconciliation,
   type CorpusLayer,
@@ -312,3 +313,7 @@ export {
   type MutationTargetRootRequest,
   type MutationTargetRoot,
 } from "./target-resolution.js";
+
+export { prepareKnowledgeStorage } from './owned-storage.js';
+export { ownedContext } from './owned-storage.js';
+export { ownedRuntimeFile } from './owned-runtime-files.js';

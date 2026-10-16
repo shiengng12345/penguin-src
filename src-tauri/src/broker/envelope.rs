@@ -53,6 +53,15 @@ pub enum BrokerSource {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CacheObservation {
+    pub served_at: String,
+    pub freshness: String,
+    pub age_ms: Option<u64>,
+    pub identity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ResultEnvelope<T> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<T>,
@@ -62,6 +71,8 @@ pub struct ResultEnvelope<T> {
     pub warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<BrokerError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_observation: Option<CacheObservation>,
 }
 
 impl<T> ResultEnvelope<T> {
@@ -71,6 +82,7 @@ impl<T> ResultEnvelope<T> {
             source,
             observed_at: now_rfc3339(),
             freshness_ms: 0,
+            cache_observation: None,
             warnings: Vec::new(),
             error: None,
         }
@@ -82,6 +94,7 @@ impl<T> ResultEnvelope<T> {
             source,
             observed_at: now_rfc3339(),
             freshness_ms: 0,
+            cache_observation: None,
             warnings: Vec::new(),
             error: Some(error),
         }
@@ -156,10 +169,16 @@ pub fn map_http_error(status: u16, reason: Option<&str>, path: &str) -> BrokerEr
     // is used verbatim, untrimmed — the two layers must show the operator the
     // exact same string, whitespace included.
     let reason = reason.filter(|r| !r.trim().is_empty());
-    let message = reason.map(str::to_string).unwrap_or_else(|| fallback_message(status));
+    let message = reason
+        .map(str::to_string)
+        .unwrap_or_else(|| fallback_message(status));
 
     if is_schema_incompatibility(status, reason, path) {
-        return BrokerError { code: BrokerErrorCode::SchemaIncompatible, message, retryable: false };
+        return BrokerError {
+            code: BrokerErrorCode::SchemaIncompatible,
+            message,
+            retryable: false,
+        };
     }
 
     let (code, retryable) = match status {
@@ -172,23 +191,44 @@ pub fn map_http_error(status: u16, reason: Option<&str>, path: &str) -> BrokerEr
         s if s >= 500 => (BrokerErrorCode::SourceUnavailable, true),
         _ => (BrokerErrorCode::SourceUnavailable, false),
     };
-    BrokerError { code, message, retryable }
+    BrokerError {
+        code,
+        message,
+        retryable,
+    }
 }
 
 /// Classifies a reqwest failure. TLS is not retryable — a bad certificate will
 /// still be bad on the next attempt.
 pub fn map_reqwest_error(err: &reqwest::Error) -> BrokerError {
     let message = err.to_string();
-    let (code, retryable) = if err.is_timeout() {
-        (BrokerErrorCode::Timeout, true)
-    } else if message.contains("certificate") || message.contains("tls") || message.contains("TLS") {
-        (BrokerErrorCode::TlsError, false)
+    let (code, retryable, safe_message) = if err.is_timeout() {
+        (BrokerErrorCode::Timeout, true, "broker request timed out")
+    } else if message.contains("certificate") || message.contains("tls") || message.contains("TLS")
+    {
+        (
+            BrokerErrorCode::TlsError,
+            false,
+            "broker TLS request failed",
+        )
     } else if err.is_decode() {
-        (BrokerErrorCode::MalformedResponse, false)
+        (
+            BrokerErrorCode::MalformedResponse,
+            false,
+            "broker response was malformed",
+        )
     } else {
-        (BrokerErrorCode::SourceUnavailable, true)
+        (
+            BrokerErrorCode::SourceUnavailable,
+            true,
+            "broker transport request failed",
+        )
     };
-    BrokerError { code, message, retryable }
+    BrokerError {
+        code,
+        message: safe_message.to_string(),
+        retryable,
+    }
 }
 
 #[cfg(test)]
@@ -207,7 +247,11 @@ mod tests {
     fn schema_incompatibility_is_a_result_not_a_fault() {
         let reason = "Error during schema compatibility check with strategy FULL: \
                       org.apache.avro.SchemaValidationException: Unable to read schema";
-        let err = map_http_error(500, Some(reason), "/admin/v2/schemas/public/default/t/compatibility");
+        let err = map_http_error(
+            500,
+            Some(reason),
+            "/admin/v2/schemas/public/default/t/compatibility",
+        );
         assert_eq!(err.code, BrokerErrorCode::SchemaIncompatible);
         assert!(!err.retryable);
     }
@@ -218,14 +262,22 @@ mod tests {
     /// hand-copied-constant defects, so evidence beats a literal here.
     #[test]
     fn schema_incompatibility_matches_captured_fixture() {
-        let raw = std::fs::read_to_string(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/broker/schema-incompatible-500.json"),
-        )
+        let raw = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../tests/fixtures/broker/schema-incompatible-500.json"
+        ))
         .expect("captured fixture should be readable from src-tauri/");
-        let body: serde_json::Value = serde_json::from_str(&raw).expect("fixture should be valid JSON");
-        let reason = body["reason"].as_str().expect("fixture should carry a `reason` field");
+        let body: serde_json::Value =
+            serde_json::from_str(&raw).expect("fixture should be valid JSON");
+        let reason = body["reason"]
+            .as_str()
+            .expect("fixture should carry a `reason` field");
 
-        let err = map_http_error(500, Some(reason), "/admin/v2/schemas/public/default/t/compatibility");
+        let err = map_http_error(
+            500,
+            Some(reason),
+            "/admin/v2/schemas/public/default/t/compatibility",
+        );
         assert_eq!(err.code, BrokerErrorCode::SchemaIncompatible);
         assert!(!err.retryable);
     }
@@ -238,7 +290,11 @@ mod tests {
     #[test]
     fn schema_compatibility_phrase_without_exception_class_stays_retryable() {
         let reason = "Error during schema compatibility check: connection to zookeeper lost";
-        let err = map_http_error(500, Some(reason), "/admin/v2/schemas/public/default/t/compatibility");
+        let err = map_http_error(
+            500,
+            Some(reason),
+            "/admin/v2/schemas/public/default/t/compatibility",
+        );
         assert_eq!(err.code, BrokerErrorCode::SourceUnavailable);
         assert!(err.retryable);
     }
@@ -251,16 +307,42 @@ mod tests {
     }
 
     #[test]
+    fn reqwest_details_are_not_exposed_in_the_public_error() {
+        let third_party = reqwest::Client::new()
+            .get("http://[bad.example.invalid/private-token")
+            .build()
+            .expect_err("the malformed request should produce a reqwest error");
+        let err = map_reqwest_error(&third_party);
+        assert_eq!(err.code, BrokerErrorCode::SourceUnavailable);
+        assert_eq!(err.message, "broker transport request failed");
+        assert!(!err.message.contains("bad.example"));
+        assert!(!err.message.contains("private-token"));
+    }
+
+    #[test]
     fn peek_on_partitioned_is_not_supported_here() {
-        let err = map_http_error(405, Some("Peek messages on a partitioned topic is not allowed"), "/peek");
+        let err = map_http_error(
+            405,
+            Some("Peek messages on a partitioned topic is not allowed"),
+            "/peek",
+        );
         assert_eq!(err.code, BrokerErrorCode::NotSupportedHere);
     }
 
     #[test]
     fn conflict_and_auth_are_terminal() {
-        assert_eq!(map_http_error(409, None, "/x").code, BrokerErrorCode::Conflict);
-        assert_eq!(map_http_error(401, None, "/x").code, BrokerErrorCode::AuthenticationFailed);
-        assert_eq!(map_http_error(403, None, "/x").code, BrokerErrorCode::Forbidden);
+        assert_eq!(
+            map_http_error(409, None, "/x").code,
+            BrokerErrorCode::Conflict
+        );
+        assert_eq!(
+            map_http_error(401, None, "/x").code,
+            BrokerErrorCode::AuthenticationFailed
+        );
+        assert_eq!(
+            map_http_error(403, None, "/x").code,
+            BrokerErrorCode::Forbidden
+        );
         assert!(map_http_error(429, None, "/x").retryable);
     }
 
@@ -270,7 +352,11 @@ mod tests {
     /// status, and only fall back when it is genuinely absent/blank.
     #[test]
     fn a_401_with_a_reason_uses_it_verbatim_not_the_generic_fallback() {
-        let err = map_http_error(401, Some("Unauthorized to perform this operation"), "/admin/v2/tenants");
+        let err = map_http_error(
+            401,
+            Some("Unauthorized to perform this operation"),
+            "/admin/v2/tenants",
+        );
         assert_eq!(err.code, BrokerErrorCode::AuthenticationFailed);
         assert_eq!(err.message, "Unauthorized to perform this operation");
     }
@@ -307,7 +393,11 @@ mod tests {
     fn schema_incompatibility_match_is_case_insensitive() {
         let reason = "error during schema compatibility check: \
                       org.apache.avro.schemavalidationexception: unable to read schema";
-        let err = map_http_error(500, Some(reason), "/admin/v2/schemas/public/default/t/compatibility");
+        let err = map_http_error(
+            500,
+            Some(reason),
+            "/admin/v2/schemas/public/default/t/compatibility",
+        );
         assert_eq!(err.code, BrokerErrorCode::SchemaIncompatible);
         assert!(!err.retryable);
     }
@@ -336,7 +426,10 @@ mod tests {
             serde_json::to_string(&BrokerSource::Binary).unwrap(),
             "\"pulsar-binary\""
         );
-        assert_eq!(serde_json::to_string(&BrokerSource::Cache).unwrap(), "\"cache\"");
+        assert_eq!(
+            serde_json::to_string(&BrokerSource::Cache).unwrap(),
+            "\"cache\""
+        );
     }
 
     #[test]

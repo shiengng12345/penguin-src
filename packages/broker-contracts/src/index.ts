@@ -6,3 +6,6 @@ export * from "./topic.js";
 export * from "./topology.js";
 export * from "./anomaly.js";
 export * from "./topic-detail.js";
+export * from "./observe.js";
+export * from "./diagnostic.js";
+export * from "./send.js";

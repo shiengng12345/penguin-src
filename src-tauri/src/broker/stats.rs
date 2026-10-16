@@ -80,12 +80,27 @@
 //! unchanged. See that module's doc for the "Sentinel values" rationale.
 
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
-use crate::broker::stats_wire::RawTopicStats;
-use serde::{Deserialize, Serialize};
-pub use crate::broker::stats_sentinels::{BacklogAge, ConsumerTimestamp, SubscriptionType};
+use crate::broker::observe::ObserveCoverage;
+use crate::broker::ports::PartitionedStatsMode;
 use crate::broker::stats_sentinels::{
     normalize_backlog_age, normalize_consumer_timestamp, normalize_subscription_type,
 };
+pub use crate::broker::stats_sentinels::{BacklogAge, ConsumerTimestamp, SubscriptionType};
+use crate::broker::stats_wire::RawTopicStats;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Local response budget for the optional per-partition stats request. The
+/// HTTP body has its own 16 MiB registry limit; this count prevents a valid
+/// but unexpectedly wide synthetic or Broker response from being normalized
+/// into an unbounded map. It is a local safety budget, not a claim about the
+/// maximum supported Pulsar cluster size.
+pub const PARTITIONED_STATS_MAX_PARTITIONS: usize = 256;
+
+/// B1 uses one registered `partitioned-stats` request at a time. Keeping the
+/// concurrency budget explicit makes it impossible for a later caller to
+/// silently fan this endpoint out into an unbounded request storm.
+pub const PARTITIONED_STATS_MAX_CONCURRENCY: usize = 1;
 
 /// What this call actually asked the broker for, alongside the stats it
 /// returned (Task 1, controller ruling R34).
@@ -207,6 +222,7 @@ pub struct TopicStats {
     pub msg_rate_out: Option<f64>,
     pub msg_throughput_in: Option<f64>,
     pub msg_throughput_out: Option<f64>,
+    pub average_msg_size: Option<f64>,
     /// `u64` counter that can legitimately exceed JS's 2^53 - 1 safe-integer
     /// ceiling on a long-lived topic — serialised as a decimal string, never
     /// a bare JSON number. See `broker::wire_u64`'s module doc.
@@ -220,11 +236,78 @@ pub struct TopicStats {
     /// on a long-lived, high-traffic topic, not a point-in-time size.
     #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
     pub msg_in_counter: Option<u64>,
+    /// Broker-reported cumulative dispatched counter; preserve decimal
+    /// digits across the Rust/JSON/TypeScript boundary for values above 2^53.
+    #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
+    pub msg_out_counter: Option<u64>,
+    pub owner_broker: Option<String>,
     pub oldest_backlog_message_age: BacklogAge,
+    /// `None` means publisher detail was omitted or excluded; `Some(vec![])`
+    /// is the Broker's explicit empty list. The parser never converts one to
+    /// the other and never creates a Producer to fill the gap.
+    pub publishers: Option<Vec<PublisherStats>>,
     pub subscriptions: Vec<SubscriptionStats>,
     /// What this call actually asked the broker for (Task 1, R34) — see
     /// [`StatsRequestScope`]'s own doc.
     pub stats_request_scope: StatsRequestScope,
+}
+
+/// The mapped, read-only subset of one `stats.publishers` entry. Fields that
+/// differ across Broker versions stay optional or as JSON values; a missing
+/// field is not a fabricated zero or empty string.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublisherStats {
+    /// Broker versions differ on whether this is numeric or string-shaped;
+    /// preserve the raw JSON value rather than coercing it or inventing 0.
+    pub producer_id: Option<serde_json::Value>,
+    pub producer_name: Option<String>,
+    pub address: Option<String>,
+    pub client_version: Option<String>,
+    pub access_mode: Option<String>,
+    pub msg_rate_in: Option<f64>,
+    pub msg_throughput_in: Option<f64>,
+    pub average_msg_size: Option<f64>,
+    pub connected_since: Option<serde_json::Value>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+/// The response DTO for the registered partition metadata operation.
+/// `partitions: None` means the field was not supplied; it is never changed to
+/// zero because zero can be a real Broker answer for a non-partitioned topic.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicPartitionMetadata {
+    pub partitions: Option<u32>,
+    pub deleted: Option<bool>,
+}
+
+/// Normalized result of `partitioned-stats`. The query mode is carried into
+/// the DTO so aggregate and per-partition reads cannot be confused later.
+/// `per_partition: None` means the response omitted that section; an explicit
+/// empty object becomes `Some(empty)`. The synthetic fixture shape is not a
+/// verified target-Broker contract until the SRE whitelist is available.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartitionedTopicStats {
+    pub mode: PartitionedStatsMode,
+    pub partition_count: Option<u32>,
+    pub returned_partition_count: Option<u32>,
+    pub aggregate: Option<TopicStats>,
+    pub per_partition: Option<BTreeMap<String, TopicStats>>,
+    /// Present only when the response explicitly proves the covered and
+    /// failed partition set. Missing evidence remains `None`.
+    pub coverage: Option<ObserveCoverage>,
+    /// Source, units, and sampling time carried by the response, if present.
+    pub observation: Option<StatsObservation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StatsObservation {
+    pub source: String,
+    pub units: BTreeMap<String, String>,
+    pub observed_at: String,
 }
 
 /// The parsed subset of one entry in the `subscriptions` map of a topic's
@@ -280,7 +363,11 @@ pub struct ConsumerStats {
 pub fn parse_topic_stats(raw: &serde_json::Value) -> Result<TopicStats, BrokerError> {
     let parsed: RawTopicStats = serde_path_to_error::deserialize(raw).map_err(|e| BrokerError {
         code: BrokerErrorCode::MalformedResponse,
-        message: format!("failed to parse topic stats at `{}`: {}", e.path(), e.inner()),
+        message: format!(
+            "failed to parse topic stats at `{}`: {}",
+            e.path(),
+            e.inner()
+        ),
         retryable: false,
     })?;
 
@@ -324,15 +411,256 @@ pub fn parse_topic_stats(raw: &serde_json::Value) -> Result<TopicStats, BrokerEr
         msg_rate_out: parsed.msg_rate_out,
         msg_throughput_in: parsed.msg_throughput_in,
         msg_throughput_out: parsed.msg_throughput_out,
+        average_msg_size: parsed.average_msg_size,
         storage_size: parsed.storage_size,
         backlog_size: parsed.backlog_size,
         msg_in_counter: parsed.msg_in_counter,
+        msg_out_counter: parsed.msg_out_counter,
+        owner_broker: parsed.owner_broker,
         oldest_backlog_message_age: normalize_backlog_age(
             parsed.oldest_backlog_message_age_seconds,
         ),
+        publishers: parsed.publishers.map(|publishers| {
+            publishers
+                .into_iter()
+                .map(|publisher| PublisherStats {
+                    producer_id: publisher.producer_id,
+                    producer_name: publisher.producer_name,
+                    address: publisher.address,
+                    client_version: publisher.client_version,
+                    access_mode: publisher.access_mode,
+                    msg_rate_in: publisher.msg_rate_in,
+                    msg_throughput_in: publisher.msg_throughput_in,
+                    average_msg_size: publisher.average_msg_size,
+                    connected_since: publisher.connected_since,
+                    metadata: publisher.metadata,
+                })
+                .collect()
+        }),
         subscriptions,
         stats_request_scope: TOPIC_STATS_REQUEST_SCOPE,
     })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawTopicPartitionMetadata {
+    #[serde(default)]
+    partitions: Option<u32>,
+    #[serde(default)]
+    deleted: Option<bool>,
+}
+
+/// Parses the local B1 partition-metadata contract without defaulting missing
+/// fields. A wrong top-level shape is a malformed response, not an empty
+/// metadata object.
+pub fn parse_topic_partition_metadata(
+    raw: &serde_json::Value,
+) -> Result<TopicPartitionMetadata, BrokerError> {
+    let parsed: RawTopicPartitionMetadata =
+        serde_path_to_error::deserialize(raw).map_err(|error| BrokerError {
+            code: BrokerErrorCode::MalformedResponse,
+            message: format!(
+                "failed to parse topic partition metadata at `{}`: {}",
+                error.path(),
+                error.inner()
+            ),
+            retryable: false,
+        })?;
+    Ok(TopicPartitionMetadata {
+        partitions: parsed.partitions,
+        deleted: parsed.deleted,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawPartitionedTopicStats {
+    #[serde(default)]
+    metadata: Option<RawTopicPartitionMetadata>,
+    #[serde(default)]
+    aggregate: Option<serde_json::Value>,
+    #[serde(default)]
+    partitions: Option<BTreeMap<String, serde_json::Value>>,
+    #[serde(default)]
+    failed_partitions: Option<Vec<String>>,
+    #[serde(default)]
+    observation: Option<RawStatsObservation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawStatsObservation {
+    source: String,
+    units: BTreeMap<String, String>,
+    observed_at: String,
+}
+
+fn malformed_partition_coverage(message: impl Into<String>) -> BrokerError {
+    BrokerError {
+        code: BrokerErrorCode::MalformedResponse,
+        message: message.into(),
+        retryable: false,
+    }
+}
+
+fn explicit_partition_coverage(
+    mode: PartitionedStatsMode,
+    declared_count: Option<u32>,
+    returned_count: Option<usize>,
+    failed_partitions: Option<Vec<String>>,
+    has_aggregate: bool,
+) -> Result<Option<ObserveCoverage>, BrokerError> {
+    let failed = failed_partitions.unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    if failed
+        .iter()
+        .any(|name| name.is_empty() || !seen.insert(name.clone()))
+    {
+        return Err(malformed_partition_coverage(
+            "failedPartitions must contain unique non-empty partition names",
+        ));
+    }
+
+    match mode {
+        // An aggregate response is one broker-reported logical observation;
+        // it is never synthesized by summing physical partition samples.
+        PartitionedStatsMode::Aggregate if has_aggregate && failed.is_empty() => {
+            Ok(Some(ObserveCoverage {
+                covered: 1,
+                total: 1,
+                failed,
+            }))
+        }
+        PartitionedStatsMode::Aggregate if !has_aggregate && failed.is_empty() => Ok(None),
+        PartitionedStatsMode::Aggregate => Err(malformed_partition_coverage(
+            "aggregate coverage cannot name failed partitions without an aggregate observation",
+        )),
+        PartitionedStatsMode::PerPartition => {
+            let Some(returned) = returned_count else {
+                return if failed.is_empty() {
+                    Ok(None)
+                } else {
+                    Err(malformed_partition_coverage(
+                        "failedPartitions requires a returned partition set",
+                    ))
+                };
+            };
+            let total = declared_count
+                .map(u64::from)
+                .unwrap_or(returned as u64 + failed.len() as u64);
+            let covered = returned as u64;
+            if total < covered || total - covered != failed.len() as u64 {
+                return Err(malformed_partition_coverage(format!(
+                    "partition coverage mismatch: covered={covered}, total={total}, failed={}",
+                    failed.len()
+                )));
+            }
+            Ok(Some(ObserveCoverage {
+                covered,
+                total,
+                failed,
+            }))
+        }
+    }
+}
+
+/// Parses aggregate/per-partition stats and enforces the local partition
+/// count budget before normalizing nested payloads. Missing `metadata`,
+/// `aggregate`, or `partitions` stays unknown; explicit empty maps remain
+/// known empty maps. No aggregate is inferred by summing partition values.
+pub fn parse_partitioned_topic_stats(
+    raw: &serde_json::Value,
+    mode: PartitionedStatsMode,
+) -> Result<PartitionedTopicStats, BrokerError> {
+    let parsed: RawPartitionedTopicStats =
+        serde_path_to_error::deserialize(raw).map_err(|error| BrokerError {
+            code: BrokerErrorCode::MalformedResponse,
+            message: format!(
+                "failed to parse partitioned topic stats at `{}`: {}",
+                error.path(),
+                error.inner()
+            ),
+            retryable: false,
+        })?;
+
+    let declared_count = parsed
+        .metadata
+        .as_ref()
+        .and_then(|metadata| metadata.partitions);
+    let returned_count = parsed
+        .partitions
+        .as_ref()
+        .map(|partitions| partitions.len());
+    if declared_count.is_some_and(|count| count as usize > PARTITIONED_STATS_MAX_PARTITIONS)
+        || returned_count.is_some_and(|count| count > PARTITIONED_STATS_MAX_PARTITIONS)
+    {
+        return Err(BrokerError {
+            code: BrokerErrorCode::ReadOnlyBlocked,
+            message: format!(
+                "partitioned stats exceed the local budget of {PARTITIONED_STATS_MAX_PARTITIONS} partitions"
+            ),
+            retryable: false,
+        });
+    }
+
+    let aggregate = parsed
+        .aggregate
+        .as_ref()
+        .map(parse_topic_stats)
+        .transpose()?;
+    let per_partition = parsed
+        .partitions
+        .map(|partitions| {
+            partitions
+                .into_iter()
+                .map(|(name, value)| {
+                    let stats = parse_topic_stats(&value).map_err(|error| BrokerError {
+                        code: error.code,
+                        message: format!("partitioned stats `{name}`: {}", error.message),
+                        retryable: error.retryable,
+                    })?;
+                    Ok((name, stats))
+                })
+                .collect::<Result<BTreeMap<_, _>, BrokerError>>()
+        })
+        .transpose()?;
+
+    let coverage = explicit_partition_coverage(
+        mode,
+        declared_count,
+        returned_count,
+        parsed.failed_partitions,
+        aggregate.is_some(),
+    )?;
+    let observation = parsed.observation.map(|observation| StatsObservation {
+        source: observation.source,
+        units: observation.units,
+        observed_at: observation.observed_at,
+    });
+
+    Ok(PartitionedTopicStats {
+        mode,
+        partition_count: declared_count,
+        returned_partition_count: returned_count.map(|count| count as u32),
+        aggregate,
+        per_partition,
+        coverage,
+        observation,
+    })
+}
+
+/// Converts two cumulative counter observations into a non-negative rate.
+/// A decrease means the broker reset or changed the counter baseline; it is
+/// not negative traffic and must not create a fabricated anomaly.
+pub fn counter_rate(previous: Option<u64>, current: Option<u64>, elapsed_ms: u64) -> Option<f64> {
+    let (Some(previous), Some(current)) = (previous, current) else {
+        return None;
+    };
+    if elapsed_ms == 0 || current < previous {
+        return None;
+    }
+    Some((current - previous) as f64 * 1_000.0 / elapsed_ms as f64)
 }
 
 #[cfg(test)]

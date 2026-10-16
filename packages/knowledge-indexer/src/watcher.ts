@@ -1,5 +1,6 @@
 import chokidar, { type FSWatcher } from "chokidar";
 import type { KnowledgeStore } from "@penguin/knowledge-core";
+import { assertOwnedRepository, ownedRepositoryRoots } from "@penguin/knowledge-core";
 import { indexRepo, type IndexReport } from "./pipeline.js";
 
 export interface WatcherStatus {
@@ -29,6 +30,8 @@ export function startWatcher(input: {
   debounceMs?: number;
   onRun?: (report: IndexReport) => void;
 }): WatcherHandle {
+  assertOwnedRepository(input.rootPath);
+  const owned = ownedRepositoryRoots() !== null;
   // 500ms: long enough to coalesce an editor save burst (format-on-save,
   // multi-file refactor writes land within ~100-300ms), short enough that an
   // agent asking about code it just wrote gets a fresh graph. The old 2s
@@ -38,6 +41,7 @@ export function startWatcher(input: {
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running = false;
+  let stopped = false;
   let idleResolvers: Array<() => void> = [];
 
   function settleIdle() {
@@ -47,6 +51,7 @@ export function startWatcher(input: {
   }
 
   async function runOnce(): Promise<void> {
+    if (stopped) return;
     if (running) {
       // coalesce: a run in flight; schedule one more pass after it
       status.queued = 1;
@@ -63,7 +68,7 @@ export function startWatcher(input: {
       status.lastError = (e as Error).message;
     } finally {
       running = false;
-      if (status.queued > 0) {
+      if (!stopped && status.queued > 0) {
         await runOnce();
       } else {
         settleIdle();
@@ -72,6 +77,7 @@ export function startWatcher(input: {
   }
 
   function schedule() {
+    if (stopped) return;
     status.queued = 1;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => {
@@ -86,11 +92,13 @@ export function startWatcher(input: {
       || /(^|[/\\])\.bun[/\\]install[/\\]cache([/\\]|$)/.test(p),
     ignoreInitial: true,
     persistent: true,
+    ...(owned ? { followSymlinks: false } : {}),
   });
   watcher.on("all", schedule);
   watcher.on("ready", () => {
-    status.watching = true;
+    if (!stopped) status.watching = true;
   });
+  watcher.on("error", error => { status.lastError = String(error); status.watching = false; });
 
   return {
     status: () => ({ ...status }),
@@ -100,9 +108,14 @@ export function startWatcher(input: {
         else idleResolvers.push(resolve);
       }),
     stop: async () => {
+      stopped = true;
       if (timer) clearTimeout(timer);
+      timer = null;
+      status.queued = 0;
       status.watching = false;
       await watcher.close();
+      if (running) await new Promise<void>(resolve => idleResolvers.push(resolve));
+      settleIdle();
     },
   };
 }

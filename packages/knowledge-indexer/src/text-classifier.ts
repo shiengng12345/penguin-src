@@ -30,11 +30,16 @@ export function classifyTextBuffer(
   if (bytes.byteLength > policy.hardFileSizeBytes) {
     return { status: "excluded", reasonCode: "hard_size_limit", reason: "file exceeds hard coverage size limit", classification: pathResult.classification, encoding: decoded.encoding };
   }
+  // Count without allocating one string per line for admitted large files.
+  let lineCount = decoded.text.length === 0 ? 0 : 1;
+  for (let i = 0; i < decoded.text.length; i += 1) {
+    if (decoded.text.charCodeAt(i) === 10) lineCount += 1;
+  }
   return {
     ...pathResult,
     encoding: decoded.encoding,
     text: decoded.text,
-    lineCount: decoded.text.length === 0 ? 0 : decoded.text.split("\n").length,
+    lineCount,
   };
 }
 

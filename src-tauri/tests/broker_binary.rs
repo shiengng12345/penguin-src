@@ -20,13 +20,24 @@
 //! only in this test binary, which is never linked into the app; only
 //! `produce_one` remains in the lib, since Stage C's Send Message needs it.
 use futures::StreamExt;
-use penguin_lib::broker::adapters::pulsar::binary::{self, BinaryError};
+use penguin_lib::broker::adapters::pulsar::binary::{self, BinaryClientConfig, BinaryError};
 use pulsar::{consumer::InitialPosition, ConsumerOptions, Pulsar, TokioExecutor};
 
 const BROKER: &str = "pulsar://localhost:6650";
 const ADMIN: &str = "http://localhost:8080";
 const TENANT: &str = "public";
 const NAMESPACE: &str = "default";
+
+fn open_config() -> BinaryClientConfig {
+    BinaryClientConfig {
+        broker_url: BROKER.to_string(),
+        auth_type: "none".into(),
+        token: None,
+        tls_verify: true,
+        tls_ca_path: None,
+        timeout_ms: 10_000,
+    }
+}
 
 #[derive(Debug, Clone)]
 struct RawMessage {
@@ -51,7 +62,7 @@ async fn read_without_ack(
     let pulsar = Pulsar::builder(broker_url, TokioExecutor)
         .build()
         .await
-        .map_err(|e| BinaryError::Connect(e.to_string()))?;
+        .map_err(|_| BinaryError::Connect("test reader connection failed"))?;
     let mut reader = pulsar
         .reader()
         .with_topic(topic)
@@ -61,7 +72,7 @@ async fn read_without_ack(
         })
         .into_reader::<Vec<u8>>()
         .await
-        .map_err(|e| BinaryError::Read(e.to_string()))?;
+        .map_err(|_| BinaryError::Read("test reader setup failed"))?;
 
     let mut out = Vec::with_capacity(max.min(4096));
     while out.len() < max {
@@ -77,7 +88,7 @@ async fn read_without_ack(
                         .collect(),
                 });
             }
-            Some(Err(e)) => return Err(BinaryError::Read(e.to_string())),
+            Some(Err(_)) => return Err(BinaryError::Read("test reader read failed")),
             None => break,
         }
     }
@@ -103,9 +114,7 @@ async fn delete_topic(short_name: &str) {
 async fn topic_exists(full_name: &str) -> bool {
     let http = reqwest::Client::new();
     let res = http
-        .get(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}"
-        ))
+        .get(format!("{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}"))
         .send()
         .await
         .expect("list topics: request failed");
@@ -122,8 +131,9 @@ async fn produces_then_reads_back_without_acking() {
     let short_name = "broker-spike-binary";
 
     let result: Result<(), String> = async {
+        let config = open_config();
         let id = binary::produce_one(
-            BROKER,
+            &config,
             topic,
             b"spike-payload".to_vec(),
             vec![("correlationId".into(), "spike-corr".into())],
@@ -134,11 +144,9 @@ async fn produces_then_reads_back_without_acking() {
             return Err("produce returns a message id".to_string());
         }
 
-        let msgs = read_without_ack(BROKER, topic, 1)
-            .await
-            .map_err(|e| {
-                format!("reader must read without a subscription and without acking: {e}")
-            })?;
+        let msgs = read_without_ack(BROKER, topic, 1).await.map_err(|e| {
+            format!("reader must read without a subscription and without acking: {e}")
+        })?;
 
         if msgs.len() != 1 {
             return Err(format!("expected 1 message, got {}", msgs.len()));
@@ -191,8 +199,9 @@ async fn reading_twice_yields_the_same_messages() {
     let short_name = "broker-spike-binary-readtwice";
 
     let result: Result<(), String> = async {
+        let config = open_config();
         binary::produce_one(
-            BROKER,
+            &config,
             topic,
             b"readtwice-payload".to_vec(),
             vec![("correlationId".into(), "readtwice-corr".into())],

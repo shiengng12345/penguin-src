@@ -1,0 +1,9 @@
+export interface NormalAction {id:string;iteration:number;input:Record<string,unknown>;expected:Record<string,unknown>;result:Record<string,unknown>;startedAtMs:number;finishedAtMs:number;durationMs:number;frameGapsMs:number[];longTasksMs:number[];}
+export function normalAppMeasurementDescriptor(mode?:string):Readonly<{schemaVersion:string;mode:string;surface:string;dispatch:string;uiIterations:number;concurrentActions:number;idleWindowMs:number;predicatePollIntervalMs:number;timerInterception:boolean;domTextSnapshots:boolean;callbackStacks:boolean;workspaceLifecycle:string;pageSwitchEnd:string;searchStart:string;searchEnd:string;completeM2Pass:boolean}>;
+export function normalAppResourceBoundary(run:unknown):{uiReadyAtMs:number;idleReadyAtMs:number;idleReadyAtMonotonicNs:string;idleWindowMs:number};
+export function runNormalAppActions(adapter:{now:()=>number;prepare:(iteration:number)=>Promise<void>;prepareAction?:(action:Pick<NormalAction,'id'|'input'|'expected'>)=>Promise<void>;perform:(action:Pick<NormalAction,'id'|'input'|'expected'>)=>Promise<void>;complete:(action:Pick<NormalAction,'id'|'input'|'expected'>)=>Promise<Record<string,unknown>>;paint:()=>Promise<void>;frameWindow:<T>(task:()=>Promise<T>)=>Promise<{value:T;frameGapsMs:number[];longTasksMs:number[]}>},options?:{uiIterations?:number}):Promise<{actions:NormalAction[];uiRuns:Array<{cachedPageSwitchMs:number;cachedTopicSearchMs:number;pageSwitchFrameGapsMs:number[];topicSearchFrameGapsMs:number[];frameGapsMs:number[];longTasksMs:number[]}>}>;
+
+export interface NormalQuery { connectionId:string; tenant:string; namespace:string; persistent:boolean; search:string; offset:number; limit:number; total:number; }
+export function normalAppQuery(search?:string):NormalQuery;
+export function normalAppActionSpecs():Array<Pick<NormalAction,'id'|'input'|'expected'>>;
+export function completedNormalExplorerQuery(snapshot:unknown,expected:NormalQuery,capturedIdentity:string):boolean;

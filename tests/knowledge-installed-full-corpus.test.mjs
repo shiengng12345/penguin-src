@@ -30,11 +30,6 @@ test("installed artifact exposes one complete runtime to two fresh MCP clients",
   assert.deepEqual(dependencies.map((dependency) => dependency.name).sort(), [
     "better-sqlite3",
     "bundled-node",
-    "embedding-model",
-    "embedding-model-manifest",
-    "embedding-tokenizer",
-    "onnxruntime-node",
-    "sharp",
     "sqlite-vec",
   ]);
   assert.ok(dependencies.every((dependency) => dependency.status === "ready" && /^[a-f0-9]{64}$/u.test(dependency.sha256)));

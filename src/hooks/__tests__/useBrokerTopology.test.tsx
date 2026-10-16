@@ -28,8 +28,9 @@
 // tenants found." above a populated tenant list just because the selected
 // tenant's namespace list happened to be empty.
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
 import type { ResultEnvelope, NamespaceSummary, TenantSummary } from "@penguin/broker-contracts";
+import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 
 const listTenantsMock = vi.fn();
 const listNamespacesMock = vi.fn();
@@ -73,6 +74,13 @@ beforeEach(() => {
   listNamespacesMock.mockReset();
 });
 
+afterEach(() => {
+  // A hook test can unmount while an IPC promise is still in flight. Retire
+  // that test generation so the next test cannot inherit its shared polling
+  // slots; late releases are ignored by the production guard.
+  resetBrokerPollingBudgetForTests();
+});
+
 describe("useBrokerTopology", () => {
   it("renders a fresh cache hit normally — data, no warning, state ready", async () => {
     listTenantsMock.mockResolvedValueOnce(
@@ -99,6 +107,7 @@ describe("useBrokerTopology", () => {
     // The rows must still be there — deleting this line is the exact defect
     // this test exists to catch.
     expect(result.current.tenants).toEqual(TENANTS);
+    expect(result.current.subjects).toEqual(["tenants"]);
     expect(result.current.warnings.join(" ")).toMatch(/old|stale/i);
   });
 
@@ -280,6 +289,42 @@ describe("useBrokerTopology", () => {
     });
   });
 
+  it("reports loading when a stale tenant list coexists with an in-flight namespace fetch", async () => {
+    listTenantsMock.mockResolvedValueOnce(
+      tenantsEnvelope({
+        source: "cache",
+        freshnessMs: 400_000,
+        warnings: ["Cached tenant list is stale."],
+      }),
+    );
+    let resolveNamespaces: (envelope: ResultEnvelope<NamespaceSummary[]>) => void = () => {};
+    listNamespacesMock.mockImplementationOnce(
+      () =>
+        new Promise<ResultEnvelope<NamespaceSummary[]>>((resolve) => {
+          resolveNamespaces = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useBrokerTopology("conn-1"));
+    await waitFor(() => expect(result.current.state).toBe("stale"));
+
+    act(() => {
+      result.current.selectTenant("public");
+    });
+
+    await waitFor(() => expect(result.current.state).toBe("loading"));
+    expect(result.current.subjects).toEqual(["namespaces"]);
+
+    await act(async () => {
+      resolveNamespaces({
+        data: NAMESPACES,
+        source: "pulsar-admin-rest",
+        observedAt: "2026-09-16T00:00:00.000Z",
+        freshnessMs: 0,
+        warnings: [],
+      });
+    });
+  });
+
   // Fix round 1, item 2: the namespace fetch hard-failing while the tenant
   // list is fine is NOT "everything failed" — the tenant list is still
   // real and still on screen. That is `"partial"`, distinct from
@@ -298,6 +343,7 @@ describe("useBrokerTopology", () => {
     await waitFor(() => expect(result.current.state).toBe("partial"));
     // The tenant list that DID succeed must still be there underneath.
     expect(result.current.tenants).toEqual(TENANTS);
+    expect(result.current.subjects).toEqual(["namespaces"]);
     expect(result.current.warnings.join(" ")).toMatch(/namespace list unavailable/i);
   });
 
@@ -315,6 +361,7 @@ describe("useBrokerTopology", () => {
       expect(result.current.warnings.some((w) => /namespaces unavailable/i.test(w))).toBe(true),
     );
     expect(result.current.state).toBe("error");
+    expect(result.current.subjects).toEqual([]);
   });
 
   it("refresh re-fetches tenants and the selected tenant's namespaces bypassing the cache", async () => {
@@ -343,5 +390,264 @@ describe("useBrokerTopology", () => {
 
     await waitFor(() => expect(listTenantsMock).toHaveBeenCalledWith("conn-1", true));
     expect(listNamespacesMock).toHaveBeenCalledWith("conn-1", "public", true);
+  });
+
+  it("refreshes the topology on a non-overlapping timer", async () => {
+    vi.useFakeTimers();
+    try {
+      listTenantsMock.mockResolvedValue(tenantsEnvelope());
+      const { unmount } = renderHook(() => useBrokerTopology("conn-1", null, {
+        autoRefreshMs: 10,
+      }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      listTenantsMock.mockClear();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledWith("conn-1", true);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops automatic topology reads after an authentication or authorization failure", async () => {
+    vi.useFakeTimers();
+    try {
+      listTenantsMock
+        .mockResolvedValueOnce(tenantsEnvelope())
+        .mockResolvedValueOnce({
+          data: undefined,
+          source: "pulsar-admin-rest",
+          observedAt: "2026-09-18T00:01:00.000Z",
+          freshnessMs: 0,
+          warnings: [],
+          error: { code: "AUTHENTICATION_FAILED", message: "token expired", retryable: false },
+        });
+      const { result, unmount } = renderHook(() => useBrokerTopology("conn-1", null, {
+        autoRefreshMs: 10,
+      }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(2);
+      expect(result.current.warnings.join(" ")).toMatch(/stopped|token expired/i);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(2);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not retry an initial topology load after an authentication failure", async () => {
+    vi.useFakeTimers();
+    try {
+      listTenantsMock.mockResolvedValueOnce({
+        data: undefined,
+        source: "pulsar-admin-rest",
+        observedAt: "2026-09-18T00:01:00.000Z",
+        freshnessMs: 0,
+        warnings: [],
+        error: { code: "AUTHENTICATION_FAILED", message: "token expired", retryable: false },
+      });
+      const { result, unmount } = renderHook(() => useBrokerTopology("conn-1", null, {
+        autoRefreshMs: 10,
+      }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(1);
+      expect(result.current.warnings.join(" ")).toMatch(/stopped|token expired/i);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(1);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not resume topology polling automatically after auth failure and reconnect", async () => {
+    listTenantsMock.mockResolvedValueOnce({
+      data: undefined,
+      source: "pulsar-admin-rest",
+      observedAt: "2026-09-18T00:01:00.000Z",
+      freshnessMs: 0,
+      warnings: [],
+      error: { code: "FORBIDDEN", message: "access denied", retryable: false },
+    });
+    const { result, unmount } = renderHook(() => useBrokerTopology("conn-1", null, {
+      autoRefreshMs: 0,
+    }));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listTenantsMock).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+    await act(async () => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: true });
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await Promise.resolve();
+    });
+    expect(result.current.state).toBe("stale");
+    expect(result.current.warnings.join(" ")).toMatch(/hidden|offline/i);
+    expect(listTenantsMock).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("continues the namespace polling chain when tenant auth polling stops", async () => {
+    let unmount: (() => void) | undefined;
+    try {
+      listTenantsMock.mockResolvedValueOnce(tenantsEnvelope());
+      listNamespacesMock
+        .mockResolvedValueOnce({
+          data: NAMESPACES,
+          source: "pulsar-admin-rest",
+          observedAt: "2026-09-18T00:00:00.000Z",
+          freshnessMs: 0,
+          warnings: [],
+        } satisfies ResultEnvelope<NamespaceSummary[]>)
+        .mockResolvedValueOnce({
+          data: NAMESPACES,
+          source: "pulsar-admin-rest",
+          observedAt: "2026-09-18T00:01:00.000Z",
+          freshnessMs: 0,
+          warnings: [],
+        } satisfies ResultEnvelope<NamespaceSummary[]>)
+        .mockResolvedValueOnce({
+          data: NAMESPACES,
+          source: "pulsar-admin-rest",
+          observedAt: "2026-09-18T00:02:00.000Z",
+          freshnessMs: 0,
+          warnings: [],
+        } satisfies ResultEnvelope<NamespaceSummary[]>);
+      listTenantsMock.mockResolvedValueOnce({
+        data: undefined,
+        source: "pulsar-admin-rest",
+        observedAt: "2026-09-18T00:01:00.000Z",
+        freshnessMs: 0,
+        warnings: [],
+        error: { code: "FORBIDDEN", message: "tenant access denied", retryable: false },
+      });
+
+      const hook = renderHook(
+        ({ autoRefreshMs }) => useBrokerTopology("conn-1", null, { autoRefreshMs }),
+        { initialProps: { autoRefreshMs: 0 } },
+      );
+      const { result, rerender } = hook;
+      unmount = hook.unmount;
+      await waitFor(() => expect(result.current.state).toBe("ready"));
+      act(() => {
+        result.current.selectTenant("public");
+      });
+      await waitFor(() => expect(result.current.namespaces).toEqual(NAMESPACES));
+
+      vi.useFakeTimers();
+      rerender({ autoRefreshMs: 10 });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(2);
+      expect(listNamespacesMock).toHaveBeenCalledTimes(2);
+      expect(result.current.warnings.join(" ")).toMatch(/tenant access denied|stopped/i);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(2);
+      expect(listNamespacesMock).toHaveBeenCalledTimes(3);
+    } finally {
+      unmount?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("restarts automatic topology polling after a successful manual refresh", async () => {
+    vi.useFakeTimers();
+    try {
+      listTenantsMock
+        .mockResolvedValueOnce(tenantsEnvelope())
+        .mockResolvedValueOnce({
+          data: undefined,
+          source: "pulsar-admin-rest",
+          observedAt: "2026-09-18T00:01:00.000Z",
+          freshnessMs: 0,
+          warnings: [],
+          error: { code: "FORBIDDEN", message: "access denied", retryable: false },
+        })
+        .mockResolvedValueOnce(tenantsEnvelope({ data: [{ name: "recovered" }] }))
+        .mockResolvedValueOnce(tenantsEnvelope({ data: [{ name: "recovered-again" }] }));
+      const { result, unmount } = renderHook(() => useBrokerTopology("conn-1", null, {
+        autoRefreshMs: 10,
+      }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        result.current.refresh();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current.tenants).toEqual([{ name: "recovered" }]);
+      expect(listTenantsMock).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(listTenantsMock).toHaveBeenCalledTimes(4);
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores a late tenant response after the environment fingerprint changes", async () => {
+    let resolveFirst!: (value: ResultEnvelope<TenantSummary[]>) => void;
+    listTenantsMock.mockReturnValueOnce(
+      new Promise<ResultEnvelope<TenantSummary[]>>((resolve) => {
+        resolveFirst = resolve;
+      }),
+    );
+    listTenantsMock.mockResolvedValueOnce(tenantsEnvelope({ data: [{ name: "new-env" }] }));
+    const { result, rerender } = renderHook(
+      ({ fingerprint }) => useBrokerTopology("conn-1", fingerprint, { autoRefreshMs: 0 }),
+      { initialProps: { fingerprint: "environment-a" } },
+    );
+    await waitFor(() => expect(listTenantsMock).toHaveBeenCalledTimes(1));
+
+    rerender({ fingerprint: "environment-b" });
+    await waitFor(() => expect(listTenantsMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(result.current.tenants).toEqual([{ name: "new-env" }]));
+
+    resolveFirst(tenantsEnvelope());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.tenants).toEqual([{ name: "new-env" }]);
   });
 });

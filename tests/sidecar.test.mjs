@@ -3,23 +3,34 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import ts from "typescript";
 
-// Load sidecar.ts with @tauri-apps/plugin-shell swapped for a mock whose
+// Load sidecar.ts and its actual owned-child policy module with the Tauri IPC
+// boundary returning the normal-product context. The plugin-shell mock's
 // Command.create defers to globalThis.__sidecarMockCreate, so each test can
 // script the shell's behavior and record spawns.
 async function loadSidecarModule() {
   const source = await readFile(new URL("../src/lib/sidecar.ts", import.meta.url), "utf8");
   const mockSource = "export const Command = { create: (...args) => globalThis.__sidecarMockCreate(...args) };";
   const mockUrl = `data:text/javascript;base64,${Buffer.from(mockSource).toString("base64")}`;
-  const patched = source.replace('"@tauri-apps/plugin-shell"', JSON.stringify(mockUrl));
-  const { outputText } = ts.transpileModule(patched, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  });
-  const encoded = Buffer.from(outputText).toString("base64");
-  // Cache-bust per call so each test gets fresh module state.
-  return import(`data:text/javascript;base64,${encoded}#${Math.random()}`);
+  const ipcSource = "export const invoke = async (name) => { if (name !== 'application_child_context') throw new Error('Unexpected IPC: ' + name); return null; };";
+  const ipcUrl = `data:text/javascript;base64,${Buffer.from(ipcSource).toString("base64")}`;
+  const moduleUrl = (body) => {
+    const { outputText } = ts.transpileModule(body, {
+      compilerOptions: {
+        module: ts.ModuleKind.ES2022,
+        target: ts.ScriptTarget.ES2022,
+      },
+    });
+    // Cache-bust per call so each test gets fresh module state.
+    return `data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}#${Math.random()}`;
+  };
+  const policy = await readFile(new URL("../src/lib/owned-child.ts", import.meta.url), "utf8");
+  const policyUrl = moduleUrl(policy
+    .replace('"@tauri-apps/plugin-shell"', JSON.stringify(mockUrl))
+    .replace('"@tauri-apps/api/core"', JSON.stringify(ipcUrl)));
+  const patched = source
+    .replace('"@tauri-apps/plugin-shell"', JSON.stringify(mockUrl))
+    .replace('"./owned-child"', JSON.stringify(policyUrl));
+  return import(moduleUrl(patched));
 }
 
 // args is ["-c", script] for plain shells and ["-l", "-c", script] for login

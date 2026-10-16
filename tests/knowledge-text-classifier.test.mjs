@@ -28,3 +28,21 @@ test("text classifier distinguishes NUL binary, invalid encoding, and hard size"
   const policy = { ...DEFAULT_COVERAGE_POLICY, hardFileSizeBytes: 3 };
   assert.equal(classifyTextBuffer(Buffer.from("four"), "large.txt", policy).reasonCode, "hard_size_limit");
 });
+
+test("text classifier counts empty, trailing and mixed newlines in every supported encoding", () => {
+  const cases = [["", 0], ["one", 1], ["\n", 2], ["one\n", 2], ["one\r\ntwo\rthree\n", 3]];
+  for (const [text, lineCount] of cases) {
+    const buffers = [
+      Buffer.from(text),
+      Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]),
+      Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]),
+      Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, "utf16le").swap16()]),
+    ];
+    for (const bytes of buffers) {
+      const result = classifyTextBuffer(bytes, "fixture.txt", DEFAULT_COVERAGE_POLICY);
+      assert.equal(result.status, "admitted");
+      assert.equal(result.text, text);
+      assert.equal(result.lineCount, lineCount);
+    }
+  }
+});

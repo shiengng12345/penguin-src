@@ -180,9 +180,17 @@ export function DataTable<T>(props: DataTableProps<T>) {
     return list;
   }, [rows, expandedContent, expandedKeys, rowKey]);
 
+  // Expansion inserts/removes entries between rows. Index-based measurement
+  // keys would reuse a tall consumer table's cached height for another row.
+  const entryKey = useCallback((index: number) => {
+    const entry = entries[index];
+    return `${rowKey(entry.row)}-${entry.kind}`;
+  }, [entries, rowKey]);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count: entries.length,
+    getItemKey: entryKey,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) =>
       entries[index]?.kind === "expansion" ? EXPANSION_HEIGHT_ESTIMATE : ROW_HEIGHT_ESTIMATE,
@@ -226,10 +234,9 @@ export function DataTable<T>(props: DataTableProps<T>) {
                 {virtualizer.getVirtualItems().map((virtualItem) => {
                   const entry = entries[virtualItem.index];
                   if (!entry) return null;
-                  const key = `${rowKey(entry.row)}-${entry.kind}`;
                   return (
                     <div
-                      key={key}
+                      key={virtualItem.key}
                       ref={virtualizer.measureElement}
                       data-index={virtualItem.index}
                       style={{

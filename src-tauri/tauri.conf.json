@@ -24,11 +24,14 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:1430; style-src 'self' 'unsafe-inline' http://localhost:1430; img-src 'self' asset: data: blob: https: http:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://localhost:1430 ws://localhost:1430 https: http:; frame-src 'self' https: http: data: blob:"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' asset: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://www.google.com https://raw.githubusercontent.com; frame-src 'none'"
     }
   },
   "bundle": {
     "active": true,
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
     "targets": [
       "app",
       "dmg"

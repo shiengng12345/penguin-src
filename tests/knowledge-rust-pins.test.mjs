@@ -15,7 +15,7 @@ import { SCHEMA_VERSION } from "../packages/knowledge-core/dist/index.js";
 
 test("src-tauri EXPECTED_CAPABILITY_HASH matches capabilityHash(CAPABILITIES)", async () => {
   const source = await readFile(new URL("../src-tauri/src/knowledge.rs", import.meta.url), "utf8");
-  const match = source.match(/const EXPECTED_CAPABILITY_HASH: &str = "([0-9a-f]{64})";/);
+  const match = source.match(/const\s+EXPECTED_CAPABILITY_HASH:\s*&str\s*=\s*"([0-9a-f]{64})";/s);
   assert.ok(match, "EXPECTED_CAPABILITY_HASH constant not found in src-tauri/src/knowledge.rs");
   assert.equal(
     match[1],

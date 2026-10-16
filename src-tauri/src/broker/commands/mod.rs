@@ -2,11 +2,8 @@
 //! connection is a UI concept and never an implicit backend default.
 //!
 //! Secrets follow DEC #195: the plaintext arrives once on upsert, goes
-//! straight to the keychain adapter, and is never returned. (The adapter's
-//! production implementation, `SqliteKeychain`, holds that plaintext in the
-//! app's own SQLite `app_kv` table — see `crate::rest::keychain` — not an
-//! OS-level keychain.) DEC #195's actual guarantee is narrower and holds
-//! regardless: the frontend only ever sees `secretHandleId` —
+//! straight to the platform credential adapter, and is never returned. The
+//! frontend only ever sees `secretHandleId` —
 //! `ConnectionDto` has no plaintext field at all, so there is no field to
 //! accidentally serialize across IPC.
 //!
@@ -34,6 +31,8 @@
 
 mod cache_read;
 mod connection;
+mod developer;
+mod send;
 mod topic;
 mod topic_detail;
 mod topology;
@@ -49,6 +48,8 @@ mod topology;
 // companions alike) across, which is what a plain top-level `commands.rs`
 // gave lib.rs for free before this split.
 pub use connection::*;
+pub use developer::*;
+pub use send::*;
 pub use topic::*;
 pub use topic_detail::*;
 pub use topology::*;
@@ -78,7 +79,9 @@ fn load_row(connection_id: &str) -> Result<ConnectionRow, String> {
 /// only. The caller must never place the returned value in anything that
 /// crosses IPC, a log line, or an error message.
 fn resolve_secret(secret_handle_id: Option<&str>) -> Result<Option<String>, String> {
-    let Some(handle) = secret_handle_id else { return Ok(None) };
+    let Some(handle) = secret_handle_id else {
+        return Ok(None);
+    };
     crate::rest::keychain::active_adapter()
         .get(KEYCHAIN_SERVICE, handle)
         .map_err(|e| format!("keychain read failed: {e}"))?

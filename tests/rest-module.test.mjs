@@ -1052,43 +1052,31 @@ test("RestCurlImportDialog — module-aware ⌘+Shift+I opens REST-shaped curl i
   assert.match(page, /handleImportFromCurl/);
 });
 
-test("keychain.rs — active_adapter defaults to SqliteKeychain to avoid macOS prompt loop", async () => {
-  // History: Phase 10B made OsKeychain the default. macOS issued a
-  // keychain password prompt on every secret read by a fresh binary
-  // (dev rebuilds = fresh signature). User feedback ("他一直跳这个，我
-  // 重启了就这样") made that UX unacceptable. We now store secrets in
-  // app_kv via SqliteKeychain — same on-disk plaintext model as
-  // Postman / Insomnia / Bruno.
+test("keychain.rs — active_adapter defaults to the platform secure store", async () => {
+  // Phase A follows the product specification: desktop credentials must use
+  // the system secure credential store. A development build may prompt for
+  // access, but avoiding that prompt must never reintroduce plaintext SQLite
+  // storage.
   const src = await loadSource("../src-tauri/src/rest/keychain.rs");
 
-  // Only SqliteKeychain remains — OS keychain + keyring crate are gone.
-  // User pushback ("普通代码都不需要，postman 都不需要") finalized this:
-  // Postman / Insomnia / Bruno all store secrets in a local file, no
-  // OS-level prompts. Match that.
-  assert.match(src, /pub struct SqliteKeychain;/);
-  assert.match(src, /impl KeychainAdapter for SqliteKeychain/);
+  assert.match(src, /pub struct SystemKeychain;/);
+  assert.match(src, /impl KeychainAdapter for SystemKeychain/);
+  assert.match(src, /keyring::Entry::new\(/);
 
-  // SqliteKeychain routes through internal app_kv helpers under a stable
-  // key prefix. The renderer-facing db_* IPC helpers reject this prefix so
-  // secrets are not returned by generic app-state hydration.
-  assert.match(src, /crate::db::app_value_set_internal\(/);
-  assert.match(src, /crate::db::app_value_get_internal\(/);
-  assert.match(src, /crate::db::app_value_delete_internal\(/);
-  assert.match(src, /"rest:secret:\{\}::\{\}"/);
-
-  // active_adapter() defaults to SqliteKeychain.
+  // active_adapter() defaults to SystemKeychain.
   assert.match(
     src,
-    /pub fn active_adapter\(\)[\s\S]{0,300}?Box::new\(SqliteKeychain::new\(\)\)/,
+    /pub fn active_adapter\(\)[\s\S]{0,300}?Box::new\(SystemKeychain::new\(\)\)/,
   );
 
-  // Anti-regression: no OS keychain code, no keyring crate import.
-  assert.doesNotMatch(src, /OsKeychain/);
-  assert.doesNotMatch(src, /keyring::/);
+  // Anti-regression: no production SQLite implementation and no plaintext
+  // fallback for unsupported targets.
+  assert.doesNotMatch(src, /pub struct SqliteKeychain/);
+  assert.match(src, /plaintext fallback is disabled/);
 
-  // Cargo manifest no longer pulls the keyring crate.
+  // Cargo explicitly enables native backends for supported desktop targets.
   const cargo = await loadSource("../src-tauri/Cargo.toml");
-  assert.doesNotMatch(cargo, /^keyring\s*=/m);
+  assert.match(cargo, /keyring\s*=.*apple-native/);
 });
 
 test("Rust dev build hygiene — test-only helpers do not leak into normal builds", async () => {
@@ -1097,28 +1085,16 @@ test("Rust dev build hygiene — test-only helpers do not leak into normal build
   assert.match(keychain, /#\[cfg\(test\)\]\s*pub struct MockKeychain\b/);
 });
 
-test("keychain.rs — KeychainAdapter::delete is a real production method, not test-only", async () => {
-  // Broker module Task 14 fix round 1: `delete` used to be `#[cfg(test)]`
-  // on both the trait and SqliteKeychain's impl, so `broker_delete_connection`
-  // could only overwrite a secret with an empty string — every deleted
-  // connection left a named `conn:{id}` entry behind in the user's keychain
-  // forever. Promoted to a real method so a deleted connection's secret is
-  // actually removed, not just emptied. The REST module still never calls
-  // it (unaffected by this change) — only the broker module does.
+test("keychain.rs — KeychainAdapter::delete is a real production method", async () => {
+  // Deletion must remove the secure-store entry entirely, not overwrite it
+  // with an empty credential. The broker delete command relies on this.
   const keychain = await loadSource("../src-tauri/src/rest/keychain.rs");
   assert.match(keychain, /pub trait KeychainAdapter[\s\S]*?\n\s*fn delete\(/);
   assert.doesNotMatch(
     keychain,
     /pub trait KeychainAdapter[\s\S]*?#\[cfg\(test\)\]\s*\n\s*fn delete\(/,
   );
-  assert.match(
-    keychain,
-    /impl KeychainAdapter for SqliteKeychain[\s\S]*?fn delete\([\s\S]*?app_value_delete_internal\(/,
-  );
-  assert.doesNotMatch(
-    keychain,
-    /impl KeychainAdapter for SqliteKeychain[\s\S]*?#\[cfg\(test\)\]\s*\n\s*fn delete\(/,
-  );
+  assert.match(keychain, /impl KeychainAdapter for SystemKeychain[\s\S]*?fn delete\(/);
 });
 
 test("jsonpath-mini — whole-body path pretty-prints instead of returning the server's minified blob", async () => {

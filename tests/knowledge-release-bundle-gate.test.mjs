@@ -123,11 +123,6 @@ test("built Tauri app passes the clean-install runtime identity gate", { skip: !
   assert.deepEqual(nativeNames, [
     "better-sqlite3",
     "bundled-node",
-    "embedding-model",
-    "embedding-model-manifest",
-    "embedding-tokenizer",
-    "onnxruntime-node",
-    "sharp",
     "sqlite-vec",
   ]);
   assert.ok(report.checks.tauriStartup.nativeDependencies.every((dependency) => dependency.status === "ready" && /^[a-f0-9]{64}$/.test(dependency.sha256)));

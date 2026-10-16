@@ -1,0 +1,17 @@
+{
+  "msgRateIn": 1.0,
+  "msgRateOut": 0.0,
+  "publishers": [
+    {
+      "producerName": "producer-a",
+      "address": "pulsar://producer.example:6650",
+      "clientVersion": "synthetic",
+      "msgRateIn": 1.25,
+      "msgThroughputIn": 128.0,
+      "averageMsgSize": 102.4,
+      "connectedSince": "2026-09-18T00:00:00Z",
+      "metadata": {"region": "synthetic"}
+    }
+  ],
+  "subscriptions": {}
+}

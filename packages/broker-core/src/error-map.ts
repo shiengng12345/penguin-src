@@ -83,10 +83,16 @@ export function mapTransportError(err: {
   kind: "timeout" | "tls" | "connect" | "parse";
   message: string;
 }): BrokerError {
+  const message = err.message?.trim() || "Broker transport failed without a diagnostic message.";
   switch (err.kind) {
-    case "timeout": return { code: "TIMEOUT", message: err.message, retryable: true };
-    case "tls":     return { code: "TLS_ERROR", message: err.message, retryable: false };
-    case "connect": return { code: "SOURCE_UNAVAILABLE", message: err.message, retryable: true };
-    case "parse":   return { code: "MALFORMED_RESPONSE", message: err.message, retryable: false };
+    case "timeout": return { code: "TIMEOUT", message, retryable: true };
+    case "tls":     return { code: "TLS_ERROR", message, retryable: false };
+    case "connect": return { code: "SOURCE_UNAVAILABLE", message, retryable: true };
+    case "parse":   return { code: "MALFORMED_RESPONSE", message, retryable: false };
+    default:
+      // The TypeScript union protects typed callers, but this function sits at
+      // an error/IPC boundary where malformed runtime data can still arrive.
+      // Never return undefined and let a diagnostic path crash the UI.
+      return { code: "SOURCE_UNAVAILABLE", message, retryable: true };
   }
 }

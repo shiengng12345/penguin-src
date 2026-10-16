@@ -10,6 +10,7 @@ import { useAppStore } from "@/lib/store";
 // Shared PATH setup so lark-cli (installed under nvm) resolves the same way
 // npm/node do — single source of truth in sidecar.ts.
 import { NODE_PATH_SETUP } from "@/lib/sidecar";
+import { getOwnedChildContext, runOwnedLark } from "@/lib/owned-child";
 import {
   parseVaultJson,
   persistVaultToDisk,
@@ -274,26 +275,25 @@ export interface LarkFetchResult {
   reason?: string;
 }
 
-// Shell out via zsh-login (Tauri-permitted) and run lark-cli. URL is quoted
-// with JSON.stringify which produces a safe double-quoted string for zsh
-// since we already validated the host above.
+// Owned fixtures use the Rust transport with private environment and cleanup.
+// Ordinary builds retain their existing login-shell transport.
 // Exported so the Sprint 3 push pipeline can re-fetch before overwriting.
 export async function runLarkFetch(payload: { url: string }): Promise<LarkFetchResult> {
   logger.info(LOG_SCOPE, "runLarkFetch — entry");
-  const { Command } = await import("@tauri-apps/plugin-shell");
-  const quotedUrl = JSON.stringify(payload.url);
-  const script = `${NODE_PATH_SETUP}; lark-cli docs +fetch --doc ${quotedUrl} --format pretty`;
-  const cmd = Command.create("lark-fetch", ["-l", "-c", script]);
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   const startedAt = Date.now();
   try {
-    const childPromise = cmd.execute();
-    const timeoutPromise = new Promise<LarkFetchResult>((_resolve, reject) => {
-      setTimeout(() => reject(new Error("lark-cli timeout")), LARK_FETCH_TIMEOUT_MS);
-    });
-    const child = await Promise.race([
-      childPromise,
-      timeoutPromise as unknown as ReturnType<typeof cmd.execute>,
-    ]);
+    const context = await getOwnedChildContext();
+    const child = context ? await runOwnedLark("fetch", payload) : await (async () => {
+      const { Command } = await import("@tauri-apps/plugin-shell");
+      const quotedUrl = JSON.stringify(payload.url);
+      const script = `${NODE_PATH_SETUP}; lark-cli docs +fetch --doc ${quotedUrl} --format pretty`;
+      const childPromise = Command.create("lark-fetch", ["-l", "-c", script]).execute();
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("lark-cli timeout")), LARK_FETCH_TIMEOUT_MS);
+      });
+      return Promise.race([childPromise, timeoutPromise]);
+    })();
     const isExitNonZero = child.code !== 0;
     // lark-cli returned non-zero — likely auth missing or doc inaccessible.
     if (isExitNonZero) {
@@ -301,7 +301,7 @@ export async function runLarkFetch(payload: { url: string }): Promise<LarkFetchR
       logger.warn(LOG_SCOPE, `runLarkFetch — lark-cli exit ${child.code}: ${stderr}`);
       return {
         success: false,
-        reason: `lark-cli exited ${child.code}. ${stderr || "Check 'lark-cli auth status'."}`,
+        reason: `${child.code === null ? `lark-cli terminated by signal ${child.signal ?? "unknown"}` : `lark-cli exited ${child.code}`}. ${stderr || "Check 'lark-cli auth status'."}`,
       };
     }
     const elapsed = Date.now() - startedAt;
@@ -309,8 +309,10 @@ export async function runLarkFetch(payload: { url: string }): Promise<LarkFetchR
     return { success: true, markdown: child.stdout };
   } catch (error) {
     logger.error(LOG_SCOPE, "runLarkFetch — shell execution failed", error);
-    const message = error instanceof Error ? error.message : "shell error";
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "shell error";
     return { success: false, reason: message };
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
 }
 
@@ -319,43 +321,32 @@ export interface LarkUpdateResult {
   reason?: string;
 }
 
-// Shell out via zsh-login (Tauri-permitted) and run lark-cli docs +update.
-// Markdown is piped through stdin to avoid argument-length limits and to
-// keep the body out of the visible process argv. URL is validated by the
-// caller (vault-push.ts) before reaching this function.
+// Owned fixtures stream Markdown through Rust-owned stdin and process cleanup.
+// Ordinary builds retain their existing heredoc transport. The caller
+// validates the URL before reaching this function.
 export async function runLarkUpdate(payload: {
   url: string;
   markdown: string;
 }): Promise<LarkUpdateResult> {
   logger.info(LOG_SCOPE, "runLarkUpdate — entry");
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { Command } = await import("@tauri-apps/plugin-shell");
-    const quotedUrl = JSON.stringify(payload.url);
-    // lark-cli 1.0.30+ rejects `--markdown -` (stdin) at the validation layer,
-    // and Tauri's Command.execute() does not expose a stdin writer, so we feed
-    // markdown via a zsh heredoc piped into `--markdown -`. The delimiter is
-    // randomized to make collision with credential values (~0% chance) safe.
-    const delimiter = `PENGUIN_VAULT_${Math.random().toString(36).slice(2, 10).toUpperCase()}_EOF`;
-    const collisionFreeMarkdown = sanitizeHeredocBody({
-      markdown: payload.markdown,
-      delimiter,
-    });
-    const script =
-      `${NODE_PATH_SETUP}; ` +
-      `lark-cli docs +update --doc ${quotedUrl} --mode overwrite --markdown - <<'${delimiter}'\n` +
-      `${collisionFreeMarkdown}\n` +
-      `${delimiter}`;
-    const cmd = Command.create("lark-update", ["-l", "-c", script], {
-      encoding: "utf-8",
-    });
-    const childPromise = cmd.execute();
-    const timeoutPromise = new Promise<LarkUpdateResult>((_resolve, reject) => {
-      setTimeout(() => reject(new Error("lark-cli timeout")), LARK_FETCH_TIMEOUT_MS);
-    });
-    const child = await Promise.race([
-      childPromise,
-      timeoutPromise as unknown as ReturnType<typeof cmd.execute>,
-    ]);
+    const context = await getOwnedChildContext();
+    const child = context ? await runOwnedLark("update", payload) : await (async () => {
+      const { Command } = await import("@tauri-apps/plugin-shell");
+      const quotedUrl = JSON.stringify(payload.url);
+      const delimiter = `PENGUIN_VAULT_${Math.random().toString(36).slice(2, 10).toUpperCase()}_EOF`;
+      const collisionFreeMarkdown = sanitizeHeredocBody({ markdown: payload.markdown, delimiter });
+      const script =
+        `${NODE_PATH_SETUP}; ` +
+        `lark-cli docs +update --doc ${quotedUrl} --mode overwrite --markdown - <<'${delimiter}'\n` +
+        `${collisionFreeMarkdown}\n${delimiter}`;
+      const childPromise = Command.create("lark-update", ["-l", "-c", script], { encoding: "utf-8" }).execute();
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        timeoutId = setTimeout(() => reject(new Error("lark-cli timeout")), LARK_FETCH_TIMEOUT_MS);
+      });
+      return Promise.race([childPromise, timeoutPromise]);
+    })();
     const isExitNonZero = child.code !== 0;
     // lark-cli returned non-zero — surface stderr so the user sees auth/perm hints.
     if (isExitNonZero) {
@@ -363,15 +354,17 @@ export async function runLarkUpdate(payload: {
       logger.warn(LOG_SCOPE, `runLarkUpdate — lark-cli exit ${child.code}: ${stderr}`);
       return {
         success: false,
-        reason: `lark-cli exited ${child.code}. ${stderr || "Check 'lark-cli auth status'."}`,
+        reason: `${child.code === null ? `lark-cli terminated by signal ${child.signal ?? "unknown"}` : `lark-cli exited ${child.code}`}. ${stderr || "Check 'lark-cli auth status'."}`,
       };
     }
     logger.info(LOG_SCOPE, "runLarkUpdate — push ok");
     return { success: true };
   } catch (error) {
     logger.error(LOG_SCOPE, "runLarkUpdate — shell execution failed", error);
-    const message = error instanceof Error ? error.message : "shell error";
+    const message = error instanceof Error ? error.message : typeof error === "string" ? error : "shell error";
     return { success: false, reason: message };
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
   }
 }
 

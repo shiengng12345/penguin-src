@@ -1,10 +1,49 @@
 //! Transport-agnostic ports. Only the Pulsar adapter implements them today;
 //! the trait exists so a second broker kind does not require reshaping callers.
-//! Phase 0 implements BrokerAdmin only — the other two are signatures for
-//! Phases B and C and are deliberately not wired up yet.
+//! Phase 0 implements BrokerAdmin only — B0 supplies the shared Observe
+//! contract and Admin operation registry, and B1 keeps every Observe method
+//! behind that same read-only port.
 
 use crate::broker::envelope::BrokerError;
 use serde::{Deserialize, Serialize};
+
+/// Encodes one Pulsar tenant/namespace/topic value as exactly one URL path
+/// segment. Callers pass raw broker names from broker responses or IPC input;
+/// they must not pre-encode them. Inserting raw values into an Admin REST path
+/// verbatim would let `/`, `?`, `#`, or `%` alter the request structure, while
+/// pre-encoded values must remain data rather than being decoded once by us.
+/// This deliberately does not use a URL path builder:
+/// URL builders are allowed to normalize literal `.`/`..` path segments while
+/// they construct the URL, which would change a broker name before the HTTP
+/// client ever sees it. Every byte outside the unreserved set (and every
+/// literal dot) is encoded directly, so the result remains one opaque segment
+/// even for `..`, `../../admin`, already-encoded `%2F`, or non-ASCII names.
+pub fn encode_rest_path_segment(segment: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    // `url::Url` (which reqwest uses internally) normalizes `%2E%2E` while
+    // parsing the complete request URL, removing the preceding segment just
+    // as it would for a literal `..`. Double-escape only the two reserved
+    // dot-segment spellings so the URL parser keeps the structural segment in
+    // place. A broker may reject such a reserved name, but it can never turn
+    // it into path traversal; ordinary names such as `orders.v1` remain
+    // single-escaped and readable by the broker.
+    if matches!(segment, "." | "..") {
+        return segment.bytes().map(|_| "%252E").collect::<String>();
+    }
+    let mut encoded = String::with_capacity(segment.len());
+    for byte in segment.bytes() {
+        // RFC 3986 unreserved bytes, intentionally excluding `.` so a URL
+        // parser cannot reinterpret a broker name as a dot segment.
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push('%');
+            encoded.push(HEX[(byte >> 4) as usize] as char);
+            encoded.push(HEX[(byte & 0x0F) as usize] as char);
+        }
+    }
+    encoded
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,9 +57,31 @@ pub struct TopicRef {
 impl TopicRef {
     /// Path segment used by Admin REST: `persistent/public/default/orders`.
     pub fn rest_path(&self) -> String {
-        let domain = if self.persistent { "persistent" } else { "non-persistent" };
-        format!("{domain}/{}/{}/{}", self.tenant, self.namespace, self.topic)
+        let domain = if self.persistent {
+            "persistent"
+        } else {
+            "non-persistent"
+        };
+        format!(
+            "{domain}/{}/{}/{}",
+            encode_rest_path_segment(&self.tenant),
+            encode_rest_path_segment(&self.namespace),
+            encode_rest_path_segment(&self.topic)
+        )
     }
+}
+
+/// Query mode for the registered `partitioned-stats` Admin operation.
+///
+/// This is intentionally a closed enum rather than a boolean at call sites:
+/// the request must say whether the Broker should return aggregate data or
+/// per-partition data. Neither mode creates a Consumer, Reader, Producer, or
+/// Subscription.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PartitionedStatsMode {
+    Aggregate,
+    PerPartition,
 }
 
 #[async_trait::async_trait]
@@ -31,7 +92,49 @@ pub trait BrokerAdmin: Send + Sync {
     async fn list_namespaces(&self, tenant: &str) -> Result<Vec<String>, BrokerError>;
     /// Returns the raw expanded list. Folding into logical topics is the caller's job.
     async fn list_topics(&self, tenant: &str, namespace: &str) -> Result<Vec<String>, BrokerError>;
-    async fn list_partitioned_topics(&self, tenant: &str, namespace: &str) -> Result<Vec<String>, BrokerError>;
+    async fn list_partitioned_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError>;
+    async fn list_non_persistent_topics(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<Vec<String>, BrokerError>;
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError>;
-    async fn get_topic_internal_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError>;
+    async fn get_topic_internal_stats(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_topic_partition_metadata(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_topic_partitioned_stats(
+        &self,
+        topic: &TopicRef,
+        mode: PartitionedStatsMode,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_latest_schema(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError>;
+    async fn get_schema_version(
+        &self,
+        topic: &TopicRef,
+        version: u64,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_namespace_retention(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_namespace_message_ttl(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError>;
+    async fn get_namespace_backlog_quota_map(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError>;
 }

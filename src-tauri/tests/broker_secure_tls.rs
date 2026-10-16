@@ -23,6 +23,7 @@
 //! infrastructure task's (see task-6-brief.md's scope boundary).
 
 use pulsar::{Authentication, Pulsar, TokioExecutor};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 // Deliberately the IP literal, not "localhost": on this machine "localhost"
@@ -38,18 +39,54 @@ use std::time::Duration;
 // R37-shaped trap (a wrong-looking answer that isn't the one under test) —
 // so pin to the IP literal to remove the ambiguous address entirely.
 const TLS_URL: &str = "pulsar+ssl://127.0.0.1:6651";
-const CORRECT_CA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../infra/broker/secure/ca.cert.pem");
+const CORRECT_CA: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../infra/broker/secure/ca.cert.pem"
+);
 const WRONG_CA: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../infra/broker/secure/wrong-ca.cert.pem"
 );
-const ADMIN_JWT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../infra/broker/secure/admin.jwt");
+const ADMIN_JWT: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../infra/broker/secure/admin.jwt"
+);
 
 /// Generous but bounded: a hung TLS/auth handshake must show up as an
 /// explicit error inside this window, not as this test timing out — a test
 /// timeout looks identical to a broker that never enabled auth/TLS at all
 /// and can't be told apart from a real "this connection would work" outcome.
 const HANDSHAKE_BUDGET: Duration = Duration::from_secs(10);
+const SAFE_LOG_CLASSIFICATIONS: [&str; 2] = ["Tls(", "AuthenticationError"];
+
+fn captured_logs() -> &'static Mutex<Vec<String>> {
+    static LOGS: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    LOGS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn clear_logs() {
+    captured_logs().lock().expect("lock captured logs").clear();
+}
+
+fn logs_snapshot() -> Vec<String> {
+    captured_logs().lock().expect("lock captured logs").clone()
+}
+
+fn logs_contain(pattern: &str) -> bool {
+    captured_logs()
+        .lock()
+        .expect("lock captured logs")
+        .iter()
+        .any(|entry| entry.contains(pattern))
+}
+
+fn acquire_test_lock() -> MutexGuard<'static, ()> {
+    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    TEST_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn admin_token() -> String {
     std::fs::read_to_string(ADMIN_JWT)
@@ -58,7 +95,41 @@ fn admin_token() -> String {
         .to_string()
 }
 
-/// A bare-bones `log::Log` that prints ERROR/WARN records to stderr.
+async fn wait_for_secure_fixture() {
+    // This is a bounded startup-liveness gate, not auth/version evidence:
+    // secure Admin may correctly answer 401 before the test supplies JWT.
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(1))
+        .timeout(Duration::from_secs(2))
+        .build()
+        .expect("build bounded readiness client");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let admin_ready = client
+            .get("http://127.0.0.1:8081/admin/v2/brokers/version")
+            .send()
+            .await
+            .is_ok();
+        let binary_ready = tokio::time::timeout(
+            Duration::from_secs(1),
+            tokio::net::TcpStream::connect("127.0.0.1:6651"),
+        )
+        .await
+        .map(|result| result.is_ok())
+        .unwrap_or(false);
+        if admin_ready && binary_ready {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "secure Pulsar fixture did not become ready within 60s"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// A bare-bones `log::Log` that retains only static classifications and never
+/// writes the Pulsar crate's raw record to stderr.
 ///
 /// The `pulsar` crate's `Connection::new` collapses several distinct fatal
 /// causes (TLS certificate mismatch, bad token, ...) into one generic
@@ -68,18 +139,30 @@ fn admin_token() -> String {
 /// retryable: {:?}", fatal_errors)`. Without a logger installed, that detail
 /// is silently dropped and every failure looks identical from the outside.
 /// Installing this is how the negative tests below can tell "wrong CA" and
-/// "invalid token" apart, and how the report can quote the real cause
-/// instead of the generic wrapper.
-struct StderrLogger;
+/// "invalid token" apart while retaining only an allowlisted classification
+/// instead of the generic wrapper or its raw detail.
+struct ClassificationLogger;
 
-impl log::Log for StderrLogger {
+impl log::Log for ClassificationLogger {
     fn enabled(&self, metadata: &log::Metadata) -> bool {
         metadata.level() <= log::Level::Warn
     }
 
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
-            eprintln!("[pulsar-crate {}] {}", record.level(), record.args());
+            // The third-party message may contain credentials or a complete
+            // connection configuration. Inspect it only long enough to map
+            // known error classifications to static, non-sensitive markers;
+            // never persist or print the original text.
+            let message = record.args().to_string();
+            let classifications = SAFE_LOG_CLASSIFICATIONS
+                .iter()
+                .filter(|classification| message.contains(**classification))
+                .map(|classification| (*classification).to_string());
+            captured_logs()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .extend(classifications);
         }
     }
 
@@ -89,9 +172,28 @@ impl log::Log for StderrLogger {
 fn install_logger() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        log::set_boxed_logger(Box::new(StderrLogger)).expect("install test logger");
+        log::set_boxed_logger(Box::new(ClassificationLogger)).expect("install test logger");
         log::set_max_level(log::LevelFilter::Warn);
     });
+}
+
+#[test]
+fn collector_persists_only_allowlisted_classification_markers() {
+    const SENSITIVE_SENTINEL: &str = "sensitive-material-must-not-be-stored";
+
+    let _test_guard = acquire_test_lock();
+    install_logger();
+    clear_logs();
+
+    log::error!("connection failed with Tls(error); detail={SENSITIVE_SENTINEL}");
+    log::error!("connection failed with AuthenticationError; detail={SENSITIVE_SENTINEL}");
+    log::warn!("full connection configuration: {SENSITIVE_SENTINEL}");
+
+    assert_eq!(
+        logs_snapshot(),
+        vec!["Tls(".to_string(), "AuthenticationError".to_string()]
+    );
+    assert!(!logs_contain(SENSITIVE_SENTINEL));
 }
 
 /// Positive case: correct CA, valid JWT, `pulsar+ssl://` — this is the exact
@@ -100,7 +202,10 @@ fn install_logger() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_succeeds_with_correct_ca_and_valid_token() {
+    let _test_guard = acquire_test_lock();
+    wait_for_secure_fixture().await;
     install_logger();
+    clear_logs();
     let build = Pulsar::builder(TLS_URL, TokioExecutor)
         .with_certificate_chain_file(CORRECT_CA)
         .expect("read correct CA file")
@@ -117,10 +222,9 @@ async fn tls_handshake_succeeds_with_correct_ca_and_valid_token() {
             // broker accepted the admin token. Deliberately do nothing
             // else — Stage 0 never constructs a producer/consumer.
         }
-        Ok(Err(e)) => panic!(
-            "expected a successful TLS handshake with the correct CA and a valid \
-             token, got an error instead: {e:?}"
-        ),
+        Ok(Err(_)) => {
+            panic!("expected a successful TLS handshake with the correct CA and a valid token")
+        }
         Err(_) => panic!(
             "connect timed out after {HANDSHAKE_BUDGET:?} instead of succeeding or \
              failing — this proves nothing about whether TLS/auth are on"
@@ -136,7 +240,10 @@ async fn tls_handshake_succeeds_with_correct_ca_and_valid_token() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_wrong_ca() {
+    let _test_guard = acquire_test_lock();
+    wait_for_secure_fixture().await;
     install_logger();
+    clear_logs();
     let build = Pulsar::builder(TLS_URL, TokioExecutor)
         .with_certificate_chain_file(WRONG_CA)
         .expect("read wrong CA file")
@@ -152,8 +259,12 @@ async fn tls_handshake_fails_with_wrong_ca() {
             "connected successfully while trusting only an unrelated CA — TLS \
              verification is not actually happening"
         ),
-        Ok(Err(e)) => {
-            eprintln!("observed expected failure with the wrong CA: {e:?}");
+        Ok(Err(_)) => {
+            let logs = logs_snapshot();
+            assert!(
+                logs_contain("Tls("),
+                "negative CA case was not classified as TLS: {logs:?}"
+            );
         }
         Err(_) => panic!(
             "connect timed out after {HANDSHAKE_BUDGET:?} instead of failing fast \
@@ -168,7 +279,10 @@ async fn tls_handshake_fails_with_wrong_ca() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_no_ca_configured() {
+    let _test_guard = acquire_test_lock();
+    wait_for_secure_fixture().await;
     install_logger();
+    clear_logs();
     let build = Pulsar::builder(TLS_URL, TokioExecutor)
         .with_tls_hostname_verification_enabled(true)
         .with_auth(Authentication {
@@ -182,8 +296,12 @@ async fn tls_handshake_fails_with_no_ca_configured() {
             "connected successfully while trusting only the default OS CA store — \
              the broker's self-signed cert should never validate against that"
         ),
-        Ok(Err(e)) => {
-            eprintln!("observed expected failure with no configured CA: {e:?}");
+        Ok(Err(_)) => {
+            let logs = logs_snapshot();
+            assert!(
+                logs_contain("Tls("),
+                "negative CA case was not classified as TLS: {logs:?}"
+            );
         }
         Err(_) => panic!(
             "connect timed out after {HANDSHAKE_BUDGET:?} instead of failing fast \
@@ -199,7 +317,10 @@ async fn tls_handshake_fails_with_no_ca_configured() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_invalid_token() {
+    let _test_guard = acquire_test_lock();
+    wait_for_secure_fixture().await;
     install_logger();
+    clear_logs();
     let build = Pulsar::builder(TLS_URL, TokioExecutor)
         .with_certificate_chain_file(CORRECT_CA)
         .expect("read correct CA file")
@@ -215,8 +336,12 @@ async fn tls_handshake_fails_with_invalid_token() {
             "connected successfully with a garbage token — authentication is not \
              actually being enforced over this TLS port"
         ),
-        Ok(Err(e)) => {
-            eprintln!("observed expected authentication failure: {e:?}");
+        Ok(Err(_)) => {
+            let logs = logs_snapshot();
+            assert!(
+                logs_contain("AuthenticationError"),
+                "invalid token was not classified as authentication failure: {logs:?}"
+            );
         }
         Err(_) => panic!(
             "connect timed out after {HANDSHAKE_BUDGET:?} instead of returning a \

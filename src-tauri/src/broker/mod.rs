@@ -7,8 +7,14 @@ pub mod capability;
 pub mod commands;
 pub mod envelope;
 pub mod internal_stats;
+pub mod observe;
+#[cfg(test)]
+mod observe_tests;
+#[cfg(feature = "phase-e-native-harness")]
+pub mod phase_e_native;
 pub mod ports;
 pub mod security;
+pub mod send;
 pub mod stats;
 mod stats_sentinels;
 mod stats_wire;

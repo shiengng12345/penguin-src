@@ -31,15 +31,50 @@ pub(super) struct RawTopicStats {
     #[serde(default)]
     pub(super) msg_throughput_out: Option<f64>,
     #[serde(default)]
+    pub(super) average_msg_size: Option<f64>,
+    #[serde(default)]
     pub(super) storage_size: Option<u64>,
     #[serde(default)]
     pub(super) backlog_size: Option<u64>,
     #[serde(default)]
     pub(super) msg_in_counter: Option<u64>,
     #[serde(default)]
+    pub(super) msg_out_counter: Option<u64>,
+    #[serde(default)]
+    pub(super) owner_broker: Option<String>,
+    #[serde(default)]
     pub(super) oldest_backlog_message_age_seconds: Option<i64>,
+    // `None` means the Broker omitted publisher detail; `Some(vec![])` is an
+    // explicit empty publisher list and must remain distinguishable.
+    #[serde(default)]
+    pub(super) publishers: Option<Vec<RawPublisherStats>>,
     #[serde(default)]
     pub(super) subscriptions: BTreeMap<String, RawSubscriptionStats>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawPublisherStats {
+    #[serde(default)]
+    pub(super) producer_id: Option<serde_json::Value>,
+    #[serde(default)]
+    pub(super) producer_name: Option<String>,
+    #[serde(default)]
+    pub(super) address: Option<String>,
+    #[serde(default)]
+    pub(super) client_version: Option<String>,
+    #[serde(default)]
+    pub(super) access_mode: Option<String>,
+    #[serde(default)]
+    pub(super) msg_rate_in: Option<f64>,
+    #[serde(default)]
+    pub(super) msg_throughput_in: Option<f64>,
+    #[serde(default)]
+    pub(super) average_msg_size: Option<f64>,
+    #[serde(default)]
+    pub(super) connected_since: Option<serde_json::Value>,
+    #[serde(default)]
+    pub(super) metadata: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]

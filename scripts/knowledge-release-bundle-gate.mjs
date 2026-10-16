@@ -125,26 +125,13 @@ const appPath = resolve(process.env.PENGUIN_APP_PATH ?? join(root, "src-tauri/ta
 const resources = join(appPath, "Contents", "Resources");
 const appVersion = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
 const expectedCapabilityHash = capabilityHash(CAPABILITIES);
-// NOTE: "embedding-model", "embedding-model-manifest", "embedding-tokenizer",
-// "onnxruntime-node", and "sharp" are still published by
-// `native_runtime_dependencies()` in `src-tauri/src/knowledge.rs` (hardcoded
-// to the now-deleted `models/nomic-embed-text-v1.5/...` paths), and
-// `modelHash` throughout this file/the MCP+CLI capability contracts is
-// derived from that same embedded-model manifest. Removing the model files
-// (this task) did not update that Rust code or the modelHash plumbing — both
-// are out of this task's file scope (src-tauri/, runtime-identity.ts,
-// mcp/index.ts, command-dispatch.ts). Until a follow-up task removes the
-// hardcoded model dependency entries from knowledge.rs, a real
-// `pnpm tauri build` + this gate will still expect these five entries and a
-// real model hash. Flagged, not fixed here.
+// The semantic/vector subsystem and its local embedding model are no longer
+// shipped. `modelHash` remains a compatibility field in the CLI/MCP contract,
+// but the Tauri runtime now sets it to the deterministic no-semantic-runtime
+// contract hash; it must not be interpreted as a bundled model identity.
 const expectedRuntimeDependencies = [
   "better-sqlite3",
   "bundled-node",
-  "embedding-model",
-  "embedding-model-manifest",
-  "embedding-tokenizer",
-  "onnxruntime-node",
-  "sharp",
   "sqlite-vec",
 ];
 let buildId = process.env.PENGUIN_RELEASE_BUILD_ID ?? `${appVersion}-knowledge-${expectedCapabilityHash.slice(0, 12)}`;
@@ -365,11 +352,6 @@ let tempHome;
   assert.ok(
     nativeDependencies.every((dependency) => dependency.status === "ready" && /^[a-f0-9]{64}$/u.test(dependency.sha256)),
     "every native library and model asset must be present and hash-verified",
-  );
-  assert.equal(
-    nativeDependencies.find((dependency) => dependency.name === "embedding-model-manifest")?.sha256,
-    expectedModelHash,
-    "runtime modelHash must identify the bundled model manifest",
   );
   report.checks.tauriStartup = {
     elapsedMs: startup.elapsedMs,

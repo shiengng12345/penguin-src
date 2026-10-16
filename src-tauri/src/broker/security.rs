@@ -10,8 +10,9 @@
 //! site of `WriteGuard::authorize`, and it was deleted — it created and
 //! deleted a real topic to learn `can_write`, which the product spec forbids
 //! outright (B-07, §11.9, §14.3), regardless of `read_only`. Write capability
-//! is now inferred from read-only responses instead; see the doc comment on
-//! `capability::discover`.
+//! is now deliberately left unmeasured in D0 because a read-only response
+//! cannot establish a separate Producer/topic-write ACL; see the doc comment
+//! on `capability::discover`.
 //!
 //! This is deliberate, not dead code to clean up. `WriteGuard`/`WritePermit`
 //! are the security gate for Stage C's Send Message, and Phase 0 wrote
@@ -67,7 +68,9 @@ impl WriteGuard {
                 retryable: false,
             });
         }
-        Ok(WritePermit { action: action.to_string() })
+        Ok(WritePermit {
+            action: action.to_string(),
+        })
     }
 }
 
@@ -101,7 +104,11 @@ enum OriginError {
     /// `user@host`). Carries only the safe part of what was parsed — never
     /// the username or password — so a caller can still say *which* origin
     /// was rejected without echoing the credential back into a log.
-    CredentialsPresent { scheme: String, host: String, port: Option<u16> },
+    CredentialsPresent {
+        scheme: String,
+        host: String,
+        port: Option<u16>,
+    },
 }
 
 fn describe_origin_error(err: &OriginError) -> String {
@@ -138,6 +145,9 @@ fn describe_origin_error(err: &OriginError) -> String {
 /// on), and no caller in this module has a legitimate reason to send one.
 fn split_origin(raw: &str) -> Result<(String, String, Option<u16>), OriginError> {
     let parsed = Url::parse(raw).map_err(|_| OriginError::Unparseable)?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(OriginError::Unparseable);
+    }
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(OriginError::CredentialsPresent {
             scheme: parsed.scheme().to_string(),
@@ -160,7 +170,7 @@ fn split_origin(raw: &str) -> Result<(String, String, Option<u16>), OriginError>
 impl EndpointGuard {
     pub fn new(base_url: &str) -> Result<Self, BrokerError> {
         let (scheme, host, port) = split_origin(base_url).map_err(|reason| BrokerError {
-            code: BrokerErrorCode::Forbidden,
+            code: BrokerErrorCode::ReadOnlyBlocked,
             message: format!("connection URL {}", describe_origin_error(&reason)),
             retryable: false,
         })?;
@@ -169,14 +179,18 @@ impl EndpointGuard {
 
     pub fn check(&self, url: &str) -> Result<(), BrokerError> {
         let (scheme, host, port) = split_origin(url).map_err(|reason| BrokerError {
-            code: BrokerErrorCode::Forbidden,
-            message: format!("endpoint refused: target URL {}", describe_origin_error(&reason)),
+            code: BrokerErrorCode::ReadOnlyBlocked,
+            message: format!(
+                "endpoint refused: target URL {}",
+                describe_origin_error(&reason)
+            ),
             retryable: false,
         })?;
         if scheme != self.scheme || host != self.host || port != self.port {
             return Err(BrokerError {
-                code: BrokerErrorCode::Forbidden,
-                message: "endpoint refused: target is outside the connection's own origin".to_string(),
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "endpoint refused: target is outside the connection's own origin"
+                    .to_string(),
                 retryable: false,
             });
         }
@@ -188,21 +202,25 @@ impl EndpointGuard {
 /// credential and redacted. Not exhaustive by design: `redact`'s job is to
 /// bias toward over-redaction (a benign field that merely looks sensitive
 /// gets masked for free) rather than risk letting a real one through.
-const SENSITIVE_QUERY_KEYS: &[&str] =
-    &["token", "apikey", "api_key", "access_token", "refresh_token", "password", "secret"];
+const SENSITIVE_QUERY_KEYS: &[&str] = &[
+    "token",
+    "apikey",
+    "api_key",
+    "access_token",
+    "refresh_token",
+    "password",
+    "secret",
+];
 
 /// Strips credentials from any string a caller passes through it. This
 /// function exists for callers that handle credential-bearing text headed
-/// for a log, an error message, or `error_log` — but it currently has no
-/// production callers: the broker token travels only in an Authorization
-/// header, never in a URL, and `EndpointGuard` rejects URLs carrying
-/// userinfo, so `EndpointProbe.reason` and `warnings` carry raw error text
-/// today without a live leak. Any future logging path that carries
-/// user-supplied or error text which could contain a credential should
-/// route through this function rather than assuming the current call sites
-/// are the only ones that ever will. Within what it does cover, this is the
-/// full extent of it — anything else that looks like a secret but isn't one
-/// of these shapes will pass through unredacted:
+/// for a log, an error message, or `error_log`. The Admin REST error-reason
+/// path is a production caller; any future logging path that carries
+/// user-supplied or error text which could contain a credential should route
+/// through this function rather than assuming the current call sites are the
+/// only ones that ever will. Within what it does cover, this is the full
+/// extent of it — anything else that looks like a secret but isn't one of
+/// these shapes will pass through unredacted:
 ///
 /// - `Authorization: Bearer <token>` / `bearer <token>` (case-insensitive
 ///   scheme, matched even lowercase since the header value is just as
@@ -231,25 +249,44 @@ pub fn redact(text: &str) -> String {
 /// the whole match with `marker` and stopping the value at the next
 /// whitespace or end of string.
 fn redact_scheme_token(text: &str, scheme: &str, marker: &str) -> String {
-    let needle = format!("{scheme} ").to_ascii_lowercase();
+    let scheme_bytes = scheme.as_bytes();
+    let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        // `to_ascii_lowercase` never changes UTF-8 byte length or boundaries
-        // (it only touches ASCII bytes), so byte offsets found against the
-        // lowercased copy are valid offsets into `rest` itself.
-        let lower = rest.to_ascii_lowercase();
-        let Some(idx) = lower.find(&needle) else {
-            break;
-        };
-        out.push_str(&rest[..idx]);
-        out.push_str(marker);
-        let after = &rest[idx + needle.len()..];
-        let end = after.find(char::is_whitespace).unwrap_or(after.len());
-        rest = &after[end..];
+    let mut copy_start = 0;
+    let mut cursor = 0;
+    while cursor + scheme_bytes.len() <= bytes.len() {
+        let separator_start = cursor + scheme_bytes.len();
+        let separator_is_whitespace = text
+            .get(separator_start..)
+            .and_then(|remaining| remaining.chars().next())
+            .is_some_and(char::is_whitespace);
+        if ascii_matches_at(bytes, cursor, scheme_bytes) && separator_is_whitespace {
+            out.push_str(&text[copy_start..cursor]);
+            out.push_str(marker);
+            let value_start = text[separator_start..]
+                .char_indices()
+                .find_map(|(offset, character)| {
+                    (!character.is_whitespace()).then_some(separator_start + offset)
+                })
+                .unwrap_or(bytes.len());
+            let value_end = text[value_start..]
+                .find(char::is_whitespace)
+                .map(|offset| value_start + offset)
+                .unwrap_or(bytes.len());
+            cursor = value_end;
+            copy_start = value_end;
+        } else {
+            cursor += 1;
+        }
     }
-    out.push_str(rest);
+    out.push_str(&text[copy_start..]);
     out
+}
+
+fn ascii_matches_at(haystack: &[u8], index: usize, needle: &[u8]) -> bool {
+    haystack
+        .get(index..index.saturating_add(needle.len()))
+        .is_some_and(|candidate| candidate.eq_ignore_ascii_case(needle))
 }
 
 /// Redacts the userinfo component of any `scheme://user[:pass]@host` (or
@@ -288,29 +325,37 @@ fn redact_url_userinfo(text: &str) -> String {
 /// case-insensitively matches [`SENSITIVE_QUERY_KEYS`], keeping the key
 /// visible and masking only the value.
 fn redact_query_secrets(text: &str) -> String {
+    let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        let earliest = SENSITIVE_QUERY_KEYS
-            .iter()
-            .filter_map(|key| {
-                let needle = format!("{key}=");
-                lower.find(&needle).map(|idx| (idx, needle.len()))
-            })
-            .min_by_key(|(idx, _)| *idx);
-        let Some((idx, needle_len)) = earliest else {
-            break;
+    let mut copy_start = 0;
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let matched = SENSITIVE_QUERY_KEYS.iter().find_map(|key| {
+            let key_bytes = key.as_bytes();
+            if ascii_matches_at(bytes, cursor, key_bytes)
+                && bytes.get(cursor + key_bytes.len()) == Some(&b'=')
+            {
+                Some(key_bytes.len() + 1)
+            } else {
+                None
+            }
+        });
+        let Some(needle_len) = matched else {
+            cursor += 1;
+            continue;
         };
-        out.push_str(&rest[..idx + needle_len]);
+
+        out.push_str(&text[copy_start..cursor + needle_len]);
         out.push_str("***");
-        let after = &rest[idx + needle_len..];
-        let end = after
+        let value_start = cursor + needle_len;
+        let value_end = text[value_start..]
             .find(|c: char| c == '&' || c == '#' || c.is_whitespace() || c == '"' || c == '\'')
-            .unwrap_or(after.len());
-        rest = &after[end..];
+            .map(|offset| value_start + offset)
+            .unwrap_or(bytes.len());
+        cursor = value_end;
+        copy_start = value_end;
     }
-    out.push_str(rest);
+    out.push_str(&text[copy_start..]);
     out
 }
 

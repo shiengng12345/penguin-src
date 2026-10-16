@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { appendFileSync, existsSync, lstatSync, readFileSync, realpathSync, constants, closeSync, fstatSync, openSync, readdirSync, readlinkSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -7,6 +7,74 @@ import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = process.env.PENGUIN_RUNTIME_ROOT ?? join(homedir(), ".penguin", "runtimes");
+
+/** Validate the owned launcher before any runtime read or process discovery.
+ * Checked paths retain the documented Node last-check-to-syscall limitation. */
+function validateOwnedRuntime(root) {
+  const marker = process.env.PENGUIN_KNOWLEDGE_OWNED_MODE;
+  const raw = process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT;
+  if (marker === undefined && raw === undefined) return false;
+  const fail = reason => { throw new Error(`OWNED_RUNTIME: ${reason}`); };
+  if (marker !== '1' || raw === undefined) fail('missing context');
+  const context = JSON.parse(raw);
+  if (context.version !== 1 || context.home !== join(context.root, 'home') || root !== join(context.home, '.penguin/runtimes')) fail('invalid runtime root');
+  const held = [];
+  const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.uid === b.uid;
+  const checkType = (st, dir) => {
+    if (st.uid !== BigInt(process.getuid()) || (st.mode & 0o077n) !== 0n || (dir ? !st.isDirectory() : !st.isFile() || st.nlink !== 1n)) fail('unsafe runtime entry');
+  };
+  const hold = (path, expected) => {
+    if (resolve(path) !== path || realpathSync(path) !== path) fail('aliased runtime entry');
+    const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    const st = fstatSync(fd, { bigint: true }); held.push({ path, fd, st }); checkType(st, true);
+    if (expected && (String(st.dev) !== expected.dev || String(st.ino) !== expected.ino || String(st.uid) !== expected.uid)) fail('owned identity changed');
+  };
+  const read = path => {
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try { const st = fstatSync(fd, { bigint: true }); checkType(st, false); if (st.size > 8n * 1024n * 1024n) fail('manifest too large'); const bytes = readFileSync(fd, 'utf8'); const named = lstatSync(path, { bigint: true }); checkType(named, false); if (!same(st, named)) fail('entry changed'); return bytes; }
+    finally { closeSync(fd); }
+  };
+  try {
+    hold(context.root, context.rootIdentity); hold(context.home, context.homeIdentity);
+    hold(join(context.home, '.penguin')); hold(root);
+    const link = lstatSync(join(root, 'current'), { bigint: true });
+    if (!link.isSymbolicLink() || link.uid !== BigInt(process.getuid())) fail('unsafe current link');
+    const build = readlinkSync(join(root, 'current'));
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(build)) fail('current must name one sibling generation');
+    const generation = join(root, build); hold(generation);
+    const manifest = JSON.parse(read(join(generation, 'manifest.json')));
+    if (manifest.buildId !== build || manifest.ready !== true || read(join(generation, '.ready')).trim() !== build) fail('generation not ready');
+    let count = 0;
+    const checkLeases = path => {
+      hold(path);
+      for (const name of readdirSync(path)) {
+        if (++count > 100000) fail('runtime tree bound exceeded');
+        if (!/^[1-9][0-9]*\.lease$/.test(name)) fail('unexpected runtime lease entry');
+        let st;
+        try { st = lstatSync(join(path, name), { bigint: true }); }
+        catch (error) {
+          // Only PID leaves in this held, private generation/.leases may
+          // disappear when their creator exits. Static assets stay strict.
+          if (error.code === 'ENOENT') continue;
+          throw error;
+        }
+        checkType(st, false);
+      }
+    };
+    const walk = (path, depth) => {
+      if (++count > 100000 || depth > 64) fail('runtime tree bound exceeded');
+      if (path === join(generation, '.leases')) { checkLeases(path); return; }
+      const st = lstatSync(path, { bigint: true }); checkType(st, st.isDirectory());
+      if (st.isDirectory()) for (const name of readdirSync(path)) walk(join(path, name), depth + 1);
+    };
+    walk(generation, 0);
+    for (const entry of held) {
+      const named = lstatSync(entry.path, { bigint: true }); checkType(named, true);
+      if (!same(named, entry.st) || !same(fstatSync(entry.fd, { bigint: true }), entry.st)) fail('ancestor changed');
+    }
+    return true;
+  } finally { for (const entry of held) closeSync(entry.fd); }
+}
 
 function validatedPid(pid) {
   if (!Number.isInteger(pid) || pid <= 1) throw new Error("OWNED_PROCESS_PID_INVALID");
@@ -497,6 +565,10 @@ function resolveRuntime() {
 }
 
 async function main() {
+const ownedMarker = process.env.PENGUIN_KNOWLEDGE_OWNED_MODE !== undefined || process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT !== undefined;
+if (ownedMarker) {
+  validateOwnedRuntime(root);
+}
 const runtime = resolveRuntime();
 process.env.PENGUIN_BUILD_ID = runtime.manifest.buildId;
 process.env.PENGUIN_APP_VERSION = runtime.manifest.appVersion;
@@ -505,6 +577,13 @@ process.env.PENGUIN_SCHEMA_VERSION = String(runtime.manifest.contractSchemaVersi
 process.env.PENGUIN_CONTRACT_VERSION = runtime.manifest.contractVersion;
 process.env.PENGUIN_MODEL_HASH = runtime.manifest.modelHash;
 if (existsSync(runtime.wasm)) process.env.PENGUIN_WASM_DIR = runtime.wasm;
+if (ownedMarker) {
+  if (typeof process.execve !== 'function') throw new Error('OWNED_RUNTIME: supported Node execve is required');
+  delete process.env.PENGUIN_RUNTIME_OWNERSHIP_CONTROLLER_PID;
+  delete process.env.PENGUIN_RUNTIME_PROCESS_BOUNDARY;
+  process.execve(runtime.node, [runtime.node, runtime.cli, ...process.argv.slice(2)], process.env);
+  throw new Error('OWNED_RUNTIME: execve unexpectedly returned');
+}
 process.env.PENGUIN_RUNTIME_PROCESS_BOUNDARY = "launcher-owned-process-group";
 const configuredGrace = Number.parseInt(process.env.PENGUIN_LAUNCHER_TERMINATION_GRACE_MS ?? "7500", 10);
 const terminationGraceMs = Number.isFinite(configuredGrace) ? Math.min(15_000, Math.max(50, configuredGrace)) : 7_500;

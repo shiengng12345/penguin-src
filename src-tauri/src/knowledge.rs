@@ -7,11 +7,11 @@
 // below; everything else here is one-shot index + query + status commands
 // the Wiki UI (Plan 5) calls via `invoke`.
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,9 @@ use sha2::Digest;
 use tauri::Manager;
 
 use crate::mcp::detect_node_path;
+#[cfg(all(unix, feature = "phase-e-native-harness"))]
+#[path = "knowledge_phase_e_warmup.rs"]
+mod phase_e_warmup;
 use crate::runtime::knowledge_runtime::{
     runtime_root, KnowledgeRuntimeManager, RuntimeManifest, RuntimeNativeDependency,
     RuntimeSigning, DEFAULT_CONTRACT_SCHEMA_VERSION, RUNTIME_MANIFEST_SCHEMA,
@@ -39,16 +42,37 @@ use crate::runtime::knowledge_runtime::{
 // path lets every launch after the first skip the shell entirely. Busted
 // (`clear_node_cache`) if a CLI call later fails like a stale/ABI-wrong node.
 fn node_cache_file() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".penguin").join("node-path"))
+    crate::app_paths::home_dir().map(|h| h.join(".penguin").join("node-path"))
 }
 
 pub(crate) fn clear_node_cache() {
+    #[cfg(all(
+        unix,
+        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+    ))]
+    if crate::app_paths::uses_owned_home() {
+        if let Ok(io) = crate::app_paths::owned_io::OwnedHomeIo::from_environment() {
+            let _ = io.remove_file(".penguin/node-path");
+        }
+        return;
+    }
     if let Some(f) = node_cache_file() {
         let _ = std::fs::remove_file(f);
     }
 }
 
 fn probe_node() -> Option<PathBuf> {
+    if crate::app_paths::uses_owned_home() {
+        // No login/interactive profiles or inherited Node startup options.
+        let out = crate::app_paths::child_command("/bin/zsh")
+            .ok()?
+            .args(["-f", "-c", "command -v node"])
+            .output()
+            .ok()?;
+        let path = String::from_utf8(out.stdout).ok()?;
+        return (out.status.success() && path.trim().starts_with('/'))
+            .then(|| PathBuf::from(path.trim()));
+    }
     // The dev's login-shell node (matches the native build's ABI).
     if let Ok(out) = std::process::Command::new("zsh")
         .args(["-ilc", "command -v node"])
@@ -65,7 +89,30 @@ fn probe_node() -> Option<PathBuf> {
     detect_node_path()
 }
 
+#[cfg(all(test, unix))]
+#[path = "owned_child_tests.rs"]
+mod owned_child_tests;
+
+#[cfg(all(test, unix))]
+#[path = "knowledge_watch_registry_tests.rs"]
+mod startup_watch_registry_tests;
+
 fn resolve_node() -> Option<PathBuf> {
+    #[cfg(all(
+        unix,
+        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+    ))]
+    if crate::app_paths::uses_owned_home() {
+        let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment().ok()?;
+        let prior = io.read_text(".penguin/node-path").ok()?;
+        let resolved = probe_node()?;
+        let exact = resolved.to_str()?;
+        if prior.as_deref() != Some(exact) {
+            io.atomic_write(".penguin/node-path", exact.as_bytes())
+                .ok()?;
+        }
+        return Some(resolved);
+    }
     static NODE: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     NODE.get_or_init(|| {
         if let Ok(p) = std::env::var("PENGUIN_NODE") {
@@ -99,7 +146,7 @@ fn resolve_node() -> Option<PathBuf> {
 }
 
 fn knowledge_db_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".penguin/knowledge/knowledge.db"))
+    crate::app_paths::home_dir().map(|h| h.join(".penguin/knowledge/knowledge.db"))
 }
 
 // A fully self-contained CLI invocation: the Node to run, the CLI entry, and
@@ -126,25 +173,54 @@ pub struct QueryRuntimeState {
     worker: std::sync::Mutex<Option<Arc<ResidentQueryWorker>>>,
     active: std::sync::Mutex<HashMap<String, Arc<ResidentQueryWorker>>>,
     crashes: std::sync::Mutex<Vec<Instant>>,
+    #[cfg(all(unix, feature = "phase-e-native-harness"))]
+    measurement_controller: std::sync::Mutex<Option<phase_e_warmup::Controller>>,
 }
 
 impl Default for QueryRuntimeState {
-    fn default() -> Self { Self { worker: std::sync::Mutex::new(None), active: std::sync::Mutex::new(HashMap::new()), crashes: std::sync::Mutex::new(Vec::new()) } }
+    fn default() -> Self {
+        Self {
+            worker: std::sync::Mutex::new(None),
+            active: std::sync::Mutex::new(HashMap::new()),
+            crashes: std::sync::Mutex::new(Vec::new()),
+            #[cfg(all(unix, feature = "phase-e-native-harness"))]
+            measurement_controller: std::sync::Mutex::new(None),
+        }
+    }
 }
 
 impl Drop for QueryRuntimeState {
     fn drop(&mut self) {
+        #[cfg(all(unix, feature = "phase-e-native-harness"))]
+        if let Ok(mut controller) = self.measurement_controller.lock() { controller.take(); }
         // Dropping the last Arc invokes ResidentQueryWorker::drop, which kills
         // and waits for the child. This is the app-exit orphan guarantee.
-        if let Ok(mut worker) = self.worker.lock() { worker.take(); }
+        if let Ok(mut worker) = self.worker.lock() {
+            worker.take();
+        }
+    }
+}
+
+#[cfg(all(unix, feature = "phase-e-native-harness"))]
+impl QueryRuntimeState {
+    pub(crate) fn stop_measurement(&self) {
+        if let Ok(mut controller)=self.measurement_controller.lock() { controller.take(); }
     }
 }
 
 struct ResidentQueryWorker {
     child: std::sync::Mutex<Child>,
+    reader: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
     stdin: Arc<std::sync::Mutex<ChildStdin>>,
-    pending: Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>>,
+    pending:
+        Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>>,
     next_id: AtomicU64,
+    #[cfg(all(unix, feature = "phase-e-native-harness"))]
+    measurement_capture: Arc<std::sync::Mutex<Option<phase_e_warmup::Capture>>>,
+    #[cfg(all(unix, feature = "phase-e-native-harness"))]
+    measurement_node: PathBuf,
+    #[cfg(all(unix, feature = "phase-e-native-harness"))]
+    measurement_cli: PathBuf,
 }
 
 impl Drop for ResidentQueryWorker {
@@ -153,17 +229,26 @@ impl Drop for ResidentQueryWorker {
             let _ = child.kill();
             let _ = child.wait();
         }
+        if let Ok(mut reader) = self.reader.lock() {
+            if let Some(reader) = reader.take() { let _ = reader.join(); }
+        }
     }
 }
 
 impl ResidentQueryWorker {
     fn is_dead(&self) -> bool {
-        self.child.lock().map(|mut child| child.try_wait().ok().flatten().is_some()).unwrap_or(true)
+        self.child
+            .lock()
+            .map(|mut child| child.try_wait().ok().flatten().is_some())
+            .unwrap_or(true)
     }
 }
 
 fn note_runtime_crash(state: &QueryRuntimeState) -> Result<bool, String> {
-    let mut crashes = state.crashes.lock().map_err(|_| "query runtime crash state poisoned".to_string())?;
+    let mut crashes = state
+        .crashes
+        .lock()
+        .map_err(|_| "query runtime crash state poisoned".to_string())?;
     let cutoff = Instant::now() - Duration::from_secs(60);
     crashes.retain(|at| *at >= cutoff);
     crashes.push(Instant::now());
@@ -173,7 +258,8 @@ fn note_runtime_crash(state: &QueryRuntimeState) -> Result<bool, String> {
 // Keep this value synchronized with @penguin/knowledge-contracts. The
 // handshake must reject a bundled CLI whose capability surface differs from
 // the Tauri build; accepting any non-empty hash would allow silent drift.
-const EXPECTED_CAPABILITY_HASH: &str = "612319c1e6048355cc469bb7ad1efb1a2b01afe34ea585897cbad9fd028e1d26";
+const EXPECTED_CAPABILITY_HASH: &str =
+    "612319c1e6048355cc469bb7ad1efb1a2b01afe34ea585897cbad9fd028e1d26";
 const EXPECTED_SCHEMA_VERSION: u64 = 18;
 
 fn validate_runtime_hello(frame: &serde_json::Value) -> Result<(), String> {
@@ -189,7 +275,10 @@ fn validate_runtime_hello(frame: &serde_json::Value) -> Result<(), String> {
     // below, which would hide the real (actionable: "run `penguin index`")
     // reason behind every subsequent query failing the same way.
     if let Some(error) = frame.get("error") {
-        let code = error.get("code").and_then(|v| v.as_str()).unwrap_or("UNKNOWN");
+        let code = error
+            .get("code")
+            .and_then(|v| v.as_str())
+            .unwrap_or("UNKNOWN");
         let message = error
             .get("message")
             .and_then(|v| v.as_str())
@@ -198,7 +287,8 @@ fn validate_runtime_hello(frame: &serde_json::Value) -> Result<(), String> {
     }
     if frame.get("protocolVersion").and_then(|v| v.as_u64()) != Some(1)
         || frame.get("schemaVersion").and_then(|v| v.as_u64()) != Some(EXPECTED_SCHEMA_VERSION)
-        || frame.get("capabilityHash").and_then(|v| v.as_str()) != Some(EXPECTED_CAPABILITY_HASH) {
+        || frame.get("capabilityHash").and_then(|v| v.as_str()) != Some(EXPECTED_CAPABILITY_HASH)
+    {
         return Err("RUNTIME_CAPABILITY_MISMATCH: query runtime handshake mismatch".to_string());
     }
     Ok(())
@@ -207,11 +297,27 @@ fn validate_runtime_hello(frame: &serde_json::Value) -> Result<(), String> {
 impl ResidentQueryWorker {
     fn spawn<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Arc<Self>, String> {
         let inv = resolve_invocation(app)?;
-        let mut command = Command::new(&inv.node);
-        command.arg(&inv.cli).arg("__query-server")
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        if let Some(wasm) = &inv.wasm_dir { command.env("PENGUIN_WASM_DIR", wasm); }
-        let mut child = command.spawn().map_err(|e| format!("query runtime launch failed: {e}"))?;
+        Self::spawn_invocation(inv)
+    }
+
+    fn spawn_invocation(inv: CliInvocation) -> Result<Arc<Self>, String> {
+        #[cfg(all(unix, feature = "phase-e-native-harness"))]
+        let measurement_stream = std::env::var_os("BROKER_PHASE_E_NATIVE_WARMUP_CONTROL_FILE").is_some() && crate::startup::full_startup_enabled()?;
+        #[cfg(all(test, unix, feature = "phase-e-native-harness"))]
+        let measurement_stream = measurement_stream || crate::app_paths::uses_owned_home();
+        let mut command = crate::app_paths::child_command(&inv.node)?;
+        command
+            .arg(&inv.cli)
+            .arg("__query-server")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        if let Some(wasm) = &inv.wasm_dir {
+            command.env("PENGUIN_WASM_DIR", wasm);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("query runtime launch failed: {e}"))?;
         let stdin = match child.stdin.take() {
             Some(stdin) => stdin,
             None => {
@@ -228,11 +334,19 @@ impl ResidentQueryWorker {
                 return Err("query runtime stdout unavailable".to_string());
             }
         };
-        let mut hello_reader = BufReader::new(stdout);
-        let mut hello = String::new();
-        if let Err(error) = hello_reader.read_line(&mut hello) {
-            let _ = child.kill();
-            let _ = child.wait();
+        let (hello_tx, hello_rx) = mpsc::channel();
+        let hello_thread = std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            let mut hello = String::new();
+            let result = reader.read_line(&mut hello);
+            let _ = hello_tx.send((reader, hello, result));
+        });
+        let hello_result = hello_rx.recv_timeout(Duration::from_secs(10));
+        if hello_result.is_err() { let _ = child.kill(); let _ = child.wait(); }
+        let _ = hello_thread.join();
+        let (hello_reader, hello, read_result) = hello_result.map_err(|e| format!("query runtime handshake timed out or disconnected: {e}"))?;
+        if let Err(error) = read_result {
+            let _ = child.kill(); let _ = child.wait();
             return Err(format!("query runtime handshake read failed: {error}"));
         }
         let frame: serde_json::Value = match serde_json::from_str(hello.trim()) {
@@ -248,82 +362,168 @@ impl ResidentQueryWorker {
             let _ = child.wait();
             return Err(error);
         }
-        let pending: Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>> = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let pending: Arc<
+            std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>,
+        > = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let pending_reader = Arc::clone(&pending);
-        std::thread::spawn(move || {
+        #[cfg(all(unix, feature = "phase-e-native-harness"))]
+        let measurement_capture = Arc::new(std::sync::Mutex::new(None::<phase_e_warmup::Capture>));
+        #[cfg(all(unix, feature = "phase-e-native-harness"))]
+        let capture_reader = Arc::clone(&measurement_capture);
+        let reader = std::thread::spawn(move || {
             let mut reader = hello_reader;
             loop {
                 let mut line = String::new();
-                match reader.read_line(&mut line) {
+                #[cfg(all(unix, feature = "phase-e-native-harness"))]
+                let read_result = if measurement_stream {
+                    let (bytes,truncated,result)=phase_e_warmup::read_original_captured(&mut reader,&capture_reader);
+                    if truncated { break; }
+                    match String::from_utf8(bytes) { Ok(value)=>line=value, Err(_)=>break }
+                    result
+                } else { reader.read_line(&mut line) };
+                #[cfg(not(all(unix, feature = "phase-e-native-harness")))]
+                let read_result = reader.read_line(&mut line);
+                match read_result {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
                         let parsed = serde_json::from_str::<serde_json::Value>(line.trim());
-                        let Some(id) = parsed.as_ref().ok().and_then(|value| value.get("id")).and_then(|value| value.as_str()).map(str::to_owned) else { continue };
+                        let Some(id) = parsed
+                            .as_ref()
+                            .ok()
+                            .and_then(|value| value.get("id"))
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned)
+                        else {
+                            continue;
+                        };
                         let result = match parsed {
-                            Ok(value) if value.get("type").and_then(|v| v.as_str()) == Some("response") && value.get("ok").and_then(|v| v.as_bool()) == Some(true) => Ok(value.get("result").cloned().unwrap_or(serde_json::Value::Null)),
-                            Ok(value) => Err(value.get("error").and_then(|error| error.get("message")).and_then(|message| message.as_str()).unwrap_or("query runtime error").to_string()),
+                            Ok(value)
+                                if value.get("type").and_then(|v| v.as_str())
+                                    == Some("response")
+                                    && value.get("ok").and_then(|v| v.as_bool()) == Some(true) =>
+                            {
+                                Ok(value
+                                    .get("result")
+                                    .cloned()
+                                    .unwrap_or(serde_json::Value::Null))
+                            }
+                            Ok(value) => Err(value
+                                .get("error")
+                                .and_then(|error| error.get("message"))
+                                .and_then(|message| message.as_str())
+                                .unwrap_or("query runtime error")
+                                .to_string()),
                             Err(error) => Err(format!("query runtime response invalid: {error}")),
                         };
                         if let Ok(mut waiting) = pending_reader.lock() {
-                            if let Some(sender) = waiting.remove(&id) { let _ = sender.send(result); }
+                            if let Some(sender) = waiting.remove(&id) {
+                                let _ = sender.send(result);
+                            }
                         }
                     }
                 }
             }
             if let Ok(mut waiting) = pending_reader.lock() {
-                for (_, sender) in waiting.drain() { let _ = sender.send(Err("RUNTIME_RESTARTED".to_string())); }
+                for (_, sender) in waiting.drain() {
+                    let _ = sender.send(Err("RUNTIME_RESTARTED".to_string()));
+                }
             }
         });
         Ok(Arc::new(Self {
             child: std::sync::Mutex::new(child),
+            reader: std::sync::Mutex::new(Some(reader)),
             stdin: Arc::new(std::sync::Mutex::new(stdin)),
             pending,
             next_id: AtomicU64::new(1),
+            #[cfg(all(unix, feature = "phase-e-native-harness"))]
+            measurement_capture,
+            #[cfg(all(unix, feature = "phase-e-native-harness"))]
+            measurement_node: inv.node,
+            #[cfg(all(unix, feature = "phase-e-native-harness"))]
+            measurement_cli: inv.cli,
         }))
     }
 
     fn write_frame(&self, frame: &serde_json::Value) -> Result<(), String> {
-        self.stdin.lock().map_err(|_| "query runtime stdin lock poisoned".to_string()).and_then(|mut stdin| {
-            writeln!(stdin, "{}", frame).map_err(|e| format!("query runtime write failed: {e}"))?;
-            stdin.flush().map_err(|e| format!("query runtime flush failed: {e}"))
-        })
+        self.stdin
+            .lock()
+            .map_err(|_| "query runtime stdin lock poisoned".to_string())
+            .and_then(|mut stdin| {
+                writeln!(stdin, "{}", frame)
+                    .map_err(|e| format!("query runtime write failed: {e}"))?;
+                stdin
+                    .flush()
+                    .map_err(|e| format!("query runtime flush failed: {e}"))
+            })
     }
 
     fn cancel(&self, id: &str) -> Result<(), String> {
         self.write_frame(&serde_json::json!({ "type": "cancel", "id": id }))
     }
 
-    fn request(&self, capability_id: &str, input: serde_json::Value, request_id: Option<String>) -> Result<serde_json::Value, String> {
-        if self.is_dead() { return Err("RUNTIME_RESTARTED".to_string()); }
-        let id = request_id.unwrap_or_else(|| format!("tauri-{}", self.next_id.fetch_add(1, Ordering::Relaxed)));
+    fn request(
+        &self,
+        capability_id: &str,
+        input: serde_json::Value,
+        request_id: Option<String>,
+    ) -> Result<serde_json::Value, String> {
+        if self.is_dead() {
+            return Err("RUNTIME_RESTARTED".to_string());
+        }
+        let id = request_id
+            .unwrap_or_else(|| format!("tauri-{}", self.next_id.fetch_add(1, Ordering::Relaxed)));
         let frame = serde_json::json!({ "type": "request", "id": id, "capabilityId": capability_id, "input": input });
         let (sender, receiver) = mpsc::channel();
-        self.pending.lock().map_err(|_| "query runtime pending state poisoned".to_string())?.insert(id, sender);
+        self.pending
+            .lock()
+            .map_err(|_| "query runtime pending state poisoned".to_string())?
+            .insert(id, sender);
         let write_result = self.write_frame(&frame);
         if let Err(error) = write_result {
-            if let Ok(mut pending) = self.pending.lock() { pending.retain(|_, _| false); }
+            if let Ok(mut pending) = self.pending.lock() {
+                pending.retain(|_, _| false);
+            }
             return Err(error);
         }
-        receiver.recv().map_err(|_| "RUNTIME_RESTARTED".to_string())?
+        receiver
+            .recv()
+            .map_err(|_| "RUNTIME_RESTARTED".to_string())?
     }
 }
 
-fn resident_query<R: tauri::Runtime>(app: &tauri::AppHandle<R>, capability_id: &str, input: serde_json::Value, request_id: Option<String>) -> Result<serde_json::Value, String> {
+fn resident_query<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    capability_id: &str,
+    input: serde_json::Value,
+    request_id: Option<String>,
+) -> Result<serde_json::Value, String> {
     let state = app.state::<QueryRuntimeState>();
     let worker = {
-        let mut guard = state.worker.lock().map_err(|_| "query runtime lock poisoned".to_string())?;
-        let dead = guard.as_ref().map(|worker| worker.is_dead()).unwrap_or(true);
+        let mut guard = state
+            .worker
+            .lock()
+            .map_err(|_| "query runtime lock poisoned".to_string())?;
+        let dead = guard
+            .as_ref()
+            .map(|worker| worker.is_dead())
+            .unwrap_or(true);
         if dead {
-            if guard.is_some() && note_runtime_crash(&state)? { return Err("RUNTIME_CIRCUIT_OPEN".to_string()); }
+            if guard.is_some() && note_runtime_crash(&state)? {
+                return Err("RUNTIME_CIRCUIT_OPEN".to_string());
+            }
             *guard = Some(ResidentQueryWorker::spawn(app).map_err(|error| {
-            let _ = note_runtime_crash(&state);
-            error
+                let _ = note_runtime_crash(&state);
+                error
             })?);
         }
         guard.as_ref().expect("resident worker initialized").clone()
     };
     if let Some(id) = request_id.as_ref() {
-        state.active.lock().map_err(|_| "query runtime active state poisoned".to_string())?.insert(id.clone(), worker.clone());
+        state
+            .active
+            .lock()
+            .map_err(|_| "query runtime active state poisoned".to_string())?
+            .insert(id.clone(), worker.clone());
     }
     let result = match worker.request(capability_id, input.clone(), request_id.clone()) {
         Ok(result) => Ok(result),
@@ -339,40 +539,79 @@ fn resident_query<R: tauri::Runtime>(app: &tauri::AppHandle<R>, capability_id: &
             // strings — corrupting the JSON payload the client depends on to
             // parse `{ code, message, candidates }` back out. Only tear the
             // worker down and retry when it has actually exited.
-            if !worker.is_dead() { return Err(first); }
-            let mut guard = state.worker.lock().map_err(|_| "query runtime lock poisoned".to_string())?;
-            if guard.as_ref().map(|current| Arc::ptr_eq(current, &worker)).unwrap_or(false) { *guard = None; }
+            if !worker.is_dead() {
+                return Err(first);
+            }
+            let mut guard = state
+                .worker
+                .lock()
+                .map_err(|_| "query runtime lock poisoned".to_string())?;
+            if guard
+                .as_ref()
+                .map(|current| Arc::ptr_eq(current, &worker))
+                .unwrap_or(false)
+            {
+                *guard = None;
+            }
             drop(guard);
-            if note_runtime_crash(&state)? { return Err(format!("RUNTIME_CIRCUIT_OPEN: {first}")); }
+            if note_runtime_crash(&state)? {
+                return Err(format!("RUNTIME_CIRCUIT_OPEN: {first}"));
+            }
             let replacement = ResidentQueryWorker::spawn(app)?;
-            let result = replacement.request(capability_id, input, request_id.clone()).map_err(|second| format!("{first}; restart failed: {second}"))?;
-            let mut guard = state.worker.lock().map_err(|_| "query runtime lock poisoned".to_string())?;
+            let result = replacement
+                .request(capability_id, input, request_id.clone())
+                .map_err(|second| format!("{first}; restart failed: {second}"))?;
+            let mut guard = state
+                .worker
+                .lock()
+                .map_err(|_| "query runtime lock poisoned".to_string())?;
             *guard = Some(replacement);
             Ok(result)
         }
     };
-    if let Some(id) = request_id { if let Ok(mut active) = state.active.lock() { active.remove(&id); } }
+    if let Some(id) = request_id {
+        if let Ok(mut active) = state.active.lock() {
+            active.remove(&id);
+        }
+    }
     result
 }
 
 #[tauri::command]
-pub(crate) fn knowledge_query_cancel<R: tauri::Runtime>(app: tauri::AppHandle<R>, request_id: String) -> Result<bool, String> {
+pub(crate) fn knowledge_query_cancel<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    request_id: String,
+) -> Result<bool, String> {
     let state = app.state::<QueryRuntimeState>();
-    let worker = state.active.lock().map_err(|_| "query runtime active state poisoned".to_string())?.get(&request_id).cloned();
-    if let Some(worker) = worker { worker.cancel(&request_id)?; Ok(true) } else { Ok(false) }
+    let worker = state
+        .active
+        .lock()
+        .map_err(|_| "query runtime active state poisoned".to_string())?
+        .get(&request_id)
+        .cloned();
+    if let Some(worker) = worker {
+        worker.cancel(&request_id)?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
 }
 
 // The packaged self-contained runtime dir (esbuild bundle + vendored node +
 // node_modules + wasm), shipped as a Tauri resource. Tauri rewrites `../foo`
 // resources to `_up_/foo` under Resources; probe both layouts.
 fn bundled_runtime_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
+    if crate::app_paths::uses_owned_home() { return crate::startup::full_startup_assets().ok().map(|assets| assets.cli_bundle); }
     if let Ok(resource_dir) = app.path().resource_dir() {
         let candidates = [
             resource_dir.join("_up_/packages/knowledge-cli/bundle"),
             resource_dir.join("packages/knowledge-cli/bundle"),
             resource_dir.join("bundle"),
         ];
-        if let Some(found) = candidates.into_iter().find(|c| c.join("penguin.mjs").is_file()) {
+        if let Some(found) = candidates
+            .into_iter()
+            .find(|c| c.join("penguin.mjs").is_file())
+        {
             return Some(found);
         }
     }
@@ -384,12 +623,16 @@ fn bundled_runtime_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<P
 }
 
 fn bundled_mcp_runtime_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
+    if crate::app_paths::uses_owned_home() { return crate::startup::full_startup_assets().ok().map(|assets| assets.mcp_bundle); }
     if let Ok(resource_dir) = app.path().resource_dir() {
         let candidates = [
             resource_dir.join("_up_/packages/mcp/bundle"),
             resource_dir.join("packages/mcp/bundle"),
         ];
-        if let Some(found) = candidates.into_iter().find(|c| c.join("dist/index.js").is_file()) {
+        if let Some(found) = candidates
+            .into_iter()
+            .find(|c| c.join("dist/index.js").is_file())
+        {
             return Some(found);
         }
     }
@@ -407,19 +650,26 @@ fn runtime_source_fingerprint(paths: &[&Path]) -> u64 {
     // contents with an explicit length delimiter.
     let mut hasher = sha2::Sha256::new();
     for path in paths {
-        match std::fs::read(path) {
-            Ok(bytes) => {
-                hasher.update((bytes.len() as u64).to_le_bytes());
-                hasher.update(bytes);
-            }
-            Err(_) => {
-                hasher.update(0_u64.to_le_bytes());
-                hasher.update(b"missing-runtime-artifact");
-            }
+        let before = hasher.clone();
+        let result = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::open(path)?;
+            hasher.update(file.metadata()?.len().to_le_bytes());
+            let mut buffer = [0u8; 65536];
+            loop { let count = file.read(&mut buffer)?; if count == 0 { break; } hasher.update(&buffer[..count]); }
+            Ok(())
+        })();
+        if result.is_err() {
+            hasher = before;
+            hasher.update(0_u64.to_le_bytes());
+            hasher.update(b"missing-runtime-artifact");
         }
     }
     let digest = hasher.finalize();
-    u64::from_le_bytes(digest[..8].try_into().expect("sha256 prefix is eight bytes"))
+    u64::from_le_bytes(
+        digest[..8]
+            .try_into()
+            .expect("sha256 prefix is eight bytes"),
+    )
 }
 
 fn versioned_runtime_manifest<R: tauri::Runtime>(
@@ -428,20 +678,30 @@ fn versioned_runtime_manifest<R: tauri::Runtime>(
     mcp: &Path,
 ) -> RuntimeManifest {
     let app_version = app.package_info().version.to_string();
+    runtime_manifest_for_version(app_version, cli, mcp)
+}
+
+fn runtime_manifest_for_version(app_version: String, cli: &Path, mcp: &Path) -> RuntimeManifest {
     let native_dependencies = native_runtime_dependencies(cli);
-    let model_hash = native_dependencies.iter()
-        .find(|dependency| dependency.name == "embedding-model-manifest")
-        .map(|dependency| dependency.sha256.clone())
-        .unwrap_or_else(|| "0".repeat(64));
+    // The semantic/vector subsystem and its local embedding model were
+    // removed. Keep the existing `modelHash` protocol field for compatibility
+    // with CLI/MCP clients, but make it identify this deterministic runtime
+    // contract rather than a model that is no longer shipped.
+    let model_hash = deterministic_runtime_model_hash();
     let mut fingerprint_paths = vec![
         cli.join("penguin.mjs"),
         cli.join("node"),
         mcp.join("dist/index.js"),
-        cli.join("models/nomic-embed-text-v1.5/manifest.json"),
-        cli.join("models/nomic-embed-text-v1.5/onnx/model_quantized.onnx"),
     ];
-    fingerprint_paths.extend(native_dependencies.iter().map(|dependency| cli.join(&dependency.path)));
-    let fingerprint_refs = fingerprint_paths.iter().map(PathBuf::as_path).collect::<Vec<_>>();
+    fingerprint_paths.extend(
+        native_dependencies
+            .iter()
+            .map(|dependency| cli.join(&dependency.path)),
+    );
+    let fingerprint_refs = fingerprint_paths
+        .iter()
+        .map(PathBuf::as_path)
+        .collect::<Vec<_>>();
     let fingerprint = runtime_source_fingerprint(&fingerprint_refs);
     RuntimeManifest {
         build_id: format!("{app_version}-{fingerprint:016x}"),
@@ -473,11 +733,17 @@ fn versioned_runtime_manifest<R: tauri::Runtime>(
     }
 }
 
+fn deterministic_runtime_model_hash() -> String {
+    format!(
+        "{:x}",
+        sha2::Sha256::digest(b"penguin-deterministic-runtime-no-semantic-model-v1")
+    )
+}
+
 fn native_runtime_dependencies(cli: &Path) -> Vec<RuntimeNativeDependency> {
-    // Rust reports `aarch64`/`x86_64`, while npm native packages use
-    // `arm64`/`x64`. Keep this mapping in the manifest path as well as in the
-    // vendor script, otherwise a valid bundled dylib is reported unavailable
-    // during the first installed-runtime activation.
+    // Keep this list aligned with scripts/vendor-knowledge-runtime.mjs. The
+    // knowledge runtime is deterministic source/index retrieval now; it does
+    // not ship the removed Nomic/ONNX/Sharp semantic stack.
     let package_arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
         "x86_64" => "x64",
@@ -489,31 +755,31 @@ fn native_runtime_dependencies(cli: &Path) -> Vec<RuntimeNativeDependency> {
         "linux" => "linux",
         other => other,
     };
-    let sqlite_vec_path = format!("node_modules/sqlite-vec-{package_platform}-{package_arch}/vec0.dylib");
-    let onnxruntime_path = format!("node_modules/onnxruntime-node/bin/napi-v6/{package_platform}/{package_arch}/onnxruntime_binding.node");
-    let sharp_path = format!("node_modules/@img/sharp-{package_platform}-{package_arch}/lib/sharp-{package_platform}-{package_arch}.node");
+    let sqlite_vec_path =
+        format!("node_modules/sqlite-vec-{package_platform}-{package_arch}/vec0.dylib");
     let entries = vec![
         ("bundled-node", "node".to_string()),
-        ("better-sqlite3", "node_modules/better-sqlite3/build/Release/better_sqlite3.node".to_string()),
+        (
+            "better-sqlite3",
+            "node_modules/better-sqlite3/build/Release/better_sqlite3.node".to_string(),
+        ),
         ("sqlite-vec", sqlite_vec_path),
-        ("onnxruntime-node", onnxruntime_path),
-        ("sharp", sharp_path),
-        ("embedding-model-manifest", "models/nomic-embed-text-v1.5/manifest.json".to_string()),
-        ("embedding-model", "models/nomic-embed-text-v1.5/onnx/model_quantized.onnx".to_string()),
-        ("embedding-tokenizer", "models/nomic-embed-text-v1.5/tokenizer.json".to_string()),
     ];
     entries
         .into_iter()
         .map(|(name, relative)| {
             let path = cli.join(&relative);
-            let sha256 = std::fs::read(&path)
-                .map(|bytes| format!("{:x}", sha2::Sha256::digest(bytes)))
-                .unwrap_or_default();
+            let sha256 = crate::runtime::knowledge_runtime::sha256_file(&path);
             RuntimeNativeDependency {
                 name: name.to_string(),
                 version: "bundled".to_string(),
                 path: relative.to_string(),
-                status: if sha256.is_empty() { "unavailable" } else { "ready" }.to_string(),
+                status: if sha256.is_empty() {
+                    "unavailable"
+                } else {
+                    "ready"
+                }
+                .to_string(),
                 sha256,
             }
         })
@@ -526,11 +792,19 @@ fn native_runtime_dependencies(cli: &Path) -> Vec<RuntimeNativeDependency> {
 pub(crate) fn sync_bundled_knowledge_runtime<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Result<RuntimeManifest, String> {
-    let cli = bundled_runtime_dir(app).ok_or_else(|| "RUNTIME_NOT_INSTALLED: bundled CLI runtime missing".to_string())?;
-    let mcp = bundled_mcp_runtime_dir(app).ok_or_else(|| "RUNTIME_NOT_INSTALLED: bundled MCP runtime missing".to_string())?;
-    let manager = KnowledgeRuntimeManager::new(runtime_root().ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?);
+    let cli = bundled_runtime_dir(app)
+        .ok_or_else(|| "RUNTIME_NOT_INSTALLED: bundled CLI runtime missing".to_string())?;
+    let mcp = bundled_mcp_runtime_dir(app)
+        .ok_or_else(|| "RUNTIME_NOT_INSTALLED: bundled MCP runtime missing".to_string())?;
+    let manager = KnowledgeRuntimeManager::new(
+        runtime_root()
+            .ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?,
+    );
     let manifest = versioned_runtime_manifest(app, &cli, &mcp);
-    let previous = manager.active_knowledge_runtime().ok().map(|active| active.build_id);
+    let previous = manager
+        .active_knowledge_runtime()
+        .ok()
+        .map(|active| active.build_id);
     let installed = manager.install_bundled_knowledge_runtime_from_bundles(&cli, &mcp, manifest)?;
     if previous.as_deref() != Some(installed.build_id.as_str()) {
         if let Ok(mut state) = RUNTIME_SWITCH_STATE.lock() {
@@ -541,7 +815,8 @@ pub(crate) fn sync_bundled_knowledge_runtime<R: tauri::Runtime>(
 }
 
 pub(crate) fn active_knowledge_runtime_paths() -> Result<(PathBuf, PathBuf), String> {
-    let root = runtime_root().ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?;
+    let root = runtime_root()
+        .ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?;
     let manager = KnowledgeRuntimeManager::new(&root);
     let manifest = manager.active_knowledge_runtime()?;
     let current = manager.active_knowledge_runtime_dir()?;
@@ -553,7 +828,8 @@ pub(crate) fn active_knowledge_runtime_paths() -> Result<(PathBuf, PathBuf), Str
     Ok((mcp, node))
 }
 
-static RUNTIME_SWITCH_STATE: std::sync::Mutex<Option<(Option<String>, String)>> = std::sync::Mutex::new(None);
+static RUNTIME_SWITCH_STATE: std::sync::Mutex<Option<(Option<String>, String)>> =
+    std::sync::Mutex::new(None);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -598,8 +874,14 @@ pub(crate) async fn knowledge_runtime_sync<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
 ) -> Result<KnowledgeRuntimeSyncResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let manager = KnowledgeRuntimeManager::new(runtime_root().ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?);
-        let previous = manager.active_knowledge_runtime().ok().map(|manifest| manifest.build_id);
+        let manager = KnowledgeRuntimeManager::new(
+            runtime_root()
+                .ok_or_else(|| "RUNTIME_NOT_INSTALLED: home directory missing".to_string())?,
+        );
+        let previous = manager
+            .active_knowledge_runtime()
+            .ok()
+            .map(|manifest| manifest.build_id);
         match sync_bundled_knowledge_runtime(&app) {
             Ok(active) => Ok(KnowledgeRuntimeSyncResult {
                 previous_build_id: previous.clone(),
@@ -627,7 +909,21 @@ pub(crate) async fn knowledge_runtime_sync<R: tauri::Runtime>(
 pub(crate) async fn knowledge_runtime_health() -> KnowledgeRuntimeHealth {
     tauri::async_runtime::spawn_blocking(|| {
         let Some(root) = runtime_root() else {
-            return KnowledgeRuntimeHealth { healthy: false, active_build_id: None, app_version: None, contract_version: None, capability_hash: None, model_hash: None, schema_version: None, platform: None, architecture: None, native_dependencies: Vec::new(), signing: RuntimeSigning::default(), runtime_path: None, error: Some("RUNTIME_NOT_INSTALLED: home directory missing".to_string()) };
+            return KnowledgeRuntimeHealth {
+                healthy: false,
+                active_build_id: None,
+                app_version: None,
+                contract_version: None,
+                capability_hash: None,
+                model_hash: None,
+                schema_version: None,
+                platform: None,
+                architecture: None,
+                native_dependencies: Vec::new(),
+                signing: RuntimeSigning::default(),
+                runtime_path: None,
+                error: Some("RUNTIME_NOT_INSTALLED: home directory missing".to_string()),
+            };
         };
         let manager = KnowledgeRuntimeManager::new(&root);
         match manager.active_knowledge_runtime() {
@@ -664,20 +960,44 @@ pub(crate) async fn knowledge_runtime_health() -> KnowledgeRuntimeHealth {
         }
     })
     .await
-    .unwrap_or_else(|error| KnowledgeRuntimeHealth { healthy: false, active_build_id: None, app_version: None, contract_version: None, capability_hash: None, model_hash: None, schema_version: None, platform: None, architecture: None, native_dependencies: Vec::new(), signing: RuntimeSigning::default(), runtime_path: None, error: Some(format!("runtime health task failed: {error}")) })
+    .unwrap_or_else(|error| KnowledgeRuntimeHealth {
+        healthy: false,
+        active_build_id: None,
+        app_version: None,
+        contract_version: None,
+        capability_hash: None,
+        model_hash: None,
+        schema_version: None,
+        platform: None,
+        architecture: None,
+        native_dependencies: Vec::new(),
+        signing: RuntimeSigning::default(),
+        runtime_path: None,
+        error: Some(format!("runtime health task failed: {error}")),
+    })
 }
 
 #[tauri::command]
 pub(crate) fn knowledge_runtime_restart_required() -> KnowledgeRuntimeRestartRequirement {
-    let state = RUNTIME_SWITCH_STATE.lock().ok().and_then(|state| state.clone());
+    let state = RUNTIME_SWITCH_STATE
+        .lock()
+        .ok()
+        .and_then(|state| state.clone());
     match state {
         Some((previous_build_id, active_build_id)) => KnowledgeRuntimeRestartRequirement {
             required: previous_build_id.is_some(),
             previous_build_id,
             active_build_id: Some(active_build_id),
-            action: Some("Restart Claude/Codex MCP sessions to load the active Penguin runtime.".to_string()),
+            action: Some(
+                "Restart Claude/Codex MCP sessions to load the active Penguin runtime.".to_string(),
+            ),
         },
-        None => KnowledgeRuntimeRestartRequirement { required: false, previous_build_id: None, active_build_id: None, action: None },
+        None => KnowledgeRuntimeRestartRequirement {
+            required: false,
+            previous_build_id: None,
+            active_build_id: None,
+            action: None,
+        },
     }
 }
 
@@ -685,7 +1005,7 @@ pub(crate) fn sync_knowledge_runtime_on_startup<R: tauri::Runtime>(app: tauri::A
     // Complete the gate before prewarm/launcher installation starts; otherwise
     // the first process can observe a missing `current` pointer and silently
     // choose a different runtime generation.
-    if let Err(error) = sync_bundled_knowledge_runtime(&app) {
+    if let Err(error) = crate::startup::task("sync_knowledge_runtime_on_startup", || sync_bundled_knowledge_runtime(&app)) {
         eprintln!("knowledge runtime sync failed: {error}");
     }
 }
@@ -693,7 +1013,8 @@ pub(crate) fn sync_knowledge_runtime_on_startup<R: tauri::Runtime>(app: tauri::A
 // Resources may be copied without the executable bit; restore it so the
 // vendored node can be spawned.
 #[cfg(unix)]
-fn ensure_executable(path: &std::path::Path) {
+fn ensure_executable(path: &std::path::Path) -> Result<(), String> {
+    if crate::app_paths::executable_owned(path)? { return Ok(()); }
     use std::os::unix::fs::PermissionsExt;
     if let Ok(meta) = std::fs::metadata(path) {
         let mut perms = meta.permissions();
@@ -702,16 +1023,21 @@ fn ensure_executable(path: &std::path::Path) {
             let _ = std::fs::set_permissions(path, perms);
         }
     }
+    Ok(())
 }
 #[cfg(not(unix))]
-fn ensure_executable(_path: &std::path::Path) {}
+fn ensure_executable(_path: &std::path::Path) -> Result<(), String> { Ok(()) }
 
 fn runtime_nonce() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
 }
 
 fn write_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if crate::app_paths::write_owned_text(path, content)? { return Ok(()); }
     let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), runtime_nonce()));
     std::fs::write(&tmp, content).map_err(|e| format!("write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))
@@ -727,6 +1053,9 @@ fn resolve_invocation<R: tauri::Runtime>(
     // the dev CLI — a stale packaged bundle would otherwise trip the schema
     // downgrade guard on a dev-upgraded DB). Release builds are fail-closed:
     // the versioned manager must be the only source of a packaged runtime.
+    if crate::app_paths::uses_owned_home() {
+        return bundled_invocation(app).ok_or_else(|| "owned verified runtime unavailable".into());
+    }
     if cfg!(debug_assertions) {
         if let Some(inv) = dev_invocation(app) {
             return Ok(inv);
@@ -746,11 +1075,13 @@ fn resolve_invocation<R: tauri::Runtime>(
 fn bundled_invocation<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<CliInvocation> {
     if let Ok(manager) = runtime_root().map(KnowledgeRuntimeManager::new).ok_or(()) {
         if let Ok(manifest) = manager.active_knowledge_runtime() {
-            let Ok(root) = manager.active_knowledge_runtime_dir() else { return None; };
+            let Ok(root) = manager.active_knowledge_runtime_dir() else {
+                return None;
+            };
             let node = root.join(&manifest.node_path);
             let cli = root.join(&manifest.cli_entry);
             if node.is_file() && cli.is_file() {
-                ensure_executable(&node);
+                ensure_executable(&node).ok()?;
                 return Some(CliInvocation {
                     node,
                     cli,
@@ -762,13 +1093,20 @@ fn bundled_invocation<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<Cl
     }
     // In a release build, falling back into the .app would bypass the
     // versioned activation pointer after a failed or partial installation.
-    if !cfg!(debug_assertions) { return None; }
+    if crate::app_paths::uses_owned_home() || !cfg!(debug_assertions) {
+        return None;
+    }
     let dir = bundled_runtime_dir(app)?;
     let node = dir.join("node");
     let cli = dir.join("penguin.mjs");
     if node.exists() && cli.exists() {
-        ensure_executable(&node);
-        Some(CliInvocation { node, cli, wasm_dir: Some(dir.join("wasm")), self_contained: true })
+        ensure_executable(&node).ok()?;
+        Some(CliInvocation {
+            node,
+            cli,
+            wasm_dir: Some(dir.join("wasm")),
+            self_contained: true,
+        })
     } else {
         None
     }
@@ -801,7 +1139,12 @@ fn dev_invocation<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<CliInv
             }
         }
     }
-    Some(CliInvocation { node: resolve_node()?, cli: cli?, wasm_dir: None, self_contained: false })
+    Some(CliInvocation {
+        node: resolve_node()?,
+        cli: cli?,
+        wasm_dir: None,
+        self_contained: false,
+    })
 }
 
 // Install a `penguin` launcher onto the user's PATH (~/.local/bin) so the CLI is
@@ -812,28 +1155,46 @@ fn dev_invocation<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<CliInv
 // moved or updated. Runs off the main thread (resolve_invocation may probe node).
 pub fn install_cli_command<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     std::thread::spawn(move || {
-        let _ = install_launcher(&app);
+        let _ = crate::startup::task("install_cli_command", || install_launcher(&app));
     });
 }
 
 // Synchronous core of the launcher install — also invoked by the one-click
 // CLI setup command so onboarding can install on demand and report errors.
+fn install_runtime_cli_launcher(home: &Path) -> Result<PathBuf, String> {
+    let launcher_dir = home.join(".penguin/bin");
+    crate::app_paths::create_directory(&launcher_dir)?;
+    write_atomic(&launcher_dir.join("penguin-cli-launcher.mjs"), include_str!("../../scripts/knowledge-cli-launcher.mjs"))?;
+    let bin_dir = home.join(".local/bin");
+    crate::app_paths::create_directory(&bin_dir)?;
+    let target = bin_dir.join("penguin");
+    let script = crate::app_paths::checked_launcher_wrapper(home, crate::app_paths::LauncherKind::Cli)?;
+    write_launcher_script(&target, &script).map_err(|e| e.to_string())?;
+    ensure_executable(&target)?;
+    Ok(target)
+}
+
 fn install_launcher<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
     let inv = resolve_invocation(app)?;
-    let home = std::env::var_os("HOME").ok_or("no HOME")?;
+    let home = crate::app_paths::home_environment().ok_or("no HOME")?;
     let bin_dir = PathBuf::from(&home).join(".local/bin");
-    std::fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+    crate::app_paths::create_directory(&bin_dir)?;
     let target = bin_dir.join("penguin");
     let stable_runtime = if inv.self_contained {
         sync_bundled_knowledge_runtime(app)?;
         Some(runtime_root().ok_or("no runtime root")?.join("current"))
-    } else { None };
-    let launch_inv = stable_runtime.as_ref().map(|dir| CliInvocation {
-        node: dir.join("node"),
-        cli: dir.join("penguin.mjs"),
-        wasm_dir: Some(dir.join("wasm")),
-        self_contained: true,
-    }).unwrap_or(inv);
+    } else {
+        None
+    };
+    let launch_inv = stable_runtime
+        .as_ref()
+        .map(|dir| CliInvocation {
+            node: dir.join("node"),
+            cli: dir.join("penguin.mjs"),
+            wasm_dir: Some(dir.join("wasm")),
+            self_contained: true,
+        })
+        .unwrap_or(inv);
     let wasm_line = launch_inv
         .wasm_dir
         .as_ref()
@@ -848,13 +1209,7 @@ fn install_launcher<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Path
     //   so a pinned absolute path is what goes stale here — it broke the CLI
     //   the moment better-sqlite3 was rebuilt for a newer node.
     let script = if launch_inv.self_contained {
-        let launcher_dir = PathBuf::from(&home).join(".penguin/bin");
-        std::fs::create_dir_all(&launcher_dir).map_err(|e| e.to_string())?;
-        let launcher_source = launcher_dir.join("penguin-cli-launcher.mjs");
-        write_atomic(&launcher_source, include_str!("../../scripts/knowledge-cli-launcher.mjs"))?;
-        format!(
-            "#!/bin/sh\n# Auto-generated by Penguin.app — resolves ~/.penguin/runtimes/current.\nexec \"$HOME/.penguin/runtimes/current/node\" \"$HOME/.penguin/bin/penguin-cli-launcher.mjs\" \"$@\"\n",
-        )
+        return install_runtime_cli_launcher(&PathBuf::from(&home));
     } else {
         format!(
             "#!/bin/sh\n# Auto-generated by Penguin.app — runs the workspace knowledge CLI.\n# Uses the `node` on your PATH when available (matches the workspace's\n# node_modules); falls back to the node detected at install time.\n{}if command -v node >/dev/null 2>&1; then\n  exec node \"{}\" \"$@\"\nfi\nexec \"{}\" \"{}\" \"$@\"\n",
@@ -865,12 +1220,12 @@ fn install_launcher<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<Path
         )
     };
     write_launcher_script(&target, &script).map_err(|e| e.to_string())?;
-    ensure_executable(&target);
+    ensure_executable(&target)?;
     Ok(target)
 }
 
 fn local_bin_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin"))
+    crate::app_paths::home_environment().map(|h| PathBuf::from(h).join(".local/bin"))
 }
 
 fn bin_dir_on_path(bin_dir: &std::path::Path) -> bool {
@@ -979,11 +1334,20 @@ fn reconcile_guidance_block(existing: Option<&str>, fresh: &str) -> Option<Strin
     };
     if let (Some(start), Some(end)) = (existing.find(GUIDANCE_BEGIN), existing.find(GUIDANCE_END)) {
         if end > start {
-            let next = format!("{}{}{}", &existing[..start], fresh, &existing[end + GUIDANCE_END.len()..]);
+            let next = format!(
+                "{}{}{}",
+                &existing[..start],
+                fresh,
+                &existing[end + GUIDANCE_END.len()..]
+            );
             return if next == existing { None } else { Some(next) };
         }
     }
-    let sep = if existing.ends_with('\n') { "\n" } else { "\n\n" };
+    let sep = if existing.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
     Some(format!("{existing}{sep}{fresh}\n"))
 }
 
@@ -1007,7 +1371,11 @@ fn third_party_context_hooks(existing: &str) -> Vec<String> {
     };
     let mut found = Vec::new();
     for event in ["SessionStart", "UserPromptSubmit"] {
-        let Some(groups) = root.get("hooks").and_then(|hooks| hooks.get(event)).and_then(serde_json::Value::as_array) else {
+        let Some(groups) = root
+            .get("hooks")
+            .and_then(|hooks| hooks.get(event))
+            .and_then(serde_json::Value::as_array)
+        else {
             continue;
         };
         for group in groups {
@@ -1060,9 +1428,9 @@ fn reconcile_claude_hooks(
 
     for event in ["SessionStart", "UserPromptSubmit"] {
         if let Some(groups) = hooks.get_mut(event) {
-            let groups = groups
-                .as_array_mut()
-                .ok_or_else(|| format!("invalid Claude settings JSON: hooks.{event} must be an array"))?;
+            let groups = groups.as_array_mut().ok_or_else(|| {
+                format!("invalid Claude settings JSON: hooks.{event} must be an array")
+            })?;
             groups.retain_mut(|group| {
                 let Some(commands) = group.get_mut("hooks") else {
                     return true;
@@ -1137,8 +1505,7 @@ fn atomic_write_preserving_permissions(
     use std::io::Write as _;
 
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
     let temp = path.with_extension(
         path.extension()
@@ -1218,7 +1585,7 @@ pub(crate) fn knowledge_agent_hook_setup(
     session_start: bool,
     user_prompt_submit: bool,
 ) -> Result<HookSetupResult, String> {
-    let home = PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?);
+    let home = PathBuf::from(crate::app_paths::home_environment().ok_or("no HOME")?);
     let settings = home.join(".claude/settings.json");
     if !home.join(".claude").is_dir() && !home.join(".claude.json").exists() {
         return Ok(HookSetupResult {
@@ -1244,7 +1611,7 @@ pub struct GuidanceSetupResult {
 // files of AI clients that exist on THIS machine (Claude Code / Codex).
 #[tauri::command]
 pub(crate) fn knowledge_agent_guidance_setup() -> Result<GuidanceSetupResult, String> {
-    let home = std::env::var_os("HOME").ok_or("no HOME")?;
+    let home = crate::app_paths::home_environment().ok_or("no HOME")?;
     let home = PathBuf::from(home);
     let fresh = global_guidance_block();
     let targets = guidance_targets(&home);
@@ -1285,8 +1652,14 @@ pub struct CliSetupStatus {
 #[tauri::command]
 pub(crate) fn knowledge_cli_status() -> CliSetupStatus {
     let bin_dir = local_bin_dir();
-    let installed = bin_dir.as_ref().map(|d| d.join("penguin").exists()).unwrap_or(false);
-    let on_path = bin_dir.as_ref().map(|d| bin_dir_on_path(d)).unwrap_or(false);
+    let installed = bin_dir
+        .as_ref()
+        .map(|d| d.join("penguin").exists())
+        .unwrap_or(false);
+    let on_path = bin_dir
+        .as_ref()
+        .map(|d| bin_dir_on_path(d))
+        .unwrap_or(false);
     CliSetupStatus {
         installed,
         on_path,
@@ -1307,7 +1680,7 @@ pub(crate) async fn knowledge_cli_setup<R: tauri::Runtime>(
     tauri::async_runtime::spawn_blocking(move || {
         install_launcher(&app)?;
         let bin_dir = local_bin_dir().ok_or("no HOME")?;
-        let home = PathBuf::from(std::env::var_os("HOME").ok_or("no HOME")?);
+        let home = PathBuf::from(crate::app_paths::home_environment().ok_or("no HOME")?);
         let shell = login_shell();
         let mut rc_updated = false;
         let mut manual_hint = None;
@@ -1349,10 +1722,22 @@ pub(crate) async fn knowledge_cli_setup<R: tauri::Runtime>(
 // clobber the real CLI entry with shell text. Remove the link and write a
 // regular file instead.
 fn write_launcher_script(target: &std::path::Path, script: &str) -> std::io::Result<()> {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        return (|| {
+            let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+            let relative = io.relative(target)?;
+            if io.read_text(&relative)?.as_deref() != Some(script) {
+                io.atomic_write_mode(&relative, script.as_bytes(), 0o700)?;
+            }
+            io.executable(&relative)
+        })().map_err(std::io::Error::other);
+    }
     match std::fs::symlink_metadata(target) {
         Ok(meta) if meta.file_type().is_symlink() => std::fs::remove_file(target)?,
-        Ok(meta) if meta.is_file()
-            && std::fs::read_to_string(target).ok().as_deref() == Some(script) =>
+        Ok(meta)
+            if meta.is_file()
+                && std::fs::read_to_string(target).ok().as_deref() == Some(script) =>
         {
             return Ok(());
         }
@@ -1364,19 +1749,16 @@ fn write_launcher_script(target: &std::path::Path, script: &str) -> std::io::Res
 #[cfg(test)]
 mod tests {
     use super::{
-        ensure_zshrc_path, reconcile_claude_hooks, reconcile_guidance_block,
-        note_runtime_crash, runtime_source_fingerprint,
-        validate_runtime_hello, write_launcher_script, QueryRuntimeState,
+        ensure_zshrc_path, native_runtime_dependencies, note_runtime_crash, reconcile_claude_hooks,
+        reconcile_guidance_block, runtime_source_fingerprint, validate_runtime_hello,
+        write_launcher_script, QueryRuntimeState,
     };
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn guidance_block_appends_replaces_and_noops() {
         let fresh = super::global_guidance_block();
-        assert!(
-            fresh.find("knowledge_explore").unwrap()
-                < fresh.find("knowledge_search").unwrap()
-        );
+        assert!(fresh.find("knowledge_explore").unwrap() < fresh.find("knowledge_search").unwrap());
         assert!(fresh.contains("queryDiagnostics"));
         // Missing file → block plus trailing newline.
         let created = reconcile_guidance_block(None, &fresh).unwrap();
@@ -1409,12 +1791,29 @@ mod tests {
     }
 
     #[test]
+    fn native_runtime_dependencies_match_the_deterministic_bundle() {
+        let names = native_runtime_dependencies(Path::new("/nonexistent/penguin-bundle"))
+            .into_iter()
+            .map(|dependency| dependency.name)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            vec!["bundled-node", "better-sqlite3", "sqlite-vec",],
+            "the manifest must not require the removed semantic model/ONNX/Sharp runtime"
+        );
+    }
+
+    #[test]
     fn runtime_fingerprint_is_content_stable_across_install_paths() {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("penguin-runtime-fingerprint-{}-{nonce}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "penguin-runtime-fingerprint-{}-{nonce}",
+            std::process::id()
+        ));
         let left = root.join("build/runtime.bin");
         let right = root.join("Applications/Penguin/runtime.bin");
         std::fs::create_dir_all(left.parent().unwrap()).unwrap();
@@ -1443,7 +1842,9 @@ mod tests {
             serde_json::json!({ "type": "hello", "protocolVersion": 1, "schemaVersion": super::EXPECTED_SCHEMA_VERSION, "capabilityHash": "stale" }),
             serde_json::json!({ "type": "hello", "protocolVersion": 1, "capabilityHash": super::EXPECTED_CAPABILITY_HASH }),
         ] {
-            assert!(validate_runtime_hello(&invalid).unwrap_err().starts_with("RUNTIME_CAPABILITY_MISMATCH"));
+            assert!(validate_runtime_hello(&invalid)
+                .unwrap_err()
+                .starts_with("RUNTIME_CAPABILITY_MISMATCH"));
         }
     }
 
@@ -1529,7 +1930,9 @@ mod tests {
         assert!(rendered.contains("codegraph prompt-hook"));
         assert!(rendered.contains("penguin hook session-start --managed-by=penguin"));
         assert!(rendered.contains("penguin hook user-prompt-submit --managed-by=penguin"));
-        assert!(reconcile_claude_hooks(&installed, true, true).unwrap().is_none());
+        assert!(reconcile_claude_hooks(&installed, true, true)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
@@ -1572,8 +1975,14 @@ mod tests {
         }"#;
         let conflicts = super::third_party_context_hooks(existing);
         // PreToolUse is not a context injector — only prompt/session events count.
-        assert_eq!(conflicts, vec!["UserPromptSubmit: codegraph prompt-hook".to_string()]);
-        assert_eq!(super::third_party_context_hooks("{broken"), Vec::<String>::new());
+        assert_eq!(
+            conflicts,
+            vec!["UserPromptSubmit: codegraph prompt-hook".to_string()]
+        );
+        assert_eq!(
+            super::third_party_context_hooks("{broken"),
+            Vec::<String>::new()
+        );
         assert_eq!(super::third_party_context_hooks("{}"), Vec::<String>::new());
     }
 
@@ -1604,8 +2013,14 @@ mod tests {
 
         super::atomic_write_preserving_permissions(&settings, "{\"after\":true}\n").unwrap();
 
-        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\"after\":true}\n");
-        assert_eq!(std::fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap(),
+            "{\"after\":true}\n"
+        );
+        assert_eq!(
+            std::fs::metadata(&settings).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert!(!settings.with_extension("json.penguin.tmp").exists());
     }
 
@@ -1617,7 +2032,10 @@ mod tests {
         assert!(ensure_zshrc_path(&rc, RC_LINE).unwrap());
         assert!(!ensure_zshrc_path(&rc, RC_LINE).unwrap());
         assert_eq!(
-            std::fs::read_to_string(&rc).unwrap().matches(".local/bin").count(),
+            std::fs::read_to_string(&rc)
+                .unwrap()
+                .matches(".local/bin")
+                .count(),
             1,
             "no duplicate PATH lines"
         );
@@ -1625,18 +2043,37 @@ mod tests {
         let user_rc = d.join(".zshrc-user");
         std::fs::write(&user_rc, "path+=(\"$HOME/.local/bin\")\n").unwrap();
         assert!(!ensure_zshrc_path(&user_rc, RC_LINE).unwrap());
-        assert_eq!(std::fs::read_to_string(&user_rc).unwrap(), "path+=(\"$HOME/.local/bin\")\n");
+        assert_eq!(
+            std::fs::read_to_string(&user_rc).unwrap(),
+            "path+=(\"$HOME/.local/bin\")\n"
+        );
         // Existing content without trailing newline stays intact.
         let ragged = d.join(".zshrc-ragged");
         std::fs::write(&ragged, "alias ll='ls -la'").unwrap();
         assert!(ensure_zshrc_path(&ragged, RC_LINE).unwrap());
         let body = std::fs::read_to_string(&ragged).unwrap();
-        assert!(body.starts_with("alias ll='ls -la'\n"), "newline inserted before append");
+        assert!(
+            body.starts_with("alias ll='ls -la'\n"),
+            "newline inserted before append"
+        );
         assert!(body.contains(".local/bin"));
     }
 
     fn tmp_dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("pengvi-launcher-{}-{}", name, std::process::id()));
+        #[cfg(unix)]
+        if crate::app_paths::uses_owned_home() {
+            let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment().unwrap();
+            let relative = format!("repos/launcher-{name}");
+            io.remove_tree(&relative).unwrap();
+            let d = io.ensure_dir(&relative).unwrap();
+            if name.starts_with("watch-") {
+                io.ensure_dir(&format!("{relative}/repo")).unwrap();
+                io.atomic_write(".penguin/owned-repositories.json", serde_json::to_string(&vec![format!("{relative}/repo")]).unwrap().as_bytes()).unwrap();
+            }
+            return d;
+        }
+        let d =
+            std::env::temp_dir().join(format!("pengvi-launcher-{}-{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -1654,6 +2091,12 @@ mod tests {
         std::os::unix::fs::symlink(&cli, &target).unwrap();
 
         let wrapper = "#!/bin/sh\nexec node bin.js\n";
+        if crate::app_paths::uses_owned_home() {
+            assert!(write_launcher_script(&target, wrapper).is_err());
+            assert!(std::fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
+            assert_eq!(std::fs::read_to_string(&cli).unwrap(), "console.log('cli')\n");
+            return;
+        }
         write_launcher_script(&target, wrapper).unwrap();
 
         assert_eq!(
@@ -1662,7 +2105,10 @@ mod tests {
             "symlink target (the real CLI) must stay intact"
         );
         let meta = std::fs::symlink_metadata(&target).unwrap();
-        assert!(!meta.file_type().is_symlink(), "launcher must become a regular file");
+        assert!(
+            !meta.file_type().is_symlink(),
+            "launcher must become a regular file"
+        );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), wrapper);
     }
 
@@ -1689,9 +2135,15 @@ mod tests {
         // real repo id — the "自动同步" toggle highlight reverted to
         // off-looking on every refresh even though the watcher was still
         // genuinely running.
-        let status = super::WatchStatus { repo_id: "repo_abc".into(), watching: true };
+        let status = super::WatchStatus {
+            repo_id: "repo_abc".into(),
+            watching: true,
+        };
         let json = serde_json::to_value(&status).unwrap();
-        assert_eq!(json["repoId"], "repo_abc", "must serialize as camelCase repoId, not repo_id");
+        assert_eq!(
+            json["repoId"], "repo_abc",
+            "must serialize as camelCase repoId, not repo_id"
+        );
         assert_eq!(json["watching"], true);
     }
 
@@ -1701,6 +2153,11 @@ mod tests {
         let repo = d.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let plain = super::watch_lease_path(&d, &repo).unwrap();
+        if crate::app_paths::uses_owned_home() {
+            assert!(super::watch_lease_path(&d, &repo.join(".")).is_err());
+            assert_eq!(plain, super::watch_lease_path(&d, &repo).unwrap());
+            return;
+        }
         let dotted = super::watch_lease_path(&d, &repo.join(".")).unwrap();
         assert_eq!(plain, dotted);
     }
@@ -1710,19 +2167,9 @@ mod tests {
         let d = tmp_dir("watch-live-owner");
         let repo = d.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
-        let first = super::try_acquire_watch_lease(
-            &d,
-            "repo-a",
-            &repo,
-            std::process::id(),
-        )
-        .unwrap();
-        let second = super::try_acquire_watch_lease(
-            &d,
-            "repo-b",
-            &repo,
-            std::process::id(),
-        );
+        let first =
+            super::try_acquire_watch_lease(&d, "repo-a", &repo, std::process::id()).unwrap();
+        let second = super::try_acquire_watch_lease(&d, "repo-b", &repo, std::process::id());
         assert!(second.is_err(), "a live canonical root must have one owner");
         std::fs::remove_file(first).unwrap();
     }
@@ -1744,13 +2191,8 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let acquired = super::try_acquire_watch_lease(
-            &d,
-            "new",
-            &repo,
-            std::process::id(),
-        )
-        .unwrap();
+        let acquired =
+            super::try_acquire_watch_lease(&d, "new", &repo, std::process::id()).unwrap();
         let lease: super::WatchLease =
             serde_json::from_str(&std::fs::read_to_string(acquired).unwrap()).unwrap();
         assert_eq!(lease.repo_id, "new");
@@ -1765,8 +2207,14 @@ mod tests {
             ),
             Some(PathBuf::from("/Users/me/repo")),
         );
-        assert_eq!(super::parse_watch_command("node app.js index /Users/me/repo"), None);
-        assert_eq!(super::parse_watch_command("npm run watch /Users/me/repo"), None);
+        assert_eq!(
+            super::parse_watch_command("node app.js index /Users/me/repo"),
+            None
+        );
+        assert_eq!(
+            super::parse_watch_command("npm run watch /Users/me/repo"),
+            None
+        );
     }
 }
 
@@ -1779,7 +2227,7 @@ fn run_cli_capture<R: tauri::Runtime>(
     args: &[String],
 ) -> Result<std::process::Output, String> {
     let inv = resolve_invocation(app)?;
-    let mut cmd = Command::new(&inv.node);
+    let mut cmd = crate::app_paths::child_command(&inv.node)?;
     cmd.arg(&inv.cli);
     if let Some(wasm) = &inv.wasm_dir {
         cmd.env("PENGUIN_WASM_DIR", wasm);
@@ -1793,7 +2241,10 @@ fn run_cli_capture<R: tauri::Runtime>(
 
 // Run the bundled CLI with args and return stdout. Single source of query/index
 // logic — no duplication of the query layer in Rust.
-fn run_cli<R: tauri::Runtime>(app: &tauri::AppHandle<R>, args: &[String]) -> Result<String, String> {
+fn run_cli<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &[String],
+) -> Result<String, String> {
     let out = run_cli_capture(app, args)?;
     if !out.status.success() {
         let code = out.status.code().unwrap_or(-1);
@@ -1838,19 +2289,22 @@ fn run_cli_report<R: tauri::Runtime>(
 // warm. Best-effort: failures (no DB yet, etc.) are ignored.
 pub(crate) fn prewarm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     std::thread::spawn(move || {
-        // Prewarm the same resident process used by Wiki queries. If the DB has
-        // not been initialized yet, leave startup side-effect free; the first
-        // real query will perform the lazy spawn instead.
-        if !knowledge_db_path().map(|path| path.exists()).unwrap_or(false) { return; }
-        let state = app.state::<QueryRuntimeState>();
-        let mut guard = match state.worker.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-        if guard.as_ref().map(|worker| !worker.is_dead()).unwrap_or(false) { return; }
-        if let Ok(worker) = ResidentQueryWorker::spawn(&app) {
-            *guard = Some(worker);
-        }
+        let _ = crate::startup::task("prewarm", || {
+            if !knowledge_db_path().map(|path| path.exists()).unwrap_or(false) {
+                return if crate::app_paths::uses_owned_home() { Err("owned prewarm database is absent".into()) } else { Ok(()) };
+            }
+            let state = app.state::<QueryRuntimeState>();
+            let mut guard = state.worker.lock().map_err(|_| "query runtime lock poisoned")?;
+            if !guard.as_ref().is_some_and(|worker| !worker.is_dead()) {
+                *guard = Some(ResidentQueryWorker::spawn(&app)?);
+            }
+            #[cfg(all(unix, feature = "phase-e-native-harness"))]
+            {
+                let mut controller=state.measurement_controller.lock().map_err(|_|"measurement controller lock poisoned")?;
+                if controller.is_none() { *controller=phase_e_warmup::start(guard.as_ref().unwrap().clone())?; }
+            }
+            Ok(())
+        });
     });
 }
 
@@ -1858,13 +2312,16 @@ pub(crate) fn prewarm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
 // the CLI under --progress-events) become `knowledge-index-progress` Tauri
 // events so the Wiki can show a live bar; stdout is collected as the final
 // report. Same event pattern as the package watcher (packages.rs).
-fn run_cli_streaming<R: tauri::Runtime>(app: &tauri::AppHandle<R>, args: &[String]) -> Result<String, String> {
+fn run_cli_streaming<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    args: &[String],
+) -> Result<String, String> {
     use std::io::{BufRead, BufReader, Read};
     use std::process::Stdio;
     use tauri::Emitter;
 
     let inv = resolve_invocation(app)?;
-    let mut cmd = Command::new(&inv.node);
+    let mut cmd = crate::app_paths::child_command(&inv.node)?;
     cmd.arg(&inv.cli);
     if let Some(wasm) = &inv.wasm_dir {
         cmd.env("PENGUIN_WASM_DIR", wasm);
@@ -1899,7 +2356,9 @@ fn run_cli_streaming<R: tauri::Runtime>(app: &tauri::AppHandle<R>, args: &[Strin
     if let Some(mut stdout) = child.stdout.take() {
         let _ = stdout.read_to_string(&mut stdout_buf);
     }
-    let status = child.wait().map_err(|e| format!("penguin CLI wait failed: {e}"))?;
+    let status = child
+        .wait()
+        .map_err(|e| format!("penguin CLI wait failed: {e}"))?;
     let stderr_tail = err_handle.join().unwrap_or_default();
     if !status.success() {
         return Err(format!(
@@ -1919,8 +2378,13 @@ pub(crate) async fn knowledge_query<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     args: Vec<String>,
 ) -> Result<String, String> {
-    let request_id = args.iter().find_map(|arg| arg.strip_prefix("--request-id=").map(ToOwned::to_owned));
-    let mut full: Vec<String> = args.into_iter().filter(|arg| !arg.starts_with("--request-id=")).collect();
+    let request_id = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--request-id=").map(ToOwned::to_owned));
+    let mut full: Vec<String> = args
+        .into_iter()
+        .filter(|arg| !arg.starts_with("--request-id="))
+        .collect();
     if !full.iter().any(|a| a == "--json") {
         full.push("--json".to_string());
     }
@@ -1957,8 +2421,13 @@ pub(crate) async fn knowledge_query_once<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     args: Vec<String>,
 ) -> Result<String, String> {
-    let mut full: Vec<String> = args.into_iter().filter(|arg| !arg.starts_with("--request-id=")).collect();
-    if !full.iter().any(|arg| arg == "--json") { full.push("--json".to_string()); }
+    let mut full: Vec<String> = args
+        .into_iter()
+        .filter(|arg| !arg.starts_with("--request-id="))
+        .collect();
+    if !full.iter().any(|arg| arg == "--json") {
+        full.push("--json".to_string());
+    }
     tauri::async_runtime::spawn_blocking(move || run_cli(&app, &full))
         .await
         .map_err(|error| format!("knowledge one-shot task failed: {error}"))?
@@ -1976,13 +2445,21 @@ pub(crate) async fn knowledge_query_canonical<R: tauri::Runtime>(
 ) -> Result<String, String> {
     if !matches!(
         capability_id.as_str(),
-        "knowledge.search" | "knowledge.get_hit" | "knowledge.status_panel" | "knowledge.storage_report" | "knowledge.maintenance" | "knowledge.semantic_status" | "knowledge.semantic_control"
+        "knowledge.search"
+            | "knowledge.get_hit"
+            | "knowledge.status_panel"
+            | "knowledge.storage_report"
+            | "knowledge.maintenance"
+            | "knowledge.semantic_status"
+            | "knowledge.semantic_control"
     ) {
         return Err("CANONICAL_CAPABILITY_NOT_ALLOWED".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || resident_query(&app, &capability_id, input, request_id).map(|result| result.to_string()))
-        .await
-        .map_err(|error| format!("canonical knowledge query task failed: {error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        resident_query(&app, &capability_id, input, request_id).map(|result| result.to_string())
+    })
+    .await
+    .map_err(|error| format!("canonical knowledge query task failed: {error}"))?
 }
 
 // One-shot incremental index of a repo (headless), returns the JSON report.
@@ -2000,12 +2477,16 @@ pub(crate) async fn knowledge_reindex<R: tauri::Runtime>(
     // Indexing can run for minutes — never on the main thread, or the whole UI
     // freezes for the entire index. Streams knowledge-index-progress events.
     let app_for_run = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || run_cli_streaming(&app_for_run, &args))
-        .await
-        .map_err(|e| format!("knowledge reindex task failed: {e}"))?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || run_cli_streaming(&app_for_run, &args))
+            .await
+            .map_err(|e| format!("knowledge reindex task failed: {e}"))?;
     if result.is_ok() {
         use tauri::Emitter;
-        let _ = app.emit("knowledge-semantic-status-changed", serde_json::json!({ "reason": "INDEX_ENQUEUED" }));
+        let _ = app.emit(
+            "knowledge-semantic-status-changed",
+            serde_json::json!({ "reason": "INDEX_ENQUEUED" }),
+        );
     }
     result
 }
@@ -2029,7 +2510,7 @@ fn corpus_status_path(requested: Option<String>) -> Result<PathBuf, String> {
                 .map_err(|e| format!("cannot resolve corpus status path: {e}"))
         };
     }
-    let home = dirs::home_dir().ok_or("home directory unavailable")?;
+    let home = crate::app_paths::home_dir().ok_or("home directory unavailable")?;
     let jobs = home.join(".penguin").join("jobs");
     std::fs::create_dir_all(&jobs)
         .map_err(|e| format!("cannot create corpus job directory: {e}"))?;
@@ -2037,7 +2518,10 @@ fn corpus_status_path(requested: Option<String>) -> Result<PathBuf, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    Ok(jobs.join(format!("full-corpus-tauri-{}-{nonce}.json", std::process::id())))
+    Ok(jobs.join(format!(
+        "full-corpus-tauri-{}-{nonce}.json",
+        std::process::id()
+    )))
 }
 
 fn spawn_corpus_background<R: tauri::Runtime>(
@@ -2056,7 +2540,7 @@ fn spawn_corpus_background<R: tauri::Runtime>(
             .map_err(|e| format!("cannot create corpus status directory: {e}"))?;
     }
     let inv = resolve_invocation(app)?;
-    let mut command = Command::new(&inv.node);
+    let mut command = crate::app_paths::child_command(&inv.node)?;
     command
         .arg(&inv.cli)
         .args(["corpus", "run", &root_path, "--mode", &mode, "--status"])
@@ -2234,7 +2718,13 @@ fn db_status_blocking() -> KnowledgeDbStatus {
         .unwrap_or_default();
     let exists = path.as_ref().map(|p| p.exists()).unwrap_or(false);
     if !exists {
-        return KnowledgeDbStatus { db_path, exists: false, repos: 0, symbols: 0, notes: 0 };
+        return KnowledgeDbStatus {
+            db_path,
+            exists: false,
+            repos: 0,
+            symbols: 0,
+            notes: 0,
+        };
     }
     let count = |conn: &rusqlite::Connection, sql: &str| -> i64 {
         conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0)
@@ -2247,7 +2737,13 @@ fn db_status_blocking() -> KnowledgeDbStatus {
             symbols: count(&c, "SELECT COUNT(*) FROM nodes WHERE node_type='symbol'"),
             notes: count(&c, "SELECT COUNT(*) FROM nodes WHERE node_type='note'"),
         },
-        Err(_) => KnowledgeDbStatus { db_path, exists: true, repos: 0, symbols: 0, notes: 0 },
+        Err(_) => KnowledgeDbStatus {
+            db_path,
+            exists: true,
+            repos: 0,
+            symbols: 0,
+            notes: 0,
+        },
     }
 }
 
@@ -2260,15 +2756,62 @@ fn db_status_blocking() -> KnowledgeDbStatus {
 // verb close its DB cleanly) rather than a hard kill, wherever possible.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct WatchLease {
+    #[serde(default)]
+    lease_token: Option<String>,
     repo_id: String,
     root_path: PathBuf,
     child_pid: u32,
     owner_pid: u32,
+    #[serde(default)]
+    child_identity: Option<WatchIdentity>,
+    #[serde(default)]
+    owner_identity: Option<WatchIdentity>,
 }
 
+#[derive(Clone)]
+struct WatchReservation { path: PathBuf, token: Option<String> }
+impl AsRef<Path> for WatchReservation { fn as_ref(&self) -> &Path { &self.path } }
+impl std::ops::Deref for WatchReservation { type Target = Path; fn deref(&self) -> &Path { &self.path } }
+
+#[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+fn with_owned_watch_guard<T>(path: &Path, operation: impl FnOnce(&crate::app_paths::owned_io::OwnedHomeIo, &str) -> Result<T, String>) -> Result<T, String> {
+    let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+    let relative = io.relative(path)?;
+    let guard = format!(".penguin/watch-lease-guards/{:016x}.lock", stable_watch_hash(&path.to_string_lossy()));
+    io.with_exclusive_lock(&guard, |_| operation(&io, &relative))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+struct WatchIdentity { pid: u32, uid: u32, start_seconds: u64, start_micros: u64, executable: String, device: u64, inode: u64 }
+
+#[cfg(target_os = "macos")]
+fn watch_identity(pid: u32) -> Option<WatchIdentity> {
+    use std::os::unix::fs::MetadataExt;
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    if pid == 0 || unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) } != size || info.pbi_pid != pid || info.pbi_uid != unsafe { libc::geteuid() } { return None; }
+    let mut executable = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let length = unsafe { libc::proc_pidpath(pid as i32, executable.as_mut_ptr().cast(), executable.len() as u32) };
+    if length <= 0 { return None; }
+    let path = std::ffi::CStr::from_bytes_until_nul(&executable).ok()?.to_str().ok()?.to_string();
+    let metadata = std::fs::metadata(&path).ok()?;
+    Some(WatchIdentity { pid, uid: info.pbi_uid, start_seconds: info.pbi_start_tvsec, start_micros: info.pbi_start_tvusec, executable: path, device: metadata.dev(), inode: metadata.ino() })
+}
+#[cfg(not(target_os = "macos"))]
+fn watch_identity(_pid: u32) -> Option<WatchIdentity> { None }
+
 fn canonical_watch_root(root_path: &Path) -> Result<PathBuf, String> {
-    std::fs::canonicalize(root_path)
-        .map_err(|e| format!("cannot canonicalize watcher root {}: {e}", root_path.display()))
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        crate::app_paths::owned_io::OwnedHomeIo::from_environment()?.check_repository(root_path)?;
+        return Ok(root_path.to_path_buf());
+    }
+    std::fs::canonicalize(root_path).map_err(|e| {
+        format!(
+            "cannot canonicalize watcher root {}: {e}",
+            root_path.display()
+        )
+    })
 }
 
 fn stable_watch_hash(value: &str) -> u64 {
@@ -2281,20 +2824,25 @@ fn stable_watch_hash(value: &str) -> u64 {
 }
 
 fn watch_lease_dir() -> Result<PathBuf, String> {
-    dirs::home_dir()
+    crate::app_paths::home_dir()
         .map(|home| home.join(".penguin").join("watch-locks"))
         .ok_or_else(|| "home directory unavailable for watcher lease".to_string())
 }
 
 fn watch_lease_path(lease_dir: &Path, root_path: &Path) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(lease_dir)
-        .map_err(|e| format!("cannot create watcher lease directory: {e}"))?;
+    crate::app_paths::create_directory(lease_dir)?;
     let canonical = canonical_watch_root(root_path)?;
     let key = stable_watch_hash(&canonical.to_string_lossy());
     Ok(lease_dir.join(format!("{key:016x}.json")))
 }
 
 fn process_is_alive(pid: u32) -> bool {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        if pid == 0 || pid > i32::MAX as u32 { return false; }
+        return unsafe { libc::kill(pid as i32, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    }
     pid > 0
         && Command::new("kill")
             .args(["-0", &pid.to_string()])
@@ -2304,6 +2852,12 @@ fn process_is_alive(pid: u32) -> bool {
 }
 
 fn lease_is_live(lease: &WatchLease) -> bool {
+    if crate::app_paths::uses_owned_home() {
+        let identity = if lease.child_pid > 0 { &lease.child_identity } else { &lease.owner_identity };
+        if let Some(identity) = identity { return watch_identity(identity.pid).as_ref() == Some(identity); }
+        // Unknown old records are conservative for dedupe and never signalable.
+        return process_is_alive(if lease.child_pid > 0 { lease.child_pid } else { lease.owner_pid });
+    }
     if lease.child_pid > 0 {
         process_is_alive(lease.child_pid)
     } else {
@@ -2312,13 +2866,23 @@ fn lease_is_live(lease: &WatchLease) -> bool {
 }
 
 fn read_watch_lease(path: &Path) -> Option<WatchLease> {
-    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    serde_json::from_str(&crate::app_paths::read_text(path).ok()??).ok()
 }
 
-fn write_watch_lease(path: &Path, lease: &WatchLease) -> Result<(), String> {
+fn write_watch_lease(reservation: &WatchReservation, lease: &WatchLease) -> Result<(), String> {
     use std::io::Write;
-
-    let body = serde_json::to_vec(lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
+    let path = &reservation.path;
+    let body =
+        serde_json::to_vec(lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        return with_owned_watch_guard(path, |io, relative| {
+            let expected = reservation.token.as_ref().ok_or("owned lease reservation has no token")?;
+            let current: WatchLease = serde_json::from_str(&io.read_text(relative)?.ok_or("owned lease reservation disappeared")?).map_err(|e| e.to_string())?;
+            if current.lease_token.as_ref() != Some(expected) || lease.lease_token.as_ref() != Some(expected) { return Err("owned lease reservation was superseded".into()); }
+            io.atomic_write(relative, &body)
+        });
+    }
     let temp = path.with_extension(format!("{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = std::fs::File::create(&temp)
@@ -2339,31 +2903,56 @@ fn try_acquire_watch_lease(
     repo_id: &str,
     root_path: &Path,
     owner_pid: u32,
-) -> Result<PathBuf, String> {
+) -> Result<WatchReservation, String> {
     use std::io::Write;
 
     let canonical = canonical_watch_root(root_path)?;
     let path = watch_lease_path(lease_dir, &canonical)?;
     let lease = WatchLease {
+        lease_token: crate::app_paths::uses_owned_home().then(|| uuid::Uuid::new_v4().to_string()),
         repo_id: repo_id.to_string(),
         root_path: canonical,
         child_pid: 0,
         owner_pid,
+        child_identity: None,
+        owner_identity: watch_identity(owner_pid),
     };
-    let body = serde_json::to_vec(&lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
+    let body =
+        serde_json::to_vec(&lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
 
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        return with_owned_watch_guard(&path, |io, relative| {
+            if !io.create_new(relative, &body)? {
+                let existing: WatchLease = serde_json::from_str(&io.read_text(relative)?.ok_or("owned lease disappeared")?).map_err(|e| e.to_string())?;
+                if lease_is_live(&existing) { return Err(format!("watcher already running for {}", root_path.display())); }
+                #[cfg(test)]
+                owned_child_tests::lease_stale_barrier();
+                io.remove_file(relative)?;
+                if !io.create_new(relative, &body)? { return Err("owned lease was concurrently acquired".into()); }
+            }
+            Ok(WatchReservation { path: path.clone(), token: lease.lease_token.clone() })
+        });
+    }
     for _ in 0..2 {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
             Ok(mut file) => {
                 if let Err(e) = file.write_all(&body).and_then(|_| file.sync_all()) {
                     let _ = std::fs::remove_file(&path);
                     return Err(format!("cannot write watcher lease: {e}"));
                 }
-                return Ok(path);
+                return Ok(WatchReservation { path, token: None });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if read_watch_lease(&path).as_ref().is_some_and(lease_is_live) {
-                    return Err(format!("watcher already running for {}", root_path.display()));
+                    return Err(format!(
+                        "watcher already running for {}",
+                        root_path.display()
+                    ));
                 }
                 std::fs::remove_file(&path)
                     .map_err(|remove| format!("cannot replace stale watcher lease: {remove}"))?;
@@ -2371,20 +2960,54 @@ fn try_acquire_watch_lease(
             Err(e) => return Err(format!("cannot acquire watcher lease: {e}")),
         }
     }
-    Err(format!("could not acquire watcher lease for {}", root_path.display()))
+    Err(format!(
+        "could not acquire watcher lease for {}",
+        root_path.display()
+    ))
 }
 
-fn remove_matching_watch_lease(path: &Path, child_pid: u32) {
+fn remove_matching_watch_lease(path: &WatchReservation, child_pid: u32) {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() { let _ = remove_owned_watch_lease(path, Some(child_pid)); return; }
     if read_watch_lease(path).is_some_and(|lease| lease.child_pid == child_pid) {
-        let _ = std::fs::remove_file(path);
+        let _ = remove_watch_lease(path);
     }
+}
+
+#[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+fn remove_owned_watch_lease(reservation: &WatchReservation, child_pid: Option<u32>) -> Result<(), String> {
+    with_owned_watch_guard(&reservation.path, |io, relative| {
+        let expected = reservation.token.as_ref().ok_or("owned lease release has no token")?;
+        let Some(body) = io.read_text(relative)? else { return Ok(()); };
+        let current: WatchLease = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        if current.lease_token.as_ref() == Some(expected) && child_pid.is_none_or(|pid| current.child_pid == pid) { io.remove_file(relative)?; }
+        Ok(())
+    })
+}
+
+fn remove_watch_lease(path: &WatchReservation) -> Result<(), String> {
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() { return remove_owned_watch_lease(path, None); }
+    std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 fn live_watch_lease_for_repo(repo_id: &str) -> Option<(PathBuf, WatchLease)> {
     let dir = watch_lease_dir().ok()?;
+    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    if crate::app_paths::uses_owned_home() {
+        let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment().ok()?;
+        for relative in io.files(".penguin/watch-locks").ok()? {
+            let path = io.path(&relative).ok()?;
+            let lease: WatchLease = serde_json::from_str(&io.read_text(&relative).ok()??).ok()?;
+            if lease_is_live(&lease) && lease.repo_id == repo_id { return Some((path, lease)); }
+        }
+        return None;
+    }
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let path = entry.path();
-        let Some(lease) = read_watch_lease(&path) else { continue };
+        let Some(lease) = read_watch_lease(&path) else {
+            continue;
+        };
         if !lease_is_live(&lease) {
             let _ = std::fs::remove_file(path);
             continue;
@@ -2411,7 +3034,13 @@ fn parse_watch_command(command: &str) -> Option<PathBuf> {
 // One-time migration for old app versions that had no lease. Only exact,
 // orphaned `knowledge-cli ... watch <root> --progress-events` processes are
 // touched; watchers still owned by a live parent are never killed here.
-fn cleanup_legacy_orphan_watchers() {
+pub(crate) fn cleanup_legacy_orphan_watchers() {
+    // This user-global migration belongs to explicit product startup. A
+    // direct fixture call must return before resolving home/lease paths or
+    // spawning process tools, even when its owned root is missing or invalid.
+    if crate::app_paths::uses_owned_home() {
+        return;
+    }
     let leased_pids: std::collections::HashSet<u32> = watch_lease_dir()
         .ok()
         .and_then(|dir| std::fs::read_dir(dir).ok())
@@ -2423,7 +3052,10 @@ fn cleanup_legacy_orphan_watchers() {
         .map(|lease| lease.child_pid)
         .filter(|pid| *pid > 0)
         .collect();
-    let Ok(output) = Command::new("ps").args(["-axo", "pid=,ppid=,command="]).output() else {
+    let Ok(output) = Command::new("ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+    else {
         return;
     };
     let body = String::from_utf8_lossy(&output.stdout);
@@ -2433,16 +3065,21 @@ fn cleanup_legacy_orphan_watchers() {
             continue;
         };
         let command = parts.collect::<Vec<_>>().join(" ");
-        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else { continue };
+        let (Ok(pid), Ok(ppid)) = (pid.parse::<u32>(), ppid.parse::<u32>()) else {
+            continue;
+        };
         if ppid == 1 && !leased_pids.contains(&pid) && parse_watch_command(&command).is_some() {
-            let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+            let _ = Command::new("kill")
+                .args(["-TERM", &pid.to_string()])
+                .status();
         }
     }
 }
 
 struct WatchChild {
     child: std::process::Child,
-    lease_path: PathBuf,
+    reader: Option<std::thread::JoinHandle<()>>,
+    lease_path: WatchReservation,
 }
 
 pub struct WatchRegistry {
@@ -2451,9 +3088,14 @@ pub struct WatchRegistry {
 
 impl Default for WatchRegistry {
     fn default() -> Self {
-        cleanup_legacy_orphan_watchers();
-        Self { children: std::sync::Mutex::new(HashMap::new()) }
+        Self {
+            children: std::sync::Mutex::new(HashMap::new()),
+        }
     }
+}
+
+impl Drop for WatchRegistry {
+    fn drop(&mut self) { self.stop_all(); }
 }
 
 impl WatchRegistry {
@@ -2467,14 +3109,22 @@ impl WatchRegistry {
             _ => {
                 if let Some(entry) = guard.remove(repo_id) {
                     remove_matching_watch_lease(&entry.lease_path, entry.child.id());
+                    if let Some(reader) = entry.reader { let _ = reader.join(); }
                 }
                 false
             }
         }
     }
 
-    fn insert(&self, repo_id: String, child: std::process::Child, lease_path: PathBuf) {
-        self.children.lock().unwrap().insert(repo_id, WatchChild { child, lease_path });
+    fn insert(&self, repo_id: String, child: std::process::Child, lease_path: WatchReservation, reader: Option<std::thread::JoinHandle<()>>) {
+        let previous = self.children.lock().unwrap()
+            .insert(repo_id, WatchChild { child, lease_path, reader });
+        if let Some(previous) = previous {
+            let pid = previous.child.id();
+            terminate_gracefully(previous.child);
+            if let Some(reader) = previous.reader { let _ = reader.join(); }
+            remove_matching_watch_lease(&previous.lease_path, pid);
+        }
     }
 
     fn stop(&self, repo_id: &str) {
@@ -2482,11 +3132,13 @@ impl WatchRegistry {
         if let Some(entry) = entry {
             let pid = entry.child.id();
             terminate_gracefully(entry.child);
+            if let Some(reader) = entry.reader { let _ = reader.join(); }
             remove_matching_watch_lease(&entry.lease_path, pid);
         } else if let Some((path, lease)) = live_watch_lease_for_repo(repo_id) {
-            if lease.child_pid > 0 {
-                terminate_pid_gracefully(lease.child_pid);
-            }
+            // Persisted PID-only records never authorize an owned signal.
+            // Only the registry's retained Child can authorize owned cleanup.
+            if crate::app_paths::uses_owned_home() { return; }
+            if lease.child_pid > 0 { terminate_pid_gracefully(lease.child_pid); }
             let _ = std::fs::remove_file(path);
         }
     }
@@ -2504,6 +3156,7 @@ impl WatchRegistry {
         for entry in children {
             let pid = entry.child.id();
             terminate_gracefully(entry.child);
+            if let Some(reader) = entry.reader { let _ = reader.join(); }
             remove_matching_watch_lease(&entry.lease_path, pid);
         }
     }
@@ -2513,8 +3166,11 @@ impl WatchRegistry {
 // cleanly), falling back to SIGKILL only if it doesn't exit promptly — a
 // stuck child must not block app shutdown indefinitely.
 fn terminate_gracefully(mut child: std::process::Child) {
-    let pid = child.id().to_string();
-    let _ = Command::new("kill").args(["-TERM", &pid]).output();
+    if matches!(child.try_wait(), Ok(Some(_))) { return; }
+    #[cfg(unix)]
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM); }
+    #[cfg(not(unix))]
+    { let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).output(); }
     for _ in 0..40 {
         if let Ok(Some(_)) = child.try_wait() {
             return;
@@ -2553,7 +3209,10 @@ pub(crate) fn knowledge_watch_status(
         .into_iter()
         .map(|id| {
             let watching = registry.is_running(&id);
-            WatchStatus { repo_id: id, watching }
+            WatchStatus {
+                repo_id: id,
+                watching,
+            }
         })
         .collect()
 }
@@ -2563,7 +3222,7 @@ pub(crate) fn knowledge_watch_status(
 // started with live indexing OFF for every repo, which is the freshness gap
 // agents feel the most. repoId → rootPath.
 fn watch_autostart_path() -> Result<PathBuf, String> {
-    dirs::home_dir()
+    crate::app_paths::home_dir()
         .map(|home| home.join(".penguin").join("watch-autostart.json"))
         .ok_or_else(|| "home directory unavailable for watch autostart".to_string())
 }
@@ -2572,8 +3231,8 @@ fn read_watch_autostart() -> HashMap<String, String> {
     let Ok(path) = watch_autostart_path() else {
         return HashMap::new();
     };
-    std::fs::read_to_string(path)
-        .ok()
+    crate::app_paths::read_text(&path)
+        .ok().flatten()
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default()
 }
@@ -2583,31 +3242,25 @@ fn read_watch_autostart() -> HashMap<String, String> {
 // map and the last write would drop every sibling's entry.
 static WATCH_AUTOSTART_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn persist_watch_autostart(repo_id: &str, root_path: Option<&str>) {
-    let Ok(path) = watch_autostart_path() else {
-        return;
-    };
-    let _guard = WATCH_AUTOSTART_LOCK.lock();
-    let mut entries = read_watch_autostart();
+fn persist_watch_autostart(repo_id: &str, root_path: Option<&str>) -> Result<(), String> {
+    let path = watch_autostart_path()?;
+    let _guard = WATCH_AUTOSTART_LOCK.lock().map_err(|_| "watch autostart lock poisoned")?;
+    let mut entries = read_watch_autostart_checked()?;
     match root_path {
-        Some(root) => {
-            entries.insert(repo_id.to_string(), root.to_string());
-        }
-        None => {
-            entries.remove(repo_id);
-        }
+        Some(root) => { canonical_watch_root(Path::new(root))?; entries.insert(repo_id.to_string(), root.to_string()); }
+        None => { entries.remove(repo_id); }
     }
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    if let Some(parent) = path.parent() { crate::app_paths::create_directory(parent)?; }
+    let serialized = serde_json::to_string_pretty(&entries).map_err(|e| e.to_string())?;
+    write_atomic(&path, &serialized)
+}
+
+fn read_watch_autostart_checked() -> Result<HashMap<String, String>, String> {
+    if crate::app_paths::uses_owned_home() {
+        let path = watch_autostart_path()?;
+        return match crate::app_paths::read_text(&path)? { Some(raw) => serde_json::from_str(&raw).map_err(|e| format!("invalid owned autostart: {e}")), None => Ok(HashMap::new()) };
     }
-    if let Ok(serialized) = serde_json::to_string_pretty(&entries) {
-        // Write-then-rename: a crash mid-write must not leave a truncated
-        // file that reads back as "no repos were being watched".
-        let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-        if std::fs::write(&tmp, serialized).is_ok() && std::fs::rename(&tmp, &path).is_err() {
-            let _ = std::fs::remove_file(&tmp);
-        }
-    }
+    Ok(read_watch_autostart())
 }
 
 // App-startup restore for the persisted watch set. Off the main thread; each
@@ -2615,20 +3268,30 @@ fn persist_watch_autostart(repo_id: &str, root_path: Option<&str>) {
 // moved or vanished is skipped and dropped from the persisted set.
 pub(crate) fn restore_watch_autostart<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     std::thread::spawn(move || {
-        for (repo_id, root_path) in read_watch_autostart() {
-            if !Path::new(&root_path).is_dir() {
-                persist_watch_autostart(&repo_id, None);
-                continue;
-            }
+        let _ = crate::startup::task("restore_watch_autostart", || {
             let registry = app.state::<WatchRegistry>();
-            if registry.is_running(&repo_id) {
-                continue;
-            }
-            if let Err(error) = start_watch_child(&app, &registry, repo_id.clone(), root_path) {
-                eprintln!("watch autostart ({repo_id}) failed: {error}");
-            }
-        }
+            restore_watch_entries(&registry, |repo_id, root_path| start_watch_child(&app, &registry, repo_id, root_path))?;
+            Ok(())
+        });
     });
+}
+
+fn restore_watch_entries(registry: &WatchRegistry, mut start: impl FnMut(String, String) -> Result<bool, String>) -> Result<(), String> {
+            for (repo_id, root_path) in read_watch_autostart_checked()? {
+                // Validate the allowlist before the missing-root branch; an
+                // outside path is an error, never silently read or persisted.
+                #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+                if crate::app_paths::uses_owned_home() {
+                    let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
+                    if !io.repository_roots()?.contains(&PathBuf::from(&root_path)) { return Err("autostart root outside owned allowlist".into()); }
+                    let relative = io.relative(Path::new(&root_path))?;
+                    if !io.directory_exists(&relative)? { persist_watch_autostart(&repo_id, None)?; continue; }
+                    io.validate_tree(&relative)?;
+                }
+                if !Path::new(&root_path).is_dir() { persist_watch_autostart(&repo_id, None)?; continue; }
+                if !registry.is_running(&repo_id) { start(repo_id, root_path)?; }
+            }
+    Ok(())
 }
 
 #[tauri::command]
@@ -2641,10 +3304,10 @@ pub(crate) fn knowledge_watch_toggle<R: tauri::Runtime>(
 ) -> Result<bool, String> {
     if !enable {
         registry.stop(&repo_id);
-        persist_watch_autostart(&repo_id, None);
+        persist_watch_autostart(&repo_id, None)?;
         return Ok(false);
     }
-    persist_watch_autostart(&repo_id, Some(&root_path));
+    persist_watch_autostart(&repo_id, Some(&root_path))?;
     if registry.is_running(&repo_id) {
         return Ok(true);
     }
@@ -2657,10 +3320,23 @@ fn start_watch_child<R: tauri::Runtime>(
     repo_id: String,
     root_path: String,
 ) -> Result<bool, String> {
+    use tauri::Emitter;
+    let emit = app.clone();
+    let event_repo = repo_id.clone();
+    start_watch_invocation(resolve_invocation(app), registry, repo_id, root_path, move |payload| {
+        let _ = emit.emit("knowledge-watch-event", serde_json::json!({ "repoId": event_repo, "payload": payload }));
+    })
+}
+
+fn start_watch_invocation(
+    invocation: Result<CliInvocation, String>, registry: &WatchRegistry,
+    repo_id: String, root_path: String,
+    emit: impl Fn(serde_json::Value) + Send + 'static,
+) -> Result<bool, String> {
     use std::io::{BufRead, BufReader};
     use std::process::Stdio;
-    use tauri::Emitter;
 
+    let canonical_root = canonical_watch_root(Path::new(&root_path))?;
     let lease_dir = watch_lease_dir()?;
     let lease_path = match try_acquire_watch_lease(
         &lease_dir,
@@ -2673,15 +3349,24 @@ fn start_watch_child<R: tauri::Runtime>(
         Err(message) => return Err(message),
     };
 
-    let inv = match resolve_invocation(app) {
+    let inv = match invocation {
         Ok(inv) => inv,
         Err(error) => {
-            let _ = std::fs::remove_file(&lease_path);
+            let _ = remove_watch_lease(&lease_path);
             return Err(error);
         }
     };
-    let mut cmd = Command::new(&inv.node);
-    cmd.arg(&inv.cli).arg("watch").arg(&root_path).arg("--progress-events");
+    let mut cmd = match crate::app_paths::child_command(&inv.node) {
+        Ok(command) => command,
+        Err(error) => {
+            let _ = remove_watch_lease(&lease_path);
+            return Err(error);
+        }
+    };
+    cmd.arg(&inv.cli)
+        .arg("watch")
+        .arg(&root_path)
+        .arg("--progress-events");
     if let Some(wasm) = &inv.wasm_dir {
         cmd.env("PENGUIN_WASM_DIR", wasm);
     }
@@ -2693,20 +3378,23 @@ fn start_watch_child<R: tauri::Runtime>(
     {
         Ok(child) => child,
         Err(error) => {
-            let _ = std::fs::remove_file(&lease_path);
+            let _ = remove_watch_lease(&lease_path);
             return Err(format!("penguin watch failed to launch: {error}"));
         }
     };
     let child_pid = child.id();
     let lease = WatchLease {
+        lease_token: lease_path.token.clone(),
         repo_id: repo_id.clone(),
-        root_path: canonical_watch_root(Path::new(&root_path))?,
+        root_path: canonical_root,
         child_pid,
         owner_pid: std::process::id(),
+        child_identity: watch_identity(child_pid),
+        owner_identity: watch_identity(std::process::id()),
     };
     if let Err(error) = write_watch_lease(&lease_path, &lease) {
         terminate_gracefully(child);
-        let _ = std::fs::remove_file(&lease_path);
+        let _ = remove_watch_lease(&lease_path);
         return Err(error);
     }
 
@@ -2714,18 +3402,16 @@ fn start_watch_child<R: tauri::Runtime>(
     // just one call — same PENGUIN_PROGRESS-line convention as
     // run_cli_streaming, forwarded as a distinct event name since these are
     // recurring per-file-change runs, not one index's progress.
-    if let Some(stderr) = child.stderr.take() {
-        let app_evt = app.clone();
+    let (ready_tx, ready_rx) = mpsc::channel();
+    let reader = if let Some(stderr) = child.stderr.take() {
         let repo_id_evt = repo_id.clone();
         let lease_path_evt = lease_path.clone();
-        std::thread::spawn(move || {
+        Some(std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if let Some(rest) = line.strip_prefix("PENGUIN_PROGRESS ") {
                     if let Ok(payload) = serde_json::from_str::<serde_json::Value>(rest) {
-                        let _ = app_evt.emit(
-                            "knowledge-watch-event",
-                            serde_json::json!({ "repoId": repo_id_evt, "payload": payload }),
-                        );
+                        if payload.get("phase").and_then(|v| v.as_str()) == Some("watch-started") { let _ = ready_tx.send(()); }
+                        emit(payload);
                     }
                 } else {
                     // A real crash/error the child prints to stderr (anything
@@ -2736,8 +3422,11 @@ fn start_watch_child<R: tauri::Runtime>(
                 }
             }
             remove_matching_watch_lease(&lease_path_evt, child_pid);
-        });
+        }))
+    } else { None };
+    if crate::app_paths::uses_owned_home() && ready_rx.recv_timeout(Duration::from_secs(8)).is_err() {
+        terminate_gracefully(child); if let Some(reader) = reader { let _ = reader.join(); } let _ = remove_watch_lease(&lease_path); return Err("owned watcher did not announce actual readiness".into());
     }
-    registry.insert(repo_id, child, lease_path);
+    registry.insert(repo_id, child, lease_path, reader);
     Ok(true)
 }

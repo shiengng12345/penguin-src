@@ -78,7 +78,10 @@ test("lib.rs registers all 12 inline_webview commands in the invoke handler", as
 
 test("Cargo.toml enables tauri's `unstable` feature (gates WebviewBuilder + Manager::webviews)", async () => {
   const cargo = await readFile(`${ROOT}/src-tauri/Cargo.toml`, "utf8");
-  assert.match(cargo, /tauri\s*=\s*\{\s*version\s*=\s*"2",\s*features\s*=\s*\["unstable"\]\s*\}/);
+  assert.match(
+    cargo,
+    /tauri\s*=\s*\{\s*version\s*=\s*"=?2(?:\.\d+\.\d+)?",\s*features\s*=\s*\["unstable"\]\s*\}/,
+  );
 });
 
 test("src/lib/inline-webview.ts exports the 12 typed bridges", async () => {

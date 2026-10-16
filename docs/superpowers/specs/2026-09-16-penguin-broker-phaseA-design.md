@@ -3,6 +3,8 @@
 > Status: Draft for review · Date: 2026-09-16 · Module: `broker`
 > 前置：Phase 0 完成（分支 `feat/broker-module`，41 commits，273 测试，gate 通过）
 
+> **历史文档说明**：本文的 `Phase A` 特指旧的 **Console 控制塔**，不是产品规格 §20 的 `Phase A：协议与安全验证`。本文已被符合性计划取代；保留内容用于追溯旧实现、D-A1/D-A2/D-A3 裁决和原始 GUI gate。
+
 > ## ⚠️ 状态更新（2026-09-16，Phase A 完成后）
 >
 > **本文档已被取代，保留为历史记录。**

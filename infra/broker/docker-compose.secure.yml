@@ -38,6 +38,9 @@ services:
       PULSAR_PREFIX_superUserRoles: "admin"
       PULSAR_PREFIX_brokerClientAuthenticationPlugin: "org.apache.pulsar.client.impl.auth.AuthenticationToken"
       PULSAR_PREFIX_brokerClientAuthenticationParameters: "file:///pulsar/secure/admin.jwt"
+      # Phase A tests own their topics explicitly; never let a Reader or
+      # Producer silently create a typo/scratch topic through broker default.
+      PULSAR_PREFIX_allowAutoTopicCreation: "false"
       # TLS on the binary protocol port only (matches the user's QAT shape:
       # pulsar+ssl:// with a JWT). Admin REST (8081->8080) stays plaintext —
       # out of scope for this task; Stage A only needs the binary port.

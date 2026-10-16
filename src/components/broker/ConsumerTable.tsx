@@ -43,6 +43,8 @@ export interface ConsumerTableProps {
 const STATUS_CLASS =
   "rounded border border-border bg-muted/40 px-2 py-1 text-xs text-muted-foreground";
 
+type ConsumerRow = ConsumerStats & { consumerRowKey: string };
+
 export function ConsumerTable({ consumers, scope }: ConsumerTableProps) {
   if (consumers === null) {
     return (
@@ -68,7 +70,23 @@ export function ConsumerTable({ consumers, scope }: ConsumerTableProps) {
     );
   }
 
-  const columns: DataTableColumn<ConsumerStats>[] = [
+  // Address and name together distinguish consumers sharing a connection.
+  // Encode the tuple so separators and null fields cannot collide. Repeated
+  // or wholly withheld metadata has no stable identity: an occurrence within
+  // that tuple is an honest positional fallback, preserving every record,
+  // including repeated references to the same supplied object.
+  const occurrences = new Map<string, number>();
+  const rows: ConsumerRow[] = consumers.map((consumer) => {
+    const identity = JSON.stringify([consumer.address, consumer.consumerName]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return {
+      ...consumer,
+      consumerRowKey: JSON.stringify([consumer.address, consumer.consumerName, occurrence]),
+    };
+  });
+
+  const columns: DataTableColumn<ConsumerRow>[] = [
     {
       key: "consumerName",
       header: "Consumer",
@@ -130,19 +148,11 @@ export function ConsumerTable({ consumers, scope }: ConsumerTableProps) {
       <DeliveryNotice variant="inline" />
       <DataTable
         columns={columns}
-        rows={consumers}
+        rows={rows}
         total={consumers.length}
         offset={0}
         limit={Math.max(consumers.length, 1)}
-        // No stable id on ConsumerStats — address is the closest thing to
-        // one in practice (a Pulsar client connection's socket address),
-        // with consumerName as a fallback for the rare payload missing it.
-        // Fix round 1 (task 11): the last resort used to be
-        // `JSON.stringify(c)`, which can collide — two consumers with both
-        // identity fields null and every other field equal produce the same
-        // key. `consumers.indexOf(c)` is honest about being positional
-        // instead of manufacturing an identity the data doesn't have.
-        rowKey={(c) => c.address ?? c.consumerName ?? `consumer-${consumers.indexOf(c)}`}
+        rowKey={(c) => c.consumerRowKey}
         state="ready"
         // This list is already the full, in-memory `consumers` array handed
         // down from the parent subscription — there is nothing further to

@@ -4,9 +4,10 @@
 // formatWriteCapability (Stage 0 Task 2): capability.rs's `probe_write` used
 // to create-then-delete a real topic just to learn `can_write`, which the
 // product spec forbids (B-07, §11.9, §14.3). Write capability is now
-// inferred from read-only responses instead, and `canWriteProbed` exists
-// precisely so the UI can tell "measured as unwritable" apart from "never
-// measured" — this must never collapse into a single "cannot write" string.
+// left unmeasured in D0, and `canWriteProbed` remains available for a future
+// explicitly approved measurement so the UI can tell "measured as unwritable"
+// apart from "never measured" — this must never collapse into a single
+// "cannot write" string.
 import { describe, expect, it } from "vitest";
 import type { StatsRequestScope } from "@penguin/broker-contracts";
 import {
@@ -70,7 +71,7 @@ describe("formatWriteCapability", () => {
     expect(text).not.toContain("can't write");
   });
 
-  it('reads "Cannot write" only when a 401/403 conclusively measured it', () => {
+  it('reads "Cannot write" only when a future explicit probe measured it', () => {
     expect(formatWriteCapability(false, true)).toBe("Cannot write");
   });
 

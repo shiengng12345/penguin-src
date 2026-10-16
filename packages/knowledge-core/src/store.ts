@@ -1,3 +1,4 @@
+import { prepareKnowledgeStorage } from './owned-storage.js';
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type DatabaseCtor from "better-sqlite3";
@@ -12,7 +13,7 @@ import { canonicalJson } from "./canonical.js";
 type Database = DatabaseCtor.Database;
 import type { LedgerEvent, LedgerEventInput } from "./ledger.js";
 import { materialize, LedgerGapError } from "./materializer.js";
-import { openDatabase, type SchemaMaintenanceEvent } from "./schema.js";
+import { openDatabase, checkOwnedDatabase, type SchemaMaintenanceEvent } from "./schema.js";
 import { canonicalPathForCheck } from "./workspace-scope.js";
 
 function cjkBigrams(value: string): string[] {
@@ -230,14 +231,22 @@ export class KnowledgeStore {
     skipMaintenance?: boolean;
     onSchemaMaintenance?: (event: SchemaMaintenanceEvent) => void;
   }): KnowledgeStore {
+    prepareKnowledgeStorage(opts);
     const db = openDatabase(opts.dbPath, {
       allowSchemaMutation: opts.allowSchemaMutation,
       skipMaintenance: opts.skipMaintenance,
       onSchemaMaintenance: opts.onSchemaMaintenance,
     });
-    const { ledger, read } = Ledger.open(opts.ledgerPath);
-    materialize(db, read.events); // 启动追平：账本领先则 replay
-    return new KnowledgeStore(db, ledger, opts.ledgerPath);
+    try {
+      const { ledger, read } = Ledger.open(opts.ledgerPath);
+      checkOwnedDatabase(db);
+      materialize(db, read.events); // 启动追平：账本领先则 replay
+      checkOwnedDatabase(db);
+      return new KnowledgeStore(db, ledger, opts.ledgerPath);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
   close(): void {
@@ -250,7 +259,9 @@ export class KnowledgeStore {
 
   // —— 不可再生知识唯一写入口：先账本，后物化 ——
   recordKnowledge(input: LedgerEventInput): LedgerEvent {
+    checkOwnedDatabase(this.db);
     const event = this.ledger.append(input);
+    checkOwnedDatabase(this.db);
     try {
       materialize(this.db, [event]);
     } catch (err) {
@@ -262,6 +273,7 @@ export class KnowledgeStore {
         throw err;
       }
     }
+    checkOwnedDatabase(this.db);
     return event;
   }
 

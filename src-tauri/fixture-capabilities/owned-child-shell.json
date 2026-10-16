@@ -1,0 +1,519 @@
+{
+  "identifier": "owned-child-shell",
+  "description": "Fixture-only child environment scopes. Excluded from ordinary product builds.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [
+        {
+          "name": "owned-node-path",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "/bin/zsh",
+            "-f",
+            "-c",
+            "command -v node"
+          ]
+        },
+        {
+          "name": "owned-grpc-deps-check",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "npm",
+            "ls",
+            "@grpc/grpc-js",
+            "@grpc/proto-loader",
+            "--json"
+          ]
+        },
+        {
+          "name": "owned-grpc-deps-install",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "npm",
+            "install",
+            "--save",
+            "--prefer-offline",
+            "--no-audit",
+            "--no-fund",
+            "@grpc/grpc-js",
+            "@grpc/proto-loader"
+          ]
+        }
+      ]
+    },
+    {
+      "identifier": "shell:allow-spawn",
+      "allow": [
+        {
+          "name": "owned-node-eval",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "node",
+            "-e",
+            {
+              "validator": "^[\\s\\S]*$"
+            }
+          ]
+        },
+        {
+          "name": "owned-npm-install",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "npm",
+            "install",
+            "--save",
+            "--no-audit",
+            "--no-fund",
+            "--fetch-timeout=30000",
+            "--fetch-retries=1",
+            "--cache",
+            {
+              "validator": "^/[^\\x00]*$"
+            },
+            "--prefer-online",
+            {
+              "validator": "^@snsoft/[a-zA-Z0-9._-]+(@[^\\x00\\s]+)?$"
+            }
+          ]
+        },
+        {
+          "name": "owned-npm-uninstall",
+          "cmd": "/usr/bin/env",
+          "args": [
+            "-i",
+            {
+              "validator": "^HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^LANG=[^\\x00]*$"
+            },
+            {
+              "validator": "^LC_ALL=[^\\x00]*$"
+            },
+            {
+              "validator": "^NODE_REPL_HISTORY=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_CACHE=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_GLOBALCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_PREFIX=[^\\x00]*$"
+            },
+            {
+              "validator": "^NPM_CONFIG_USERCONFIG=[^\\x00]*$"
+            },
+            {
+              "validator": "^PATH=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
+            },
+            {
+              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
+            },
+            {
+              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+            },
+            {
+              "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
+            },
+            {
+              "validator": "^TEMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TERM=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMP=[^\\x00]*$"
+            },
+            {
+              "validator": "^TMPDIR=[^\\x00]*$"
+            },
+            {
+              "validator": "^TZ=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CACHE_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_CONFIG_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^XDG_DATA_HOME=[^\\x00]*$"
+            },
+            {
+              "validator": "^ZDOTDIR=[^\\x00]*$"
+            },
+            "npm",
+            "uninstall",
+            "--no-audit",
+            "--no-fund",
+            {
+              "validator": "^@snsoft/[a-zA-Z0-9._-]+$"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

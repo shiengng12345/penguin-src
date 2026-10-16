@@ -41,9 +41,15 @@ impl FakeSleepController {
             engage_invocations: AtomicU32::new(0),
         }
     }
-    pub fn engage_calls(&self) -> u32 { self.engage_calls.load(Ordering::SeqCst) }
-    pub fn release_calls(&self) -> u32 { self.release_calls.load(Ordering::SeqCst) }
-    pub fn engage_invocations(&self) -> u32 { self.engage_invocations.load(Ordering::SeqCst) }
+    pub fn engage_calls(&self) -> u32 {
+        self.engage_calls.load(Ordering::SeqCst)
+    }
+    pub fn release_calls(&self) -> u32 {
+        self.release_calls.load(Ordering::SeqCst)
+    }
+    pub fn engage_invocations(&self) -> u32 {
+        self.engage_invocations.load(Ordering::SeqCst)
+    }
 }
 
 #[async_trait::async_trait]
@@ -61,7 +67,9 @@ impl SleepController for FakeSleepController {
         }
         Ok(())
     }
-    async fn is_active(&self) -> bool { self.active.load(Ordering::SeqCst) }
+    async fn is_active(&self) -> bool {
+        self.active.load(Ordering::SeqCst)
+    }
 }
 
 /// macOS: keeps the machine awake by holding a `caffeinate` child process.
@@ -76,7 +84,9 @@ pub struct MacosCaffeinateController {
 #[cfg(target_os = "macos")]
 impl MacosCaffeinateController {
     pub fn new() -> Self {
-        Self { child: AsyncMutex::new(None) }
+        Self {
+            child: AsyncMutex::new(None),
+        }
     }
 }
 
@@ -89,7 +99,9 @@ impl SleepController for MacosCaffeinateController {
             return Ok(()); // idempotent — one instance only
         }
         let pid = std::process::id();
-        let child = Command::new("caffeinate")
+        let command = crate::app_paths::child_command("/usr/bin/caffeinate")
+            .map_err(RuntimeError::EngageFailed)?;
+        let child = Command::from(command)
             .args(["-d", "-i", "-w", &pid.to_string()])
             .spawn()
             .map_err(|e| RuntimeError::EngageFailed(e.to_string()))?;
@@ -119,9 +131,15 @@ pub struct UnsupportedSleepController;
 
 #[async_trait::async_trait]
 impl SleepController for UnsupportedSleepController {
-    async fn engage(&self) -> Result<(), RuntimeError> { Err(RuntimeError::Unsupported) }
-    async fn release(&self) -> Result<(), RuntimeError> { Ok(()) }
-    async fn is_active(&self) -> bool { false }
+    async fn engage(&self) -> Result<(), RuntimeError> {
+        Err(RuntimeError::Unsupported)
+    }
+    async fn release(&self) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+    async fn is_active(&self) -> bool {
+        false
+    }
 }
 
 /// Whether prevent-sleep is implemented on the current platform.
@@ -161,5 +179,7 @@ mod tests {
 
     // Referenced so the AtomicU32 import is used even before impl is written.
     #[allow(dead_code)]
-    fn _touch() { let _ = AtomicU32::new(0).load(Ordering::SeqCst); }
+    fn _touch() {
+        let _ = AtomicU32::new(0).load(Ordering::SeqCst);
+    }
 }

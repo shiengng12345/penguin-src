@@ -11,6 +11,8 @@ export default defineConfig(async () => ({
   plugins: [react(), tailwindcss()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
+    __PHASE_E_NATIVE_HARNESS__: "false",
+    __PHASE_E_NORMAL_OBSERVER__: "false",
   },
   resolve: {
     alias: {

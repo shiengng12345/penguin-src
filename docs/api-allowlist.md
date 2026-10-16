@@ -1,5 +1,236 @@
 # Pulsar Admin API Allowlist（源码真实调用清单）
 
+## Phase B0 runtime registry contract
+
+Phase B0 introduces a fail-closed, read-only operation registry in
+`src-tauri/src/broker/observe.rs`. The adapter no longer accepts an arbitrary
+raw path: every Admin request must use a registered operation ID, `GET`
+method, exact path template, encoded path segments, registered query profile,
+10-second operation budget, 16 MiB response limit, and resource scope.
+
+The stable operation IDs are:
+
+| Operation ID | Method | Path template | Query profile | Scope |
+|---|---|---|---|---|
+| `brokerVersion` | GET | `/admin/v2/brokers/version` | none | broker |
+| `listClusters` | GET | `/admin/v2/clusters` | none | topology |
+| `listTenants` | GET | `/admin/v2/tenants` | none | topology |
+| `listNamespaces` | GET | `/admin/v2/namespaces/{tenant}` | none | topology |
+| `listPersistentTopics` | GET | `/admin/v2/persistent/{tenant}/{namespace}` | none | topology |
+| `listPersistentPartitionedTopics` | GET | `/admin/v2/persistent/{tenant}/{namespace}/partitioned` | none | topology |
+| `listNonPersistentTopics` | GET | `/admin/v2/non-persistent/{tenant}/{namespace}` | none | topology |
+| `topicStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats` | all five safe flags explicitly `false` | topic |
+| `topicInternalStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats` | none | topic |
+| `topicPartitions` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | topic |
+| `topicPartitionedStats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | mode-specific `perPartition=false` or `perPartition=true` | topic |
+| `latestSchema` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | none | schema |
+| `schemaVersion` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | none | schema |
+| `namespaceRetention` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/retention` | none | namespace policy |
+| `namespaceMessageTtl` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/messageTTL` | none | namespace policy |
+| `namespaceBacklogQuotaMap` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/backlogQuotaMap` | none | namespace policy |
+
+The registry rejects unregistered paths or query keys, non-GET methods, raw
+query/fragment delimiters, duplicate query keys, and literal or once-decoded
+dot-segment traversal. This is a runtime boundary, not only a documentation
+list. B1 may add endpoint implementations, but it must reuse these operation
+IDs and builders rather than reintroducing raw paths. The table is the
+registry view; the B1 matrix below separately records whether the adapter
+currently implements each registered operation.
+
+## Phase B1 adapter evidence matrix
+
+This section is the B1 evidence boundary. **Registry: registered** means the
+operation already has a static `AdminOperationId`, exact `GET` path template,
+query profile, resource scope, 10-second operation budget, and 16 MiB response
+budget in `observe.rs`. **Adapter: implemented** means the `PulsarAdminRest`
+method calls that typed `AdminRequest` builder and reaches the shared
+`get_raw` path; it does not mean a real target Broker has been contacted.
+
+Every fixture named below is `synthetic-unverified`: it is a local contract
+input, not a captured response. Every row remains `external deferred` until an
+SRE-whitelisted target Broker proves the route, version-specific query
+semantics, permissions, response shape, and scale budget.
+
+| Operation | Registry | Adapter | Method and exact path | Query | Local fixture/evidence | Budget | Reason and external status |
+|---|---|---|---|---|---|---|---|
+| `listNonPersistentTopics` | registered | implemented | `GET /admin/v2/non-persistent/{tenant}/{namespace}` | `none` | success, empty, invalid JSON, missing-shape `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Separate non-persistent discovery; capability-gated and `external deferred`; `synthetic-unverified` |
+| `topicPartitions` | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Explicitly disables auto-creation probing in the query; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (aggregate) | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=false` | aggregate success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Aggregate is requested explicitly; no sum/inference from partitions; a response declaring/returning >256 partitions is rejected at parse time, never truncated; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (perPartition) | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=true` | per-partition success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Per-partition mode is requested explicitly; returned partition count remains observable for B2 coverage; >256 is rejected, not truncated; `external deferred`; `synthetic-unverified` |
+| `latestSchema` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Raw schema and missing version are preserved until version/shape proof; `external deferred`; `synthetic-unverified` |
+| `schemaVersion` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Only an explicitly requested version is sent; no default version is invented; `external deferred`; `synthetic-unverified` |
+| `namespaceRetention` | registered | implemented | `GET /admin/v2/namespaces/{tenant}/{namespace}/retention` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; namespace/raw-preservation test | 10s; 16 MiB | Namespace policy is labelled as namespace-scoped, not topic-owned; `external deferred`; `synthetic-unverified` |
+| `namespaceMessageTtl` | registered | implemented | `GET /admin/v2/namespaces/{tenant}/{namespace}/messageTTL` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Scalar or missing policy payload is retained without default `0`; `external deferred`; `synthetic-unverified` |
+| `namespaceBacklogQuotaMap` | registered | implemented | `GET /admin/v2/namespaces/{tenant}/{namespace}/backlogQuotaMap` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Quota map is retained without default empty entries; `external deferred`; `synthetic-unverified` |
+
+The adapter evidence is shared by every row through `AdminRequest` and
+`get_raw`: all requests are `GET` only, the endpoint guard sees the complete
+URL, redirects are not followed, 304 is rejected as `not-modified`, and the
+body budget is enforced for declared, chunked, and close-delimited responses.
+The local mapping is: HTTP 401 → `AuthenticationFailed` / `unauthorized`; 403
+→ `Forbidden` / `forbidden`; 404 → `NotFound` / `unknown` unless a separate
+capability/version fact establishes `unsupported`; 429 → `RateLimited`; 503
+→ `SourceUnavailable`; transport timeout → `Timeout`; invalid JSON or an
+oversized body → `MalformedResponse`. Redirect/304 are `ReadOnlyBlocked`.
+These are adapter/error-mapping facts, not evidence of target-Broker behavior.
+
+The error precedence is deterministic. Transport failure or timeout wins before
+there is an HTTP response. For a received 3xx, the read-only redirect/304
+policy wins. For a received non-2xx status, the HTTP status wins over a
+malformed, non-UTF-8, or oversized diagnostic body (the body is only used for a
+redacted reason when it is safe to parse). For a successful response, the order
+is response-size budget, UTF-8 validation, JSON decoding, then endpoint-specific
+shape parsing. Thus a successful oversized body is `MalformedResponse`, while a
+401 with an oversized body remains `AuthenticationFailed`.
+
+The wire contract also keeps schema `requestedVersion` and `reportedVersion`
+as decimal strings (or `null`) across IPC. Rust accepts the legacy numeric
+request form for compatibility, while the TypeScript request contract emits
+the precision-safe string form.
+
+URL/path encoding is applied to raw tenant/namespace/topic values as one
+opaque canonical segment, including `%`, `/`, `?`, `#`, non-ASCII, and dot
+segments; no caller can inject a query, fragment, or traversal path. The
+Observe product path creates no Consumer, Reader, Producer, or Subscription and
+does not send, receive, ACK/NACK, or write messages.
+
+Observe availability and freshness are orthogonal. The status set is
+`known`, `unknown`, `notRequested`, `unsupported`, `forbidden`, and
+`unauthorized`; partition `partial` is represented by `coverage` with
+`covered/total/failed`; freshness is `live`, `stale`, or `skewed`. A known
+numeric zero remains a value, while a missing field remains invalid/unknown.
+HTTP 401 remains `unauthorized`, HTTP 403 remains `forbidden`, and HTTP 404
+is only `unsupported` when the capability probe has already established that
+the operation is unsupported; otherwise it remains `unknown`.
+
+Observe request identity and the persisted SQLite topology-cache key are
+separate layers. The B0 `ObserveCacheIdentity` helper validates request-level
+dimensions; B2 now wires environment isolation into the existing
+`broker_topology_snapshots` read-through cache. The tenant, namespace, and
+topic-list builders in `src-tauri/src/broker/cache.rs` include `connection`,
+the deterministic environment fingerprint, `domain`/`resource`, every
+applicable tenant/namespace/topic dimension, an explicit operation label, and
+the fixed `query=profile:v1` fetch profile. A list operation uses
+`topic=none`; pagination, search, and sort are render-time operations over the
+one full-list snapshot and are not part of the fetch key. User-controlled
+identity components use a length-prefixed form, so separators cannot create an
+ambiguous key. The fingerprint includes target/security context and the
+secret-handle identifier, never the secret value itself. Editing a connection
+from A to B produces a different key; editing it back to A reproduces the A
+key. Existing rows under the old bare keys are not deleted or migrated: they
+miss naturally and are replaced by a fresh read. Live stats and partition
+diagnostics do not use this topology cache.
+
+## Phase B2 normalization evidence
+
+`topic_folding.rs` and `packages/broker-core/src/topic-folding.ts` use the
+same logical rule: a parent is folded only when it appears in the
+`/partitioned` set; duplicate parent/partition names are counted once;
+malformed `-partition-N` suffixes stay explicit; persistent and
+non-persistent domains never cross-fold. Both implementations accept only
+decimal partition indexes within `u64`, and both use explicit UTF-8 byte-order
+sorting rather than locale collation. The TypeScript and Rust focused tests
+cover the same duplicate, missing-parent, malformed-suffix, empty-partition,
+mixed-case/separator/non-ASCII ordering, oversized partition index, and
+non-persistent cases. `tests/fixtures/broker/topic-folding-parity.json` is
+consumed by both implementations and mechanically compares the same
+input/expected output. This remains local parity evidence, not external
+Broker proof.
+
+For `partitioned-stats`, aggregate mode preserves only the Broker-provided
+aggregate and never sums per-partition values. Per-partition mode preserves
+the returned map and reports `coverage`: `covered` is the returned partition
+count; `total` is `metadata.partitions` when present, otherwise
+`returned + failed`; `failed` contains unique, non-empty partition identities.
+If the response cannot account for the missing partition identities, parsing
+fails closed instead of presenting a fabricated complete sample. Aggregate
+coverage is intentionally one logical aggregate observation (`1/1`) and is
+not a claim that every physical partition was independently observed. This
+coverage definition is verified against local synthetic payloads only; the
+real target Broker response shape remains `EXTERNAL_DEFERRED`.
+
+The local partition budget accepts 255 and 256 entries and rejects 257 without
+truncation. Counter reset/decrease and zero elapsed time do not create a
+negative or fabricated rate. Existing B0 contract tests separately prove that
+`known`/`unknown`/`notRequested`/`unsupported`/`forbidden`/`unauthorized` and
+`live`/`stale`/`skewed` remain distinct; B2 does not reinterpret those states.
+
+## Phase B4 pause/stale/non-persistent/diagnostic contract
+
+The Topic Detail hook uses the product's 10-second auto-refresh interval.
+Pause is a refresh control, not a data reset: it stops the timer, keeps the
+last accepted Topic snapshot, shows the last envelope `observedAt`, and marks
+the view `stale`. Resuming triggers one fresh read immediately; the retained
+snapshot stays stale until that response is accepted. Same-topic refresh
+failures retain the last explainable snapshot with a warning. A connection or
+Topic identity change clears the old snapshot before the new request, and a
+monotonic request sequence ignores late responses from the old identity. The
+UI environment fingerprint includes target/security context and the opaque
+`secretHandleId`, strips URL userinfo, and never includes the secret value;
+this prevents an edited connection with the same persisted id from inheriting
+the previous target's snapshot.
+
+Persistent and non-persistent domains are carried from the selected Topic row;
+the UI does not copy persistent storage/backlog fields into a non-persistent
+Topic. Missing fields remain `Unknown`, and Observe statuses remain explicit
+(`unsupported`, `unknown`, `forbidden`, `unauthorized`, or `notRequested`).
+The domain note is explanatory only; it never infers an Observe result.
+
+The Phase B diagnostic contract is `phase-b-topic-v1`, implemented by
+`buildTopicDiagnosticSnapshot` and intentionally summary-only. Its allowlisted
+fields are Topic identity (`tenant`, `namespace`, `shortName`, `persistent`),
+envelope source/time/freshness, state, warnings after redaction, and each
+Observe value's status/freshness/time/coverage/reason. It does not serialize
+raw schema/policy payloads, publisher metadata, `adminUrl`, `brokerUrl`, query
+credentials, tokens, `Authorization` headers, or secret values. Warning and
+reason text is redacted for bearer/basic credentials, cookies, token/password/
+secret/api-key fields, bare JWTs, HTTP/Pulsar/ws/wss URLs, IPv4/IPv6 and
+host:port values. Phase D
+may build export UI only on top of this contract; B4 does not implement export,
+file sharing, history, or replay.
+
+The B-local B4 evidence covers same-topic envelope and network rejection,
+initial rejection, paused manual rejection, pause/resume, topic/environment
+switches, late-response sequence guards, diagnostic redaction and environment
+fingerprint isolation. It is local contract/UI evidence only; the real target
+Broker response shape and SRE-whitelisted network remain `EXTERNAL_DEFERRED`.
+
+The Observe product path is Admin GET-only. **No Consumer, Reader, Producer,
+subscription, or message is created** by this product path. Existing binary test-only
+Consumer/Reader fixtures are outside this boundary. Real Pulsar and SRE
+whitelist/external environment evidence remains **DEFERRED**; this document
+does not claim that gate passed.
+
+## Phase B5 polling budget and slow-observe boundary
+
+Topic Detail, topology, and topic-list reads share the module-level FIFO
+`withBrokerPollingSlot` scheduler. Its local ceiling is four concurrent
+WebView-to-Rust IPC reads; this is intentionally documented as an IPC budget,
+not as proof that the Rust adapter issued exactly four Admin HTTP requests per
+connection. Schema/Policies are requested on first Topic Detail load and kept
+for five minutes per Topic/environment identity; an explicit manual refresh
+forces a new slow read. Partition metadata and per-partition stats remain
+`notRequested` until the Partitions view is opened, and opening a different
+Topic resets that on-demand state.
+
+401/403 stops the corresponding Topic Detail, Topic List, or tenant/namespace
+chain from automatic polling across initial, scheduled, manual, and resume
+paths; Topic Detail and Topic List stop responses immediately invalidate their
+scheduler epoch, while topology uses independent tenant/namespace latches and
+a timer guard to prevent another read on the stopped chain.
+429/503/TIMEOUT uses bounded exponential backoff with jitter, with a total
+delay cap of five minutes including jitter. Hidden or
+offline activity increments request sequences so late IPC responses are
+ignored; Tauri `invoke` currently has no `AbortSignal`, so this is logical
+invalidation rather than transport-level abort. Real Broker/SDK behavior,
+permissions, response shape, scale, network jitter, and SRE-whitelisted
+connectivity remain **DEFERRED（Blocked/Not run）**. A logically invalidated
+IPC read still occupies its slot until `invoke` returns; the four-slot budget
+therefore limits admission, not cancellation latency.
+
+> **状态**：当前代码的只读 HTTP 调用清单；最后按代码快照核对：2026-09-18。
+> 本文回答“代码实际请求了什么”，不代表 Phase A–E 已完成，也不代表目标 Broker 已按请求参数执行了相同语义。阶段状态见 [`pulsar-panel-progress.md`](pulsar-panel-progress.md)，实施依据见 [`penguin-pulsar-panel-conformance.md`](superpowers/specs/2026-09-16-penguin-pulsar-panel-conformance.md)。
+
 ## 这份文档是什么
 
 这不是把产品规格 §12.2 的表格抄一遍。规格里的表格是**意图**——预先设计的允许清单；本文档记录的是**代码实际发出的每一个 HTTP 请求**，逐条对照规格，写明两者一致或分歧的地方。分歧不是缺陷报告，只要是有意为之并留了理由，就照实记下来，让 reviewer 和授权凭据的 SRE 都能核对。
@@ -12,7 +243,9 @@
 - `src-tauri/src/broker/stats.rs`（`TOPIC_STATS_REQUEST_SCOPE`）—— `/stats` 五个 Query 参数的取值来源
 - `docs/superpowers/specs/2026-09-16-penguin-pulsar-panel-product-spec.md` §1.3 (B-01~B-10)、§1.4、§2.5、§7、§12.2、§12.3、§12.4 —— 对照的规格条款
 
-方法论：先列 trait 的每一个方法，再看 adapter 里它实际发出什么请求，再回头核对规格表格里有没有对应行。规格表格里有但代码没实现的，标注"未实现"；代码调用了但规格表格没列的，单独一节说明理由。
+D0 / Stage 0 的 canonical runner 是 `scripts/broker-d0-gate.mjs`。它消费本清单对应的只读 capability 契约，但本清单本身仍以源码为准，不把一次 gate 通过扩大解释为目标环境已验证。
+
+方法论：先列 trait 的每一个方法，再看 adapter 里它实际发出什么请求，再回头核对规格表格里有没有对应行。B1 端点在上方矩阵中明确拆分“registry 已登记”和“adapter 已实现”；只有真正没有代码实现的规格项才标注“未实现”。
 
 ## 1. 实际调用的端点（`BrokerAdmin` trait，`PulsarAdminRest` 实现）
 
@@ -22,13 +255,31 @@
 | `list_clusters` | GET | `/admin/v2/clusters` | 无 | 见下方「2. `list_clusters` 的双重用途」 | **未列出**（§12.2 表格全文搜索不到 `clusters`） |
 | `list_tenants` | GET | `/admin/v2/tenants` | 无 | Tenant 列表 | 是（"Tenants 列表"一行，路径与用途逐字匹配） |
 | `list_namespaces` | GET | `/admin/v2/namespaces/{tenant}` | 无 | 指定 Tenant 下的 Namespace 列表 | 是（"Tenant 下 Namespaces"一行，逐字匹配） |
-| `list_topics` | GET | `/admin/v2/persistent/{tenant}/{namespace}` | 无 | 展开列出该 Namespace 下的 Persistent Topic（含分区展开，折叠为逻辑 Topic 是调用方的工作） | 是（"Persistent Topics"一行，逐字匹配）—— **但路径硬编码 `persistent`，trait 签名本身不接受 domain 参数，无法请求 `non-persistent` 列表**，见本节下方说明 |
+| `list_topics` | GET | `/admin/v2/persistent/{tenant}/{namespace}` | 无 | 展开列出该 Namespace 下的 Persistent Topic（含分区展开，折叠为逻辑 Topic 是调用方的工作） | 是（"Persistent Topics"一行，逐字匹配）—— non-persistent discovery 由 B1 的独立 capability-gated 操作负责 |
 | `list_partitioned_topics` | GET | `/admin/v2/persistent/{tenant}/{namespace}/partitioned` | 无 | 该 Namespace 下已分区 Topic 的名称列表，供列表页做"逻辑 Topic 归一化" | 是（"Partitioned Topics"一行，路径与用途逐字匹配） |
 | `get_topic_stats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/stats` | `getPreciseBacklog`、`subscriptionBacklogSize`、`getEarliestTimeInBacklog`、`excludePublishers`、`excludeConsumers`（全部显式 `false`，见第 3 节） | Topic/Subscription/Consumer/Producer 页面的主要数据来源 | 是（"普通 Topic Stats"一行） |
 | `get_topic_internal_stats` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/internalStats` | 无 | 见下方「2. `internalStats`：调用了但 §12.2 没列」 | **未列出**（有意为之，理由见下节） |
-| ~~`list_subscriptions`~~ | — | ~~`/admin/v2/persistent/{tenant}/{namespace}/{topic}/subscriptions`~~ | — | **已删除**（Stage 0 任务 5 发现其为死代码，见 §5.1）。`stats` 响应已携带完整订阅列表，规格 §12.2 亦要求不重复请求。 |
+| ~~`list_subscriptions`~~ | — | ~~`/admin/v2/persistent/{tenant}/{namespace}/{topic}/subscriptions`~~ | — | **已删除**（D0 / Stage 0 任务 5 发现其为死代码，见 §5.1）。`stats` 响应已携带完整订阅列表，规格 §12.2 亦要求不重复请求。 |
 
-`TopicRef::rest_path()`（`ports.rs`）根据 `persistent: bool` 决定 domain 前缀（`persistent` 或 `non-persistent`），所以 `get_topic_stats`/`get_topic_internal_stats`/`list_subscriptions` 这三个按 Topic 寻址的调用理论上对 non-persistent Topic 同样可用；但由于 `list_topics`/`list_partitioned_topics` 只硬编码 `persistent`，实际上目前没有任何路径能发现一个 non-persistent Topic 并拿到它的 `TopicRef`——除非调用方已经从别处知道了它的坐标。这正是规格 §12.2 结尾那句"不能机械假设所有 Persistent 订阅/存储接口都适用"想要提醒的情形，只是方向反过来了：这里不是接口不适用，而是发现路径本身缺失。
+`TopicRef::rest_path()`（`ports.rs`）根据 `persistent: bool` 决定 domain 前缀（`persistent` 或 `non-persistent`）。B1 已补上独立的 `list_non_persistent_topics` discovery 路径；它仍然必须经过 capability gate，未知版本不能任意试探。`get_topic_stats`/`get_topic_internal_stats` 等按 Topic 寻址的调用是否适用于 non-persistent Topic，则继续由各自的注册范围和目标 Broker 版本证据决定，不能从 domain 前缀机械推断。
+
+## 1.1 调用边界与场景覆盖
+
+这些请求由 Rust 的 `BrokerAdmin` / `PulsarAdminRest` 发出，前端没有任意 HTTP 能力，也不直接持有 Secret。下面的场景表覆盖当前清单中的每个实际调用；它记录已从源码确认的行为，不补写未核验的精确响应 JSON。
+
+| 方法/请求 | 正常场景 | 其他有意义的场景与语义 |
+|---|---|---|
+| `broker_version` → `GET /admin/v2/brokers/version` | 返回 Broker 版本，供 capability discovery 使用 | 请求失败时不能伪造版本；具体错误交给统一错误映射 |
+| `list_clusters` → `GET /admin/v2/clusters` | 返回 cluster 名称列表，并作为只读能力发现的一部分 | `401/403` 只证明该读操作被拒绝，不能推断独立的 Producer/topic-write ACL；D0 的 `can_write` 保持未测量 |
+| `list_tenants` → `GET /admin/v2/tenants` | 返回 Tenant 名称列表；空列表是有效结果 | Forbidden、网络失败或解析失败必须显示错误/未知，不能渲染成空集群 |
+| `list_namespaces` → `GET /admin/v2/namespaces/{tenant}` | 返回指定 Tenant 的 Namespace 列表 | Tenant 不存在、无权限、网络失败均保持错误语义；不能把失败降级为空列表 |
+| `list_topics` → `GET /admin/v2/persistent/{tenant}/{namespace}` | 返回 Persistent Topic 名称，随后由调用方做分区折叠 | 空列表是有效空结果；non-persistent discovery 由 B1 的独立 capability-gated 操作负责 |
+| `list_partitioned_topics` → `GET /admin/v2/persistent/{tenant}/{namespace}/partitioned` | 返回 namespace 级逻辑分区 Topic 名称 | 失败不能让普通 Topic 列表假装“没有分区”；需要保留失败/部分状态 |
+| `get_topic_stats` → `GET .../{topic}/stats` | 返回 Topic / Subscription / Consumer / Producer 观察数据，并携带 `StatsRequestScope` | 参数对应字段未请求时显示 `notRequested` 语义；未知字段可忽略，错误类型不能静默变成 0；Forbidden/网络失败不是空 Stats |
+| `get_topic_internal_stats` → `GET .../{topic}/internalStats` | Topic Detail 按需读取 cursor/ledger 诊断信息 | 未支持、Forbidden 或网络失败必须标为能力/请求失败；它不进入默认首页轮询 |
+| capability discovery → `GET {admin_url}/metrics/` | 成功只记录 `has_metrics=true` 这一信息性能力 | 任意失败只记录 `false`；不能把失败解释为 Broker 不健康，也不能把它当作 Admin API 成功 |
+
+共同规则：所有请求都受 `EndpointGuard`、URL/重定向约束、响应大小限制和统一错误映射保护；本文没有记录真实 Token、Cookie 或可复用的认证头。精确的目标环境状态码与字段形状仍需通过受控契约测试确认。
 
 ## 2. 两个"调用了但 §12.2 没列"的端点
 
@@ -48,7 +299,7 @@
 `§12.2` 表格全文搜索不到 `clusters` 这个词；但 `list_clusters` 在 trait 里是独立方法，`capability.rs::discover` 在每次建立连接时都会调用它，且承担两个职责：
 
 1. **信息性**：把返回的 cluster 名称列表塞进 `CapabilitySnapshot.clusters`，用于连接详情抽屉展示。
-2. **推断 `can_write`**（`capability.rs:107-130`，`infer_write_capability`）：这是 Stage 0 任务 2 的产物——早期版本靠创建/删除一个 `broker-probe-write-*` Topic 来测试写权限，任务 2 把这个真实写操作移除了（详见 `capability.rs` 模块文档"Write capability: inferred, never probed"一节）。移除后代码需要一个廉价、无副作用的只读调用来推断写能力：`list_clusters` 返回 `401`/`403` 时，可以确定性地得出"连不上读、必然也写不了"（`can_write: false, can_write_probed: true`）；除此之外任何结果都不能证明能写，标记为"未测量"而非"测量为不能写"（单测 `a_401_on_the_read_probe_is_a_conclusive_negative_write_measurement` 等已覆盖这四种分支）。
+2. **保持 `can_write` 未测量**（`capability.rs:113-127`，`unmeasured_write_capability`）：这是 D0 / Stage 0 任务 2 的产物——早期版本靠创建/删除一个 `broker-probe-write-*` Topic 来测试写权限，任务 2 把这个真实写操作移除了（详见 `capability.rs` 模块文档）。只读的 `list_clusters` 无论成功还是 `401/403`，都不能替代独立的 Producer/topic-write ACL 测量，因此当前返回 `can_write: false, can_write_probed: false`，并明确警告“未测量”。
 
 这是同一类"合法只读、有明确理由、只是规格表格没单列"的调用，记在这里以保持完整性。
 
@@ -58,7 +309,9 @@
 
 ## 3. `/stats` 的五个 Query 参数
 
-`src-tauri/src/broker/adapters/pulsar/admin_rest.rs` 的 `stats_request_path()` 固定拼出：
+运行时的 `AdminRequest::topic_stats()`（位于
+`src-tauri/src/broker/observe.rs`）固定拼出；adapter 的
+`stats_request_path()` 只保留为测试辅助函数：
 
 ```
 GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
@@ -69,7 +322,7 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
     &excludeConsumers=false
 ```
 
-取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（Stage 0 任务 1 的产物），与规格 §12.3 的参考请求逐字段一致。五个参数为什么都显式写 `false`，而不是干脆不传、让 broker 走它自己的默认值：
+取值全部来自 `src-tauri/src/broker/stats.rs` 里的常量 `TOPIC_STATS_REQUEST_SCOPE`（D0 / Stage 0 任务 1 的产物），与规格 §12.3 的参考请求逐字段一致。五个参数为什么都显式写 `false`，而不是干脆不传、让 broker 走它自己的默认值：
 
 | 参数 | 取值 | 理由 |
 |---|---|---|
@@ -92,24 +345,24 @@ GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats
 | 操作 | 状态 | 理由 |
 |---|---|---|
 | `POST /admin/v2/brokers/health`（主动健康检查） | **不调用** | 规格 §2.5：Pulsar v4.0.0 的实现会创建 Producer 和 Reader、发送并读取探测消息，"不适合本产品的被动连接检查"。约束 B-06："连接成功检查不得通过发送再接收消息完成"。代码改用两种被动方式代替：`capability.rs` 用一次裸的 `pulsar::Pulsar::builder(broker_url, ..).build()` 握手测二进制协议可达性（不碰任何 Topic），以及用 `list_clusters` 这个已有的只读 Admin 调用侧面证明"Admin API 可访问"。两者都不创建 Producer/Reader，也不发送任何探测消息。 |
-| 任何写动词（`PUT`/`POST`/`DELETE` 创建或删除 Topic） | **已移除，不残留** | `capability.rs` 模块文档记录：早期版本（任务 14 的 `probe_write`）会 PUT 一个 `broker-probe-write-<pid>-<ts>` Topic 再 DELETE 掉，用来测写权限；Stage 0 任务 2 把这段逻辑整段删除，改为从既有只读调用（`list_clusters` 的 401/403）推断写能力，永远不再尝试真实写入，符合 B-07（不提供 Topic 创建/删除）、§11.9（禁止自动创建）、§14.3。文件内不再有任何 `reqwest`-风格的 PUT/DELETE 调用（未在本文档内嵌一个会自我匹配的 grep 断言，验证命令与结果留在 `capability.rs` 测试模块末尾的注释里）。 |
+| 任何写动词（`PUT`/`POST`/`DELETE` 创建或删除 Topic） | **已移除，不残留** | `capability.rs` 模块文档记录：早期版本（任务 14 的 `probe_write`）会 PUT 一个 `broker-probe-write-<pid>-<ts>` Topic 再 DELETE 掉，用来测写权限；D0 / Stage 0 任务 2 把这段逻辑整段删除，当前只保留“未测量”，永远不再尝试真实写入，符合 B-07（不提供 Topic 创建/删除）、§11.9（禁止自动创建）、§14.3。 |
 | Peek / 按 Message ID 读正文 | **未实现，非本阶段范围** | 规格 §1.4："Admin API 本身存在 Peek、按 Message ID 读取正文等接口……但它们属于另一类数据访问能力，当前产品不调用这些接口，也不把它们混进普通状态查询。"代码里唯一涉及 peek 语义的地方是 `docs/broker/retry-dlq-contract.md` 记录的一次性诊断脚本（`broker_sim` 调试用二进制，不是产品运行时代码路径），生产 `BrokerAdmin` trait 没有任何 peek 方法。 |
-| Schema 相关端点（`/schemas/{tenant}/{namespace}/{topic}/schema`、`/schema/{version}`） | **未实现** | 规格 §12.2 列了这两行；`BrokerAdmin` trait 里没有对应方法。有一处相关但不是调用：`envelope.rs` 里已经写好了识别"Schema 兼容性检查失败"错误体的逻辑（`is_schema_incompatibility`），这是为将来接这个端点预先做的错误分类基础设施，**不代表现在有代码在调用 Schema 端点**。 |
-| Namespace Retention / TTL / Backlog Quota（`/retention`、`/messageTTL`、`/backlogQuotaMap`） | **未实现** | 规格 §12.2 列了这三行；trait 里没有对应方法，adapter 里也没有拼过这三个路径。 |
-| 分区元数据（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions`） | **未实现** | 规格 §12.2 单独列了这一行（"已验证版本中显式禁用自动创建检查路径"）。注意这与 `list_partitioned_topics` 调用的 `/admin/v2/persistent/{tenant}/{namespace}/partitioned`（namespace 级、返回分区 Topic 名称列表）是两个不同的端点——后者已实现，前者（单个 Topic 的分区元数据）没有。 |
-| 分区 Topic Stats（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats`） | **未实现** | 规格 §12.2 列了这一行（"总览/分区视图按需调用"）；当前只有非分区的 `/stats` 被调用。 |
+| Schema 相关端点（`/schemas/{tenant}/{namespace}/{topic}/schema`、`/schema/{version}`） | **B1：registry 已登记；adapter 已实现** | 路径、版本参数和 `GET` 预算见上方 `latestSchema`/`schemaVersion` 行；本地响应仅为 `synthetic-unverified`，真实版本/shape/权限保持 `external deferred`。 |
+| Namespace Retention / TTL / Backlog Quota（`/retention`、`/messageTTL`、`/backlogQuotaMap`） | **B1：registry 已登记；adapter 已实现** | 三个 namespace-scoped `GET` 均保留 raw payload；本地响应仅为 `synthetic-unverified`，真实 policy shape 保持 `external deferred`。 |
+| 分区元数据（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions`） | **B1：registry 已登记；adapter 已实现** | 使用 `checkAllowAutoCreation=false`，并有缺字段/raw/预算证据；真实 Broker 路由保持 `external deferred`，本地 payload 为 `synthetic-unverified`。 |
+| 分区 Topic Stats（`/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitioned-stats`） | **B1：registry 已登记；adapter 已实现** | aggregate 与 perPartition 分别使用显式 query，受 partition/响应预算约束；真实聚合 shape 保持 `external deferred`，本地 payload 为 `synthetic-unverified`。 |
 
 ### 5.1 `/subscriptions`：本文档发现它是死代码，已随即删除
 
-编写本文档时的核对结果：`BrokerAdmin::list_subscriptions`、`PulsarAdminRest` 对它的实现、以及 `/admin/v2/.../subscriptions` 这个端点，三者都存在于代码里并被测试替身实现，但**从任何生产命令到这个方法之间没有调用点**。
+历史版本曾同时存在 `BrokerAdmin::list_subscriptions`、`PulsarAdminRest` 实现和 `/admin/v2/.../subscriptions` 测试桩，但**从任何生产命令到这个方法之间没有调用点**；本轮已将这段死代码从 trait、adapter 和测试替身删除，当前源码不再提供该方法。
 
-这正是引爆 Phase A 的那个缺陷形态的孪生：Phase 0 发布过一个 `source: "cache"` 值，而没有任何代码路径能产生它；这里是一段完整实现的代码，没有任何路径会执行到它。
+这正是旧 Console 切片审核时发现的那个缺陷形态的孪生：旧 Phase 0 发布过一个 `source: "cache"` 值，而没有任何代码路径能产生它；这里是一段完整实现的代码，没有任何路径会执行到它。
 
 规格 §12.2 对「已有订阅名称」一行写的使用规则是「已有 Stats 包含时不重复请求」——**规格自己就认为不该调用它**，因为 `stats` 响应已经带着完整的订阅列表和每个订阅的 Consumer。`topic_detail.rs` 的模块文档也记录了同一判断：设计文档原本规划的第五个命令 `broker_list_subscriptions` 被刻意没有构建。
 
-所以它与 `WriteGuard`/`WritePermit` 的情况不同。后者同样暂无生产调用方，但有**明确的未来消费者**（Stage C 的 `send.execute`），因此裁决 R39 选择保留并在 `security.rs` 顶部写明原因。`list_subscriptions` 没有计划中的消费者，而且它的存在还向每一个测试替身征税——五个 mock 各写了一个没人调用的桩。
+所以它与 `WriteGuard`/`WritePermit` 的情况不同。后者同样暂无生产调用方，但有**明确的未来消费者**（Phase C 的 `send.execute`），因此裁决 R39 选择保留并在 `security.rs` 顶部写明原因。`list_subscriptions` 没有计划中的消费者，而且它的存在还向每一个测试替身征税——五个 mock 各写了一个没人调用的桩。
 
-**处置：已从 trait 与 adapter 中删除**（连同五个测试桩），`cargo test` 319 全数通过。若将来真的需要「不取 stats 只要订阅名」的能力，重新加一个 trait 方法是响亮的改动，比留着一个永不执行的实现诚实。
+**处置：已从 trait 与 adapter 中删除**（连同五个测试桩）。若将来真的需要「不取 stats 只要订阅名」的能力，重新加一个 trait 方法是响亮的改动，比留着一个永不执行的实现诚实；当前 B1 回归以 fresh `cargo test --lib broker::` 证据为准。
 
 ## 附：五个「不做」的硬性约束覆盖情况（规格 §1.3）
 

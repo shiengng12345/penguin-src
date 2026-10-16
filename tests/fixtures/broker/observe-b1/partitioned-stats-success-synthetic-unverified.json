@@ -1,0 +1,26 @@
+{
+  "metadata": {
+    "partitions": 2,
+    "deleted": false
+  },
+  "aggregate": {
+    "msgRateIn": 2.0,
+    "msgRateOut": 1.0,
+    "backlogSize": 3,
+    "subscriptions": {}
+  },
+  "partitions": {
+    "partition-0": {
+      "msgRateIn": 1.0,
+      "msgRateOut": 0.5,
+      "backlogSize": 1,
+      "subscriptions": {}
+    },
+    "partition-1": {
+      "msgRateIn": 1.0,
+      "msgRateOut": 0.5,
+      "backlogSize": 2,
+      "subscriptions": {}
+    }
+  }
+}

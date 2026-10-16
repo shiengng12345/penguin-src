@@ -15,7 +15,10 @@ set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$DIR"
 
-# --- Real CA + broker cert, signed for CN=localhost (what the client dials) ---
+# --- Real CA + broker cert, signed for the valid loopback endpoint ---
+# `localhost` is deliberately excluded from the SAN so the Phase A suite can
+# reach the same published port and prove hostname verification rejects a
+# reachable-but-unlisted DNS name.
 
 openssl genrsa -out ca.key.pem 4096
 
@@ -29,8 +32,8 @@ openssl genrsa -out broker.key.pem 2048
 
 openssl req -new \
   -key broker.key.pem \
-  -subj "/CN=localhost" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -subj "/CN=127.0.0.1" \
+  -addext "subjectAltName=IP:127.0.0.1" \
   -addext "basicConstraints=CA:FALSE" \
   -addext "keyUsage=digitalSignature,keyEncipherment" \
   -addext "extendedKeyUsage=serverAuth" \

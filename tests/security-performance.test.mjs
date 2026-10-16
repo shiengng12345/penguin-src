@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { evaluateCspPolicy } from "../scripts/broker-phase-e-release-gate.mjs";
 
 async function loadSource(relPath) {
   return readFile(new URL(relPath, import.meta.url), "utf8");
@@ -22,9 +23,12 @@ test("generic app_kv commands never expose reserved secret keys", async () => {
   assert.match(db, /db_get_app_value[\s\S]*?reject_sensitive_app_value_key\(&key\)/);
   assert.match(db, /db_set_app_value[\s\S]*?reject_sensitive_app_value_key\(&key\)/);
   assert.match(db, /db_delete_app_value[\s\S]*?reject_sensitive_app_value_key\(&key\)/);
-  assert.match(keychain, /app_value_set_internal/);
   assert.match(keychain, /app_value_get_internal/);
   assert.match(keychain, /app_value_delete_internal/);
+  // The platform keychain is now the only write destination. Legacy app_kv is
+  // read once for migration and deleted after a successful secure-store write;
+  // it must never receive a new plaintext secret.
+  assert.doesNotMatch(keychain, /app_value_set_internal/);
   assert.doesNotMatch(keychain, /crate::db::db_set_app_value/);
   assert.doesNotMatch(keychain, /crate::db::db_get_app_value/);
   assert.match(mcpAppDb, /SENSITIVE_APP_VALUE_PREFIXES/);
@@ -117,6 +121,39 @@ test("Tauri security config uses a real CSP instead of disabling it", async () =
   assert.match(config, /"csp":\s*"default-src 'self'/);
   assert.match(capabilities, /"args":\s*\[/);
   assert.doesNotMatch(capabilities, /"cmd": "\/bin\/zsh", "args": true/);
+});
+
+test("Phase E release CSP is strict and preserves the observe-only broker boundary", async () => {
+  const config = JSON.parse(await loadSource("../src-tauri/tauri.conf.json"));
+  const observe = await loadSource("../src-tauri/src/broker/observe.rs");
+  const commands = await loadSource("../src-tauri/src/broker/commands/mod.rs");
+  const csp = evaluateCspPolicy(config.app.security.csp, { mode: "release" });
+
+  assert.equal(csp.status, "pass");
+  assert.deepEqual(csp.findings, []);
+  assert.equal(config.bundle.createUpdaterArtifacts, true);
+  assert.ok(config.plugins.updater.pubkey.length > 0);
+  assert.ok(config.plugins.updater.endpoints.every((endpoint) => endpoint.startsWith("https://")));
+
+  // Descriptive stats fields are allowed; creating a live Consumer/Reader or
+  // Subscription in the shipped observe path is not.
+  assert.doesNotMatch(observe, /\b(?:Consumer|Reader|Subscription)::(?:new|create|subscribe)\b/);
+  assert.doesNotMatch(commands, /\b(?:Consumer|Reader|Subscription)::(?:new|create|subscribe)\b/);
+});
+
+test("Phase E release CSP keeps the explicit current-origin and IPC allowlist", async () => {
+  const config = JSON.parse(await loadSource("../src-tauri/tauri.conf.json"));
+  const csp = evaluateCspPolicy(config.app.security.csp, { mode: "release" });
+
+  assert.equal(csp.status, "pass");
+  assert.deepEqual(csp.directives["connect-src"], [
+    "'self'",
+    "ipc:",
+    "http://ipc.localhost",
+    "https://www.google.com",
+    "https://raw.githubusercontent.com",
+  ]);
+  assert.deepEqual(csp.directives["frame-src"], ["'none'"]);
 });
 
 test("Native child webview only allows http(s) URLs", async () => {

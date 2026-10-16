@@ -1,0 +1,20 @@
+{
+  "schemaVersion": "phase-e-security-v1",
+  "phase": "E",
+  "stage": "E2",
+  "status": "pass",
+  "tests": 21,
+  "passed": 21,
+  "failed": 0,
+  "skipped": 0,
+  "blockedFindings": [],
+  "command": "/Users/shieng/.nvm/versions/node/v24.19.0/bin/node --test --test-reporter=spec tests/security-performance.test.mjs tests/broker-phase-e-fault-gate.test.mjs",
+  "exitCode": 0,
+  "testFiles": [
+    "tests/security-performance.test.mjs",
+    "tests/broker-phase-e-fault-gate.test.mjs"
+  ],
+  "limitations": [
+    "This file-backed report covers local security and fault-gate regression tests; it does not prove native WebView, Windows, external Pulsar or production behavior."
+  ]
+}

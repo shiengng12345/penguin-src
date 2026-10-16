@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import { foldTopics } from "@penguin/broker-core";
+
+const PARITY_FIXTURE = JSON.parse(
+  fs.readFileSync(
+    path.join(import.meta.dirname, "fixtures/broker/topic-folding-parity.json"),
+    "utf8",
+  ),
+);
 
 // Exactly what GET /admin/v2/persistent/public/default returns for one
 // non-partitioned topic plus one 3-partition topic.
@@ -22,6 +31,29 @@ test("a partitioned topic folds into one row, not N", () => {
     "persistent://public/default/events-partition-0",
     "persistent://public/default/events-partition-1",
     "persistent://public/default/events-partition-2",
+  ]);
+});
+
+test("duplicate parent and expanded partition entries count once", () => {
+  const folded = foldTopics(
+    [
+      "persistent://public/default/events",
+      "persistent://public/default/events",
+      "persistent://public/default/events-partition-0",
+      "persistent://public/default/events-partition-0",
+      "persistent://public/default/events-partition-1",
+    ],
+    [
+      "persistent://public/default/events",
+      "persistent://public/default/events",
+    ],
+  );
+
+  assert.equal(folded.length, 1);
+  assert.equal(folded[0].partitions, 2);
+  assert.deepEqual(folded[0].partitionNames, [
+    "persistent://public/default/events-partition-0",
+    "persistent://public/default/events-partition-1",
   ]);
 });
 
@@ -82,4 +114,14 @@ test("a partitioned entry with no matching expanded partitions still gets a row,
   assert.equal(folded[0].shortName, "events");
   assert.equal(folded[0].partitions, 0);
   assert.deepEqual(folded[0].partitionNames, []);
+});
+
+test("shared parity fixture keeps TypeScript folding output pinned", () => {
+  for (const fixture of PARITY_FIXTURE) {
+    assert.deepEqual(
+      foldTopics(fixture.allTopics, fixture.partitionedTopics),
+      fixture.expected,
+      `unexpected folding output for ${JSON.stringify(fixture.allTopics)}`,
+    );
+  }
 });

@@ -12,6 +12,16 @@
 // `T | null`, not `T | undefined` — a caller that only checks
 // `"field" in obj` would be fooled by a present-but-null key.
 import type { Anomaly, IndeterminateCheck } from "./anomaly.js";
+import type { ObserveCoverage, ObserveValue } from "./observe.js";
+
+/** JSON retained verbatim from an unverified Broker response. */
+export type JsonValue =
+  | string
+  | number
+  | boolean
+  | null
+  | JsonValue[]
+  | { [key: string]: JsonValue };
 
 /** The age of a topic's oldest backlog message. Pulsar's
  *  `oldestBacklogMessageAgeSeconds` conflates three cases a bare
@@ -122,6 +132,22 @@ export interface SubscriptionStats {
   consumers: ConsumerStats[] | null;
 }
 
+/** One entry in `TopicStats.publishers`. Every field is nullable because the
+ * Rust parser preserves an omitted publisher field as JSON `null`; it never
+ * invents an empty string, zero rate, or synthetic producer identity. */
+export interface PublisherStats {
+  producerId: JsonValue | null;
+  producerName: string | null;
+  address: string | null;
+  clientVersion: string | null;
+  accessMode: string | null;
+  msgRateIn: number | null;
+  msgThroughputIn: number | null;
+  averageMsgSize: number | null;
+  connectedSince: JsonValue | null;
+  metadata: JsonValue | null;
+}
+
 /** What `PulsarAdminRest::get_topic_stats` (Rust) actually asked the broker
  *  for when it fetched the `TopicStats` this travels alongside (Task 1,
  *  controller ruling R34).
@@ -203,14 +229,103 @@ export interface TopicStats {
   msgRateOut: number | null;
   msgThroughputIn: number | null;
   msgThroughputOut: number | null;
+  averageMsgSize: number | null;
   storageSize: string | null;
   backlogSize: string | null;
   msgInCounter: string | null;
+  msgOutCounter: string | null;
+  ownerBroker: string | null;
+  publishers: PublisherStats[] | null;
   oldestBacklogMessageAge: BacklogAge;
   subscriptions: SubscriptionStats[];
   /** What this call actually asked the broker for (Task 1, R34) — see
    *  `StatsRequestScope`'s own doc. */
   statsRequestScope: StatsRequestScope;
+}
+
+/** Mirrors `TopicPartitionMetadata` in Rust. `null` means Pulsar omitted the
+ * field; it is not a zero-partition or false-deleted default. */
+export interface TopicPartitionMetadata {
+  partitions: number | null;
+  deleted: boolean | null;
+}
+
+/** Closed wire values used by Rust's `PartitionedStatsMode`. */
+export type PartitionedStatsMode = "aggregate" | "perPartition";
+
+/** Evidence attached to a partitioned-stats snapshot when the Broker
+ * response provides it. Units are field names to display units; they are
+ * metadata, never a request to convert or sum values. */
+export interface StatsObservation {
+  source: string;
+  units: Record<string, string>;
+  observedAt: string;
+}
+
+/** Mirrors Rust `PartitionedTopicStats`, retaining omitted aggregate and
+ * per-partition sections as `null`. An explicit empty map remains `{}`. */
+export interface PartitionedTopicStats {
+  mode: PartitionedStatsMode;
+  partitionCount: number | null;
+  returnedPartitionCount: number | null;
+  aggregate: TopicStats | null;
+  perPartition: Record<string, TopicStats> | null;
+  /** Optional for compatibility with older IPC snapshots. */
+  coverage?: ObserveCoverage | null;
+  /** Optional for compatibility with older IPC snapshots. */
+  observation?: StatsObservation | null;
+}
+
+/** The schema response is intentionally raw until a target Broker version is
+ * externally verified. A missing `version` remains `null`, never version 0. */
+export interface SchemaObservationDto {
+  requestedVersion: string | null;
+  reportedVersion: string | null;
+  raw: JsonValue;
+}
+
+export type NamespacePolicyScope = "namespace";
+export type NamespacePolicyKind = "retention" | "messageTtl" | "backlogQuotaMap";
+
+/** Namespace policy data is labelled with its scope/kind and keeps the exact
+ * raw payload; missing policy fields are not filled with zeroes or maps. */
+export interface NamespacePolicyDto {
+  scope: NamespacePolicyScope;
+  kind: NamespacePolicyKind;
+  raw: JsonValue;
+}
+
+/** Mirrors Rust `TopicObserveDto`: each B1 section carries availability and
+ * freshness metadata rather than using null, zero, or an empty array as a
+ * status signal. */
+export interface TopicObserveDto {
+  nonPersistentTopics: ObserveValue<string[]>;
+  partitionMetadata: ObserveValue<TopicPartitionMetadata>;
+  partitionedStats: ObserveValue<PartitionedTopicStats>;
+  latestSchema: ObserveValue<SchemaObservationDto>;
+  schemaVersion: ObserveValue<SchemaObservationDto>;
+  namespaceRetention: ObserveValue<NamespacePolicyDto>;
+  namespaceMessageTtl: ObserveValue<NamespacePolicyDto>;
+  namespaceBacklogQuotaMap: ObserveValue<NamespacePolicyDto>;
+}
+
+/** Request flags for the dedicated read-only Topic Observe IPC command.
+ *
+ * Every property is optional because Rust applies `serde(default)` and an
+ * omitted flag means "do not request this section". Capability gates are
+ * explicit so an unknown Broker capability cannot become an HTTP probe merely
+ * because a caller asks for the corresponding section.
+ */
+export interface TopicObserveRequestDto {
+  nonPersistentTopics?: boolean;
+  nonPersistentCapabilityKnown?: boolean;
+  partitionMetadata?: boolean;
+  partitionedStatsMode?: PartitionedStatsMode | null;
+  schemaCapabilityKnown?: boolean;
+  latestSchema?: boolean;
+  /** Send schema versions as decimal strings so IPC never narrows a u64. */
+  schemaVersion?: string | null;
+  namespacePolicies?: boolean;
 }
 
 /** A parsed Pulsar `"ledgerId:entryId"` position. `entryId: -1` is kept
@@ -262,4 +377,5 @@ export interface TopicDetail {
   internal: InternalStats;
   anomalies: Anomaly[];
   indeterminate: IndeterminateCheck[];
+  observe: TopicObserveDto;
 }

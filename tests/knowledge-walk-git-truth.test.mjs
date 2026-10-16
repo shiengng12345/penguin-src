@@ -97,3 +97,44 @@ test("discovery omits untracked package-manager caches from the repository corpu
   assert.equal(report.files.some((file) => file.relativePath.startsWith(".pnpm-store/")), false);
   assert.equal(report.files.some((file) => file.relativePath === "service.ts"), true);
 });
+
+for (const gitRepository of [true, false]) {
+  test(`metadata discovery preserves text classification without retaining content (${gitRepository ? "Git" : "filesystem fallback"})`, (t) => {
+    const repo = mkdtempSync(join(tmpdir(), "pk-discovery-metadata-"));
+    t.after(() => rmSync(repo, { recursive: true, force: true }));
+    if (gitRepository) git(repo, "init", "-q");
+    const text = "first\r\nsecond\n";
+    const fixtures = [
+      ["utf8.txt", Buffer.from(text), "utf8", 3],
+      ["bom.txt", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text)]), "utf8", 3],
+      ["le.txt", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")]), "utf16le", 3],
+      ["be.txt", Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(text, "utf16le").swap16()]), "utf16be", 3],
+      ["empty.txt", Buffer.alloc(0), "utf8", 0],
+    ];
+    for (const [name, bytes] of fixtures) writeFileSync(join(repo, name), bytes);
+    writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2]));
+    writeFileSync(join(repo, "invalid.txt"), Buffer.from([0xc3, 0x28]));
+    writeFileSync(join(repo, ".env"), "TEST_ONLY_SECRET=fixture");
+    const defaultFiles = discoverRepoFiles(repo);
+    const metadataFiles = discoverRepoCoverage(repo, { includeContent: false }).files;
+    assert.deepEqual(metadataFiles, defaultFiles.map(({ content, ...metadata }) => metadata));
+    for (const [name, bytes, encoding, lineCount] of fixtures) {
+      const original = defaultFiles.find(file => file.relativePath === name);
+      const metadata = metadataFiles.find(file => file.relativePath === name);
+      assert.equal(original.content, name === "empty.txt" ? "" : text);
+      assert.equal(metadata.coverageStatus, "admitted");
+      assert.equal(metadata.encoding, encoding);
+      assert.equal(metadata.lineCount, lineCount);
+      assert.equal(metadata.byteSize, bytes.length);
+      assert.equal(Object.hasOwn(metadata, "content"), false);
+    }
+    assert.equal(metadataFiles.find(file => file.relativePath === "binary.bin").reasonCode, "binary");
+    assert.equal(metadataFiles.find(file => file.relativePath === "invalid.txt").reasonCode, "unsupported_encoding");
+    assert.equal(metadataFiles.find(file => file.relativePath === ".env").reasonCode, "secret_policy");
+    if (gitRepository) {
+      git(repo, "add", "utf8.txt");
+      assert.equal(discoverRepoFiles(repo, { includeContent: false }).find(file => file.relativePath === "utf8.txt").gitState, "tracked");
+      assert.equal(discoverRepoFiles(repo, { includeContent: false, includeUntracked: false }).some(file => file.gitState === "untracked"), false);
+    }
+  });
+}

@@ -3,6 +3,8 @@
 > Status: Draft for review · Date: 2026-09-15 · Module: `broker`
 > 验证环境：本机 Colima Docker · Apache Pulsar **4.2.4** standalone
 
+> **历史文档说明**：本文记录产品规格出现前的全阶段前置验证设计。文中的 `Phase 0`、`Phase A–F` 保留原始语义，不是当前产品规格的阶段名；当前实施阶段以产品规格 §20 和符合性计划为准。不要把本文的历史 `Phase A` 直接等同于当前产品的“协议与安全验证 Phase A”。
+
 ## Phase 0 的定位
 
 **Phase 0 不只验证自己，它要把 Phase A–F 每一个阶段的关键假设全部提前实测。**

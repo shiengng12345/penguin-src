@@ -8,6 +8,15 @@ export interface ResultEnvelope<T> {
   freshnessMs: number;
   warnings: string[];
   error?: BrokerError;
+  cacheObservation?: CacheObservation;
+}
+
+/** Cache identity is non-secret and includes the saved connection revision. */
+export interface CacheObservation {
+  servedAt: string;
+  freshness: 'fresh' | 'stale' | 'skewed';
+  ageMs: number | null;
+  identity: string;
 }
 
 /** Which transport produced this. Admin REST cannot produce; binary cannot list topics. */

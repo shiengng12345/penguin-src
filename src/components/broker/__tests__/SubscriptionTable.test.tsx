@@ -1,7 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SubscriptionTable } from "../SubscriptionTable";
+import { ConsumerTable } from "../ConsumerTable";
 import type { StatsRequestScope, SubscriptionStats } from "@penguin/broker-contracts";
 import { ALL_REQUESTED_SCOPE, SHIPPED_SCOPE } from "@/test/broker-scope-fixtures";
 
@@ -171,6 +172,7 @@ describe("SubscriptionTable", () => {
     // one task earlier, applied to lastAckedTimestamp: "we don't know" and
     // "definitely never acked" must not collapse into the same word.
     const user = userEvent.setup();
+    const consoleError = vi.spyOn(console, "error");
     const threeStates: SubscriptionStats = {
       ...withConsumer,
       consumers: [
@@ -193,7 +195,10 @@ describe("SubscriptionTable", () => {
         },
       ],
     };
-    render(<SubscriptionTable subscriptions={[threeStates]} scope={SHIPPED_SCOPE} state="ready" onRefresh={vi.fn()} />);
+    const onRefresh = vi.fn();
+    const { rerender } = render(
+      <SubscriptionTable subscriptions={[threeStates]} scope={SHIPPED_SCOPE} state="ready" onRefresh={onRefresh} />,
+    );
     await user.click(screen.getByRole("button", { name: /expand/i }));
 
     expect(screen.getByText("withheld")).toBeInTheDocument();
@@ -202,6 +207,106 @@ describe("SubscriptionTable", () => {
     expect(screen.getAllByText(/^unknown$/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/^never$/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/2023/).length).toBeGreaterThan(0);
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("Encountered two children with the same key")))
+      .toEqual([]);
+
+    const rowFor = (name: string) => {
+      const row = screen.getByText(name).closest<HTMLElement>('[role="row"]');
+      if (!row) throw new Error(`Missing consumer row: ${name}`);
+      return row;
+    };
+    const originalRows = threeStates.consumers!.map((consumer) => rowFor(consumer.consumerName!));
+    const reordered = [2, 0, 1].map((index) => ({
+      ...threeStates.consumers![index],
+      availablePermits: 100 + index,
+      unackedMessages: 200 + index,
+    }));
+    rerender(
+      <SubscriptionTable
+        subscriptions={[{ ...threeStates, consumers: reordered }]}
+        scope={SHIPPED_SCOPE}
+        state="ready"
+        onRefresh={onRefresh}
+      />,
+    );
+
+    for (const index of [2, 0, 1]) {
+      const row = rowFor(threeStates.consumers![index].consumerName!);
+      // Distinct consumers retain their actual DOM row across new DTO objects
+      // and reordering, while fresh measurements update that consumer's cells.
+      expect(row).toBe(originalRows[index]);
+      const cells = within(row).getAllByRole("cell");
+      expect(cells[3]).toHaveTextContent(String(100 + index));
+      expect(cells[4]).toHaveTextContent(String(200 + index));
+      expect(cells[6]).toHaveTextContent(index === 0 ? "Unknown" : index === 1 ? "Never" : /2023/);
+    }
+    const consumerTable = rowFor("withheld").closest<HTMLElement>('[role="table"]')!;
+    expect(within(consumerTable).getAllByRole("row").slice(1).map((row) => within(row).getAllByRole("cell")[0].textContent))
+      .toEqual(["real-timestamp", "withheld", "never-acked"]);
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("Encountered two children with the same key")))
+      .toEqual([]);
+  });
+
+  it.each([
+    {
+      scenario: "the same name on distinct addresses",
+      identities: [{ address: "socket-a", consumerName: "shared" }, { address: "socket-b", consumerName: "shared" }],
+    },
+    {
+      scenario: "identity text containing separators",
+      identities: [{ address: "socket:part", consumerName: "name" }, { address: "socket", consumerName: "part:name" }],
+    },
+    {
+      scenario: "null fields and text that resembles null",
+      identities: [
+        { address: null, consumerName: "null" },
+        { address: "null", consumerName: null },
+        { address: null, consumerName: "named" },
+        { address: "named", consumerName: null },
+      ],
+    },
+  ])("keeps distinguishable consumer rows through updates for $scenario", ({ identities }) => {
+    const consoleError = vi.spyOn(console, "error");
+    const consumers = identities.map((identity, index) => ({
+      ...withConsumer.consumers![0], ...identity, availablePermits: 100 + index,
+    }));
+    const { rerender } = render(<ConsumerTable consumers={consumers} scope={SHIPPED_SCOPE} />);
+    const originalRows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    expect(originalRows).toHaveLength(consumers.length);
+
+    const updated = consumers.map((consumer) => ({ ...consumer, availablePermits: consumer.availablePermits! + 1000 })).reverse();
+    rerender(<ConsumerTable consumers={updated} scope={SHIPPED_SCOPE} />);
+    const updatedRows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    expect(updatedRows).toHaveLength(consumers.length);
+    updatedRows.forEach((row, index) => {
+      expect(row).toBe(originalRows[consumers.length - 1 - index]);
+      expect(within(row).getAllByRole("cell")[3]).toHaveTextContent(String(updated[index].availablePermits));
+    });
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("Encountered two children with the same key")))
+      .toEqual([]);
+  });
+
+  it("retains every consumer when identity metadata is indistinguishable or withheld", () => {
+    const consoleError = vi.spyOn(console, "error");
+    const anonymous = { ...withConsumer.consumers![0], address: null, consumerName: null };
+    const named = { ...withConsumer.consumers![0], consumerName: "same-consumer" };
+    // Repeated object references are still separate supplied records. With no
+    // distinguishing identity, assert retention and values, not a stable ID.
+    const consumers = [anonymous, anonymous, named, named];
+    const { rerender } = render(<ConsumerTable consumers={consumers} scope={SHIPPED_SCOPE} />);
+    expect(within(screen.getByRole("table")).getAllByRole("row").slice(1)).toHaveLength(4);
+    const updated = consumers.map((consumer, index) => ({ ...consumer, availablePermits: 100 + index })).reverse();
+    rerender(<ConsumerTable consumers={updated} scope={SHIPPED_SCOPE} />);
+    const rows = within(screen.getByRole("table")).getAllByRole("row").slice(1);
+    expect(rows).toHaveLength(4);
+    rows.forEach((row, index) => {
+      const cells = within(row).getAllByRole("cell");
+      expect(cells[0]).toHaveTextContent(updated[index].consumerName ?? "Unknown");
+      expect(cells[1]).toHaveTextContent(updated[index].address ?? "Unknown");
+      expect(cells[3]).toHaveTextContent(String(updated[index].availablePermits));
+    });
+    expect(consoleError.mock.calls.filter(([message]) => String(message).includes("Encountered two children with the same key")))
+      .toEqual([]);
   });
 
   // Finding 2 of the Phase A final review: `subType` is a three-state

@@ -20,13 +20,19 @@ use crate::broker::stats::{
 #[path = "anomaly_backlog_age_tests.rs"]
 mod backlog_age_tests;
 
-fn sub(name: &str, backlog: Option<u64>, consumers: Option<Vec<ConsumerStats>>) -> SubscriptionStats {
+fn sub(
+    name: &str,
+    backlog: Option<u64>,
+    consumers: Option<Vec<ConsumerStats>>,
+) -> SubscriptionStats {
     SubscriptionStats {
         name: name.into(),
         msg_backlog: backlog,
         unacked_messages: None,
         msg_rate_out: None,
-        sub_type: SubscriptionType::Named { name: "Shared".into() },
+        sub_type: SubscriptionType::Named {
+            name: "Shared".into(),
+        },
         consumers,
     }
 }
@@ -37,10 +43,14 @@ fn topic_with(subs: Vec<SubscriptionStats>, oldest_backlog_age: BacklogAge) -> T
         msg_rate_out: None,
         msg_throughput_in: None,
         msg_throughput_out: None,
+        average_msg_size: None,
         storage_size: None,
         backlog_size: None,
         msg_in_counter: None,
+        msg_out_counter: None,
+        owner_broker: None,
         oldest_backlog_message_age: oldest_backlog_age,
+        publishers: None,
         subscriptions: subs,
         stats_request_scope: TOPIC_STATS_REQUEST_SCOPE,
     }
@@ -61,7 +71,10 @@ fn topic_with(subs: Vec<SubscriptionStats>, oldest_backlog_age: BacklogAge) -> T
 /// tests exercise the consumers-exclusion fix in isolation: the
 /// `oldest_backlog_age` passed in is trusted as measured, and the only
 /// scope effect under test is `exclude_consumers`.
-fn topic_with_excluded_consumers(subs: Vec<SubscriptionStats>, oldest_backlog_age: BacklogAge) -> TopicStats {
+fn topic_with_excluded_consumers(
+    subs: Vec<SubscriptionStats>,
+    oldest_backlog_age: BacklogAge,
+) -> TopicStats {
     TopicStats {
         stats_request_scope: StatsRequestScope {
             exclude_consumers: true,
@@ -84,9 +97,15 @@ fn topic_with_excluded_consumers(subs: Vec<SubscriptionStats>, oldest_backlog_ag
 /// of `exclude_consumers` above), so a test about the *value itself*
 /// (Seconds/NoBacklog/Unknown semantics, independent of whether the call
 /// even asked) needs a scope that actually asked.
-fn topic_with_backlog_age_requested(subs: Vec<SubscriptionStats>, oldest_backlog_age: BacklogAge) -> TopicStats {
+fn topic_with_backlog_age_requested(
+    subs: Vec<SubscriptionStats>,
+    oldest_backlog_age: BacklogAge,
+) -> TopicStats {
     TopicStats {
-        stats_request_scope: StatsRequestScope { earliest_time_in_backlog: true, ..TOPIC_STATS_REQUEST_SCOPE },
+        stats_request_scope: StatsRequestScope {
+            earliest_time_in_backlog: true,
+            ..TOPIC_STATS_REQUEST_SCOPE
+        },
         ..topic_with(subs, oldest_backlog_age)
     }
 }
@@ -98,7 +117,10 @@ fn backlog_with_no_consumer_is_an_anomaly() {
     // to be confused with `None` ("we don't know"), covered separately
     // below. BacklogAge::NoBacklog is a deliberately neutral, healthy value
     // — this test is about the backlog/consumer check, not the age check.
-    let stats = topic_with(vec![sub("orders-sub", Some(3400), Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with(
+        vec![sub("orders-sub", Some(3400), Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, AnomalyKind::BacklogWithNoConsumer);
@@ -114,8 +136,10 @@ fn backlog_with_a_live_consumer_is_not_an_anomaly() {
         blocked_on_unacked_msgs: Some(false),
         ..Default::default()
     };
-    let stats =
-        topic_with(vec![sub("orders-sub", Some(3400), Some(vec![consumer]))], BacklogAge::NoBacklog);
+    let stats = topic_with(
+        vec![sub("orders-sub", Some(3400), Some(vec![consumer]))],
+        BacklogAge::NoBacklog,
+    );
     assert!(derive_anomalies("orders", &stats, 3600).is_empty());
 }
 
@@ -123,7 +147,10 @@ fn backlog_with_a_live_consumer_is_not_an_anomaly() {
 fn no_backlog_and_no_consumer_is_not_an_anomaly() {
     // An idle subscription with nothing waiting is fine. Flagging it
     // would bury the real incidents in noise.
-    let stats = topic_with(vec![sub("orders-sub", Some(0), Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with(
+        vec![sub("orders-sub", Some(0), Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
     assert!(derive_anomalies("orders", &stats, 3600).is_empty());
 }
 
@@ -136,7 +163,10 @@ fn a_blocked_consumer_is_an_anomaly_even_with_no_backlog() {
         blocked_on_unacked_msgs: Some(true),
         ..Default::default()
     };
-    let stats = topic_with(vec![sub("orders-sub", Some(0), Some(vec![consumer]))], BacklogAge::NoBacklog);
+    let stats = topic_with(
+        vec![sub("orders-sub", Some(0), Some(vec![consumer]))],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, AnomalyKind::ConsumerBlockedOnUnacked);
@@ -154,16 +184,24 @@ fn no_consumers_reported_never_raises_and_marks_both_checks_indeterminate() {
     // depend on `consumers` — attachment and the per-consumer blocked flag —
     // are blocked, so both show up on the indeterminate list exactly once
     // each (there is no consumer to name for either).
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", Some(3400), None)], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(3400), None)],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
-    assert!(found.is_empty(), "an unknown consumers list must never raise an anomaly");
+    assert!(
+        found.is_empty(),
+        "an unknown consumers list must never raise an anomaly"
+    );
 
     let indeterminate = derive_indeterminate_checks("orders", &stats);
     assert_eq!(indeterminate.len(), 2, "got {indeterminate:?}");
     let kinds: Vec<_> = indeterminate.iter().map(|c| c.kind).collect();
     assert!(kinds.contains(&AnomalyKind::BacklogWithNoConsumer));
     assert!(kinds.contains(&AnomalyKind::ConsumerBlockedOnUnacked));
-    assert!(indeterminate.iter().all(|c| c.subscription.as_deref() == Some("orders-sub")));
+    assert!(indeterminate
+        .iter()
+        .all(|c| c.subscription.as_deref() == Some("orders-sub")));
 }
 
 #[test]
@@ -172,7 +210,10 @@ fn unknown_consumers_is_indeterminate_even_when_backlog_is_also_unknown() {
     // produce two BacklogWithNoConsumer entries or an anomaly — still
     // exactly one indeterminate entry per check, driven by `consumers`
     // being unknown, not by the also-unknown backlog.
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", None, None)], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", None, None)],
+        BacklogAge::NoBacklog,
+    );
     assert!(derive_anomalies("orders", &stats, 3600).is_empty());
     let indeterminate = derive_indeterminate_checks("orders", &stats);
     assert_eq!(indeterminate.len(), 2, "got {indeterminate:?}");
@@ -188,8 +229,10 @@ fn a_fully_known_subscription_is_never_indeterminate() {
         blocked_on_unacked_msgs: Some(false),
         ..Default::default()
     };
-    let stats =
-        topic_with_backlog_age_requested(vec![sub("orders-sub", Some(5), Some(vec![consumer]))], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(5), Some(vec![consumer]))],
+        BacklogAge::NoBacklog,
+    );
     assert!(derive_indeterminate_checks("orders", &stats).is_empty());
 }
 
@@ -208,8 +251,10 @@ fn an_excluded_consumer_list_never_raises_backlog_with_no_consumer() {
     // `no_consumers_reported_never_raises_and_marks_both_checks_indeterminate`
     // above, which this test's expected shape deliberately matches): zero
     // anomalies, and both consumer-dependent checks moved to indeterminate.
-    let stats =
-        topic_with_excluded_consumers(vec![sub("orders-sub", Some(3400), Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with_excluded_consumers(
+        vec![sub("orders-sub", Some(3400), Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
 
     let found = derive_anomalies("orders", &stats, 3600);
     assert!(
@@ -217,18 +262,26 @@ fn an_excluded_consumer_list_never_raises_backlog_with_no_consumer() {
         "an excluded consumer list must never raise an anomaly, got {found:?}"
     );
     assert_eq!(
-        found.iter().filter(|a| a.kind == AnomalyKind::BacklogWithNoConsumer).count(),
+        found
+            .iter()
+            .filter(|a| a.kind == AnomalyKind::BacklogWithNoConsumer)
+            .count(),
         0,
         "BacklogWithNoConsumer must not fire from an excluded (not empty) consumer list"
     );
 
     let indeterminate = derive_indeterminate_checks("orders", &stats);
     assert_eq!(
-        indeterminate.iter().filter(|c| c.kind == AnomalyKind::BacklogWithNoConsumer).count(),
+        indeterminate
+            .iter()
+            .filter(|c| c.kind == AnomalyKind::BacklogWithNoConsumer)
+            .count(),
         1,
         "got {indeterminate:?}"
     );
-    assert!(indeterminate.iter().all(|c| c.subscription.as_deref() == Some("orders-sub")));
+    assert!(indeterminate
+        .iter()
+        .all(|c| c.subscription.as_deref() == Some("orders-sub")));
 }
 
 #[test]
@@ -238,9 +291,11 @@ fn a_non_excluded_empty_consumer_list_is_unaffected_by_this_fix() {
     // BacklogWithNoConsumer exactly as it always has (this is
     // `backlog_with_no_consumer_is_an_anomaly` above, re-asserted here
     // right next to the excluded-list test so the contrast is explicit).
-    let stats = topic_with(vec![sub("orders-sub", Some(3400), Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with(
+        vec![sub("orders-sub", Some(3400), Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].kind, AnomalyKind::BacklogWithNoConsumer);
 }
-

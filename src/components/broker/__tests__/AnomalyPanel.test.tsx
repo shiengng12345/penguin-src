@@ -6,7 +6,7 @@
 // anomaly list happens to be empty). The truncation tests guard a fourth,
 // related trap: an empty result over a partial sample is not a clean bill
 // of health for the whole namespace.
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Anomaly, IndeterminateCheck } from "@penguin/broker-contracts";
 import { AnomalyPanel } from "../AnomalyPanel";
@@ -36,6 +36,15 @@ const indeterminate: IndeterminateCheck[] = [
 ];
 
 describe("AnomalyPanel", () => {
+  it.each(["empty", "stale"] as const)("preserves namespace findings alongside %s topic coverage", (state) => {
+    const namespaceFailure: Anomaly = { kind: "capabilityProbeFailed", topic: "public/default", subscription: null, detail: "Version probe forbidden", observedValue: "Forbidden" };
+    render(<AnomalyPanel anomalies={[namespaceFailure]} indeterminate={[{ ...namespaceFailure, reason: "Namespace check unavailable" }]} topicsSampled={0} topicsTotal={0} topicsUnavailable={0} state={state} onRefresh={vi.fn()} topicAction={() => vi.fn()}/>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Version probe forbidden");
+    expect(screen.getByText(/Namespace check unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/No topic checks ran/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing was checked|Every check ran/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open topic" })).not.toBeInTheDocument();
+  });
   it("shows the measured value, not just the rule that fired", () => {
     // "has a backlog" is a rule. "3400 messages" is what an operator acts on.
     render(<AnomalyPanel anomalies={anomalies} indeterminate={[]} topicsUnavailable={0} state="ready" onRefresh={vi.fn()} />);
@@ -44,7 +53,7 @@ describe("AnomalyPanel", () => {
 
   it("names the subscription and topic involved", () => {
     render(<AnomalyPanel anomalies={anomalies} indeterminate={[]} topicsUnavailable={0} state="ready" onRefresh={vi.fn()} />);
-    expect(screen.getByText(/anti_addiction_deposit_limit_fpmsnt/)).toBeInTheDocument();
+    expect(screen.getByText(/anti_addiction_deposit_limit_fpmsnt/, {selector:"span"})).toBeInTheDocument();
   });
 
   it("says no anomalies found rather than rendering nothing", () => {
@@ -83,7 +92,7 @@ describe("AnomalyPanel", () => {
     const notice = screen.getByRole("status");
     expect(notice).not.toHaveTextContent(/no anomalies/i);
     expect(notice).toHaveTextContent(/rg_deposit_accumulate_LOCAL/);
-    expect(notice).toHaveTextContent(/could not/i);
+    expect(notice).toHaveTextContent(/not evaluated/i);
   });
 
   it("never uses role=alert for an indeterminate check — it is not an alarm", () => {
@@ -179,5 +188,42 @@ describe("AnomalyPanel", () => {
       <AnomalyPanel anomalies={[]} indeterminate={[]} topicsUnavailable={0} truncated={false} state="ready" onRefresh={vi.fn()} />,
     );
     expect(screen.getByRole("status")).toHaveTextContent(/every check ran/i);
+  });
+});
+
+
+describe("friendly finding layers", () => {
+  it("leads with an observed finding and keeps exact evidence and target action", () => {
+    const open = vi.fn();
+    render(<AnomalyPanel compact anomalies={anomalies} indeterminate={[]} topicsSampled={1} topicsTotal={1} topicsUnavailable={0} state="ready" onRefresh={vi.fn()} topicAction={topic => topic === anomalies[0].topic ? open : undefined}/>);
+    const finding = screen.getByRole("alert");
+    expect(within(finding).getByText("Backlog without a connected consumer")).toBeVisible();
+    expect(finding.querySelector(".font-medium")?.textContent).not.toBe(anomalies[0].kind);
+    const evidence = within(finding).getByText("Finding evidence", {selector:"summary"});
+    expect(evidence.parentElement).not.toHaveAttribute("open");
+    fireEvent.click(evidence);
+    expect(JSON.parse(evidence.parentElement!.querySelector("pre")!.textContent!)).toEqual(anomalies[0]);
+    fireEvent.click(within(finding).getByRole("button", {name:"Open topic"}));
+    expect(open).toHaveBeenCalledOnce();
+  });
+  it("labels an unevaluated check without claiming an observed blocked consumer", () => {
+    render(<AnomalyPanel compact anomalies={[]} indeterminate={indeterminate} topicsSampled={1} topicsUnavailable={0} state="ready" onRefresh={vi.fn()}/>);
+    const check = screen.getByRole("status");
+    expect(within(check).getByText("Consumer blocking check — not evaluated")).toBeVisible();
+    expect(within(check).queryByText("Consumer blocked by unacknowledged messages")).not.toBeInTheDocument();
+    const summary = within(check).getByText("Check evidence", {selector:"summary"});
+    fireEvent.click(summary);
+    expect(JSON.parse(summary.parentElement!.querySelector("pre")!.textContent!)).toEqual(indeterminate[0]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+  it("keeps zero-topic namespace failures readable and retains their original evidence", () => {
+    const failure:Anomaly={kind:"capabilityProbeFailed",topic:"public/default",subscription:null,detail:"Version probe forbidden",observedValue:"Forbidden"};
+    render(<AnomalyPanel anomalies={[failure]} indeterminate={[]} topicsSampled={0} topicsTotal={0} topicsUnavailable={0} state="empty" onRefresh={vi.fn()} topicAction={()=>vi.fn()}/>);
+    expect(screen.getByText("Namespace capability check failed")).toBeVisible();
+    expect(screen.getByText(/No topic checks ran/)).toBeVisible();
+    const evidence=screen.getByText("Finding evidence", {selector:"summary"});fireEvent.click(evidence);
+    expect(JSON.parse(evidence.parentElement!.querySelector("pre")!.textContent!)).toEqual(failure);
+    expect(screen.queryByRole("button", {name:"Open topic"})).not.toBeInTheDocument();
+    expect(screen.queryByText(/Every check ran/)).not.toBeInTheDocument();
   });
 });

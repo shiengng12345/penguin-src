@@ -1,3 +1,6 @@
+import { constants, closeSync, fstatSync, type Stats } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { OwnedStorage } from './owned-storage.js';
 import type Database from "better-sqlite3";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -1095,8 +1098,83 @@ export function assertSchemaVersionSupported(storedVersion: number, supportedVer
   );
 }
 
+// Scope is explicitly guard OR null for every open. Reentrant callbacks can
+// open another owned/ordinary database without inheriting the outer policy.
+const schemaStorage = new AsyncLocalStorage<OwnedStorage | null>();
+function schemaExists(path: string): boolean {
+  const guard = schemaStorage.getStore();
+  if (!guard) return existsSync(path);
+  return !!(path === guard.dbPath || ['-wal', '-shm', '-journal'].some(suffix => path === guard.dbPath + suffix)
+    ? guard.checkFile(path) : guard.checkMigrationFile(path));
+}
+function schemaStat(path: string): Stats {
+  const guard = schemaStorage.getStore();
+  if (!guard) return statSync(path);
+  if (path === guard.dbPath || ['-wal', '-shm', '-journal'].some(suffix => path === guard.dbPath + suffix)) {
+    const fd = guard.openFile(path, constants.O_RDONLY);
+    try { guard.checkBound(path, fd); return fstatSync(fd); } finally { closeSync(fd); }
+  }
+  return guard.migrationStat(path);
+}
+function schemaRead(path: string): Buffer;
+function schemaRead(path: string, encoding: 'utf8'): string;
+function schemaRead(path: string, encoding?: 'utf8'): Buffer | string {
+  const guard = schemaStorage.getStore();
+  if (!guard) return encoding ? readFileSync(path, encoding) : readFileSync(path);
+  const bytes = guard.migrationRead(path);
+  return encoding ? bytes.toString(encoding) : bytes;
+}
+function schemaWrite(path: string, bytes: string, options: { flag: string }): void {
+  const guard = schemaStorage.getStore();
+  if (!guard) { writeFileSync(path, bytes, options); return; }
+  if (options.flag !== 'wx') throw new Error('unsupported migration write mode');
+  guard.migrationWrite(path, bytes);
+}
+function schemaLink(source: string, target: string): void {
+  const guard = schemaStorage.getStore();
+  if (guard) guard.migrationLink(source, target); else linkSync(source, target);
+}
+function schemaRename(source: string, target: string): void {
+  const guard = schemaStorage.getStore();
+  if (guard) guard.migrationRename(source, target); else renameSync(source, target);
+}
+function schemaRemove(path: string, options?: { force?: boolean }): void {
+  const guard = schemaStorage.getStore();
+  if (guard) guard.migrationRemove(path, !!options?.force); else rmSync(path, options);
+}
+function schemaReadDirectory(path: string): string[] {
+  const guard = schemaStorage.getStore();
+  if (!guard) return readdirSync(path);
+  if (path !== guard.directory) throw Object.assign(new Error('OWNED_STORAGE: unexpected migration directory'), { code: 'OWNED_STORAGE' });
+  return guard.migrationNames();
+}
+function cleanupSchemaAttempt(paths: string[]): void {
+  for (const path of paths) {
+    try { schemaRemove(path, { force: true }); }
+    catch (error) { if ((error as { code?: string }).code !== 'OWNED_STORAGE') throw error; }
+  }
+}
+function configureOwnedTemp(db: Database.Database, guard: OwnedStorage): void {
+  guard.checkDirectories();
+  db.pragma('temp_store = MEMORY');
+  const options = db.pragma('compile_options') as Array<{ compile_options: string }>;
+  if (options.some(option => option.compile_options === 'TEMP_STORE=0') || db.pragma('temp_store', { simple: true }) !== 2)
+    throw Object.assign(new Error('OWNED_STORAGE: native SQLite does not support memory TEMP policy'), { code: 'OWNED_STORAGE' });
+  guard.checkDirectories();
+}
+function openSchemaBackupDatabase(path: string): Database.Database {
+  const guard = schemaStorage.getStore();
+  guard?.checkMigrationDatabase(path);
+  let backup: Database.Database | undefined;
+  try {
+    backup = new (loadDatabaseCtor())(path, { readonly: true, fileMustExist: true });
+    if (guard) { configureOwnedTemp(backup, guard); guard.checkMigrationDatabase(path); }
+    return backup;
+  } catch (error) { if (backup?.open) backup.close(); throw error; }
+}
+
 function validateSchemaMigrationBackup(path: string, expectedVersion: number): void {
-  const backup = new (loadDatabaseCtor())(path, { readonly: true, fileMustExist: true });
+  const backup = openSchemaBackupDatabase(path);
   try {
     const version = Number((backup.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as { value?: string } | undefined)?.value ?? NaN);
     const integrity = backup.pragma("quick_check", { simple: true });
@@ -1205,9 +1283,9 @@ function databaseLogicalDigest(db: Database.Database): string {
 
 function databaseIdentity(db: Database.Database, path: string, schemaVersion: number): SchemaBackupIdentity {
   const files = ["", "-wal"]
-    .filter((suffix) => existsSync(`${path}${suffix}`))
+    .filter((suffix) => schemaExists(`${path}${suffix}`))
     .map((suffix) => {
-      const stat = statSync(`${path}${suffix}`);
+      const stat = schemaStat(`${path}${suffix}`);
       return {
         suffix,
         size: stat.size,
@@ -1223,6 +1301,89 @@ function databaseIdentity(db: Database.Database, path: string, schemaVersion: nu
     logicalDigest: databaseLogicalDigest(db),
     files,
   };
+}
+
+/** A final WAL connection closing can change file metadata without changing
+ * the SQLite snapshot. Compare all table contents before reusing that backup;
+ * the small schema/meta/repos digest alone cannot prove data equivalence.
+ * SQLite owns the GROUP BY sort resources; JS holds only one row per cursor. */
+function sameDatabaseContents(source: Database.Database, backup: Database.Database): boolean {
+  const quote = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+  const tables = (db: Database.Database): string[] =>
+    (db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name COLLATE BINARY").all() as Array<{ name: string }>).map(row => row.name);
+  const valueEqual = (left: unknown, right: unknown): boolean =>
+    Buffer.isBuffer(left) && Buffer.isBuffer(right) ? left.equals(right) : Object.is(left, right);
+  const compare = (): boolean => {
+    const sourceTables = tables(source), backupTables = tables(backup);
+    if (JSON.stringify(sourceTables) !== JSON.stringify(backupTables)) return false;
+    for (const table of sourceTables) {
+      // table_list is required metadata, not an optional pragma: unknown
+      // pragmas silently return no rows. Never infer rowid absence from that.
+      type TableInfo = { schema: string; name: string; type: string; wr: number };
+      type ColumnInfo = { name: string; type: string; pk: number; hidden: number };
+      const tableInfo = (db: Database.Database): TableInfo | undefined => {
+        const rows = db.prepare('PRAGMA table_list').all() as TableInfo[];
+        return rows.find(row => row.schema === 'main' && row.name === table
+          && ['table', 'shadow', 'virtual'].includes(row.type)
+          && (row.wr === 0 || row.wr === 1));
+      };
+      const sourceInfo = tableInfo(source), backupInfo = tableInfo(backup);
+      if (!sourceInfo || !backupInfo || sourceInfo.type !== backupInfo.type || sourceInfo.wr !== backupInfo.wr) return false;
+      const xinfo = (db: Database.Database): ColumnInfo[] =>
+        db.prepare(`PRAGMA table_xinfo(${quote(table)})`).all() as ColumnInfo[];
+      const sourceColumns = xinfo(source), backupColumns = xinfo(backup);
+      if (sourceColumns.length === 0 || JSON.stringify(sourceColumns) !== JSON.stringify(backupColumns)) return false;
+      // Generated columns are observable. Virtual hidden control columns are
+      // excluded from data, but still shadow rowid spellings; shadow tables
+      // themselves are compared separately. Only FTS5 virtuals are supported.
+      if (sourceInfo.type === 'virtual') {
+        const sql = source.prepare('SELECT sql FROM sqlite_master WHERE name=?').get(table) as { sql: string };
+        if (!/\bUSING\s+fts5\s*\(/i.test(sql.sql)) return false;
+      }
+      const columns = sourceColumns.filter(row => row.hidden !== 1).map(row => quote(row.name));
+      if (columns.length === 0) return false;
+      if (sourceInfo.wr === 0) {
+        const declared = new Set(sourceColumns.map(row => row.name.toLowerCase()));
+        const rowid = ['rowid', '_rowid_', 'oid'].find(name => !declared.has(name));
+        if (rowid) {
+          // Trusted unquoted spelling avoids SQLite's quoted-string fallback.
+          columns.unshift(rowid);
+        } else {
+          const primaryKey = sourceColumns.filter(row => row.pk > 0);
+          // INTEGER PRIMARY KEY DESC is not a rowid alias: its independent
+          // origin=pk index distinguishes it from an actual integer alias.
+          const hasPkIndex = (db: Database.Database): boolean =>
+            (db.prepare(`PRAGMA index_list(${quote(table)})`).all() as Array<{ origin: string }>).some(row => row.origin === 'pk');
+          if (sourceInfo.type === 'virtual' || primaryKey.length !== 1
+            || primaryKey[0].pk !== 1 || primaryKey[0].type.trim().toUpperCase() !== 'INTEGER'
+            || hasPkIndex(source) || hasPkIndex(backup)) return false;
+          // The proven alias is already included among the actual columns.
+        }
+      }
+      // typeof distinguishes INTEGER from REAL. Bytes avoid text collation,
+      // embedded NUL and numeric-to-text rounding; COUNT preserves duplicates.
+      // Include the safely accessible row identity, including anonymous rowids.
+      const expressions = columns.flatMap(column =>
+        [`typeof(${column})`, `(CASE WHEN typeof(${column}) IN ('text','blob') THEN CAST(${column} AS BLOB) ELSE ${column} END) COLLATE BINARY`]);
+      const positions = expressions.map((_, index) => String(index + 1)).join(',');
+      const sql = `SELECT ${expressions.join(',')}, COUNT(*) FROM ${quote(table)} GROUP BY ${positions} ORDER BY ${positions}`;
+      const sourceRows = source.prepare(sql).raw(true).safeIntegers(true).iterate()[Symbol.iterator]();
+      let backupRows: IterableIterator<unknown> | undefined;
+      try {
+        backupRows = backup.prepare(sql).raw(true).safeIntegers(true).iterate()[Symbol.iterator]();
+        for (;;) {
+          const left = sourceRows.next(), right = backupRows.next();
+          if (left.done || right.done) { if (left.done !== right.done) return false; break; }
+          const a = left.value as unknown[], b = right.value as unknown[];
+          if (a.length !== b.length || !a.every((value, index) => valueEqual(value, b[index]))) return false;
+        }
+      } finally {
+        try { sourceRows.return?.(); } finally { backupRows?.return?.(); }
+      }
+    }
+    return true;
+  };
+  return source.transaction(() => backup.transaction(compare)())();
 }
 
 function backupSourceMismatch(message: string): Error {
@@ -1250,14 +1411,14 @@ function restoreQuarantinedPath(quarantinePath: string, fixedPath: string): void
   try {
     // Hard-link restore is atomic and no-clobber. If another path appeared, it
     // wins and the quarantined file remains preserved for manual inspection.
-    linkSync(quarantinePath, fixedPath);
+    schemaLink(quarantinePath, fixedPath);
   } catch (error) {
     if ((error as { code?: string }).code === "EEXIST") {
       throw backupSourceMismatch(`cannot restore replaced artifact; preserved at ${quarantinePath}`);
     }
     throw error;
   }
-  rmSync(quarantinePath);
+  schemaRemove(quarantinePath);
 }
 
 function quarantineOwnedPath(
@@ -1265,10 +1426,10 @@ function quarantineOwnedPath(
   quarantinePath: string,
   validate: (path: string) => void,
 ): void {
-  if (existsSync(quarantinePath)) {
+  if (schemaExists(quarantinePath)) {
     throw backupSourceMismatch(`attempt quarantine already exists: ${quarantinePath}`);
   }
-  renameSync(fixedPath, quarantinePath);
+  schemaRename(fixedPath, quarantinePath);
   try {
     validate(quarantinePath);
   } catch (error) {
@@ -1551,14 +1712,14 @@ function acquireSchemaBackupCleanupClaim(
     };
     const raw = `${JSON.stringify(claim, null, 2)}\n`;
     try {
-      writeFileSync(claimPath, raw, { flag: "wx" });
+      schemaWrite(claimPath, raw, { flag: "wx" });
       return { path: claimPath, raw, ownerToken: claim.ownerToken };
     } catch (error) {
       if ((error as { code?: string }).code !== "EEXIST") throw error;
       let existingRaw: string;
       let existing: SchemaBackupCleanupClaim;
       try {
-        existingRaw = readFileSync(claimPath, "utf8");
+        existingRaw = schemaRead(claimPath, "utf8");
         existing = JSON.parse(existingRaw) as SchemaBackupCleanupClaim;
       } catch {
         throw backupSourceMismatch("existing backup cleanup claim is unreadable");
@@ -1572,23 +1733,23 @@ function acquireSchemaBackupCleanupClaim(
       // replaced claim belongs to another attempt and must remain untouched.
       const reapPath = `${claimPath}.reap-${randomUUID()}`;
       quarantineOwnedPath(claimPath, reapPath, (path) => {
-        if (readFileSync(path, "utf8") !== existingRaw) throw migrationSourceChanged();
+        if (schemaRead(path, "utf8") !== existingRaw) throw migrationSourceChanged();
       });
-      rmSync(reapPath);
+      schemaRemove(reapPath);
     }
   }
   throw migrationSourceChanged();
 }
 
 function releaseSchemaBackupCleanupClaim(claim: { path: string; raw: string; ownerToken: string }): void {
-  if (!existsSync(claim.path)) return;
+  if (!schemaExists(claim.path)) return;
   const releasePath = `${claim.path}.release-${claim.ownerToken}`;
   quarantineOwnedPath(claim.path, releasePath, (path) => {
-    if (readFileSync(path, "utf8") !== claim.raw) {
+    if (schemaRead(path, "utf8") !== claim.raw) {
       throw backupSourceMismatch("cleanup claim ownership changed before release");
     }
   });
-  rmSync(releasePath);
+  schemaRemove(releasePath);
 }
 
 function databaseDataVersion(db: Database.Database): number {
@@ -1615,7 +1776,7 @@ function schemaBackupAttemptPaths(backupPath: string, manifestPath: string, atte
 }
 
 function attemptManifestIdentity(path: string): NonNullable<SchemaBackupAttemptOwner["manifestIdentity"]> {
-  const stat = statSync(path);
+  const stat = schemaStat(path);
   return {
     path: resolve(path),
     size: stat.size,
@@ -1623,7 +1784,7 @@ function attemptManifestIdentity(path: string): NonNullable<SchemaBackupAttemptO
     dev: stat.dev,
     ino: stat.ino,
     birthtimeMs: stat.birthtimeMs,
-    sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),
+    sha256: createHash("sha256").update(schemaRead(path)).digest("hex"),
   };
 }
 
@@ -1644,20 +1805,20 @@ function attemptManifestIdentityMatches(
 function persistAttemptOwner(path: string, owner: SchemaBackupAttemptOwner): string {
   const raw = `${JSON.stringify(owner, null, 2)}\n`;
   const updatePath = `${path}.update-${randomUUID()}`;
-  writeFileSync(updatePath, raw, { flag: "wx" });
-  renameSync(updatePath, path);
+  schemaWrite(updatePath, raw, { flag: "wx" });
+  schemaRename(updatePath, path);
   return raw;
 }
 
 function removeOwnedPublishedLink(fixedPath: string, ownedPath: string, ownerToken: string): void {
-  const ownedStat = statSync(ownedPath);
+  const ownedStat = schemaStat(ownedPath);
   const quarantinePath = `${fixedPath}.rollback-${ownerToken}`;
   quarantineOwnedPath(fixedPath, quarantinePath, (path) => {
-    if (!fileStatsMatch(statSync(path), ownedStat)) {
+    if (!fileStatsMatch(schemaStat(path), ownedStat)) {
       throw backupSourceMismatch("published path no longer belongs to the current backup attempt");
     }
   });
-  rmSync(quarantinePath);
+  schemaRemove(quarantinePath);
 }
 
 const SCHEMA_BACKUP_ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -1670,11 +1831,11 @@ function recoverInterruptedSchemaBackupCleanup(
   toVersion: number,
 ): void {
   const claimPath = schemaBackupCleanupClaimPath(manifestPath);
-  if (!existsSync(claimPath)) return;
+  if (!schemaExists(claimPath)) return;
   let rawClaim: string;
   let claim: SchemaBackupCleanupClaim;
   try {
-    rawClaim = readFileSync(claimPath, "utf8");
+    rawClaim = schemaRead(claimPath, "utf8");
     claim = JSON.parse(rawClaim) as SchemaBackupCleanupClaim;
   } catch {
     throw backupSourceMismatch("interrupted cleanup claim is unreadable");
@@ -1695,10 +1856,10 @@ function recoverInterruptedSchemaBackupCleanup(
 
   const backupQuarantinePath = `${backupPath}.cleanup-${claim.ownerToken}`;
   const manifestQuarantinePath = `${manifestPath}.cleanup-${claim.ownerToken}`;
-  const fixedBackupExists = existsSync(backupPath);
-  const fixedManifestExists = existsSync(manifestPath);
-  const backupQuarantineExists = existsSync(backupQuarantinePath);
-  const manifestQuarantineExists = existsSync(manifestQuarantinePath);
+  const fixedBackupExists = schemaExists(backupPath);
+  const fixedManifestExists = schemaExists(manifestPath);
+  const backupQuarantineExists = schemaExists(backupQuarantinePath);
+  const manifestQuarantineExists = schemaExists(manifestQuarantinePath);
   if ((fixedBackupExists && backupQuarantineExists) || (fixedManifestExists && manifestQuarantineExists)) {
     throw backupSourceMismatch("interrupted cleanup has conflicting fixed and quarantined artifacts");
   }
@@ -1712,7 +1873,7 @@ function recoverInterruptedSchemaBackupCleanup(
   let manifest: SchemaBackupManifest | undefined;
   if (manifestCandidate) {
     try {
-      rawManifest = readFileSync(manifestCandidate, "utf8");
+      rawManifest = schemaRead(manifestCandidate, "utf8");
       manifest = JSON.parse(rawManifest) as SchemaBackupManifest;
     } catch {
       throw backupSourceMismatch("interrupted cleanup manifest is unreadable");
@@ -1731,7 +1892,7 @@ function recoverInterruptedSchemaBackupCleanup(
   if (backupQuarantineExists) {
     if (!manifest) throw backupSourceMismatch("quarantined backup has no ownership-proven manifest");
     validateSchemaMigrationBackup(backupQuarantinePath, fromVersion);
-    const quarantinedBackup = new (loadDatabaseCtor())(backupQuarantinePath, { readonly: true, fileMustExist: true });
+    const quarantinedBackup = openSchemaBackupDatabase(backupQuarantinePath);
     try {
       const identity = databaseIdentity(quarantinedBackup, backupQuarantinePath, fromVersion);
       if (!identitiesEqual({ ...identity, path: resolve(backupPath) }, manifest.backup)) {
@@ -1751,7 +1912,7 @@ function recoverInterruptedSchemaBackupCleanup(
     if (!rawManifest || createHash("sha256").update(rawManifest).digest("hex") !== claim.manifestDigest) {
       throw backupSourceMismatch("cleanup manifest quarantine lost ownership proof");
     }
-    rmSync(manifestQuarantinePath);
+    schemaRemove(manifestQuarantinePath);
   } else if (
     backupQuarantineExists ||
     manifestQuarantineExists ||
@@ -1774,15 +1935,18 @@ function scavengeDeadSchemaBackupAttempts(
   const directory = dirname(backupPath);
   const ownerPrefix = `${basename(backupPath)}.attempt-`;
   const ownerSuffix = ".owner.json";
-  for (const name of readdirSync(directory)) {
+  for (const name of schemaReadDirectory(directory)) {
     if (!name.startsWith(ownerPrefix) || !name.endsWith(ownerSuffix)) continue;
     const attemptId = name.slice(ownerPrefix.length, -ownerSuffix.length);
     if (!SCHEMA_BACKUP_ATTEMPT_ID.test(attemptId)) continue;
     const ownerPath = join(directory, name);
     let rawOwner: string;
     let owner: SchemaBackupAttemptOwner;
+    const guard = schemaStorage.getStore();
+    let observation: ReturnType<OwnedStorage['observeMigrationOwner']> | undefined;
     try {
-      rawOwner = readFileSync(ownerPath, "utf8");
+      observation = guard?.observeMigrationOwner(ownerPath);
+      rawOwner = observation ? observation.bytes.toString('utf8') : schemaRead(ownerPath, "utf8");
       owner = JSON.parse(rawOwner) as SchemaBackupAttemptOwner;
     } catch {
       throw backupSourceMismatch(`dead attempt owner metadata is unreadable: ${ownerPath}`);
@@ -1804,8 +1968,17 @@ function scavengeDeadSchemaBackupAttempts(
       throw backupSourceMismatch(`attempt owner metadata does not match this migration: ${ownerPath}`);
     }
     const ownerState = processOwnerState(owner.ownerPid, owner.ownerProcessStartToken);
-    if (ownerState === "alive") continue;
+    if (ownerState === "alive") {
+      if (guard && observation && owner.ownerPid !== process.pid &&
+        owner.ownerProcessStartToken !== undefined && persistedProcessStartTokenIsComparable(owner.ownerProcessStartToken))
+        guard.releaseLivePeerOwnerObservation(observation, owner.ownerPid);
+      continue;
+    }
     if (ownerState === "unknown") throw migrationSourceChanged();
+    // Dead-owner reclamation keeps the first observation physical identity and
+    // bytes; never reaccept a same-content replacement before destructive IO.
+    if (guard && schemaRead(ownerPath, "utf8") !== rawOwner)
+      throw backupSourceMismatch(`attempt owner sidecar changed before cleanup: ${ownerPath}`);
     const attemptPaths = schemaBackupAttemptPaths(backupPath, manifestPath, attemptId);
     const provenBackupIdentity = owner.backupIdentity;
     if (!provenBackupIdentity) {
@@ -1817,20 +1990,20 @@ function scavengeDeadSchemaBackupAttempts(
       // with the independent retry that follows.
       const ownerQuarantinePath = `${ownerPath}.scavenge-${randomUUID()}`;
       quarantineOwnedPath(ownerPath, ownerQuarantinePath, (path) => {
-        if (readFileSync(path, "utf8") !== rawOwner) {
+        if (schemaRead(path, "utf8") !== rawOwner) {
           throw backupSourceMismatch(`attempt owner sidecar changed during cleanup: ${ownerPath}`);
         }
       });
-      rmSync(ownerQuarantinePath);
+      schemaRemove(ownerQuarantinePath);
       continue;
     }
     for (const artifactPath of [attemptPaths.backup, attemptPaths.manifest]) {
-      if (!existsSync(artifactPath)) continue;
+      if (!schemaExists(artifactPath)) continue;
       const quarantinePath = `${artifactPath}.scavenge-${randomUUID()}`;
       quarantineOwnedPath(artifactPath, quarantinePath, (path) => {
         if (artifactPath === attemptPaths.backup) {
           validateSchemaMigrationBackup(path, fromVersion);
-          const backup = new (loadDatabaseCtor())(path, { readonly: true, fileMustExist: true });
+          const backup = openSchemaBackupDatabase(path);
           try {
             const actual = databaseIdentity(backup, path, fromVersion);
             const normalizedActual = { ...actual, path: resolve(artifactPath) };
@@ -1853,15 +2026,15 @@ function scavengeDeadSchemaBackupAttempts(
           }
         }
       });
-      rmSync(quarantinePath);
+      schemaRemove(quarantinePath);
     }
     const ownerQuarantinePath = `${ownerPath}.scavenge-${randomUUID()}`;
     quarantineOwnedPath(ownerPath, ownerQuarantinePath, (path) => {
-      if (readFileSync(path, "utf8") !== rawOwner) {
+      if (schemaRead(path, "utf8") !== rawOwner) {
         throw backupSourceMismatch(`attempt owner sidecar changed during cleanup: ${ownerPath}`);
       }
     });
-    rmSync(ownerQuarantinePath);
+    schemaRemove(ownerQuarantinePath);
   }
 }
 
@@ -1873,11 +2046,11 @@ function recoverOrphanedAttemptManifest(
   toVersion: number,
   onSchemaMaintenance?: (event: SchemaMaintenanceEvent) => void,
 ): void {
-  if (existsSync(backupPath) || !existsSync(manifestPath)) return;
+  if (schemaExists(backupPath) || !schemaExists(manifestPath)) return;
   let rawManifest: string;
   let manifest: SchemaBackupManifest;
   try {
-    rawManifest = readFileSync(manifestPath, "utf8");
+    rawManifest = schemaRead(manifestPath, "utf8");
     manifest = JSON.parse(rawManifest) as SchemaBackupManifest;
   } catch {
     throw backupSourceMismatch("orphan provenance manifest is unreadable");
@@ -1900,12 +2073,12 @@ function recoverOrphanedAttemptManifest(
     : processOwnerState(manifest.publisherPid, manifest.publisherProcessStartToken);
   if (publisherState !== "dead") throw migrationSourceChanged();
   const attemptPaths = schemaBackupAttemptPaths(backupPath, manifestPath, manifest.attemptId);
-  if (!existsSync(attemptPaths.manifest) || !existsSync(attemptPaths.owner)) {
+  if (!schemaExists(attemptPaths.manifest) || !schemaExists(attemptPaths.owner)) {
     throw backupSourceMismatch("orphan provenance manifest has no complete attempt ownership proof");
   }
   let owner: SchemaBackupAttemptOwner;
   try {
-    owner = JSON.parse(readFileSync(attemptPaths.owner, "utf8")) as SchemaBackupAttemptOwner;
+    owner = JSON.parse(schemaRead(attemptPaths.owner, "utf8")) as SchemaBackupAttemptOwner;
   } catch {
     throw backupSourceMismatch("orphan provenance manifest owner sidecar is unreadable");
   }
@@ -1924,8 +2097,8 @@ function recoverOrphanedAttemptManifest(
   ) {
     throw backupSourceMismatch("orphan provenance manifest does not match its persisted attempt owner identity");
   }
-  const ownedStat = statSync(attemptPaths.manifest);
-  if (!fileStatsMatch(statSync(manifestPath), ownedStat) || readFileSync(attemptPaths.manifest, "utf8") !== rawManifest) {
+  const ownedStat = schemaStat(attemptPaths.manifest);
+  if (!fileStatsMatch(schemaStat(manifestPath), ownedStat) || schemaRead(attemptPaths.manifest, "utf8") !== rawManifest) {
     throw backupSourceMismatch("orphan provenance manifest is not owned by its recorded publication attempt");
   }
   removeOwnedPublishedLink(manifestPath, attemptPaths.manifest, manifest.attemptId);
@@ -1946,7 +2119,7 @@ function recoverOrphanedAttemptManifest(
       throw backupSourceMismatch("orphan attempt manifest changed before quarantine");
     }
   });
-  rmSync(attemptQuarantinePath);
+  schemaRemove(attemptQuarantinePath);
 }
 
 /** Create one retained pre-migration image with SQLite's own snapshot engine.
@@ -1975,14 +2148,14 @@ function ensureSchemaMigrationBackup(
   recoverInterruptedSchemaBackupCleanup(path, backupPath, manifestPath, fromVersion, toVersion);
   recoverOrphanedAttemptManifest(path, backupPath, manifestPath, fromVersion, toVersion, onSchemaMaintenance);
   scavengeDeadSchemaBackupAttempts(path, backupPath, manifestPath, fromVersion, toVersion, sourceIdentity);
-  if (existsSync(backupPath)) {
-    if (!existsSync(manifestPath)) {
+  if (schemaExists(backupPath)) {
+    if (!schemaExists(manifestPath)) {
       throw backupSourceMismatch(`existing backup ${backupPath} has no provenance manifest`);
     }
     let manifest: SchemaBackupManifest;
     let rawManifest: string;
     try {
-      rawManifest = readFileSync(manifestPath, "utf8");
+      rawManifest = schemaRead(manifestPath, "utf8");
       manifest = JSON.parse(rawManifest) as SchemaBackupManifest;
     } catch (error) {
       throw backupSourceMismatch(`cannot read provenance manifest: ${String((error as Error).message ?? error)}`);
@@ -2000,8 +2173,9 @@ function ensureSchemaMigrationBackup(
     }
     const attemptId = manifestAttemptId(manifest, rawManifest);
     validateSchemaMigrationBackup(backupPath, fromVersion);
-    const backup = new (loadDatabaseCtor())(backupPath, { readonly: true, fileMustExist: true });
+    const backup = openSchemaBackupDatabase(backupPath);
     let backupIdentity: SchemaBackupIdentity;
+    let unchangedCheckpoint = false;
     try {
       backupIdentity = databaseIdentity(backup, backupPath, fromVersion);
       if (!identitiesEqual(manifest.backup, backupIdentity)) {
@@ -2013,10 +2187,17 @@ function ensureSchemaMigrationBackup(
       if (manifest.source.logicalDigest !== backupIdentity.logicalDigest) {
         throw backupSourceMismatch("source logical identity is not corroborated by the retained backup");
       }
+      if (
+        !identitiesEqual(manifest.source, sourceIdentity) &&
+        sourceFileProvenanceMatches(manifest.source, sourceIdentity) &&
+        manifest.source.logicalDigest === sourceIdentity.logicalDigest
+      ) {
+        unchangedCheckpoint = sameDatabaseContents(db, backup);
+      }
     } finally {
       backup.close();
     }
-    if (identitiesEqual(manifest.source, sourceIdentity)) {
+    if (identitiesEqual(manifest.source, sourceIdentity) || unchangedCheckpoint) {
       return { path: backupPath, manifestPath, attemptId, createdByThisAttempt: false, sourceIdentity, sourceDataVersion };
     }
     if (!sourceFileProvenanceMatches(manifest.source, sourceIdentity)) {
@@ -2029,8 +2210,8 @@ function ensureSchemaMigrationBackup(
     notifyBackupStart();
     const claim = acquireSchemaBackupCleanupClaim(manifestPath, attemptId, rawManifest);
     try {
-      if (!existsSync(backupPath) || !existsSync(manifestPath)) throw migrationSourceChanged();
-      if (readFileSync(manifestPath, "utf8") !== rawManifest) {
+      if (!schemaExists(backupPath) || !schemaExists(manifestPath)) throw migrationSourceChanged();
+      if (schemaRead(manifestPath, "utf8") !== rawManifest) {
         throw backupSourceMismatch("provenance manifest changed immediately before stale-backup cleanup");
       }
       const currentSourceIdentity = databaseIdentity(db, path, fromVersion);
@@ -2042,7 +2223,7 @@ function ensureSchemaMigrationBackup(
         throw backupSourceMismatch("source identity changed immediately before stale-backup cleanup");
       }
       validateSchemaMigrationBackup(backupPath, fromVersion);
-      const currentBackup = new (loadDatabaseCtor())(backupPath, { readonly: true, fileMustExist: true });
+      const currentBackup = openSchemaBackupDatabase(backupPath);
       try {
         const currentBackupIdentity = databaseIdentity(currentBackup, backupPath, fromVersion);
         if (
@@ -2055,7 +2236,7 @@ function ensureSchemaMigrationBackup(
         currentBackup.close();
       }
       const expectedBackupFile = manifest.backup.files.find((file) => file.suffix === "");
-      const finalBackupStat = statSync(backupPath);
+      const finalBackupStat = schemaStat(backupPath);
       if (
         expectedBackupFile === undefined ||
         finalBackupStat.size !== expectedBackupFile.size ||
@@ -2063,8 +2244,8 @@ function ensureSchemaMigrationBackup(
         finalBackupStat.dev !== expectedBackupFile.device ||
         finalBackupStat.ino !== expectedBackupFile.ino ||
         finalBackupStat.birthtimeMs !== expectedBackupFile.birthtimeMs ||
-        readFileSync(manifestPath, "utf8") !== rawManifest ||
-        readFileSync(claim.path, "utf8") !== claim.raw
+        schemaRead(manifestPath, "utf8") !== rawManifest ||
+        schemaRead(claim.path, "utf8") !== claim.raw
       ) {
         throw backupSourceMismatch("backup ownership changed immediately before stale-backup deletion");
       }
@@ -2078,7 +2259,7 @@ function ensureSchemaMigrationBackup(
       const manifestQuarantinePath = `${manifestPath}.cleanup-${claim.ownerToken}`;
       quarantineOwnedPath(backupPath, backupQuarantinePath, (quarantinePath) => {
         validateSchemaMigrationBackup(quarantinePath, fromVersion);
-        const quarantinedBackup = new (loadDatabaseCtor())(quarantinePath, { readonly: true, fileMustExist: true });
+        const quarantinedBackup = openSchemaBackupDatabase(quarantinePath);
         try {
           const quarantinedIdentity = databaseIdentity(quarantinedBackup, quarantinePath, fromVersion);
           if (!identitiesEqual({ ...quarantinedIdentity, path: resolve(backupPath) }, manifest.backup)) {
@@ -2088,10 +2269,10 @@ function ensureSchemaMigrationBackup(
           quarantinedBackup.close();
         }
       });
-      onSchemaMaintenance?.({ operation: "schema-migration-backup", phase: "after-backup-quarantine", path: backupPath, fromVersion, toVersion });
       try {
+        onSchemaMaintenance?.({ operation: "schema-migration-backup", phase: "after-backup-quarantine", path: backupPath, fromVersion, toVersion });
         quarantineOwnedPath(manifestPath, manifestQuarantinePath, (quarantinePath) => {
-          if (readFileSync(quarantinePath, "utf8") !== rawManifest) {
+          if (schemaRead(quarantinePath, "utf8") !== rawManifest) {
             throw backupSourceMismatch("provenance manifest changed before quarantine");
           }
         });
@@ -2099,8 +2280,8 @@ function ensureSchemaMigrationBackup(
         restoreQuarantinedPath(backupQuarantinePath, backupPath);
         throw error;
       }
-      rmSync(backupQuarantinePath);
-      rmSync(manifestQuarantinePath);
+      schemaRemove(backupQuarantinePath);
+      schemaRemove(manifestQuarantinePath);
     } finally {
       releaseSchemaBackupCleanupClaim(claim);
     }
@@ -2123,14 +2304,17 @@ function ensureSchemaMigrationBackup(
     sourceIdentity,
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(attemptPaths.owner, `${JSON.stringify(attemptOwner, null, 2)}\n`, { flag: "wx" });
+  schemaWrite(attemptPaths.owner, `${JSON.stringify(attemptOwner, null, 2)}\n`, { flag: "wx" });
   notifyBackupStart();
   let attemptBackupIdentity: SchemaBackupIdentity | null = null;
   try {
-    db.prepare("VACUUM INTO ?").run(tempPath);
+    const vacuum = () => db.prepare("VACUUM INTO ?").run(tempPath);
+    const owned = schemaStorage.getStore();
+    if (owned) { owned.checkPersistence(); owned.migrationVacuum(tempPath, vacuum); }
+    else vacuum();
     onSchemaMaintenance?.({ operation: "schema-migration-backup", phase: "after-vacuum-before-identity", path: backupPath, fromVersion, toVersion });
     validateSchemaMigrationBackup(tempPath, fromVersion);
-    const attemptBackup = new (loadDatabaseCtor())(tempPath, { readonly: true, fileMustExist: true });
+    const attemptBackup = openSchemaBackupDatabase(tempPath);
     try {
       attemptBackupIdentity = databaseIdentity(attemptBackup, tempPath, fromVersion);
       if (attemptBackupIdentity.logicalDigest !== sourceIdentity.logicalDigest) {
@@ -2143,14 +2327,13 @@ function ensureSchemaMigrationBackup(
     persistAttemptOwner(attemptPaths.owner, attemptOwner);
     onSchemaMaintenance?.({ operation: "schema-migration-backup", phase: "after-vacuum", path: backupPath, fromVersion, toVersion });
   } catch (error) {
-    rmSync(tempPath, { force: true });
-    rmSync(attemptPaths.owner, { force: true });
+    cleanupSchemaAttempt([tempPath, attemptPaths.owner]);
     throw error;
   }
 
   try {
     validateSchemaMigrationBackup(tempPath, fromVersion);
-    const backup = new (loadDatabaseCtor())(tempPath, { readonly: true, fileMustExist: true });
+    const backup = openSchemaBackupDatabase(tempPath);
     let backupIdentity: SchemaBackupIdentity;
     try {
       backupIdentity = databaseIdentity(backup, tempPath, fromVersion);
@@ -2176,7 +2359,7 @@ function ensureSchemaMigrationBackup(
       backup: backupIdentity,
       createdAt: new Date().toISOString(),
     };
-    writeFileSync(manifestTempPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
+    schemaWrite(manifestTempPath, `${JSON.stringify(manifest, null, 2)}\n`, { flag: "wx" });
     attemptOwner = { ...attemptOwner, manifestIdentity: attemptManifestIdentity(manifestTempPath) };
     persistAttemptOwner(attemptPaths.owner, attemptOwner);
     onSchemaMaintenance?.({ operation: "schema-migration-backup", phase: "before-publish", path: backupPath, fromVersion, toVersion });
@@ -2184,22 +2367,22 @@ function ensureSchemaMigrationBackup(
     // immediately before publication. Hard links publish complete files with
     // atomic no-clobber semantics; rename() is forbidden here because POSIX
     // rename silently overwrites a concurrent winner or unrelated artifact.
-    if (existsSync(backupPath)) {
-      if (!existsSync(manifestPath)) {
+    if (schemaExists(backupPath)) {
+      if (!schemaExists(manifestPath)) {
         throw backupSourceMismatch(`backup path appeared without provenance before publication: ${backupPath}`);
       }
       throw migrationSourceChanged();
     }
-    if (existsSync(manifestPath)) throw migrationSourceChanged();
+    if (schemaExists(manifestPath)) throw migrationSourceChanged();
     try {
-      linkSync(manifestTempPath, manifestPath);
+      schemaLink(manifestTempPath, manifestPath);
       manifestLinked = true;
     } catch (error) {
       if ((error as { code?: string }).code === "EEXIST") throw migrationSourceChanged();
       throw error;
     }
     try {
-      linkSync(tempPath, backupPath);
+      schemaLink(tempPath, backupPath);
       backupLinked = true;
     } catch (error) {
       if ((error as { code?: string }).code === "EEXIST") {
@@ -2209,20 +2392,19 @@ function ensureSchemaMigrationBackup(
       }
       throw error;
     }
-    rmSync(manifestTempPath);
-    rmSync(tempPath);
-    rmSync(attemptPaths.owner);
+    schemaRemove(manifestTempPath);
+    schemaRemove(tempPath);
+    schemaRemove(attemptPaths.owner);
   } catch (error) {
-    if (manifestLinked && !backupLinked && existsSync(manifestTempPath)) {
+    if (manifestLinked && !backupLinked && schemaExists(manifestTempPath)) {
       removeOwnedPublishedLink(manifestPath, manifestTempPath, attemptId);
       manifestLinked = false;
     }
     // Fixed paths are never removed here. Only this attempt's UUID-scoped
     // files can be cleaned without risking a concurrent winner/unrelated file.
-    rmSync(tempPath, { force: true });
-    rmSync(manifestTempPath, { force: true });
-    rmSync(attemptPaths.owner, { force: true });
+    cleanupSchemaAttempt([tempPath, manifestTempPath, attemptPaths.owner]);
     if (
+      (error as { code?: string }).code === "OWNED_STORAGE" ||
       (error as { code?: string }).code === "SCHEMA_BACKUP_SOURCE_MISMATCH" ||
       (error as { code?: string }).code === "SCHEMA_MIGRATION_SOURCE_CHANGED"
     ) throw error;
@@ -2641,16 +2823,55 @@ function installEdgeReplacementIndexes(
  * its own transaction without reopening the database or running startup
  * maintenance. */
 export function recreateCurrentSchemaObjects(db: Database.Database): void {
+  checkOwnedDatabase(db);
   db.exec(DDL);
   db.exec(EDGE_REPLACEMENT_INDEX_DDL);
   ensureDatabaseInstanceId(db);
+  checkOwnedDatabase(db);
 }
 
 export function openDatabase(
   path: string,
   options?: OpenDatabaseOptions,
 ): Database.Database {
-  const db = new (loadDatabaseCtor())(path);
+  const guard = OwnedStorage.fromEnvironment({ dbPath: path }, (pid, token) =>
+    persistedProcessStartTokenIsComparable(token) && processOwnerState(pid, token) === "alive");
+  let db: Database.Database | undefined;
+  try {
+    if (guard) {
+      guard.checkPersistence();
+      const fd = guard.openFile(path, constants.O_RDWR | constants.O_CREAT);
+      closeSync(fd);
+    }
+    db = new (loadDatabaseCtor())(path);
+    if (guard) {
+      configureOwnedTemp(db, guard);
+      guard.checkPersistence();
+      const originalClose = db.close.bind(db);
+      db.close = () => { try { return originalClose(); } finally { guard.close(); } };
+      databaseGuards.set(db, guard);
+    }
+    const native = db;
+    const checkedOptions = options?.onSchemaMaintenance && guard ? {
+      ...options, onSchemaMaintenance(event: SchemaMaintenanceEvent) {
+        guard.checkPersistence();
+        options.onSchemaMaintenance!(event);
+        guard.checkPersistence();
+      },
+    } : options;
+    schemaStorage.run(guard, () => initializeDatabase(native, path, checkedOptions));
+    guard?.checkPersistence();
+    return db;
+  } catch (error) {
+    try { if (db?.open) db.close(); } finally { guard?.close(); }
+    throw error;
+  }
+}
+
+const databaseGuards = new WeakMap<Database.Database, OwnedStorage>();
+export function checkOwnedDatabase(db: Database.Database): void { databaseGuards.get(db)?.checkPersistence(); }
+
+function initializeDatabase(db: Database.Database, path: string, options?: OpenDatabaseOptions): Database.Database {
   db.pragma("busy_timeout = 5000");
   // 有意不开 foreign_keys：删库后 Ledger 先重放（§2.1 三源重建），
   // 此时被引用的 nodes 尚未由上层索引器重建——引用完整性由

@@ -195,7 +195,11 @@ fn effective_backlog_age(stats: &TopicStats) -> BacklogAge {
 /// evidence to report. Never raises an anomaly from a `None` input (see the
 /// module doc); use [`derive_indeterminate_checks`] alongside this to learn
 /// which checks could not run at all.
-pub fn derive_anomalies(topic: &str, stats: &TopicStats, oldest_backlog_threshold_secs: i64) -> Vec<Anomaly> {
+pub fn derive_anomalies(
+    topic: &str,
+    stats: &TopicStats,
+    oldest_backlog_threshold_secs: i64,
+) -> Vec<Anomaly> {
     let mut anomalies = Vec::new();
 
     for sub in &stats.subscriptions {
@@ -208,8 +212,11 @@ pub fn derive_anomalies(topic: &str, stats: &TopicStats, oldest_backlog_threshol
         // `[]` for a reason that carries no information at all. `effective_consumers`
         // folds that case into `None` so every check below already knows
         // how to handle it — see the module doc's fix-round-1 note.
-        let effective_consumers =
-            if stats.stats_request_scope.exclude_consumers { None } else { sub.consumers.as_ref() };
+        let effective_consumers = if stats.stats_request_scope.exclude_consumers {
+            None
+        } else {
+            sub.consumers.as_ref()
+        };
         if let Some(consumers) = effective_consumers {
             if consumers.is_empty() {
                 if let Some(backlog) = sub.msg_backlog {
@@ -234,7 +241,10 @@ pub fn derive_anomalies(topic: &str, stats: &TopicStats, oldest_backlog_threshol
                         Some(n) => format!("{n} unacked messages (blockedOnUnackedMsgs=true)"),
                         None => "blockedOnUnackedMsgs=true (unacked count unknown)".to_string(),
                     };
-                    let consumer_label = consumer.consumer_name.as_deref().unwrap_or("(unnamed consumer)");
+                    let consumer_label = consumer
+                        .consumer_name
+                        .as_deref()
+                        .unwrap_or("(unnamed consumer)");
                     anomalies.push(Anomaly {
                         kind: AnomalyKind::ConsumerBlockedOnUnacked,
                         topic: topic.to_string(),
@@ -300,8 +310,11 @@ pub fn derive_indeterminate_checks(topic: &str, stats: &TopicStats) -> Vec<Indet
         // here too, so both branches below treat "excluded" exactly like
         // "withheld" — never like the confirmed-empty fact `Some(&[])`
         // means when this call actually asked.
-        let effective_consumers =
-            if stats.stats_request_scope.exclude_consumers { None } else { sub.consumers.as_ref() };
+        let effective_consumers = if stats.stats_request_scope.exclude_consumers {
+            None
+        } else {
+            sub.consumers.as_ref()
+        };
         match effective_consumers {
             // Pulsar never sent `consumers` at all (or this call excluded
             // them): neither check that depends on it can run. This is one
@@ -352,8 +365,10 @@ pub fn derive_indeterminate_checks(topic: &str, stats: &TopicStats) -> Vec<Indet
 
                 for consumer in consumers {
                     if consumer.blocked_on_unacked_msgs.is_none() {
-                        let consumer_label =
-                            consumer.consumer_name.as_deref().unwrap_or("(unnamed consumer)");
+                        let consumer_label = consumer
+                            .consumer_name
+                            .as_deref()
+                            .unwrap_or("(unnamed consumer)");
                         indeterminate.push(IndeterminateCheck {
                             kind: AnomalyKind::ConsumerBlockedOnUnacked,
                             topic: topic.to_string(),

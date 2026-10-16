@@ -1,0 +1,41 @@
+import { expect, it } from 'vitest';
+import { BrokerMessageHistory } from '../broker-message-history';
+it('groups typing, isolates Format, and exchanges exact Undo/Redo snapshots', () => {
+    const history = new BrokerMessageHistory();
+    history.record('A', '', 'typing', 0, 10);
+    history.record('A', 'h', 'typing', 0, 20);
+    expect(history.take('A', 'undo', 'hello')?.payload).toBe('');
+    expect(history.take('A', 'redo', '')?.payload).toBe('hello');
+    const original = '{"n":9007199254740993123,"s":"\\u4f60"}';
+    const formatted = '{\n  "n": 9007199254740993123,\n  "s": "\\u4f60"\n}';
+    history.record('A', 'hello', undefined, 0, 30);
+    history.record('A', original, undefined, 0, 31);
+    expect(history.take('A', 'undo', formatted)?.payload).toBe(original);
+    expect(history.take('A', 'redo', original)?.payload).toBe(formatted);
+    expect(history.take('B', 'undo', '')).toBeNull();
+});
+it('evicts by exact UTF16 bytes and finite event count, retaining the latest reversible step', () => {
+    const history = new BrokerMessageHistory(12, 2);
+    history.record('A', '你', undefined, 0, 1);
+    history.record('B', 'abcd', undefined, 0, 2);
+    history.record('A', 'xy', undefined, 0, 3);
+    expect(history.bytes).toBe(12);
+    expect(history.count).toBe(2);
+    expect(history.take('A', 'undo', 'z')?.payload).toBe('xy');
+    history.discard('B');
+    expect(history.bytes).toBe(2);
+    expect(history.evictOldest()).toBe(true);
+    expect(history.bytes).toBe(0);
+});
+it('caps zero-byte events and prevents grouping across target navigation epochs', () => {
+    const history = new BrokerMessageHistory(1024, 2);
+    history.record('A', '', undefined, 0, 0);
+    history.record('B', '', undefined, 0, 1);
+    history.record('C', '', undefined, 0, 2);
+    expect(history.count).toBe(2);
+    expect(history.has('A', 'undo')).toBe(false);
+    history.record('D', 'before', 'typing', 1, 10);
+    history.record('D', 'after', 'typing', 2, 11);
+    expect(history.take('D', 'undo', 'latest')?.payload).toBe('after');
+    expect(history.take('D', 'undo', 'after')?.payload).toBe('before');
+});

@@ -39,6 +39,9 @@ import type { DataTableState } from "@/components/ui/data-table-types";
 import { Button } from "@/components/ui/button";
 import { DeliveryNotice } from "./DeliveryNotice";
 import { SubscriptionTable } from "./SubscriptionTable";
+import { TopicObserveSections } from "./TopicObserveSections";
+import { BrokerMetricCurve } from "./BrokerMetricCurve";
+import { useBrokerMetricSeries } from "@/hooks/useBrokerMetricSeries";
 import { formatBigCounter, formatNumber, formatPosition, formatScopedBacklogAge } from "./broker-value";
 import { ALERT_CLASS, INDETERMINATE_CLASS, STATUS_CLASS } from "./broker-panel-styles";
 
@@ -53,6 +56,18 @@ export interface TopicDetailPanelProps {
    *  a caller that surfaces a `ResultEnvelope`'s warnings has somewhere to
    *  put them without inventing a second, parallel notice. */
   warnings?: string[];
+  /** Whether the selected topic belongs to Pulsar's persistent domain. The
+   * Observe sections use this to explain the non-persistent domain boundary
+   * without inferring one domain from the other. */
+  topicPersistent?: boolean;
+  refreshPaused?: boolean;
+  activityPaused?: boolean;
+  partitionsOpen?: boolean;
+  onOpenPartitions?: () => void;
+  refreshing?: boolean;
+  lastObservedAt?: string;
+  lastSource?: string;
+  environmentFingerprint?: string | null;
   onRefresh: () => void;
 }
 
@@ -61,6 +76,15 @@ export function TopicDetailPanel({
   state,
   errorMessage,
   warnings = [],
+  topicPersistent,
+  refreshPaused = false,
+  activityPaused = false,
+  partitionsOpen = true,
+  onOpenPartitions,
+  refreshing = false,
+  lastObservedAt,
+  lastSource,
+  environmentFingerprint = null,
   onRefresh,
 }: TopicDetailPanelProps) {
   if (state === "loading") {
@@ -72,7 +96,9 @@ export function TopicDetailPanel({
       <div className="flex flex-col gap-2">
         <PanelHeader topic={null} onRefresh={onRefresh} />
         <div role="status" className={STATUS_CLASS}>
-          Loading topic detail…
+          {activityPaused
+            ? "Auto-refresh is paused because the app is hidden or offline; no topic snapshot is available yet."
+            : "Loading topic detail…"}
         </div>
       </div>
     );
@@ -82,8 +108,10 @@ export function TopicDetailPanel({
     return (
       <div className="flex flex-col gap-2">
         <PanelHeader topic={null} onRefresh={onRefresh} />
-        <div role="alert" className={ALERT_CLASS}>
-          {errorMessage ?? "Failed to load topic detail."}
+        <div role={activityPaused ? "status" : "alert"} className={activityPaused ? STATUS_CLASS : ALERT_CLASS}>
+          {activityPaused
+            ? "Auto-refresh is paused because the app is hidden or offline; no topic snapshot is available yet."
+            : errorMessage ?? "Failed to load topic detail."}
         </div>
       </div>
     );
@@ -98,20 +126,40 @@ export function TopicDetailPanel({
           {errorMessage ?? "Failed to load the latest topic detail."}
         </div>
       )}
-      {(state === "stale" || state === "partial") && warnings.length > 0 && (
+      {(state === "error" || state === "stale" || state === "partial") && warnings.length > 0 && (
         <div role="status" className={STATUS_CLASS}>
           <ul className="list-disc pl-4">
-            {warnings.map((warning) => (
-              <li key={warning}>{warning}</li>
+            {warnings.map((warning, index) => (
+              <li key={`${warning}-${index}`}>{warning}</li>
             ))}
           </ul>
         </div>
       )}
+      {(refreshPaused || activityPaused || refreshing) && (
+        <div role="status" data-testid="topic-refresh-status" className={STATUS_CLASS}>
+          {activityPaused
+            ? "Auto-refresh is paused because the app is hidden or offline; showing the last observed topic snapshot."
+            : refreshPaused
+            ? "Auto-refresh is paused; showing the last observed topic snapshot."
+            : "Refreshing; showing the last observed topic snapshot until the response arrives."}
+          {lastObservedAt && <time className="ml-1" dateTime={lastObservedAt}>Observed at {lastObservedAt}.</time>}
+        </div>
+      )}
 
       <StatsSection detail={detail} />
+      <MetricCurveSection detail={detail} environmentFingerprint={environmentFingerprint} observedAt={lastObservedAt} state={state} />
       <AnomaliesSection anomalies={detail.anomalies} />
       <IndeterminateSection checks={detail.indeterminate} />
       <InternalStatsSection detail={detail} />
+
+      <TopicObserveSections
+        detail={detail}
+        topicPersistent={topicPersistent}
+        partitionsOpen={partitionsOpen}
+        onOpenPartitions={onOpenPartitions}
+        snapshotObservedAt={lastObservedAt}
+        snapshotSource={lastSource}
+      />
 
       <SubscriptionTable
         subscriptions={detail.stats.subscriptions}
@@ -121,6 +169,26 @@ export function TopicDetailPanel({
       />
     </div>
   );
+}
+
+function MetricCurveSection({
+  detail,
+  environmentFingerprint,
+  observedAt,
+  state,
+}: {
+  detail: TopicDetail;
+  environmentFingerprint: string | null;
+  observedAt?: string;
+  state: DataTableState;
+}) {
+  const samples = useBrokerMetricSeries(detail, {
+    environmentFingerprint: environmentFingerprint ?? "environment-unknown",
+    observedAt: observedAt ?? "",
+    state: state === "empty" || state === "loading" ? "ready" : state,
+  });
+  if (!environmentFingerprint || !observedAt) return null;
+  return <BrokerMetricCurve samples={samples} expectedIntervalMs={10_000} />;
 }
 
 function PanelHeader({ topic, onRefresh }: { topic: string | null; onRefresh: () => void }) {
@@ -141,7 +209,7 @@ function PanelHeader({ topic, onRefresh }: { topic: string | null; onRefresh: ()
  *  claim of business completion. `oldestBacklogMessageAge` goes through
  *  `formatBacklogAge`, which is the only place that three-state distinction
  *  is allowed to be collapsed to text. */
-function StatsSection({ detail }: { detail: TopicDetail }) {
+export function StatsSection({ detail }: { detail: TopicDetail }) {
   const { stats } = detail;
   const rows: Array<[string, string]> = [
     ["Msg rate in (msg/s)", formatNumber(stats.msgRateIn)],
@@ -161,6 +229,9 @@ function StatsSection({ detail }: { detail: TopicDetail }) {
     // `earliestTimeInBacklog`, which really can leave the field untrustworthy).
     ["Backlog size (bytes)", formatBigCounter(stats.backlogSize)],
     ["Msg in counter", formatBigCounter(stats.msgInCounter)],
+    ["Msg out counter", formatBigCounter(stats.msgOutCounter)],
+    ["Average message size (bytes)", formatNumber(stats.averageMsgSize)],
+    ["Owner broker", stats.ownerBroker ?? "Unknown"],
     [
       "Oldest backlog message age",
       formatScopedBacklogAge(stats.oldestBacklogMessageAge, stats.statsRequestScope),
@@ -188,7 +259,7 @@ function StatsSection({ detail }: { detail: TopicDetail }) {
  *  because that claim is only true once `IndeterminateSection` below is
  *  also checked: `anomalies` empty and `indeterminate` non-empty means some
  *  checks never ran, not that everything is fine. */
-function AnomaliesSection({ anomalies }: { anomalies: Anomaly[] }) {
+export function AnomaliesSection({ anomalies }: { anomalies: Anomaly[] }) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Anomalies</h3>
@@ -218,7 +289,7 @@ function AnomaliesSection({ anomalies }: { anomalies: Anomaly[] }) {
  *  `IndeterminateCheck` is the opposite claim from an `Anomaly`. Rendered
  *  even when `anomalies` is empty, and even when `checks` itself is empty
  *  (confirming every check ran is itself a meaningful, positive fact). */
-function IndeterminateSection({ checks }: { checks: IndeterminateCheck[] }) {
+export function IndeterminateSection({ checks }: { checks: IndeterminateCheck[] }) {
   return (
     <div className="flex flex-col gap-2">
       <h3 className="text-sm font-medium">Checks that could not run</h3>
@@ -245,7 +316,7 @@ function IndeterminateSection({ checks }: { checks: IndeterminateCheck[] }) {
  *  ledger, as opposed to `stats`'s throughput/backlog counts. Every
  *  position goes through `formatPosition`, which renders `entryId: -1`
  *  verbatim rather than blanking it. */
-function InternalStatsSection({ detail }: { detail: TopicDetail }) {
+export function InternalStatsSection({ detail }: { detail: TopicDetail }) {
   const { internal } = detail;
   return (
     <div className="flex flex-col gap-2">

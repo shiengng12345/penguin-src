@@ -10,8 +10,14 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     globals: true,
+    // Bound jsdom worker memory on the shared development Mac.
+    maxWorkers: 1,
+    // Broker UI tests exercise several asynchronous observed-data effects in
+    // jsdom. Keep the timeout bounded, but allow the full interaction path to
+    // complete under the repository's parallel test load.
+    testTimeout: 15_000,
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.test.tsx"],
+    include: ["src/**/*.test.tsx", "src/**/*.test.ts"],
     exclude: ["node_modules", "dist", "tests/**"],
   },
   resolve: {

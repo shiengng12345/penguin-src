@@ -157,7 +157,7 @@ pub fn inline_webview_open<R: Runtime>(
             .filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         if !safe_key.is_empty() {
-            if let Some(home) = dirs::home_dir() {
+            if let Some(home) = crate::app_paths::home_dir() {
                 let dir = home
                     .join(".penguin")
                     .join("inline-webview-data")
@@ -384,7 +384,7 @@ pub fn inline_webview_purge_all_data<R: Runtime>(app: AppHandle<R>) -> Vec<Strin
             let _ = webview.close();
         }
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::app_paths::home_dir() {
         let root = home.join(".penguin").join("inline-webview-data");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -404,7 +404,7 @@ pub fn inline_webview_delete_data_dir(data_key: String) -> Result<(), String> {
     if safe_key.is_empty() {
         return Err("empty or invalid data_key".to_string());
     }
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::app_paths::home_dir() {
         let dir = home
             .join(".penguin")
             .join("inline-webview-data")

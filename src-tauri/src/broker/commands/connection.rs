@@ -12,23 +12,37 @@ use serde::{Deserialize, Serialize};
 use super::{load_row, now_ms, resolve_secret, KEYCHAIN_SERVICE};
 
 /// What the frontend sees. Deliberately has no secret/token/credential field
-/// of any kind — only `secret_handle_id`, a keychain reference. Mirrors
+/// of any kind — only opaque keychain references. Mirrors
 /// `BrokerConnection` in `packages/broker-contracts/src/connection.ts`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionDto {
     pub id: String,
     pub kind: String,
+    #[serde(default = "default_environment_kind")]
+    pub environment_kind: String,
+    #[serde(default)]
+    pub environment_fingerprint: String,
+    #[serde(default = "default_config_version")]
+    pub config_version: i64,
     pub name: String,
     pub color: String,
     pub admin_url: String,
     pub broker_url: String,
     pub auth_type: String,
     pub secret_handle_id: Option<String>,
+    #[serde(default)]
+    pub produce_secret_handle_id: Option<String>,
+    #[serde(default)]
+    pub produce_namespace_allowlist: Vec<String>,
+    #[serde(default)]
+    pub produce_topic_allowlist: Vec<String>,
     pub default_tenant: String,
     pub default_namespace: String,
     pub read_only: bool,
     pub tls_verify: bool,
+    #[serde(default)]
+    pub tls_ca_path: Option<String>,
     pub timeout_ms: i64,
     pub last_status: String,
     pub last_checked_at: Option<i64>,
@@ -38,24 +52,45 @@ pub struct ConnectionDto {
     pub updated_at: i64,
 }
 
-fn row_to_dto(row: &ConnectionRow) -> ConnectionDto {
+fn default_environment_kind() -> String {
+    "unknown".to_string()
+}
+
+fn default_config_version() -> i64 {
+    1
+}
+
+fn row_to_dto(row: &ConnectionRow, policy: Option<&store::ProducePolicyRow>) -> ConnectionDto {
     let capabilities = row
         .capabilities_json
         .as_deref()
         .and_then(|json| serde_json::from_str::<CapabilitySnapshot>(json).ok());
+    let namespace_allowlist = policy
+        .and_then(|policy| serde_json::from_str(&policy.namespace_allowlist_json).ok())
+        .unwrap_or_default();
+    let topic_allowlist = policy
+        .and_then(|policy| serde_json::from_str(&policy.topic_allowlist_json).ok())
+        .unwrap_or_default();
     ConnectionDto {
         id: row.id.clone(),
         kind: row.kind.clone(),
+        environment_kind: row.environment_kind.clone(),
+        environment_fingerprint: crate::broker::cache::environment_fingerprint(row),
+        config_version: row.config_version,
         name: row.name.clone(),
         color: row.color.clone(),
         admin_url: row.admin_url.clone(),
         broker_url: row.broker_url.clone(),
         auth_type: row.auth_type.clone(),
         secret_handle_id: row.secret_handle_id.clone(),
+        produce_secret_handle_id: policy.and_then(|policy| policy.produce_secret_handle_id.clone()),
+        produce_namespace_allowlist: namespace_allowlist,
+        produce_topic_allowlist: topic_allowlist,
         default_tenant: row.default_tenant.clone(),
         default_namespace: row.default_namespace.clone(),
         read_only: row.read_only,
         tls_verify: row.tls_verify,
+        tls_ca_path: row.tls_ca_path.clone(),
         timeout_ms: row.timeout_ms,
         last_status: row.last_status.clone(),
         last_checked_at: row.last_checked_at,
@@ -78,36 +113,127 @@ fn status_for_error(code: BrokerErrorCode) -> &'static str {
     }
 }
 
+fn status_for_probe_reason(reason: Option<&str>) -> &'static str {
+    let reason = reason.unwrap_or_default().to_ascii_lowercase();
+    if reason.contains("tls") || reason.contains("certificate") || reason.contains("hostname") {
+        "tls_error"
+    } else if reason == "authorization" || reason.contains("forbidden") {
+        "forbidden"
+    } else if reason == "auth" || reason.contains("authentication") || reason.contains("jwt") {
+        "unauthorized"
+    } else {
+        "unreachable"
+    }
+}
+
+/// The connection row's summary must not say "ok" when either required
+/// endpoint failed. The full endpoint evidence is still persisted in
+/// `capabilities`; this compact status only drives the connection-list badge,
+/// so it must reflect both independent transports instead of letting one
+/// successful path hide the other.
+fn status_for_snapshot(snapshot: &CapabilitySnapshot) -> &'static str {
+    for name in ["broker_version", "list_clusters"] {
+        if let Some(endpoint) = snapshot.endpoints.get(name) {
+            if !endpoint.ok {
+                return status_for_probe_reason(endpoint.reason.as_deref());
+            }
+        }
+    }
+
+    let Some(binary) = snapshot.endpoints.get("binary_protocol") else {
+        // Legacy snapshots predate the Phase A binary endpoint. Keep their
+        // Admin result visible, while the UI renders binary as not measured.
+        return "ok";
+    };
+    if binary.ok {
+        "ok"
+    } else {
+        status_for_probe_reason(binary.reason.as_deref())
+    }
+}
+
+/// Probe-owned runtime fields are facts about the environment identity, not
+/// editable connection metadata. Keep them only when an update preserves the
+/// same target/security context and environment classification.
+fn clear_probe_runtime_if_environment_changed(
+    existing: &ConnectionRow,
+    next: &mut ConnectionRow,
+    credential_replaced: bool,
+) {
+    let same_environment = !credential_replaced
+        && existing.environment_kind == next.environment_kind
+        && crate::broker::cache::environment_fingerprint(existing)
+            == crate::broker::cache::environment_fingerprint(next);
+    if same_environment {
+        return;
+    }
+
+    next.last_status = "unknown".to_string();
+    next.last_checked_at = None;
+    next.broker_version = None;
+    next.capabilities_json = None;
+}
+
 fn persist_probe_result(row: &ConnectionRow, snapshot: &CapabilitySnapshot) -> Result<(), String> {
     let conn = crate::db::open_product_db_shared()?;
     let capabilities_json = serde_json::to_string(snapshot).map_err(|e| e.to_string())?;
-    let mut updated = row.clone();
-    updated.last_status = "ok".to_string();
-    updated.last_checked_at = Some(snapshot.probed_at);
-    updated.broker_version = snapshot.broker_version.clone();
-    updated.capabilities_json = Some(capabilities_json);
-    updated.updated_at = snapshot.probed_at;
-    store::upsert_connection(&conn, &updated).map_err(|e| e.message)
+    // The SQL revision predicate makes the stale-probe guard atomic. A
+    // concurrent edit or deletion changes zero rows; the frontend's stable
+    // UUID contract also prevents ordinary replacement from reusing an id.
+    // In all guarded cases the observation is discarded without a fallback
+    // upsert that could touch a newer config.
+    let updated = store::update_probe_runtime_if_current(
+        &conn,
+        &row.id,
+        row.config_version,
+        status_for_snapshot(snapshot),
+        snapshot.probed_at,
+        snapshot.broker_version.as_deref(),
+        Some(&capabilities_json),
+        snapshot.probed_at,
+    )
+    .map_err(|e| e.message)?;
+    if !updated {
+        // Zero rows means the connection was deleted or its config revision
+        // changed while the probe was in flight. Explicitly discard the
+        // observation; never retry through a full-row upsert.
+        return Ok(());
+    }
+    Ok(())
 }
 
 fn persist_probe_failure(row: &ConnectionRow, err: &BrokerError) -> Result<(), String> {
     let conn = crate::db::open_product_db_shared()?;
     let now = now_ms();
-    let mut updated = row.clone();
-    updated.last_status = status_for_error(err.code).to_string();
-    updated.last_checked_at = Some(now);
-    // Deliberately NOT clearing `broker_version` / `capabilities_json` — the
-    // last known-good measurement stays visible rather than being wiped by
-    // one failed probe.
-    updated.updated_at = now;
-    store::upsert_connection(&conn, &updated).map_err(|e| e.message)
+    // Deliberately do not clear broker_version/capabilities_json: the last
+    // known-good measurement stays visible after one failed probe.
+    let updated = store::update_probe_failure_if_current(
+        &conn,
+        &row.id,
+        row.config_version,
+        status_for_error(err.code),
+        now,
+        now,
+    )
+    .map_err(|e| e.message)?;
+    if !updated {
+        // A newer configuration owns the row now; the failed observation is
+        // stale and must not alter its runtime state.
+        return Ok(());
+    }
+    Ok(())
 }
 
 #[tauri::command]
 pub async fn broker_list_connections() -> Result<Vec<ConnectionDto>, String> {
     let conn = crate::db::open_product_db_shared()?;
     let rows = store::list_connections(&conn).map_err(|e| e.message)?;
-    Ok(rows.iter().map(row_to_dto).collect())
+    rows.iter()
+        .map(|row| {
+            let policy = store::get_produce_policy(&conn, &row.id).map_err(|e| e.message)?;
+            Ok(row_to_dto(row, policy.as_ref()))
+        })
+        .collect()
 }
 
 /// Writes any supplied `secret` to the keychain and stores only the
@@ -119,28 +245,131 @@ pub async fn broker_list_connections() -> Result<Vec<ConnectionDto>, String> {
 /// already had; editing a connection's name must not silently drop its
 /// saved credential.
 #[tauri::command]
-pub async fn broker_upsert_connection(draft: ConnectionDto, secret: Option<String>) -> Result<ConnectionDto, String> {
+pub async fn broker_upsert_connection(
+    draft: ConnectionDto,
+    secret: Option<String>,
+    produce_secret: Option<String>,
+) -> Result<ConnectionDto, String> {
+    let mut conn = crate::db::open_product_db_shared()?;
+    save_connection_with_adapter(
+        &mut conn,
+        draft,
+        secret,
+        produce_secret,
+        crate::rest::keychain::active_adapter(),
+    )
+}
+
+/// Platform credentials cannot roll back with SQLite. Stage replacements under
+/// unique handles and publish references only on DB commit; a failure never
+/// changes the bytes behind an existing saved identity. Cleanup is best effort.
+struct StagedCredentials<'a> {
+    adapter: &'a dyn crate::rest::keychain::KeychainAdapter,
+    new_handles: Vec<String>,
+    old_handles: Vec<String>,
+    committed: bool,
+}
+impl<'a> StagedCredentials<'a> {
+    fn new(adapter: &'a dyn crate::rest::keychain::KeychainAdapter) -> Self {
+        Self {
+            adapter,
+            new_handles: Vec::new(),
+            old_handles: Vec::new(),
+            committed: false,
+        }
+    }
+    fn stage(
+        &mut self,
+        prefix: &str,
+        connection_id: &str,
+        plaintext: Option<String>,
+        previous: Option<&str>,
+    ) -> Result<Option<String>, String> {
+        let Some(plaintext) = plaintext.filter(|s| !s.is_empty()) else {
+            return Ok(previous.map(str::to_string));
+        };
+        let handle = format!("{prefix}:{connection_id}:{}", uuid::Uuid::new_v4().simple());
+        // Register before save: even an adapter that partially writes then fails
+        // must have its unreferenced handle removed by the rollback guard.
+        self.new_handles.push(handle.clone());
+        self.adapter
+            .save(KEYCHAIN_SERVICE, &handle, &plaintext)
+            .map_err(|_| "credential-store write failed".to_string())?;
+        if let Some(previous) = previous {
+            self.old_handles.push(previous.into());
+        }
+        Ok(Some(handle))
+    }
+    fn committed(mut self) {
+        self.committed = true;
+        for handle in &self.old_handles {
+            let _ = self.adapter.delete(KEYCHAIN_SERVICE, handle);
+        }
+    }
+}
+impl Drop for StagedCredentials<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            for handle in &self.new_handles {
+                let _ = self.adapter.delete(KEYCHAIN_SERVICE, handle);
+            }
+        }
+    }
+}
+
+fn save_connection_with_adapter(
+    conn: &mut rusqlite::Connection,
+    draft: ConnectionDto,
+    secret: Option<String>,
+    produce_secret: Option<String>,
+    adapter: &dyn crate::rest::keychain::KeychainAdapter,
+) -> Result<ConnectionDto, String> {
     if draft.id.trim().is_empty() {
         return Err("connection id is required".to_string());
     }
-    let conn = crate::db::open_product_db_shared()?;
-    let existing = store::get_connection(&conn, &draft.id).map_err(|e| e.message)?;
+    // Serialize saved row/policy/credential replacement with final send claims.
+    // No await or network operation occurs while this SQLite write transaction is held.
+    let transaction = conn
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let existing = store::get_connection(&transaction, &draft.id).map_err(|e| e.message)?;
+    let existing_policy =
+        store::get_produce_policy(&transaction, &draft.id).map_err(|e| e.message)?;
+    let credential_replaced = secret.as_deref().is_some_and(|value| !value.is_empty());
 
-    let secret_handle_id = match secret.filter(|s| !s.is_empty()) {
-        Some(plaintext) => {
-            let handle_id = format!("conn:{}", draft.id);
-            crate::rest::keychain::active_adapter()
-                .save(KEYCHAIN_SERVICE, &handle_id, &plaintext)
-                .map_err(|e| format!("keychain write failed: {e}"))?;
-            Some(handle_id)
-        }
-        None => existing.as_ref().and_then(|r| r.secret_handle_id.clone()),
-    };
+    let mut staged = StagedCredentials::new(adapter);
+    let secret_handle_id = staged.stage(
+        "conn",
+        &draft.id,
+        secret,
+        existing
+            .as_ref()
+            .and_then(|row| row.secret_handle_id.as_deref()),
+    )?;
+    let produce_secret_handle_id = staged.stage(
+        "produce",
+        &draft.id,
+        produce_secret,
+        existing_policy
+            .as_ref()
+            .and_then(|policy| policy.produce_secret_handle_id.as_deref()),
+    )?;
 
     let now = now_ms();
-    let row = ConnectionRow {
+    let config_version = existing
+        .as_ref()
+        .map(|row| {
+            row.config_version
+                .checked_add(1)
+                .ok_or_else(|| "connection revision exhausted".to_string())
+        })
+        .transpose()?
+        .unwrap_or(1);
+    let mut row = ConnectionRow {
         id: draft.id.clone(),
         kind: draft.kind.clone(),
+        environment_kind: draft.environment_kind.clone(),
+        config_version,
         name: draft.name.clone(),
         color: draft.color.clone(),
         admin_url: draft.admin_url.clone(),
@@ -151,16 +380,35 @@ pub async fn broker_upsert_connection(draft: ConnectionDto, secret: Option<Strin
         default_namespace: draft.default_namespace.clone(),
         read_only: draft.read_only,
         tls_verify: draft.tls_verify,
+        tls_ca_path: draft.tls_ca_path.clone(),
         timeout_ms: draft.timeout_ms,
-        last_status: existing.as_ref().map(|r| r.last_status.clone()).unwrap_or_else(|| "unknown".to_string()),
+        last_status: existing
+            .as_ref()
+            .map(|r| r.last_status.clone())
+            .unwrap_or_else(|| "unknown".to_string()),
         last_checked_at: existing.as_ref().and_then(|r| r.last_checked_at),
         broker_version: existing.as_ref().and_then(|r| r.broker_version.clone()),
         capabilities_json: existing.as_ref().and_then(|r| r.capabilities_json.clone()),
         created_at: existing.as_ref().map(|r| r.created_at).unwrap_or(now),
         updated_at: now,
     };
-    store::upsert_connection(&conn, &row).map_err(|e| e.message)?;
-    Ok(row_to_dto(&row))
+    if let Some(existing) = existing.as_ref() {
+        clear_probe_runtime_if_environment_changed(existing, &mut row, credential_replaced);
+    }
+    store::upsert_connection(&transaction, &row).map_err(|e| e.message)?;
+    let policy = store::ProducePolicyRow {
+        connection_id: draft.id.clone(),
+        produce_secret_handle_id,
+        namespace_allowlist_json: serde_json::to_string(&draft.produce_namespace_allowlist)
+            .map_err(|e| e.to_string())?,
+        topic_allowlist_json: serde_json::to_string(&draft.produce_topic_allowlist)
+            .map_err(|e| e.to_string())?,
+        updated_at: now,
+    };
+    store::upsert_produce_policy(&transaction, &policy).map_err(|e| e.message)?;
+    transaction.commit().map_err(|e| e.to_string())?;
+    staged.committed();
+    Ok(row_to_dto(&row, Some(&policy)))
 }
 
 #[tauri::command]
@@ -173,6 +421,9 @@ pub async fn broker_delete_connection(connection_id: String) -> Result<(), Strin
     // removed.
     if let Ok(Some(row)) = store::get_connection(&conn, &connection_id) {
         purge_secret(row.secret_handle_id.as_deref());
+    }
+    if let Ok(Some(policy)) = store::get_produce_policy(&conn, &connection_id) {
+        purge_produce_secret(policy.produce_secret_handle_id.as_deref());
     }
     store::delete_connection(&conn, &connection_id).map_err(|e| e.message)
 }
@@ -187,13 +438,30 @@ fn purge_secret(secret_handle_id: Option<&str>) {
     }
 }
 
+fn purge_produce_secret(secret_handle_id: Option<&str>) {
+    if let Some(handle) = secret_handle_id {
+        let _ = crate::rest::keychain::active_adapter().delete(KEYCHAIN_SERVICE, handle);
+    }
+}
+
 #[tauri::command]
-pub async fn broker_test_connection(connection_id: String) -> Result<ResultEnvelope<CapabilitySnapshot>, String> {
+pub async fn broker_test_connection(
+    connection_id: String,
+) -> Result<ResultEnvelope<CapabilitySnapshot>, String> {
     let row = load_row(&connection_id)?;
     let token = resolve_secret(row.secret_handle_id.as_deref())?;
 
-    match capability::discover(&row.admin_url, &row.broker_url, row.timeout_ms as u64, row.tls_verify, token, row.read_only)
-        .await
+    match capability::discover_with_config(
+        &row.admin_url,
+        &row.broker_url,
+        row.timeout_ms as u64,
+        row.tls_verify,
+        &row.auth_type,
+        token,
+        row.tls_ca_path.as_deref(),
+        row.read_only,
+    )
+    .await
     {
         Ok(snapshot) => {
             persist_probe_result(&row, &snapshot)?;
@@ -212,11 +480,386 @@ mod tests {
 
     #[test]
     fn status_for_error_maps_the_four_operator_relevant_codes() {
-        assert_eq!(status_for_error(BrokerErrorCode::AuthenticationFailed), "unauthorized");
+        assert_eq!(
+            status_for_error(BrokerErrorCode::AuthenticationFailed),
+            "unauthorized"
+        );
         assert_eq!(status_for_error(BrokerErrorCode::Forbidden), "forbidden");
         assert_eq!(status_for_error(BrokerErrorCode::TlsError), "tls_error");
         assert_eq!(status_for_error(BrokerErrorCode::Timeout), "unreachable");
-        assert_eq!(status_for_error(BrokerErrorCode::SourceUnavailable), "unreachable");
+        assert_eq!(
+            status_for_error(BrokerErrorCode::SourceUnavailable),
+            "unreachable"
+        );
+    }
+
+    #[derive(Default)]
+    struct CredentialFixture {
+        inner: crate::rest::keychain::MockKeychain,
+        saved: std::sync::Mutex<Vec<String>>,
+    }
+    impl crate::rest::keychain::KeychainAdapter for CredentialFixture {
+        fn save(&self, service: &str, account: &str, plaintext: &str) -> Result<(), String> {
+            self.saved.lock().unwrap().push(account.into());
+            self.inner.save(service, account, plaintext)
+        }
+        fn get(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+            self.inner.get(service, account)
+        }
+        fn delete(&self, service: &str, account: &str) -> Result<(), String> {
+            self.inner.delete(service, account)
+        }
+    }
+
+    fn credential_fixture_row() -> ConnectionRow {
+        let row = ConnectionRow {
+            id: "connection-1".into(),
+            kind: "pulsar".into(),
+            environment_kind: "qat".into(),
+            config_version: 4,
+            name: "QAT".into(),
+            color: "blue".into(),
+            admin_url: "https://qat.example.test".into(),
+            broker_url: "pulsar+ssl://qat.example.test:6651".into(),
+            auth_type: "jwt".into(),
+            secret_handle_id: Some("conn:connection-1".into()),
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only: true,
+            tls_verify: true,
+            tls_ca_path: Some("/tmp/qat-ca.pem".into()),
+            timeout_ms: 10_000,
+            last_status: "ok".into(),
+            last_checked_at: Some(100),
+            broker_version: Some("4.2.4".into()),
+            capabilities_json: Some("{\"probedAt\":100}".into()),
+            created_at: 1,
+            updated_at: 100,
+        };
+        row
+    }
+    #[test]
+    fn credential_db_failure_keeps_original_reference_and_bytes() {
+        use crate::rest::keychain::KeychainAdapter;
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let adapter = CredentialFixture::default();
+        let row = credential_fixture_row();
+        let original = row.secret_handle_id.as_deref().unwrap();
+        adapter
+            .save(KEYCHAIN_SERVICE, original, "fixture-old-observe")
+            .unwrap();
+        adapter
+            .save(
+                KEYCHAIN_SERVICE,
+                "produce:connection-1",
+                "fixture-old-produce",
+            )
+            .unwrap();
+        store::upsert_connection(&conn, &row).unwrap();
+        let policy = store::ProducePolicyRow {
+            connection_id: row.id.clone(),
+            produce_secret_handle_id: Some("produce:connection-1".into()),
+            namespace_allowlist_json: "[]".into(),
+            topic_allowlist_json: "[]".into(),
+            updated_at: 1,
+        };
+        store::upsert_produce_policy(&conn, &policy).unwrap();
+        conn.execute_batch("CREATE TRIGGER fail_policy BEFORE UPDATE ON broker_produce_policies BEGIN SELECT RAISE(ABORT, 'fixture forced policy failure'); END;").unwrap();
+        let result = save_connection_with_adapter(
+            &mut conn,
+            row_to_dto(&row, Some(&policy)),
+            Some("fixture-new-observe".into()),
+            Some("fixture-new-produce".into()),
+            &adapter,
+        );
+        assert!(result.is_err());
+        let current = store::get_connection(&conn, &row.id).unwrap().unwrap();
+        assert_eq!(current.config_version, row.config_version);
+        assert_eq!(current.secret_handle_id, row.secret_handle_id);
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, original).unwrap().as_deref(),
+            Some("fixture-old-observe")
+        );
+        assert_eq!(
+            adapter
+                .get(KEYCHAIN_SERVICE, "produce:connection-1")
+                .unwrap()
+                .as_deref(),
+            Some("fixture-old-produce")
+        );
+        for handle in adapter.saved.lock().unwrap().iter().skip(2) {
+            assert_eq!(
+                adapter.get(KEYCHAIN_SERVICE, handle).unwrap(),
+                None,
+                "failed save must clean the staged handle"
+            );
+        }
+    }
+    #[test]
+    fn credential_commit_failure_preserves_old_bytes_and_cleans_staged_handles() {
+        use crate::rest::keychain::KeychainAdapter;
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let adapter = CredentialFixture::default();
+        let row = credential_fixture_row();
+        let original = row.secret_handle_id.as_deref().unwrap();
+        adapter
+            .save(KEYCHAIN_SERVICE, original, "fixture-old-observe")
+            .unwrap();
+        store::upsert_connection(&conn, &row).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE fixture_parent(id TEXT PRIMARY KEY); CREATE TABLE fixture_deferred(id TEXT REFERENCES fixture_parent(id) DEFERRABLE INITIALLY DEFERRED); CREATE TRIGGER fail_commit AFTER UPDATE ON broker_connections BEGIN INSERT INTO fixture_deferred VALUES('missing'); END;").unwrap();
+        let result = save_connection_with_adapter(
+            &mut conn,
+            row_to_dto(&row, None),
+            Some("fixture-new-observe".into()),
+            Some("fixture-new-produce".into()),
+            &adapter,
+        );
+        assert!(result.is_err());
+        assert_eq!(
+            store::get_connection(&conn, &row.id)
+                .unwrap()
+                .unwrap()
+                .config_version,
+            row.config_version
+        );
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, original).unwrap().as_deref(),
+            Some("fixture-old-observe")
+        );
+        for handle in adapter.saved.lock().unwrap().iter().skip(1) {
+            assert_eq!(adapter.get(KEYCHAIN_SERVICE, handle).unwrap(), None);
+        }
+        assert!(store::get_produce_policy(&conn, &row.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn display_and_policy_saves_advance_revision_without_replacing_handles() {
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let adapter = CredentialFixture::default();
+        let row = credential_fixture_row();
+        store::upsert_connection(&conn, &row).unwrap();
+        let mut draft = row_to_dto(&row, None);
+        draft.produce_namespace_allowlist = vec!["public/approved".into()];
+        let saved = save_connection_with_adapter(&mut conn, draft, None, None, &adapter).unwrap();
+        assert_eq!(saved.config_version, 5);
+        assert_eq!(saved.secret_handle_id, row.secret_handle_id);
+        let mut renamed = saved;
+        renamed.name = "display save".into();
+        let saved = save_connection_with_adapter(
+            &mut conn,
+            renamed,
+            Some(String::new()),
+            Some(String::new()),
+            &adapter,
+        )
+        .unwrap();
+        assert_eq!(saved.config_version, 6);
+        assert_eq!(saved.secret_handle_id, row.secret_handle_id);
+        assert!(adapter.saved.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn credential_commit_switches_unique_handles_and_monotonic_revision() {
+        use crate::rest::keychain::KeychainAdapter;
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let adapter = CredentialFixture::default();
+        let row = credential_fixture_row();
+        let original = row.secret_handle_id.as_deref().unwrap();
+        adapter
+            .save(KEYCHAIN_SERVICE, original, "fixture-old-observe")
+            .unwrap();
+        store::upsert_connection(&conn, &row).unwrap();
+        let result = save_connection_with_adapter(
+            &mut conn,
+            row_to_dto(&row, None),
+            Some("fixture-new-observe".into()),
+            Some("fixture-new-produce".into()),
+            &adapter,
+        )
+        .unwrap();
+        assert_eq!(result.config_version, 5);
+        let handle = result.secret_handle_id.as_deref().unwrap();
+        assert_ne!(handle, original);
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, handle).unwrap().as_deref(),
+            Some("fixture-new-observe")
+        );
+        assert_eq!(adapter.get(KEYCHAIN_SERVICE, original).unwrap(), None);
+        let current = store::get_connection(&conn, &row.id).unwrap().unwrap();
+        assert_eq!(current.secret_handle_id, result.secret_handle_id);
+        let policy = store::get_produce_policy(&conn, &row.id).unwrap().unwrap();
+        assert_eq!(
+            policy.produce_secret_handle_id,
+            result.produce_secret_handle_id
+        );
+    }
+
+    #[test]
+    fn environment_edit_discards_old_probe_runtime_but_display_edit_keeps_it() {
+        let existing = ConnectionRow {
+            id: "connection-1".into(),
+            kind: "pulsar".into(),
+            environment_kind: "qat".into(),
+            config_version: 4,
+            name: "QAT".into(),
+            color: "blue".into(),
+            admin_url: "https://qat.example.test".into(),
+            broker_url: "pulsar+ssl://qat.example.test:6651".into(),
+            auth_type: "jwt".into(),
+            secret_handle_id: Some("conn:connection-1".into()),
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only: true,
+            tls_verify: true,
+            tls_ca_path: Some("/tmp/qat-ca.pem".into()),
+            timeout_ms: 10_000,
+            last_status: "ok".into(),
+            last_checked_at: Some(100),
+            broker_version: Some("4.2.4".into()),
+            capabilities_json: Some("{\"probedAt\":100}".into()),
+            created_at: 1,
+            updated_at: 100,
+        };
+
+        let mut renamed = existing.clone();
+        renamed.name = "QAT renamed".into();
+        clear_probe_runtime_if_environment_changed(&existing, &mut renamed, false);
+        assert_eq!(renamed.last_status, "ok");
+        assert_eq!(renamed.last_checked_at, Some(100));
+        assert_eq!(renamed.broker_version.as_deref(), Some("4.2.4"));
+        assert!(renamed.capabilities_json.is_some());
+
+        let mut moved = existing.clone();
+        moved.admin_url = "https://prod.example.test".into();
+        moved.broker_url = "pulsar+ssl://prod.example.test:6651".into();
+        clear_probe_runtime_if_environment_changed(&existing, &mut moved, false);
+        assert_eq!(moved.last_status, "unknown");
+        assert_eq!(moved.last_checked_at, None);
+        assert_eq!(moved.broker_version, None);
+        assert_eq!(moved.capabilities_json, None);
+
+        let mut reclassified = existing.clone();
+        reclassified.environment_kind = "prod".into();
+        clear_probe_runtime_if_environment_changed(&existing, &mut reclassified, false);
+        assert_eq!(reclassified.last_status, "unknown");
+        assert_eq!(reclassified.last_checked_at, None);
+        assert_eq!(reclassified.broker_version, None);
+        assert_eq!(reclassified.capabilities_json, None);
+
+        let mut rotated_secret = existing.clone();
+        clear_probe_runtime_if_environment_changed(&existing, &mut rotated_secret, true);
+        assert_eq!(rotated_secret.last_status, "unknown");
+        assert_eq!(rotated_secret.last_checked_at, None);
+        assert_eq!(rotated_secret.broker_version, None);
+        assert_eq!(rotated_secret.capabilities_json, None);
+    }
+
+    #[test]
+    fn binary_failure_does_not_persist_an_overall_ok_status() {
+        let snapshot = CapabilitySnapshot {
+            probed_at: 1,
+            broker_version: Some("4.2.4".into()),
+            clusters: vec!["standalone".into()],
+            endpoints: [(
+                "binary_protocol".into(),
+                crate::broker::capability::EndpointProbe {
+                    path: "pulsar+ssl://broker:6651".into(),
+                    method: "CONNECT".into(),
+                    status: None,
+                    ok: false,
+                    latency_ms: Some(3),
+                    reason: Some("TLS certificate or hostname verification failed".into()),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            discovery_status: crate::broker::capability::DiscoveryStatus::Unknown,
+            can_peek: true,
+            peek_requires_subscription: true,
+            peek_on_partitioned_allowed: false,
+            batch_frame_seen: false,
+            binary_protocol_reachable: false,
+            web_socket_enabled: false,
+            can_produce: false,
+            can_produce_probed: false,
+            can_write: false,
+            can_write_probed: false,
+            has_metrics: true,
+            warnings: vec![],
+            source: BrokerSource::AdminRest,
+        };
+        assert_eq!(status_for_snapshot(&snapshot), "tls_error");
+
+        let mut auth_snapshot = snapshot.clone();
+        auth_snapshot
+            .endpoints
+            .get_mut("binary_protocol")
+            .expect("the binary endpoint should exist")
+            .reason = Some("Auth".into());
+        assert_eq!(status_for_snapshot(&auth_snapshot), "unauthorized");
+
+        let mut authorization_snapshot = snapshot.clone();
+        authorization_snapshot
+            .endpoints
+            .get_mut("binary_protocol")
+            .expect("the binary endpoint should exist")
+            .reason = Some("Authorization".into());
+        assert_eq!(status_for_snapshot(&authorization_snapshot), "forbidden");
+    }
+
+    #[test]
+    fn admin_failure_does_not_persist_an_overall_ok_status_when_binary_is_reachable() {
+        let snapshot = CapabilitySnapshot {
+            probed_at: 1,
+            broker_version: None,
+            clusters: vec![],
+            endpoints: [
+                (
+                    "broker_version".into(),
+                    crate::broker::capability::EndpointProbe {
+                        path: "/admin/v2/brokers/version".into(),
+                        method: "GET".into(),
+                        status: None,
+                        ok: false,
+                        latency_ms: Some(2),
+                        reason: Some("SourceUnavailable".into()),
+                    },
+                ),
+                (
+                    "binary_protocol".into(),
+                    crate::broker::capability::EndpointProbe {
+                        path: "pulsar://broker:6650".into(),
+                        method: "CONNECT".into(),
+                        status: None,
+                        ok: true,
+                        latency_ms: Some(3),
+                        reason: None,
+                    },
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            discovery_status: crate::broker::capability::DiscoveryStatus::BinaryOnly,
+            can_peek: true,
+            peek_requires_subscription: true,
+            peek_on_partitioned_allowed: false,
+            batch_frame_seen: false,
+            binary_protocol_reachable: true,
+            web_socket_enabled: false,
+            can_produce: false,
+            can_produce_probed: false,
+            can_write: false,
+            can_write_probed: false,
+            has_metrics: false,
+            warnings: vec![],
+            source: BrokerSource::AdminRest,
+        };
+
+        assert_eq!(status_for_snapshot(&snapshot), "unreachable");
     }
 
     /// Proves `broker_delete_connection`'s keychain cleanup removes the
@@ -233,16 +876,21 @@ mod tests {
     /// caller of `set_adapter_for_tests` in this binary (true today — grep
     /// confirms no other test calls it). If a future test starts calling
     /// `active_adapter()`/`set_adapter_for_tests` first, this test would
-    /// silently start running the SqliteKeychain adapter against the real
-    /// product database instead of the mock.
+    /// silently start running the SystemKeychain adapter against the real
+    /// product credential store instead of the mock.
     #[test]
     fn deleting_a_connection_removes_the_keychain_entry_not_just_empties_it() {
-        crate::rest::keychain::set_adapter_for_tests(Box::new(crate::rest::keychain::MockKeychain::default()));
+        crate::rest::keychain::set_adapter_for_tests(Box::new(
+            crate::rest::keychain::MockKeychain::default(),
+        ));
         let adapter = crate::rest::keychain::active_adapter();
 
         let handle = "conn:test-purge-secret";
         adapter.save(KEYCHAIN_SERVICE, handle, "s3cr3t").unwrap();
-        assert_eq!(adapter.get(KEYCHAIN_SERVICE, handle).unwrap(), Some("s3cr3t".to_string()));
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, handle).unwrap(),
+            Some("s3cr3t".to_string())
+        );
 
         purge_secret(Some(handle));
 

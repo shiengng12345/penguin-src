@@ -12,11 +12,12 @@
 // block is explicitly about what each of `BacklogAge`'s three states
 // renders as, which is only observable at all when the governing flag is
 // on (see `src/test/broker-scope-fixtures.ts`).
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { TopicDetailPanel } from "../TopicDetailPanel";
 import type { TopicDetail } from "@penguin/broker-contracts";
 import { SHIPPED_SCOPE } from "@/test/broker-scope-fixtures";
+import { defaultTopicObserve } from "@/test/broker-observe-fixtures";
 
 function makeDetail(overrides: Partial<TopicDetail> = {}): TopicDetail {
   return {
@@ -26,9 +27,13 @@ function makeDetail(overrides: Partial<TopicDetail> = {}): TopicDetail {
       msgRateOut: 0,
       msgThroughputIn: 0,
       msgThroughputOut: 0,
+      averageMsgSize: 0,
       storageSize: "0",
       backlogSize: "0",
       msgInCounter: "0",
+      msgOutCounter: "0",
+      ownerBroker: "broker-1",
+      publishers: [],
       oldestBacklogMessageAge: { state: "unknown" },
       subscriptions: [],
       statsRequestScope: SHIPPED_SCOPE,
@@ -51,6 +56,7 @@ function makeDetail(overrides: Partial<TopicDetail> = {}): TopicDetail {
     },
     anomalies: [],
     indeterminate: [],
+    observe: defaultTopicObserve(),
     ...overrides,
   };
 }
@@ -143,7 +149,9 @@ describe("TopicDetailPanel", () => {
   // block below.
   it('reads "Not requested" for the backlog age under the scope this app actually ships', () => {
     render(<TopicDetailPanel detail={makeDetail()} state="ready" onRefresh={vi.fn()} />);
-    expect(screen.getByText(/not requested/i)).toBeInTheDocument();
+    const statsSection = screen.getByRole("heading", { name: "Stats" }).parentElement;
+    expect(statsSection).not.toBeNull();
+    expect(within(statsSection as HTMLElement).getByText(/not requested/i)).toBeInTheDocument();
   });
 
   it("carries the delivery-not-completion notice", () => {
@@ -163,6 +171,42 @@ describe("TopicDetailPanel", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Namespace does not exist");
   });
 
+  it("shows activity pause instead of a false load failure without a snapshot", () => {
+    render(
+      <TopicDetailPanel
+        detail={null}
+        state="stale"
+        activityPaused
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(/hidden or offline/i);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps a paused snapshot visible with an explicit stale/sample notice", () => {
+    render(
+      <TopicDetailPanel
+        detail={makeDetail({
+          stats: {
+            ...makeDetail().stats,
+            storageSize: null,
+            backlogSize: null,
+          },
+        })}
+        state="stale"
+        topicPersistent={false}
+        refreshPaused
+        lastObservedAt="2026-09-18T00:00:00.000Z"
+        onRefresh={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("topic-refresh-status")).toHaveTextContent(/paused/i);
+    expect(screen.getByTestId("topic-refresh-status")).toHaveTextContent("2026-09-18T00:00:00.000Z");
+    expect(screen.getByTestId("topic-domain-note")).toHaveTextContent(/non-persistent/i);
+    expect(screen.getAllByText("Unknown").length).toBeGreaterThan(0);
+  });
+
   describe("oldestBacklogMessageAge — three distinct renderings", () => {
     // This block is explicitly about what each of BacklogAge's three states
     // renders as — only observable when earliestTimeInBacklog was actually
@@ -179,10 +223,12 @@ describe("TopicDetailPanel", () => {
         },
       });
       render(<TopicDetailPanel detail={detail} state="ready" onRefresh={vi.fn()} />);
-      expect(screen.getByText(/42/)).toBeInTheDocument();
-      expect(screen.queryByText(/^unknown$/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/no backlog/i)).not.toBeInTheDocument();
-      expect(screen.queryByText(/not requested/i)).not.toBeInTheDocument();
+      const ageValue = screen.getByText("Oldest backlog message age").nextElementSibling;
+      expect(ageValue).not.toBeNull();
+      expect(within(ageValue as HTMLElement).getByText(/42/)).toBeInTheDocument();
+      expect(within(ageValue as HTMLElement).queryByText(/^unknown$/i)).not.toBeInTheDocument();
+      expect(within(ageValue as HTMLElement).queryByText(/no backlog/i)).not.toBeInTheDocument();
+      expect(within(ageValue as HTMLElement).queryByText(/not requested/i)).not.toBeInTheDocument();
     });
 
     it("renders noBacklog as a determinate, healthy fact — not as unknown", () => {
@@ -196,8 +242,10 @@ describe("TopicDetailPanel", () => {
       render(<TopicDetailPanel detail={detail} state="ready" onRefresh={vi.fn()} />);
       // Must read as a positive, measured fact ("no backlog"), never as the
       // same "Unknown" word used for a withheld field.
-      expect(screen.getByText(/no backlog/i)).toBeInTheDocument();
-      expect(screen.queryByText(/^unknown$/i)).not.toBeInTheDocument();
+      const ageValue = screen.getByText("Oldest backlog message age").nextElementSibling;
+      expect(ageValue).not.toBeNull();
+      expect(within(ageValue as HTMLElement).getByText(/no backlog/i)).toBeInTheDocument();
+      expect(within(ageValue as HTMLElement).queryByText(/^unknown$/i)).not.toBeInTheDocument();
     });
 
     it("renders unknown as genuinely unmeasured — distinct from noBacklog", () => {
@@ -209,7 +257,8 @@ describe("TopicDetailPanel", () => {
         },
       });
       render(<TopicDetailPanel detail={detail} state="ready" onRefresh={vi.fn()} />);
-      expect(screen.getByText(/unknown|not measured/i)).toBeInTheDocument();
+      const ageValue = screen.getByText("Oldest backlog message age").nextElementSibling;
+      expect(ageValue).toHaveTextContent(/unknown|not measured/i);
       expect(screen.queryByText(/no backlog/i)).not.toBeInTheDocument();
     });
   });

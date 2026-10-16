@@ -63,127 +63,129 @@ where
     Fetch: std::future::Future<Output = Result<Snapshot, BrokerError>> + Send,
     Render: Fn(&Snapshot) -> Out + Send,
 {
-    let existing = store::get_snapshot(&conn, &row.id, scope.scope_name(), scope_key).map_err(|e| e.message)?;
-
-    // `refresh` only ever suppresses reading `existing` for the freshness
-    // check below; it is never deleted.
-    let snapshot_row = if refresh { None } else { existing.clone() };
-    let now = now_ms();
-    let observed_at = snapshot_row.as_ref().map(|(_, ts)| *ts);
-    let freshness = cache::assess(scope, observed_at, now);
-
-    // The three cached-data variants (`Fresh`/`Stale`/`Skewed`) differ from
-    // each other in exactly one respect — how a *successful* parse of the
-    // payload is presented (the freshness to report, and what to warn
-    // about) — and are identical in how a *corrupt* payload is recovered
-    // from. Reducing each to (payload, freshness_ms, warnings) here, once,
-    // is what lets the recovery path below be written once instead of
-    // three times. `Absent` has no cached data at all, so it reduces to
-    // `None` and is handled entirely separately below (it goes straight to
-    // the broker; there is no payload to parse in the first place). The
-    // match stays exhaustive and every variant stays named — the point of
-    // `Skewed` existing as its own variant is that a human decided what it
-    // shows (`freshness_ms: 0`, a warning naming the skew, never a
-    // fabricated age), and that decision has to stay visible here, not get
-    // absorbed into a generic branch.
-    let cached: Option<(String, u64, Vec<String>)> = match freshness {
-        Freshness::Fresh { age_ms } => {
-            let (payload, _) = snapshot_row.expect("Fresh implies a snapshot was read");
-            Some((payload, age_ms, Vec::new()))
-        }
-        Freshness::Stale { age_ms } => {
-            let (payload, _) = snapshot_row.expect("Stale implies a snapshot was read");
-            Some((
-                payload,
-                age_ms,
-                vec![format!(
-                    "Cached {} list is {age_ms} ms old, past its freshness window; showing the last known list.",
-                    scope.subject()
-                )],
-            ))
-        }
-        Freshness::Skewed { ahead_ms } => {
-            // Usable-but-suspect, exactly like Stale: serve the cached rows,
-            // but name the skew explicitly rather than folding it into a
-            // reassuring "fresh" or a meaningless age.
-            let (payload, _) = snapshot_row.expect("Skewed implies a snapshot was read");
-            Some((
-                payload,
-                0,
-                vec![format!(
-                    "Cached {} list is stamped {ahead_ms} ms ahead of this machine's clock; \
-                     its age cannot be measured. Showing it anyway — check the clocks.",
-                    scope.subject()
-                )],
-            ))
-        }
-        Freshness::Absent => None,
-    };
-
-    match cached {
-        Some((payload, freshness_ms, warnings)) => match parse_snapshot::<Snapshot>(&payload) {
-            Ok(snapshot) => Ok(cache_envelope(render(&snapshot), freshness_ms, warnings)),
-            Err(parse_error) => {
-                // Best-effort delete: if it fails (e.g. a transient SQLite
-                // lock), still proceed to the refetch below. `put_snapshot`
-                // is an upsert, so a successful refetch overwrites the
-                // poisoned row whether or not this delete succeeded —
-                // aborting here over a delete failure would produce a hard
-                // error screen while the broker is perfectly healthy.
-                let _ = store::delete_snapshot(&conn, &row.id, scope.scope_name(), scope_key);
-                match fetch.await {
-                    Ok(snapshot) => build_recovered_envelope(&conn, row, scope, scope_key, snapshot, &render, &parse_error),
-                    Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
+    if !revision_is_current(&conn, row)? {
+        return Ok(obsolete_response());
+    }
+    let existing = store::get_snapshot(&conn, &row.id, scope.scope_name(), scope_key)
+        .map_err(|e| e.message)?;
+    if !refresh {
+        if let Some((payload, observed_at)) = &existing {
+            match parse_snapshot::<Snapshot>(payload) {
+                Ok(snapshot) => {
+                    return Ok(cache_envelope(
+                        render(&snapshot),
+                        scope,
+                        *observed_at,
+                        scope_key,
+                        Vec::new(),
+                    )?)
+                }
+                Err(parse_error) => {
+                    let _ = store::delete_snapshot(&conn, &row.id, scope.scope_name(), scope_key);
+                    return match fetch.await {
+                        Ok(snapshot) => build_recovered_envelope(
+                            &conn,
+                            row,
+                            scope,
+                            scope_key,
+                            snapshot,
+                            &render,
+                            &parse_error,
+                        ),
+                        Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
+                    };
                 }
             }
-        },
-        None => match fetch.await {
-            Ok(snapshot) => cache_and_build_envelope(&conn, row, scope, scope_key, snapshot, &render),
-            Err(err) => match &existing {
-                // Either `refresh` bypassed a still-good row, or there
-                // never was one. If there was, and it is still readable,
-                // fall back to it — losing the screen entirely because a
-                // refresh failed is worse than showing what we last
-                // knew, clearly marked with the failure. This is
-                // repeatable: `existing` is read fresh from the DB on
-                // every call and nothing here deletes it, so a second,
-                // third, or Nth consecutive failed refresh gets the same
-                // fallback as the first.
-                Some((payload, observed_at)) => match parse_snapshot::<Snapshot>(payload) {
-                    Ok(snapshot) => {
-                        let age_ms = now.saturating_sub(*observed_at).max(0) as u64;
-                        Ok(cache_envelope(render(&snapshot), age_ms, vec![err.message.clone()]))
-                    }
-                    Err(_parse_error) => {
-                        // The existing row is ALSO corrupt, and the fetch
-                        // that was supposed to replace it just failed —
-                        // nothing valid remains. Self-heal for next time
-                        // (best-effort, same reasoning as above) and
-                        // surface the broker failure, the more actionable
-                        // fact here.
-                        let _ = store::delete_snapshot(&conn, &row.id, scope.scope_name(), scope_key);
+        }
+    }
+    match fetch.await {
+        Ok(snapshot) => cache_and_build_envelope(&conn, row, scope, scope_key, snapshot, &render),
+        Err(err) => {
+            // A late failed refresh cannot resurrect a snapshot from a saved revision.
+            if !revision_is_current(&conn, row)? {
+                return Ok(obsolete_response());
+            }
+            match existing {
+                Some((payload, observed_at)) => match parse_snapshot::<Snapshot>(&payload) {
+                    Ok(snapshot) => cache_envelope(
+                        render(&snapshot),
+                        scope,
+                        observed_at,
+                        scope_key,
+                        vec![err.message],
+                    ),
+                    Err(_) => {
+                        let _ =
+                            store::delete_snapshot(&conn, &row.id, scope.scope_name(), scope_key);
                         Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest))
                     }
                 },
                 None => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
-            },
-        },
+            }
+        }
     }
+}
+
+fn revision_is_current(conn: &Connection, row: &ConnectionRow) -> Result<bool, String> {
+    Ok(store::get_connection(conn, &row.id)
+        .map_err(|e| e.message)?
+        .is_some_and(|current| {
+            current.config_version == row.config_version
+                && cache::environment_fingerprint(&current) == cache::environment_fingerprint(row)
+        }))
+}
+
+fn obsolete_response<Out>() -> ResultEnvelope<Out> {
+    ResultEnvelope::failed(BrokerError {
+        code: crate::broker::envelope::BrokerErrorCode::Conflict,
+        message: "The saved connection changed during this topology request; refresh the current revision.".into(),
+        retryable: false,
+    }, BrokerSource::AdminRest)
 }
 
 /// Parses one cached JSON payload into `Snapshot` — the pure, synchronous
 /// part of serving a cached response. Returns the deserialize error message
 /// on a corrupt payload so the caller can decide how to recover, rather than
 /// surfacing it as a hard failure.
-fn parse_snapshot<Snapshot: serde::de::DeserializeOwned>(payload: &str) -> Result<Snapshot, String> {
+fn parse_snapshot<Snapshot: serde::de::DeserializeOwned>(
+    payload: &str,
+) -> Result<Snapshot, String> {
     serde_json::from_str(payload).map_err(|e| e.to_string())
 }
 
-fn cache_envelope<Out>(data: Out, freshness_ms: u64, warnings: Vec<String>) -> ResultEnvelope<Out> {
+fn cache_envelope<Out>(
+    data: Out,
+    scope: CacheScope,
+    observed_at: i64,
+    identity: &str,
+    mut warnings: Vec<String>,
+) -> Result<ResultEnvelope<Out>, String> {
     let mut envelope = ResultEnvelope::ok(data, BrokerSource::Cache);
-    envelope.freshness_ms = freshness_ms;
+    envelope.observed_at = chrono::DateTime::from_timestamp_millis(observed_at)
+        .ok_or_else(|| "cached observation timestamp is outside RFC3339 range".to_string())?
+        .to_rfc3339();
+    let (freshness, age_ms) = match cache::assess(scope, Some(observed_at), now_ms()) {
+        Freshness::Fresh { age_ms } => ("fresh", Some(age_ms)),
+        Freshness::Stale { age_ms } => {
+            warnings.push(format!("Cached {} list is {age_ms} ms old, past its freshness window; showing the last known list.", scope.subject()));
+            ("stale", Some(age_ms))
+        }
+        Freshness::Skewed { ahead_ms } => {
+            warnings.push(format!("Cached {} list is stamped {ahead_ms} ms ahead of this machine's clock; its age cannot be measured. Check the clocks.", scope.subject()));
+            ("skewed", None)
+        }
+        Freshness::Absent => unreachable!("cached envelope has an observation"),
+    };
+    // Legacy zero remains for wire compatibility; typed provenance never treats it as fresh.
+    envelope.freshness_ms = age_ms.unwrap_or(0);
+    envelope.cache_observation = Some(crate::broker::envelope::CacheObservation {
+        served_at: chrono::Utc::now().to_rfc3339(),
+        freshness: freshness.into(),
+        age_ms,
+        identity: identity.into(),
+    });
     envelope.warnings = warnings;
-    envelope
+    Ok(envelope)
 }
 
 /// Writes a freshly-fetched snapshot to the cache as JSON and returns the
@@ -202,8 +204,17 @@ where
     Snapshot: serde::Serialize,
 {
     let json = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
-    store::put_snapshot(conn, &row.id, scope.scope_name(), scope_key, &json).map_err(|e| e.message)?;
-    Ok(ResultEnvelope::ok(render(&snapshot), BrokerSource::AdminRest))
+    let observed_at = now_ms();
+    if !store::put_snapshot_if_current(conn, row, scope.scope_name(), scope_key, &json, observed_at)
+        .map_err(|e| e.message)?
+    {
+        return Ok(obsolete_response());
+    }
+    let mut envelope = ResultEnvelope::ok(render(&snapshot), BrokerSource::AdminRest);
+    envelope.observed_at = chrono::DateTime::from_timestamp_millis(observed_at)
+        .ok_or_else(|| "observation timestamp is outside RFC3339 range".to_string())?
+        .to_rfc3339();
+    Ok(envelope)
 }
 
 /// Same as `cache_and_build_envelope`, plus a warning naming the corrupt
@@ -222,9 +233,346 @@ where
     Snapshot: serde::Serialize,
 {
     let mut envelope = cache_and_build_envelope(conn, row, scope, scope_key, snapshot, render)?;
-    envelope.warnings.push(format!(
+    if envelope.data.is_some() {
+        envelope.warnings.push(format!(
         "The cached {} list entry was unreadable ({parse_error}) and was discarded; showing a fresh read from the broker.",
         scope.subject()
     ));
+    }
     Ok(envelope)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::broker::envelope::BrokerErrorCode;
+
+    fn row() -> ConnectionRow {
+        ConnectionRow {
+            id: "cache-test".into(),
+            kind: "pulsar".into(),
+            environment_kind: "unknown".into(),
+            config_version: 1,
+            name: "Fixture".into(),
+            color: "blue".into(),
+            admin_url: "http://fixture.invalid".into(),
+            broker_url: "pulsar://fixture.invalid:6650".into(),
+            auth_type: "jwt".into(),
+            secret_handle_id: Some("conn:cache-test".into()),
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only: true,
+            tls_verify: true,
+            tls_ca_path: None,
+            timeout_ms: 1000,
+            last_status: "unknown".into(),
+            last_checked_at: None,
+            broker_version: None,
+            capabilities_json: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+    fn db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        store::upsert_connection(&conn, &row()).unwrap();
+        conn
+    }
+    fn failure() -> BrokerError {
+        BrokerError {
+            code: BrokerErrorCode::SourceUnavailable,
+            message: "fixture refresh failed".into(),
+            retryable: true,
+        }
+    }
+    fn stamp(conn: &Connection, key: &str, timestamp: i64) {
+        store::put_snapshot(conn, "cache-test", "tenants", key, r#"["original"]"#).unwrap();
+        conn.execute(
+            "UPDATE broker_topology_snapshots SET observed_at=?1",
+            [timestamp],
+        )
+        .unwrap();
+    }
+    #[tokio::test]
+    async fn cached_original_observation_survives_fresh_stale_and_failed_refresh() {
+        for (offset, refresh) in [
+            (1000, false),
+            (400_000, false),
+            (400_000, true),
+            (1000, true),
+        ] {
+            let conn = db();
+            let row = row();
+            let key = cache::tenant_scope_key(&row);
+            let original = now_ms() - offset;
+            stamp(&conn, &key, original);
+            let envelope = read_through_cache::<Vec<String>, _, _, _>(
+                conn,
+                &row,
+                CacheScope::Tenants,
+                &key,
+                refresh,
+                async { Err(failure()) },
+                Clone::clone,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                envelope.data.as_ref().unwrap(),
+                &vec!["original".to_string()]
+            );
+            assert_eq!(
+                chrono::DateTime::parse_from_rfc3339(&envelope.observed_at)
+                    .unwrap()
+                    .timestamp_millis(),
+                original
+            );
+            let wire = serde_json::to_value(&envelope).unwrap();
+            assert_eq!(wire["cacheObservation"]["identity"], key);
+            assert_eq!(
+                wire["cacheObservation"]["freshness"],
+                if offset > 300_000 { "stale" } else { "fresh" }
+            );
+            assert!(wire["cacheObservation"]["ageMs"].as_u64().unwrap() >= offset as u64);
+            if refresh {
+                assert!(envelope
+                    .warnings
+                    .iter()
+                    .any(|w| w.contains("fixture refresh failed")));
+            }
+        }
+    }
+    #[tokio::test]
+    async fn future_snapshot_is_skewed_including_failed_refresh() {
+        for refresh in [false, true] {
+            let conn = db();
+            let row = row();
+            let key = cache::tenant_scope_key(&row);
+            let original = now_ms() + 60_000;
+            stamp(&conn, &key, original);
+            let envelope = read_through_cache::<Vec<String>, _, _, _>(
+                conn,
+                &row,
+                CacheScope::Tenants,
+                &key,
+                refresh,
+                async { Err(failure()) },
+                Clone::clone,
+            )
+            .await
+            .unwrap();
+            let wire = serde_json::to_value(&envelope).unwrap();
+            assert_eq!(wire["cacheObservation"]["freshness"], "skewed");
+            assert!(wire["cacheObservation"]["ageMs"].is_null());
+            assert_eq!(
+                chrono::DateTime::parse_from_rfc3339(&envelope.observed_at)
+                    .unwrap()
+                    .timestamp_millis(),
+                original
+            );
+            assert!(envelope.warnings.iter().any(|w| w.contains("clock")));
+        }
+    }
+    #[tokio::test]
+    async fn same_handle_rotation_and_display_save_miss_old_snapshot() {
+        for display_only in [false, true] {
+            let conn = db();
+            let old = row();
+            let old_key = cache::tenant_scope_key(&old);
+            stamp(&conn, &old_key, now_ms());
+            let mut current = old.clone();
+            current.config_version += 1;
+            if display_only {
+                current.name = "renamed".into();
+            }
+            store::upsert_connection(&conn, &current).unwrap();
+            let key = cache::tenant_scope_key(&current);
+            assert_eq!(
+                cache::environment_fingerprint(&old),
+                cache::environment_fingerprint(&current)
+            );
+            assert_ne!(old_key, key);
+            assert!(store::get_snapshot(&conn, &current.id, "tenants", &key)
+                .unwrap()
+                .is_none());
+            let envelope = read_through_cache::<Vec<String>, _, _, _>(
+                conn,
+                &current,
+                CacheScope::Tenants,
+                &key,
+                false,
+                async { Ok(vec!["new revision".into()]) },
+                Clone::clone,
+            )
+            .await
+            .unwrap();
+            assert_eq!(envelope.data.unwrap(), vec!["new revision".to_string()]);
+            assert_eq!(envelope.source, BrokerSource::AdminRest);
+        }
+    }
+    #[tokio::test]
+    async fn old_async_completion_does_not_rewrite_cache_after_revision_save() {
+        let path = std::env::temp_dir().join(format!(
+            "penguin-cache-revision-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let conn = Connection::open(&path).unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let old = row();
+        store::upsert_connection(&conn, &old).unwrap();
+        let key = cache::tenant_scope_key(&old);
+        let fetch = async {
+            let writer = Connection::open(&path).unwrap();
+            let mut current = old.clone();
+            current.config_version += 1;
+            store::upsert_connection(&writer, &current).unwrap();
+            Ok(vec!["obsolete".to_string()])
+        };
+        let envelope = read_through_cache::<Vec<String>, _, _, _>(
+            conn,
+            &old,
+            CacheScope::Tenants,
+            &key,
+            false,
+            fetch,
+            Clone::clone,
+        )
+        .await
+        .unwrap();
+        let check = Connection::open(&path).unwrap();
+        assert!(store::get_snapshot(&check, &old.id, "tenants", &key)
+            .unwrap()
+            .is_none());
+        assert!(envelope.data.is_none());
+        assert_eq!(
+            store::get_connection(&check, &old.id)
+                .unwrap()
+                .unwrap()
+                .config_version,
+            2
+        );
+        drop(check);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[tokio::test]
+    async fn saved_revision_rejects_old_cached_read_and_failed_refresh_fallback() {
+        for during_fetch in [false, true] {
+            let path = std::env::temp_dir().join(format!(
+                "penguin-cache-late-fallback-{}.sqlite",
+                uuid::Uuid::new_v4()
+            ));
+            let conn = Connection::open(&path).unwrap();
+            crate::db::apply_schema(&conn).unwrap();
+            let old = row();
+            store::upsert_connection(&conn, &old).unwrap();
+            let key = cache::tenant_scope_key(&old);
+            let timestamp = now_ms() - 400_000;
+            stamp(&conn, &key, timestamp);
+            let mut current = old.clone();
+            current.config_version = 2;
+            if !during_fetch {
+                store::upsert_connection(&conn, &current).unwrap();
+            }
+            let fetch = async {
+                assert!(
+                    during_fetch,
+                    "old cached read must be rejected without starting a fetch"
+                );
+                let writer = Connection::open(&path).unwrap();
+                store::upsert_connection(&writer, &current).unwrap();
+                Err(failure())
+            };
+            let envelope = read_through_cache::<Vec<String>, _, _, _>(
+                conn,
+                &old,
+                CacheScope::Tenants,
+                &key,
+                during_fetch,
+                fetch,
+                Clone::clone,
+            )
+            .await
+            .unwrap();
+            assert!(envelope.data.is_none());
+            assert_eq!(envelope.error.unwrap().code, BrokerErrorCode::Conflict);
+            let check = Connection::open(&path).unwrap();
+            assert_eq!(
+                store::get_snapshot(&check, &old.id, "tenants", &key)
+                    .unwrap()
+                    .unwrap(),
+                (r#"["original"]"#.into(), timestamp)
+            );
+            assert!(store::get_snapshot(
+                &check,
+                &current.id,
+                "tenants",
+                &cache::tenant_scope_key(&current)
+            )
+            .unwrap()
+            .is_none());
+            drop(check);
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn corrupt_snapshot_self_heals_and_failed_refresh_is_repeatable() {
+        let conn = db();
+        let row = row();
+        let key = cache::tenant_scope_key(&row);
+        store::put_snapshot(&conn, &row.id, "tenants", &key, "invalid-json").unwrap();
+        let envelope = read_through_cache::<Vec<String>, _, _, _>(
+            conn,
+            &row,
+            CacheScope::Tenants,
+            &key,
+            false,
+            async { Ok(vec!["recovered".into()]) },
+            Clone::clone,
+        )
+        .await
+        .unwrap();
+        assert_eq!(envelope.data.unwrap(), vec!["recovered".to_string()]);
+        assert_eq!(envelope.source, BrokerSource::AdminRest);
+        assert!(envelope.warnings.iter().any(|w| w.contains("unreadable")));
+        let path = std::env::temp_dir().join(format!(
+            "penguin-cache-fallback-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let seed = Connection::open(&path).unwrap();
+        crate::db::apply_schema(&seed).unwrap();
+        store::upsert_connection(&seed, &row).unwrap();
+        let original = now_ms() - 400_000;
+        stamp(&seed, &key, original);
+        drop(seed);
+        for _ in 0..2 {
+            let envelope = read_through_cache::<Vec<String>, _, _, _>(
+                Connection::open(&path).unwrap(),
+                &row,
+                CacheScope::Tenants,
+                &key,
+                true,
+                async { Err(failure()) },
+                Clone::clone,
+            )
+            .await
+            .unwrap();
+            assert_eq!(envelope.source, BrokerSource::Cache);
+            assert_eq!(
+                chrono::DateTime::parse_from_rfc3339(&envelope.observed_at)
+                    .unwrap()
+                    .timestamp_millis(),
+                original
+            );
+            let check = Connection::open(&path).unwrap();
+            assert_eq!(
+                store::get_snapshot(&check, &row.id, "tenants", &key)
+                    .unwrap()
+                    .unwrap(),
+                (r#"["original"]"#.to_string(), original)
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }

@@ -25,10 +25,12 @@
 // follows (Phase A final review, finding 3). Before that fix `report` was
 // only cleared when `invoke` threw, so an error *envelope* on a refresh
 // left the previous report on screen next to the new error.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OverviewReport, ResultEnvelope } from "@penguin/broker-contracts";
 import { getOverview } from "@/lib/broker-client";
 import type { DataTableState } from "@/components/ui/data-table-types";
+import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
+import { usePageActivity } from "./usePageActivity";
 
 export interface UseBrokerOverviewResult {
   report: OverviewReport | null;
@@ -39,6 +41,7 @@ export interface UseBrokerOverviewResult {
    *  `"ready"`/`"empty"`/`"loading"`/`"error"`. */
   warnings: string[];
   refresh: () => void;
+  envelope: ResultEnvelope<OverviewReport> | null;
 }
 
 interface DerivedResult {
@@ -64,14 +67,29 @@ export function deriveOverviewResult(envelope: ResultEnvelope<OverviewReport>): 
   return { state: envelope.data.topicsSampled === 0 ? "empty" : "ready", warnings: [] };
 }
 
-export function useBrokerOverview(connectionId: string | null | undefined): UseBrokerOverviewResult {
+export interface UseBrokerOverviewOptions { enabled?: boolean; configVersion?: number; environmentFingerprint?: string | null; }
+export function useBrokerOverview(connectionId: string | null | undefined, options: UseBrokerOverviewOptions = {}): UseBrokerOverviewResult {
+  const { enabled = true, configVersion, environmentFingerprint } = options;
+  const pageActive = usePageActivity();
+  const sequence = useRef(0);
+  const eligible = useRef(false);
+  eligible.current = enabled && pageActive;
+  const identity = brokerReadKey("broker_get_overview", { connectionId: connectionId ?? "", configVersion, environmentFingerprint });
+  const currentIdentity = useRef(identity);
+  currentIdentity.current = identity;
+  const [resultIdentity, setResultIdentity] = useState(identity);
+  const [envelope, setEnvelope] = useState<ResultEnvelope<OverviewReport> | null>(null);
   const [report, setReport] = useState<OverviewReport | null>(null);
   const [state, setState] = useState<DataTableState>("loading");
   const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
   const [warnings, setWarnings] = useState<string[]>([]);
 
-  const fetchOverview = useCallback(async () => {
+  const fetchOverview = useCallback(async (force = false) => {
+    const request = ++sequence.current;
+    if (!eligible.current) return;
+    const lease = { eligible: () => eligible.current && currentIdentity.current === identity && sequence.current === request };
     if (!connectionId) {
+      setResultIdentity(identity);
       setReport(null);
       setErrorMessage(undefined);
       setWarnings([]);
@@ -80,7 +98,10 @@ export function useBrokerOverview(connectionId: string | null | undefined): UseB
     }
     setState("loading");
     try {
-      const envelope = await getOverview(connectionId);
+      const envelope = await withBrokerRead(brokerReadKey("broker_get_overview", { connectionId, configVersion, environmentFingerprint }, { force }), () => getOverview(connectionId), lease);
+      if (!lease.eligible()) return;
+      setResultIdentity(identity);
+      setEnvelope(envelope);
       // A broker failure that still yields a usable sample is a partial
       // success (rule 3, task-14-brief.md) — `report` is populated from
       // `data` whenever it is present, independently of `warnings`.
@@ -97,20 +118,39 @@ export function useBrokerOverview(connectionId: string | null | undefined): UseB
       setErrorMessage(result.errorMessage);
       setWarnings(result.warnings);
     } catch (err) {
+      if (err instanceof BrokerReadSupersededError || !lease.eligible()) return;
+      setResultIdentity(identity);
+      setEnvelope(null);
       setReport(null);
       setState("error");
       setErrorMessage(err instanceof Error ? err.message : String(err));
       setWarnings([]);
     }
-  }, [connectionId]);
+  }, [connectionId, configVersion, environmentFingerprint, identity]);
 
   useEffect(() => {
-    void fetchOverview();
-  }, [fetchOverview]);
+    sequence.current += 1;
+    setResultIdentity(identity);
+    setReport(null); setEnvelope(null); setWarnings([]); setErrorMessage(undefined);
+    setState(connectionId ? "loading" : "empty");
+    if (enabled && pageActive) void fetchOverview();
+    return () => { sequence.current += 1; };
+  }, [fetchOverview, connectionId, enabled, pageActive]);
 
   const refresh = useCallback(() => {
-    void fetchOverview();
+    void fetchOverview(true);
   }, [fetchOverview]);
 
-  return { report, state, errorMessage, warnings, refresh };
+  // Accepted state belongs to its exact connection revision. A passive reset
+  // runs after commit, so synchronously mask every old field in the first
+  // render for a new identity as well as guarding late asynchronous results.
+  const identityMatches = resultIdentity === identity;
+  return {
+    report: identityMatches ? report : null,
+    envelope: identityMatches ? envelope : null,
+    state: identityMatches ? state : connectionId ? "loading" : "empty",
+    errorMessage: identityMatches ? errorMessage : undefined,
+    warnings: identityMatches ? warnings : [],
+    refresh,
+  };
 }

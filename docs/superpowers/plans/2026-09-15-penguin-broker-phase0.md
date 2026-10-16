@@ -1,5 +1,7 @@
 # Penguin Broker Phase 0 Implementation Plan
 
+> **历史执行计划**：本文件保留最初的 Phase 0 实施步骤和旧阶段映射，不是当前待办清单。当前状态、证据和下一阶段入口以 [`pulsar-panel-progress.md`](../../pulsar-panel-progress.md) 与 [`penguin-pulsar-panel-conformance.md`](../specs/2026-09-16-penguin-pulsar-panel-conformance.md) 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Build the Broker module's foundation in penguin-app while empirically validating every assumption that Phases A–F depend on, so no later phase starts on an unverified premise.

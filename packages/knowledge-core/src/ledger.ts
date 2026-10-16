@@ -1,8 +1,10 @@
 import {
   appendFileSync,
   closeSync,
+  constants,
   existsSync,
   fsyncSync,
+  ftruncateSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -14,6 +16,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import { canonicalJson, sha256Hex } from "./canonical.js";
+import { OwnedStorage } from "./owned-storage.js";
 
 export type LedgerOrigin =
   | "parser"
@@ -21,6 +24,8 @@ export type LedgerOrigin =
   | "ai"
   | "import"
   | "system"
+  // Transport/gateway identity, not an authenticated human or AI principal.
+  | "mcp"
   | `plugin:${string}`;
 export type LedgerMethod = "EXTRACTED" | "INFERRED" | "ASSERTED";
 
@@ -36,7 +41,8 @@ export interface LedgerEventInput {
   type: string;
   origin: LedgerOrigin;
   method: LedgerMethod;
-  actor: { type: "user" | "ai" | "system"; id: string };
+  /** "mcp" identifies the transport/gateway, not an authenticated principal. */
+  actor: { type: "user" | "ai" | "system" | "mcp"; id: string };
   target?: LedgerTarget;
   payload?: Record<string, unknown>;
   provenance?: Record<string, unknown>;
@@ -63,11 +69,18 @@ export interface LedgerReadResult {
 // 任何一行校验失败（JSON 解析 / checksum / seq 断号）即在该行停止，
 // 返回之前的完整前缀，并报告截断位置与原因——绝不静默丢弃中间行再继续。
 export function readLedgerFile(path: string): LedgerReadResult {
-  if (!existsSync(path)) {
+  const guard = OwnedStorage.fromEnvironment({ ledgerPath: path });
+  let raw: string | null;
+  try { guard?.checkPersistence(); raw = guard ? guard.read(path) : (existsSync(path) ? readFileSync(path, 'utf8') : null); }
+  finally { guard?.close(); }
+  if (raw === null) {
     return { events: [], truncatedAtLine: null, truncatedReason: null };
   }
+  return parseLedger(raw);
+}
+
+function parseLedger(raw: string): LedgerReadResult {
   const events: LedgerEvent[] = [];
-  const raw = readFileSync(path, "utf8");
   const lines = raw.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -110,21 +123,28 @@ export function readLedgerFile(path: string): LedgerReadResult {
 
 // 跨进程文件锁（spec §8.3）：app 和 CLI 可能同时追加账本。
 // 「读 lastSeq → 写行 → fsync」必须整体在锁内，否则 seq 会分叉。
-function acquireLock(lockPath: string, timeoutMs = 5000): void {
+function acquireLock(lockPath: string, timeoutMs = 5000, guard?: OwnedStorage | null): { identity: ReturnType<OwnedStorage['fileIdentity']>; fd: number | null } {
   const start = Date.now();
   for (;;) {
     try {
-      closeSync(openSync(lockPath, "wx"));
-      return;
+      if (guard) {
+        const fd = guard.openFile(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL);
+        return { identity: guard.descriptorIdentity(fd), fd };
+      }
+      closeSync(openSync(lockPath, 'wx'));
+      return { identity: null, fd: null };
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
       try {
         // 持锁进程崩溃的残留锁：超过 30s 视为死锁残骸，清掉重试
-        if (Date.now() - statSync(lockPath).mtimeMs > 30_000) {
-          unlinkSync(lockPath);
+        const recorded = guard?.fileIdentity(lockPath);
+        const stat = guard ? guard.checkFile(lockPath) : statSync(lockPath);
+        if (stat && Date.now() - Number(stat.mtimeMs) > 30_000) {
+          if (guard && recorded) guard.unlinkBound(lockPath, recorded); else unlinkSync(lockPath);
           continue;
         }
-      } catch {
+      } catch (error) {
+        if (guard && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
         continue; // 锁文件在检查间隙被释放，直接重试
       }
       if (Date.now() - start > timeoutMs) {
@@ -160,22 +180,48 @@ function writeAll(fd: number, data: string): void {
 // 同一物理行上、或落在损坏行之后——两种情况下 readLedgerFile 都会在坏行停止，
 // 使新写入的不可再生知识在重放/重建时静默蒸发（终审 Critical）。
 // 说明：全文件按行校验的成本是 O(n)，但只在检测到损坏时才重写；正常 append
-// 只多一次 readLedgerFile（与原先 readLastSeqUnderLock 同为一次全文件读）。
-function repairToValidPrefix(path: string, truncatedAtLine: number): void {
-  const lines = readFileSync(path, "utf8").split("\n");
+// 在普通模式保持一次前缀读取；owned 路径在变更边界额外核对原始字节快照（同为 O(n)）。
+function repairToValidPrefix(path: string, truncatedAtLine: number, guard?: OwnedStorage | null, checkLock: () => void = () => {}, checkSnapshot: (written?: Buffer) => void = () => {}, capturedInput: Buffer | null = null): void {
+  if (guard && capturedInput === null) throw new Error('owned ledger repair requires captured input');
+  // Owned seq, valid prefix and corrupt archive share one immutable input.
+  const lines = (guard ? capturedInput!.toString('utf8') : readFileSync(path, "utf8")).split("\n");
   const keep = lines.slice(0, truncatedAtLine - 1);
   const corrupt = lines.slice(truncatedAtLine - 1).join("\n");
   if (corrupt.trim()) {
-    try {
-      appendFileSync(
-        path + ".corrupt",
-        `--- repaired ${new Date().toISOString()} (from line ${truncatedAtLine}) ---\n${corrupt}\n`,
-      );
-    } catch {
-      // 存档失败不阻塞修复：账本一致性优先于取证副本
+    if (guard) {
+      const archive = `--- repaired ${new Date().toISOString()} (from line ${truncatedAtLine}) ---\n${corrupt}\n`;
+      checkLock(); checkSnapshot();
+      const fd = guard.openFile(path + '.corrupt', constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND);
+      try {
+        guard.checkBound(path + '.corrupt', fd); checkLock(); checkSnapshot();
+        writeAll(fd, archive); fsyncSync(fd);
+        guard.checkBound(path + '.corrupt', fd); checkLock();
+      }
+      finally { closeSync(fd); }
+    } else {
+      try {
+        appendFileSync(
+          path + ".corrupt",
+          `--- repaired ${new Date().toISOString()} (from line ${truncatedAtLine}) ---\n${corrupt}\n`,
+        );
+      } catch {
+        // 存档失败不阻塞修复：账本一致性优先于取证副本
+      }
     }
   }
-  writeFileSync(path, keep.length > 0 ? keep.join("\n") + "\n" : "");
+  const prefix = keep.length > 0 ? keep.join("\n") + "\n" : "";
+  if (guard) {
+    // No O_TRUNC until both opened handle and named identity are validated.
+    checkLock(); checkSnapshot();
+    const fd = guard.openFile(path, constants.O_WRONLY);
+    try {
+      guard.checkBound(path, fd); checkLock(); checkSnapshot(); ftruncateSync(fd, 0);
+      guard.checkBound(path, fd); checkLock(); checkSnapshot(Buffer.alloc(0));
+      writeAll(fd, prefix); fsyncSync(fd);
+      guard.checkBound(path, fd); checkLock(); checkSnapshot(Buffer.from(prefix, "utf8"));
+    }
+    finally { closeSync(fd); }
+  } else writeFileSync(path, prefix);
 }
 
 export class Ledger {
@@ -191,14 +237,37 @@ export class Ledger {
     input: LedgerEventInput,
     now: () => string = () => new Date().toISOString(),
   ): LedgerEvent {
-    mkdirSync(dirname(this.path), { recursive: true });
+    const guard = OwnedStorage.fromEnvironment({ ledgerPath: this.path });
     const lockPath = this.path + ".lock";
-    acquireLock(lockPath);
+    let lockIdentity: ReturnType<OwnedStorage['fileIdentity']> = null;
+    let lockFd: number | null = null;
+    let acquired = false;
     try {
+      guard?.checkPersistence();
+      if (!guard) mkdirSync(dirname(this.path), { recursive: true });
+      const lock = acquireLock(lockPath, 5000, guard);
+      lockIdentity = lock.identity;
+      lockFd = lock.fd;
+      acquired = true;
+      const checkLock = (): void => {
+        if (guard && lockFd !== null) guard.checkBound(lockPath, lockFd);
+      };
       // 锁内读一次有效前缀：拿 lastSeq，并在检测到坏尾时先修复，保证新事件
       // 落在一个连续有效的账本尾部。
-      const read = readLedgerFile(this.path);
-      if (read.truncatedAtLine !== null) {
+      const capturedInput = guard ? guard.readBytes(this.path) : null;
+      let snapshot = capturedInput;
+      const read = guard ? parseLedger(capturedInput?.toString('utf8') ?? '') : readLedgerFile(this.path);
+      const checkSnapshot = (written?: Buffer): void => {
+        if (!guard) return;
+        // Advance only to bytes this append itself just created or wrote.
+        // Never accept freshly observed unknown contents as a new baseline.
+        if (written !== undefined) snapshot = written;
+        const current = guard.readBytes(this.path);
+        if (snapshot === null ? current !== null : current === null || !snapshot.equals(current)) {
+          throw Object.assign(new Error('LEDGER_SNAPSHOT_CHANGED: ledger changed during append'), { code: 'LEDGER_SNAPSHOT_CHANGED' });
+        }
+      };
+      if (read.truncatedAtLine !== null && !guard) {
         repairToValidPrefix(this.path, read.truncatedAtLine);
       }
       const lastSeq =
@@ -216,19 +285,43 @@ export class Ledger {
         provenance: normalizeJson(input.provenance ?? {}),
       };
       const event: LedgerEvent = { ...body, checksum: eventChecksum(body) };
-      const fd = openSync(this.path, "a");
+      // Close over the disk bytes before checking the lock: now(), getters,
+      // normalization and final toJSON can all run caller-controlled code.
+      // Owned repair must also wait until those callbacks have finished.
+      const line = JSON.stringify(event) + "\n";
+      if (guard && read.truncatedAtLine !== null) {
+        checkLock(); checkSnapshot();
+        repairToValidPrefix(this.path, read.truncatedAtLine, guard, checkLock, checkSnapshot, capturedInput);
+      }
+      checkLock(); checkSnapshot();
+      const fd = guard ? guard.openFile(this.path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND) : openSync(this.path, "a");
       try {
-        writeAll(fd, JSON.stringify(event) + "\n");
+        guard?.checkBound(this.path, fd); checkLock();
+        // An absent ledger was created empty by this open, before append.
+        checkSnapshot(snapshot === null ? Buffer.alloc(0) : undefined);
+        writeAll(fd, line);
         fsyncSync(fd);
+        guard?.checkBound(this.path, fd); checkLock();
       } finally {
         closeSync(fd);
       }
       return event;
     } finally {
       try {
-        unlinkSync(lockPath);
-      } catch {
-        // 锁已被 stale 清理逻辑移除——无害
+        if (acquired && guard && lockIdentity) guard.unlinkBound(lockPath, lockIdentity);
+        else if (acquired) {
+          try {
+            unlinkSync(lockPath);
+          } catch {
+            // 锁已被 stale 清理逻辑移除——无害
+          }
+        }
+      } finally {
+        try {
+          if (lockFd !== null) closeSync(lockFd);
+        } finally {
+          guard?.close();
+        }
       }
     }
   }

@@ -129,6 +129,7 @@ async function loadVaultLarkModule() {
       export const useAppStore = { getState: () => state };
     `),
     "@/lib/sidecar": dataUrl('export const NODE_PATH_SETUP = "";'),
+    "@/lib/owned-child": dataUrl("export const getOwnedChildContext = async () => null; export const runOwnedLark = () => { throw new Error('unexpected owned branch'); };"),
     "./vault-storage": dataUrl(`
       export function parseVaultJson() { return { success: true, projects: [] }; }
       export function persistVaultToDisk() { return { success: true }; }

@@ -18,9 +18,19 @@ fn real_fixture() -> serde_json::Value {
 fn parses_the_real_captured_stats() {
     let stats = parse_topic_stats(&real_fixture()).expect("parses");
     // fpms_topup carries exactly these two subscriptions on the user's broker.
-    let names: Vec<_> = stats.subscriptions.iter().map(|s| s.name.as_str()).collect();
-    assert!(names.contains(&"rg_deposit_accumulate_LOCAL"), "got {names:?}");
-    assert!(names.contains(&"anti_addiction_deposit_limit_fpmsnt"), "got {names:?}");
+    let names: Vec<_> = stats
+        .subscriptions
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert!(
+        names.contains(&"rg_deposit_accumulate_LOCAL"),
+        "got {names:?}"
+    );
+    assert!(
+        names.contains(&"anti_addiction_deposit_limit_fpmsnt"),
+        "got {names:?}"
+    );
 }
 
 #[test]
@@ -40,13 +50,17 @@ fn a_wrong_type_is_an_error_not_a_silent_zero() {
     raw["subscriptions"]["rg_deposit_accumulate_LOCAL"]["msgBacklog"] =
         serde_json::json!("not a number");
     let err = parse_topic_stats(&raw).expect_err("must not coerce to zero");
-    assert_eq!(err.code, crate::broker::envelope::BrokerErrorCode::MalformedResponse);
+    assert_eq!(
+        err.code,
+        crate::broker::envelope::BrokerErrorCode::MalformedResponse
+    );
     // The message must name the offending field, not just report "some
     // field somewhere was the wrong type" — with subscriptions keyed by
     // name and a nested consumers array, a path-less message tells a
     // diagnosing engineer nothing about where to look.
     assert!(
-        err.message.contains("subscriptions.rg_deposit_accumulate_LOCAL.msgBacklog"),
+        err.message
+            .contains("subscriptions.rg_deposit_accumulate_LOCAL.msgBacklog"),
         "message did not name the offending path: {}",
         err.message
     );
@@ -104,9 +118,15 @@ fn blocked_on_unacked_is_carried_through_verbatim() {
         "blockedConsumerOnUnackedMsgs": true
     }]);
     let stats = parse_topic_stats(&raw).expect("parses");
-    let sub = stats.subscriptions.iter()
-        .find(|s| s.name == "rg_deposit_accumulate_LOCAL").unwrap();
-    assert_eq!(sub.consumers.as_ref().unwrap()[0].blocked_on_unacked_msgs, Some(true));
+    let sub = stats
+        .subscriptions
+        .iter()
+        .find(|s| s.name == "rg_deposit_accumulate_LOCAL")
+        .unwrap();
+    assert_eq!(
+        sub.consumers.as_ref().unwrap()[0].blocked_on_unacked_msgs,
+        Some(true)
+    );
 }
 
 /// Strengthens the inherited test above: that test only proves an
@@ -126,7 +146,10 @@ fn blocked_on_unacked_is_none_when_absent_not_defaulted_to_false() {
         .iter()
         .find(|s| s.name == "rg_deposit_accumulate_LOCAL")
         .unwrap();
-    assert_eq!(sub.consumers.as_ref().unwrap()[0].blocked_on_unacked_msgs, None);
+    assert_eq!(
+        sub.consumers.as_ref().unwrap()[0].blocked_on_unacked_msgs,
+        None
+    );
 }
 
 /// `msgRateOut` is the delivery signal Task 7's anomaly derivation reads
@@ -186,7 +209,10 @@ fn an_unknown_field_inside_a_consumer_does_not_break_the_parse() {
         .iter()
         .find(|s| s.name == "rg_deposit_accumulate_LOCAL")
         .unwrap();
-    assert_eq!(sub.consumers.as_ref().unwrap()[0].consumer_name.as_deref(), Some("probe"));
+    assert_eq!(
+        sub.consumers.as_ref().unwrap()[0].consumer_name.as_deref(),
+        Some("probe")
+    );
     assert_eq!(sub.consumers.as_ref().unwrap()[0].unacked_messages, Some(7));
 }
 
@@ -247,7 +273,10 @@ fn parsed_stats_carry_the_actual_request_scope() {
 fn topic_stats_request_scope_matches_the_shipped_scope_fixture_the_ts_side_reads() {
     let raw = include_str!("../../tests/fixtures/broker/shipped-stats-request-scope.json");
     let fixture: serde_json::Value = serde_json::from_str(raw).expect("fixture is valid JSON");
-    assert_eq!(serde_json::to_value(TOPIC_STATS_REQUEST_SCOPE).unwrap(), fixture);
+    assert_eq!(
+        serde_json::to_value(TOPIC_STATS_REQUEST_SCOPE).unwrap(),
+        fixture
+    );
 }
 
 /// Task 3: a `u64` counter above JS's safe-integer ceiling (2^53 - 1 =
@@ -310,4 +339,285 @@ fn a_missing_u64_counter_serialises_as_null_not_a_string_or_zero() {
     assert!(json.contains("\"msgInCounter\":null"), "got: {json}");
     assert!(json.contains("\"storageSize\":null"), "got: {json}");
     assert!(json.contains("\"backlogSize\":null"), "got: {json}");
+}
+
+#[test]
+fn a_large_future_json_field_does_not_break_stats_parsing() {
+    // Pulsar can add fields without notice. Keep a reasonably large fixture
+    // in this contract test so the parser is exercised against a realistic
+    // response envelope, not only tiny hand-written JSON values. This proves
+    // tolerance and bounded failure behaviour; it is not a claim about live
+    // Broker memory limits.
+    let mut raw = real_fixture();
+    raw["futureLargeField"] = serde_json::Value::String("x".repeat(256 * 1024));
+    let encoded = serde_json::to_vec(&raw).expect("large fixture serialises");
+    assert!(encoded.len() > 256 * 1024);
+    let decoded: serde_json::Value = serde_json::from_slice(&encoded).expect("fixture parses");
+    assert!(parse_topic_stats(&decoded).is_ok());
+}
+
+#[test]
+fn publishers_are_preserved_and_missing_publishers_are_not_rendered_as_empty() {
+    // This is a local `synthetic-unverified` fixture. It pins the B1 parser
+    // contract only; it is not a claim about any target Broker version.
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/broker/observe-b1/topic-stats-publishers-synthetic-unverified.json"
+    ))
+    .expect("synthetic-unverified publishers fixture is valid JSON");
+    let stats = parse_topic_stats(&raw).expect("publisher fixture parses");
+    let wire = serde_json::to_value(&stats).expect("stats serialise");
+    assert_eq!(wire["publishers"][0]["producerName"], "producer-a");
+    assert_eq!(wire["publishers"][0]["msgRateIn"], 1.25);
+
+    let mut missing = raw;
+    missing
+        .as_object_mut()
+        .expect("fixture root is an object")
+        .remove("publishers");
+    let missing_stats = parse_topic_stats(&missing).expect("missing publishers stays parseable");
+    let missing_wire = serde_json::to_value(&missing_stats).expect("stats serialise");
+    assert!(
+        missing_wire["publishers"].is_null(),
+        "missing publishers must stay unknown, not become an empty array: {missing_wire}"
+    );
+}
+
+#[test]
+fn topic_detail_fields_and_publisher_identity_are_preserved_without_defaults() {
+    let raw = serde_json::json!({
+        "averageMsgSize": 102.4,
+        "msgOutCounter": 9007199254740993_u64,
+        "ownerBroker": "broker-a",
+        "publishers": [{
+            "producerId": 42,
+            "producerName": "producer-a",
+            "accessMode": "Shared",
+            "address": "pulsar://producer.example:6650",
+            "connectedSince": "2026-09-18T00:00:00Z",
+            "clientVersion": "synthetic",
+            "msgRateIn": 1.25,
+            "msgThroughputIn": 128.0,
+            "averageMsgSize": 102.4,
+            "metadata": {"region": "synthetic"}
+        }],
+        "subscriptions": {}
+    });
+    let stats = parse_topic_stats(&raw).expect("detail fields should parse");
+    assert_eq!(stats.average_msg_size, Some(102.4));
+    assert_eq!(stats.msg_out_counter, Some(9_007_199_254_740_993));
+    assert_eq!(stats.owner_broker.as_deref(), Some("broker-a"));
+    let publisher = &stats.publishers.as_ref().expect("publisher list")[0];
+    assert_eq!(publisher.producer_id, Some(serde_json::json!(42)));
+    assert_eq!(publisher.access_mode.as_deref(), Some("Shared"));
+    let wire = serde_json::to_value(&stats).expect("detail fields serialize");
+    assert_eq!(wire["msgOutCounter"], "9007199254740993");
+}
+
+#[test]
+fn partition_metadata_and_partitioned_stats_preserve_missing_vs_empty_sections() {
+    let metadata: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/broker/observe-b1/partition-metadata-success-synthetic-unverified.json"
+    ))
+    .expect("synthetic-unverified metadata fixture is valid JSON");
+    let parsed_metadata = parse_topic_partition_metadata(&metadata).expect("metadata parses");
+    assert_eq!(parsed_metadata.partitions, Some(2));
+    assert_eq!(parsed_metadata.deleted, Some(false));
+
+    let empty_stats: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/broker/observe-b1/partitioned-stats-empty-synthetic-unverified.json"
+    ))
+    .expect("synthetic-unverified empty fixture is valid JSON");
+    let parsed_empty = parse_partitioned_topic_stats(&empty_stats, PartitionedStatsMode::Aggregate)
+        .expect("missing sections stay representable");
+    assert_eq!(parsed_empty.partition_count, None);
+    assert_eq!(parsed_empty.aggregate, None);
+    assert_eq!(parsed_empty.per_partition, None);
+
+    let missing_fields: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/broker/observe-b1/partitioned-stats-missing-fields-synthetic-unverified.json"
+    ))
+    .expect("synthetic-unverified missing-fields fixture is valid JSON");
+    let parsed_missing =
+        parse_partitioned_topic_stats(&missing_fields, PartitionedStatsMode::PerPartition)
+            .expect("missing fields stay representable");
+    assert_eq!(parsed_missing.partition_count, None);
+    assert_eq!(
+        parsed_missing.per_partition,
+        Some(std::collections::BTreeMap::new())
+    );
+}
+
+#[test]
+fn partitioned_stats_enforce_the_local_partition_budget_without_truncating() {
+    let mut raw = serde_json::json!({
+        "metadata": { "partitions": PARTITIONED_STATS_MAX_PARTITIONS + 1 }
+    });
+    let error = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect_err("declared partitions above the budget must fail closed");
+    assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+    assert!(error.message.contains("256"));
+
+    raw = serde_json::json!({ "partitions": {} });
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect("an explicit empty partition map is within budget");
+    assert_eq!(parsed.returned_partition_count, Some(0));
+    assert_eq!(
+        parsed.per_partition,
+        Some(std::collections::BTreeMap::new())
+    );
+    assert_eq!(PARTITIONED_STATS_MAX_CONCURRENCY, 1);
+}
+
+#[test]
+fn partitioned_stats_retain_observation_metadata_and_explicit_partial_coverage() {
+    let raw = serde_json::json!({
+        "metadata": { "partitions": 4 },
+        "observation": {
+            "source": "adminRest",
+            "units": {
+                "msgRateIn": "msg/s",
+                "msgThroughputIn": "B/s"
+            },
+            "observedAt": "2026-09-18T00:00:00Z"
+        },
+        "partitions": {
+            "partition-0": { "msgRateIn": 1.0, "subscriptions": {} },
+            "partition-1": { "msgRateIn": 2.0, "subscriptions": {} }
+        },
+        "failedPartitions": ["partition-2", "partition-3"]
+    });
+
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect("explicit partial partition response must remain representable");
+
+    let coverage = parsed.coverage.as_ref().expect("coverage is explicit");
+    assert_eq!(coverage.covered, 2);
+    assert_eq!(coverage.total, 4);
+    assert_eq!(coverage.failed, vec!["partition-2", "partition-3"]);
+    let observation = parsed.observation.as_ref().expect("metadata is explicit");
+    assert_eq!(observation.source, "adminRest");
+    assert_eq!(observation.units["msgRateIn"], "msg/s");
+    assert_eq!(observation.units["msgThroughputIn"], "B/s");
+    assert_eq!(observation.observed_at, "2026-09-18T00:00:00Z");
+    assert!(
+        parsed.aggregate.is_none(),
+        "per-partition mode must not invent aggregate data"
+    );
+}
+
+#[test]
+fn aggregate_stats_preserve_broker_value_and_do_not_sum_partitions() {
+    // Local synthetic-unverified payload; not a claim about the target Broker shape.
+    let raw = serde_json::json!({
+        "metadata": { "partitions": 2 },
+        "observation": {
+            "source": "adminRest",
+            "units": { "msgRateIn": "msg/s" },
+            "observedAt": "2026-09-18T00:00:00Z"
+        },
+        "aggregate": { "msgRateIn": 99.0, "subscriptions": {} },
+        "partitions": {
+            "partition-0": { "msgRateIn": 1.0, "subscriptions": {} },
+            "partition-1": { "msgRateIn": 2.0, "subscriptions": {} }
+        }
+    });
+
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::Aggregate)
+        .expect("aggregate response must parse");
+    assert_eq!(
+        parsed
+            .aggregate
+            .as_ref()
+            .and_then(|stats| stats.msg_rate_in),
+        Some(99.0),
+        "aggregate mode must preserve the broker-provided aggregate, not sum partitions"
+    );
+    assert_eq!(parsed.coverage.as_ref().unwrap().covered, 1);
+    assert_eq!(parsed.coverage.as_ref().unwrap().total, 1);
+    assert_eq!(parsed.observation.as_ref().unwrap().source, "adminRest");
+    assert_eq!(
+        parsed.observation.as_ref().unwrap().units["msgRateIn"],
+        "msg/s"
+    );
+    assert_eq!(parsed.per_partition.as_ref().unwrap().len(), 2);
+}
+
+#[test]
+fn one_failed_partition_reports_partial_coverage_without_synthesizing_aggregate() {
+    // Local synthetic-unverified payload; not a claim about the target Broker shape.
+    let raw = serde_json::json!({
+        "metadata": { "partitions": 3 },
+        "partitions": {
+            "partition-0": { "msgRateIn": 1.0, "subscriptions": {} },
+            "partition-1": { "msgRateIn": 2.0, "subscriptions": {} }
+        },
+        "failedPartitions": ["partition-2"]
+    });
+
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect("single partition failure must remain representable");
+    let coverage = parsed.coverage.as_ref().expect("coverage is explicit");
+    assert_eq!(coverage.covered, 2);
+    assert_eq!(coverage.total, 3);
+    assert_eq!(coverage.failed, vec!["partition-2"]);
+    assert!(
+        parsed.aggregate.is_none(),
+        "per-partition mode must not invent aggregate data"
+    );
+}
+
+#[test]
+fn duplicate_or_empty_failed_partitions_are_malformed() {
+    for failed in [
+        serde_json::json!(["partition-1", "partition-1"]),
+        serde_json::json!([""]),
+    ] {
+        let raw = serde_json::json!({
+            "metadata": { "partitions": 2 },
+            "partitions": {
+                "partition-0": { "msgRateIn": 1.0, "subscriptions": {} }
+            },
+            "failedPartitions": failed
+        });
+        let error = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+            .expect_err("failed partition identities must be unique and non-empty");
+        assert_eq!(error.code, BrokerErrorCode::MalformedResponse);
+    }
+}
+
+#[test]
+fn partitioned_stats_accept_255_and_256_partitions_but_reject_257_without_truncation() {
+    for count in [255usize, 256usize] {
+        let mut partitions = serde_json::Map::new();
+        for index in 0..count {
+            partitions.insert(
+                format!("partition-{index}"),
+                serde_json::json!({ "msgRateIn": 0.0, "subscriptions": {} }),
+            );
+        }
+        let raw = serde_json::json!({
+            "metadata": { "partitions": count },
+            "partitions": partitions
+        });
+        let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+            .expect("budget boundary must be accepted");
+        assert_eq!(parsed.returned_partition_count, Some(count as u32));
+        let coverage = parsed.coverage.as_ref().expect("coverage is explicit");
+        assert_eq!(coverage.covered, count as u64);
+        assert_eq!(coverage.total, count as u64);
+        assert!(coverage.failed.is_empty());
+    }
+
+    let raw = serde_json::json!({ "metadata": { "partitions": 257 } });
+    let error = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect_err("257 partitions must fail closed rather than truncate");
+    assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+}
+
+#[test]
+fn a_counter_reset_has_no_negative_rate_or_fabricated_anomaly_delta() {
+    assert_eq!(counter_rate(Some(100), Some(120), 1_000), Some(20.0));
+    assert_eq!(counter_rate(Some(120), Some(100), 1_000), None);
+    assert_eq!(counter_rate(Some(100), Some(100), 1_000), Some(0.0));
+    assert_eq!(counter_rate(Some(100), Some(120), 0), None);
 }

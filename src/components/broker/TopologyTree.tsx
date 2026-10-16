@@ -40,9 +40,9 @@ export interface TopologyTreeProps {
   state: DataTableState;
   /** Which list(s) `state` describes. A single-element array picks the
    *  specific wording ("No namespaces in this tenant." vs. "No tenants
-   *  found."); omitted or empty falls back to the tenant-oriented default,
-   *  which is also the correct reading for the no-connection/no-tenants
-   *  bootstrap case this tree starts in. */
+   *  found."). Omitted means the pre-selection bootstrap defaults to tenants;
+   *  an explicit empty array means the state is ambiguous and must use
+   *  neutral wording. */
   subjects?: TopologySubject[];
   /** Every warning attached to the current `state` — a stale/skew footnote,
    *  a broker failure's message, a malformed-namespace-entry notice, or any
@@ -74,13 +74,15 @@ function singleSubject(subjects: TopologySubject[] | undefined): TopologySubject
 
 /** Picks the status banner's prefix text for (state, subjects). Named
  *  wording when exactly one subject is known; neutral wording — never
- *  wrong, just less specific — when it isn't. `"partial"` always stays
- *  neutral: `combine()` only reports `"partial"` when both lists
- *  contributed (one failed, one didn't), so there is no single subject to
- *  name in the first place. */
+ *  wrong, just less specific — when it isn't. `"partial"` names the failed
+ *  subject when exactly one list failed; it stays neutral only when the
+ *  caller reports an ambiguous combination. */
 function statusMessage(state: DataTableState, subjects: TopologySubject[] | undefined): string {
   if (state === "partial") {
-    return "Showing partial results — some tenants or namespaces may be missing.";
+    const subject = singleSubject(subjects);
+    return subject
+      ? `Showing partial results — some ${subject} may be missing.`
+      : "Showing partial results — some tenants or namespaces may be missing.";
   }
   const subject = singleSubject(subjects);
   switch (state) {
@@ -200,8 +202,8 @@ function StatusRegion({
       <p>{message}</p>
       {warnings.length > 0 && (
         <ul className="mt-0.5 list-disc pl-4">
-          {warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
+          {warnings.map((warning, index) => (
+            <li key={`${warning}-${index}`}>{warning}</li>
           ))}
         </ul>
       )}

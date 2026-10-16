@@ -1,11 +1,13 @@
 //! Serializes `Option<u64>` as a decimal *string* on the wire instead of a
 //! bare JSON number.
 //!
-//! Five fields cross the Tauri IPC boundary as `u64` counters that can
+//! Eight fields cross the Tauri IPC boundary as `u64` values that can
 //! legitimately reach into the tens of quintillions on a long-lived,
-//! high-traffic topic (`msg_in_counter`, `storage_size`, `backlog_size` in
-//! `broker::stats`; `entries_added_counter`, `messages_consumed_counter` in
-//! `broker::internal_stats`). JavaScript's `Number` is an IEEE-754 double:
+//! high-traffic topic (`msg_in_counter`, `msg_out_counter`, `storage_size`,
+//! `backlog_size` in `broker::stats`; `entries_added_counter`,
+//! `messages_consumed_counter` in `broker::internal_stats`; and the
+//! requested/reported schema versions in `broker::commands::topic_detail`).
+//! JavaScript's `Number` is an IEEE-754 double:
 //! integers above 2^53 - 1 (9,007,199,254,740,991) round silently on
 //! `JSON.parse` in the webview. `serde_json` itself round-trips a `u64`
 //! exactly (Rust's `u64 <-> u64` deserialize/serialize never touches a
@@ -20,7 +22,7 @@
 //! from a value on the wire exactly as it already is in Rust.
 //!
 //! Used via `#[serde(serialize_with = "crate::broker::wire_u64::serialize")]`
-//! on each of the five fields above. Deserialization is untouched (and not
+//! on each of the fields above. Deserialization is untouched (and not
 //! provided here): every field this module serializes is only ever
 //! constructed in-process by `parse_topic_stats`/`parse_internal_stats`,
 //! which read the *raw* Pulsar JSON number straight into a plain `u64` —
@@ -58,7 +60,10 @@ mod tests {
 
     #[test]
     fn some_serialises_as_a_quoted_decimal_string() {
-        let json = serde_json::to_string(&Wrapper { value: Some(u64::MAX) }).unwrap();
+        let json = serde_json::to_string(&Wrapper {
+            value: Some(u64::MAX),
+        })
+        .unwrap();
         assert_eq!(json, r#"{"value":"18446744073709551615"}"#);
     }
 

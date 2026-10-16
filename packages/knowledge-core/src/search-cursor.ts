@@ -29,7 +29,7 @@ export function resolveLocalCursorSecret(): string {
 export interface OperationCursorPayload {
   schemaVersion: "1";
   contractVersion: "2";
-  operation: "endpoints" | "filesymbols" | "deadcode" | "coverage" | "notelist" | "context";
+  operation: "endpoints" | "filesymbols" | "deadcode" | "coverage" | "notelist" | "context" | "flow" | "files";
   scope: string;
   orderingKey: string;
   lastKey: string;

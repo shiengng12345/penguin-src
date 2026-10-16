@@ -1,0 +1,7 @@
+{
+  "destination_storage": {
+    "limitSize": 1073741824,
+    "limitTime": 3600,
+    "policy": "producer_request_hold"
+  }
+}

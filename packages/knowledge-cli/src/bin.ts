@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KnowledgeStore } from "@penguin/knowledge-core";
+import { KnowledgeStore, prepareKnowledgeStorage } from "@penguin/knowledge-core";
 import { readBoundedHookInput } from "./claude-hook.js";
 import { runCli } from "./index.js";
 import { createLarkProcessRunner } from "./lark-document-client.js";
@@ -13,6 +13,9 @@ import type { IndependentCorpusOracle } from "@penguin/knowledge-indexer";
 // Default knowledge location (bundled/CLI + app share the same store).
 const DB_PATH = process.env.PENGUIN_KNOWLEDGE_DB ?? join(homedir(), ".penguin", "knowledge", "knowledge.db");
 const LEDGER_PATH = process.env.PENGUIN_KNOWLEDGE_LEDGER ?? join(homedir(), ".penguin", "knowledge", "ledger.jsonl");
+// Validate the fixture contract even when the command takes an existence-only
+// path (for example a resident server without a database yet).
+prepareKnowledgeStorage({ dbPath: DB_PATH, ledgerPath: LEDGER_PATH });
 const NOTES_DIR = process.env.PENGUIN_KNOWLEDGE_NOTES ?? join(homedir(), ".penguin", "knowledge", "notes");
 const API_DOC_PREVIEWS = process.env.PENGUIN_API_DOC_PREVIEWS ?? join(homedir(), ".penguin", "knowledge", "api-docs", "previews");
 const HOOK_STATE_DIR = process.env.PENGUIN_HOOK_STATE_DIR ?? join(homedir(), ".penguin", "knowledge", "hook-sessions");
@@ -86,6 +89,7 @@ runCli(process.argv.slice(2), {
       }
     : undefined,
   openStore: (opts) => {
+    prepareKnowledgeStorage({ dbPath: DB_PATH, ledgerPath: LEDGER_PATH });
     mkdirSync(dirname(DB_PATH), { recursive: true });
     return KnowledgeStore.open({
       dbPath: DB_PATH,

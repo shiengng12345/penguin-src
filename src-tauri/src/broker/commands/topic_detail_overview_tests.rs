@@ -9,6 +9,7 @@
 //! that module's body directly — no `mod tests { ... }` wrapper here.
 
 use super::*;
+use crate::broker::ports::PartitionedStatsMode;
 
 #[test]
 fn truncated_when_the_cap_left_topics_unsampled() {
@@ -27,25 +28,42 @@ fn not_truncated_when_every_topic_was_sampled() {
 /// every namespace whose topic count exactly equals the cap.
 #[test]
 fn sampling_exactly_the_total_is_not_truncated() {
-    assert!(!overview_is_truncated(MAX_OVERVIEW_TOPICS_SAMPLED, MAX_OVERVIEW_TOPICS_SAMPLED));
+    assert!(!overview_is_truncated(
+        MAX_OVERVIEW_TOPICS_SAMPLED,
+        MAX_OVERVIEW_TOPICS_SAMPLED
+    ));
 }
 
 fn fail() -> BrokerError {
-    BrokerError { code: BrokerErrorCode::SourceUnavailable, message: "unreachable".to_string(), retryable: true }
+    BrokerError {
+        code: BrokerErrorCode::SourceUnavailable,
+        message: "unreachable".to_string(),
+        retryable: true,
+    }
 }
 
 #[test]
 fn a_successful_probe_produces_no_anomaly() {
-    assert_eq!(capability_probe_anomaly("public/default", Ok("4.2.4".to_string())), None);
+    assert_eq!(
+        capability_probe_anomaly("public/default", Ok("4.2.4".to_string())),
+        None
+    );
 }
 
 #[test]
 fn a_failed_probe_produces_exactly_one_capability_probe_failed_anomaly_scoped_to_the_namespace() {
-    let anomaly = capability_probe_anomaly("public/default", Err(fail())).expect("must produce an anomaly");
+    let anomaly =
+        capability_probe_anomaly("public/default", Err(fail())).expect("must produce an anomaly");
     assert_eq!(anomaly.kind, AnomalyKind::CapabilityProbeFailed);
-    assert_eq!(anomaly.topic, "public/default", "scoped to the namespace, not a topic");
+    assert_eq!(
+        anomaly.topic, "public/default",
+        "scoped to the namespace, not a topic"
+    );
     assert_eq!(anomaly.subscription, None);
-    assert_eq!(anomaly.observed_value, "unreachable", "must carry the actual probe failure, not a restatement");
+    assert_eq!(
+        anomaly.observed_value, "unreachable",
+        "must carry the actual probe failure, not a restatement"
+    );
     assert!(anomaly.detail.contains("basic capabilities"));
 }
 
@@ -72,7 +90,9 @@ struct MissingConsumersAdmin {
 
 impl MissingConsumersAdmin {
     fn probe_succeeds() -> Self {
-        Self { broker_version_result: || Ok("4.2.4".to_string()) }
+        Self {
+            broker_version_result: || Ok("4.2.4".to_string()),
+        }
     }
 }
 
@@ -90,10 +110,18 @@ impl BrokerAdmin for MissingConsumersAdmin {
     async fn list_namespaces(&self, _tenant: &str) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
-    async fn list_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
-    async fn list_partitioned_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_partitioned_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
@@ -122,7 +150,10 @@ impl BrokerAdmin for MissingConsumersAdmin {
             }
         }))
     }
-    async fn get_topic_internal_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+    async fn get_topic_internal_stats(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({
             "entriesAddedCounter": 0,
             "numberOfEntries": 0,
@@ -132,12 +163,70 @@ impl BrokerAdmin for MissingConsumersAdmin {
             }
         }))
     }
+    async fn list_non_persistent_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partition_metadata(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partitioned_stats(
+        &self,
+        _topic: &TopicRef,
+        _mode: PartitionedStatsMode,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_latest_schema(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_schema_version(
+        &self,
+        _topic: &TopicRef,
+        _version: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_retention(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_message_ttl(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_backlog_quota_map(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
 }
 
 #[tokio::test]
 async fn build_topic_detail_derives_indeterminate_checks_from_an_absent_field() {
-    let topic_ref = TopicRef { tenant: "public".into(), namespace: "default".into(), topic: "canned-topic".into(), persistent: true };
-    let detail = build_topic_detail(&MissingConsumersAdmin::probe_succeeds(), &topic_ref).await.expect("canned detail");
+    let topic_ref = TopicRef {
+        tenant: "public".into(),
+        namespace: "default".into(),
+        topic: "canned-topic".into(),
+        persistent: true,
+    };
+    let detail = build_topic_detail(&MissingConsumersAdmin::probe_succeeds(), &topic_ref)
+        .await
+        .expect("canned detail");
 
     // No anomaly: `derive_anomalies` never raises `BacklogWithNoConsumer`
     // from an *absent* `consumers` key — only from a confirmed-empty one
@@ -147,8 +236,11 @@ async fn build_topic_detail_derives_indeterminate_checks_from_an_absent_field() 
     assert!(detail.anomalies.is_empty(), "got {:?}", detail.anomalies);
 
     assert!(
-        detail.indeterminate.iter().any(|i| i.kind == AnomalyKind::BacklogWithNoConsumer
-            && i.subscription.as_deref() == Some("sub-missing-consumers")),
+        detail
+            .indeterminate
+            .iter()
+            .any(|i| i.kind == AnomalyKind::BacklogWithNoConsumer
+                && i.subscription.as_deref() == Some("sub-missing-consumers")),
         "expected a BacklogWithNoConsumer indeterminate entry for sub-missing-consumers, got {:?}",
         detail.indeterminate
     );
@@ -182,17 +274,79 @@ impl BrokerAdmin for CapabilityFailingAdmin {
     async fn list_namespaces(&self, _tenant: &str) -> Result<Vec<String>, BrokerError> {
         Ok(vec!["public/default".to_string()])
     }
-    async fn list_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Ok(vec!["persistent://public/default/x".to_string()])
     }
-    async fn list_partitioned_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_partitioned_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Ok(vec![])
     }
     async fn get_topic_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({ "subscriptions": {}, "oldestBacklogMessageAgeSeconds": -1 }))
     }
-    async fn get_topic_internal_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+    async fn get_topic_internal_stats(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({ "cursors": {} }))
+    }
+    async fn list_non_persistent_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partition_metadata(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partitioned_stats(
+        &self,
+        _topic: &TopicRef,
+        _mode: PartitionedStatsMode,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_latest_schema(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_schema_version(
+        &self,
+        _topic: &TopicRef,
+        _version: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_retention(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_message_ttl(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_backlog_quota_map(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
     }
 }
 
@@ -224,33 +378,51 @@ async fn sample_overview_reports_capability_probe_failed_through_the_real_await(
     // silently vanishing — this is unrelated to the capability probe
     // failure under test, but it is what the real pipeline now always does.
     assert_eq!(indeterminate.len(), 1, "got {indeterminate:?}");
-    assert_eq!(indeterminate[0].kind, AnomalyKind::BacklogOlderThanThreshold);
+    assert_eq!(
+        indeterminate[0].kind,
+        AnomalyKind::BacklogOlderThanThreshold
+    );
     assert_eq!(indeterminate[0].subscription, None);
     // The per-topic loop still ran normally around the failed probe: the
     // one sampled topic's stats succeeded, so there is no "stats
     // unavailable" warning either.
     assert!(warnings.is_empty(), "got {warnings:?}");
-    assert_eq!(topics_unavailable, 0, "the one sampled topic's stats succeeded");
+    assert_eq!(
+        topics_unavailable, 0,
+        "the one sampled topic's stats succeeded"
+    );
 }
 
 #[tokio::test]
 async fn sample_overview_carries_indeterminate_checks_from_a_sampled_topic_into_the_report() {
     let items = vec![one_topic_item()];
-    let (anomalies, indeterminate, warnings, topics_unavailable) =
-        sample_overview(&MissingConsumersAdmin::probe_succeeds(), "public", "default", &items).await;
+    let (anomalies, indeterminate, warnings, topics_unavailable) = sample_overview(
+        &MissingConsumersAdmin::probe_succeeds(),
+        "public",
+        "default",
+        &items,
+    )
+    .await;
 
     assert!(anomalies.is_empty(), "got {anomalies:?}");
     assert!(warnings.is_empty(), "got {warnings:?}");
-    assert_eq!(topics_unavailable, 0, "the one sampled topic's stats succeeded");
+    assert_eq!(
+        topics_unavailable, 0,
+        "the one sampled topic's stats succeeded"
+    );
     assert!(
-        indeterminate.iter().any(|i| i.kind == AnomalyKind::BacklogWithNoConsumer
-            && i.subscription.as_deref() == Some("sub-missing-consumers")),
+        indeterminate
+            .iter()
+            .any(|i| i.kind == AnomalyKind::BacklogWithNoConsumer
+                && i.subscription.as_deref() == Some("sub-missing-consumers")),
         "expected the sampled topic's indeterminate entries to reach the overview report, got {:?}",
         indeterminate
     );
     assert!(
-        indeterminate.iter().any(|i| i.kind == AnomalyKind::ConsumerBlockedOnUnacked
-            && i.subscription.as_deref() == Some("sub-missing-consumers")),
+        indeterminate
+            .iter()
+            .any(|i| i.kind == AnomalyKind::ConsumerBlockedOnUnacked
+                && i.subscription.as_deref() == Some("sub-missing-consumers")),
         "got {:?}",
         indeterminate
     );
@@ -282,10 +454,18 @@ impl BrokerAdmin for PartlyUnavailableAdmin {
     async fn list_namespaces(&self, _tenant: &str) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
-    async fn list_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
-    async fn list_partitioned_topics(&self, _tenant: &str, _namespace: &str) -> Result<Vec<String>, BrokerError> {
+    async fn list_partitioned_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
         Err(fail())
     }
     async fn get_topic_stats(&self, topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
@@ -294,8 +474,62 @@ impl BrokerAdmin for PartlyUnavailableAdmin {
         }
         Ok(serde_json::json!({ "subscriptions": {}, "oldestBacklogMessageAgeSeconds": -1 }))
     }
-    async fn get_topic_internal_stats(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+    async fn get_topic_internal_stats(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
         Ok(serde_json::json!({ "cursors": {} }))
+    }
+    async fn list_non_persistent_topics(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<Vec<String>, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partition_metadata(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_topic_partitioned_stats(
+        &self,
+        _topic: &TopicRef,
+        _mode: PartitionedStatsMode,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_latest_schema(&self, _topic: &TopicRef) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_schema_version(
+        &self,
+        _topic: &TopicRef,
+        _version: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_retention(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_message_ttl(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
+    }
+    async fn get_namespace_backlog_quota_map(
+        &self,
+        _tenant: &str,
+        _namespace: &str,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(fail())
     }
 }
 
@@ -336,9 +570,15 @@ async fn sample_overview_counts_exactly_the_topics_whose_stats_fetch_failed() {
     // topic under test here, but what the real pipeline now always does for
     // any topic whose stats fetch succeeds.
     assert_eq!(indeterminate.len(), 1, "got {indeterminate:?}");
-    assert_eq!(indeterminate[0].kind, AnomalyKind::BacklogOlderThanThreshold);
+    assert_eq!(
+        indeterminate[0].kind,
+        AnomalyKind::BacklogOlderThanThreshold
+    );
     assert_eq!(indeterminate[0].topic, "ok");
     assert_eq!(warnings.len(), 1, "got {warnings:?}");
     assert!(warnings[0].contains("unavailable"), "got {warnings:?}");
-    assert_eq!(topics_unavailable, 1, "exactly one of the two sampled topics failed");
+    assert_eq!(
+        topics_unavailable, 1,
+        "exactly one of the two sampled topics failed"
+    );
 }

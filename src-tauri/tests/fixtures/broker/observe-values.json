@@ -1,0 +1,11 @@
+[
+  {"status":"known","value":0,"freshness":"live","observedAt":"2026-09-18T00:00:00Z"},
+  {"status":"known","value":["partition-0"],"freshness":"live","observedAt":"2026-09-18T00:00:00Z","coverage":{"covered":1,"total":2,"failed":["partition-1"]}},
+  {"status":"known","value":0,"freshness":"stale","observedAt":"2026-09-18T00:00:00Z","ageMs":12345,"reason":"auto refresh is paused"},
+  {"status":"known","value":0,"freshness":"skewed","observedAt":"2026-09-18T00:00:00Z","reason":"cache timestamp is ahead of local clock"},
+  {"status":"unknown","reason":"field was not present"},
+  {"status":"notRequested","reason":"operation was not requested"},
+  {"status":"unsupported","reason":"endpoint is not available for the known broker version","brokerVersion":"4.2.4"},
+  {"status":"forbidden","reason":"broker returned HTTP 403"},
+  {"status":"unauthorized","reason":"broker returned HTTP 401"}
+]

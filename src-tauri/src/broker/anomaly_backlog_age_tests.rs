@@ -22,7 +22,9 @@ fn an_old_backlog_is_an_anomaly_at_the_threshold_boundary() {
     let found = derive_anomalies("orders", &stats, 3600);
     // Exactly at the threshold counts — "older than an hour" should fire
     // at an hour, and a boundary that silently excludes is a bug.
-    assert!(found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(found
+        .iter()
+        .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
 }
 
 #[test]
@@ -32,10 +34,14 @@ fn a_backlog_age_below_the_threshold_is_not_an_anomaly() {
     // `>=` check entirely (raising for any known Seconds value) would pass
     // the whole suite without this case — it is the only one asserting the
     // "not yet old enough" side of the comparison.
-    let stats =
-        topic_with_backlog_age_requested(vec![sub("orders-sub", Some(1), Some(vec![]))], BacklogAge::Seconds { seconds: 10 });
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(1), Some(vec![]))],
+        BacklogAge::Seconds { seconds: 10 },
+    );
     let found = derive_anomalies("orders", &stats, 3600);
-    assert!(!found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(!found
+        .iter()
+        .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
 }
 
 #[test]
@@ -50,7 +56,9 @@ fn a_negative_threshold_matches_no_known_backlog_age() {
         BacklogAge::Seconds { seconds: 999_999 },
     );
     let found = derive_anomalies("orders", &stats, -1);
-    assert!(!found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(!found
+        .iter()
+        .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
 }
 
 #[test]
@@ -60,9 +68,14 @@ fn an_unknown_backlog_age_is_not_treated_as_zero_or_as_an_anomaly() {
     // raise BacklogOlderThanThreshold — see the dedicated indeterminate
     // test below for the other half of this: it must still surface as
     // "could not tell" rather than silently "clear".
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", Some(1), Some(vec![]))], BacklogAge::Unknown);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(1), Some(vec![]))],
+        BacklogAge::Unknown,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
-    assert!(!found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(!found
+        .iter()
+        .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
 }
 
 #[test]
@@ -72,7 +85,10 @@ fn a_no_backlog_state_is_neither_an_anomaly_nor_indeterminate() {
     // threshold of 0 — which a Seconds value of anything would clear —
     // must not raise BacklogOlderThanThreshold here, and it must not show
     // up as indeterminate either.
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", Some(0), Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(0), Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
     assert!(!derive_anomalies("orders", &stats, 0)
         .iter()
         .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
@@ -92,7 +108,10 @@ fn one_subscription_can_raise_two_distinct_anomalies() {
         vec![sub("orders-sub", Some(99), Some(vec![consumer]))],
         BacklogAge::Seconds { seconds: 7200 },
     );
-    let kinds: Vec<_> = derive_anomalies("orders", &stats, 3600).into_iter().map(|a| a.kind).collect();
+    let kinds: Vec<_> = derive_anomalies("orders", &stats, 3600)
+        .into_iter()
+        .map(|a| a.kind)
+        .collect();
     assert!(kinds.contains(&AnomalyKind::ConsumerBlockedOnUnacked));
     assert!(kinds.contains(&AnomalyKind::BacklogOlderThanThreshold));
 }
@@ -110,7 +129,10 @@ fn an_unknown_backlog_with_no_consumer_never_raises_and_is_marked_indeterminate(
     // deliberately, so only the check under test — backlog visibility —
     // is exercised; consumers itself being unknown is covered by its own
     // dedicated test below.
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", None, Some(vec![]))], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", None, Some(vec![]))],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
     assert!(found.is_empty(), "a None input must never raise an anomaly");
 
@@ -134,7 +156,10 @@ fn an_attached_consumer_makes_an_unknown_backlog_moot() {
         blocked_on_unacked_msgs: Some(false),
         ..Default::default()
     };
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", None, Some(vec![consumer]))], BacklogAge::NoBacklog);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", None, Some(vec![consumer]))],
+        BacklogAge::NoBacklog,
+    );
     assert!(derive_anomalies("orders", &stats, 3600).is_empty());
     assert!(derive_indeterminate_checks("orders", &stats).is_empty());
 }
@@ -147,8 +172,14 @@ fn an_unknown_blocked_flag_never_raises_and_is_marked_indeterminate() {
     // oldest_backlog_message_age is NoBacklog here so only the
     // blocked-flag check is exercised; Unknown there is covered by its own
     // dedicated test below.
-    let consumer = ConsumerStats { consumer_name: Some("c1".into()), ..Default::default() };
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", Some(0), Some(vec![consumer]))], BacklogAge::NoBacklog);
+    let consumer = ConsumerStats {
+        consumer_name: Some("c1".into()),
+        ..Default::default()
+    };
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(0), Some(vec![consumer]))],
+        BacklogAge::NoBacklog,
+    );
     let found = derive_anomalies("orders", &stats, 3600);
     assert!(found.is_empty(), "a None input must never raise an anomaly");
 
@@ -164,7 +195,10 @@ fn an_unknown_backlog_age_never_raises_and_is_marked_indeterminate() {
     // absent (or carried an undocumented negative value) — `broker::stats`
     // now keeps this distinct from BacklogAge::NoBacklog (Pulsar's `-1`
     // sentinel, a determinate healthy fact), so only Unknown belongs here.
-    let stats = topic_with_backlog_age_requested(vec![sub("orders-sub", Some(1), Some(vec![]))], BacklogAge::Unknown);
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(1), Some(vec![]))],
+        BacklogAge::Unknown,
+    );
     let indeterminate = derive_indeterminate_checks("orders", &stats);
     assert!(indeterminate
         .iter()
@@ -181,12 +215,15 @@ fn a_known_backlog_age_is_never_indeterminate_regardless_of_threshold() {
     // exercised by `a_backlog_age_below_the_threshold_is_not_an_anomaly`
     // and `a_negative_threshold_matches_no_known_backlog_age` above, via
     // `derive_anomalies`.
-    let stats =
-        topic_with_backlog_age_requested(vec![sub("orders-sub", Some(1), Some(vec![]))], BacklogAge::Seconds { seconds: 10 });
+    let stats = topic_with_backlog_age_requested(
+        vec![sub("orders-sub", Some(1), Some(vec![]))],
+        BacklogAge::Seconds { seconds: 10 },
+    );
     let indeterminate = derive_indeterminate_checks("orders", &stats);
-    assert!(!indeterminate.iter().any(|c| c.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(!indeterminate
+        .iter()
+        .any(|c| c.kind == AnomalyKind::BacklogOlderThanThreshold));
 }
-
 
 // --- Whole-stage review item 2: `earliest_time_in_backlog` must be folded
 // into the backlog-age checks exactly as `exclude_consumers` is folded into
@@ -209,12 +246,20 @@ fn an_unrequested_backlog_age_never_raises_even_when_the_parsed_value_says_secon
     // override the parsed value, the same way `exclude_consumers` overrides
     // an empty-but-excluded consumer list.
     let stats = TopicStats {
-        stats_request_scope: StatsRequestScope { earliest_time_in_backlog: false, ..TOPIC_STATS_REQUEST_SCOPE },
-        ..topic_with(vec![sub("orders-sub", Some(1), Some(vec![]))], BacklogAge::Seconds { seconds: 3600 })
+        stats_request_scope: StatsRequestScope {
+            earliest_time_in_backlog: false,
+            ..TOPIC_STATS_REQUEST_SCOPE
+        },
+        ..topic_with(
+            vec![sub("orders-sub", Some(1), Some(vec![]))],
+            BacklogAge::Seconds { seconds: 3600 },
+        )
     };
     let found = derive_anomalies("orders", &stats, 3600);
     assert!(
-        !found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold),
+        !found
+            .iter()
+            .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold),
         "an unrequested backlog age must never raise BacklogOlderThanThreshold, got {found:?}"
     );
 }
@@ -230,8 +275,14 @@ fn an_unrequested_backlog_age_is_marked_indeterminate_even_when_the_parsed_value
     // move to the indeterminate list instead of silently vanishing — an
     // empty derive_anomalies result here must not read as "checked, clear".
     let stats = TopicStats {
-        stats_request_scope: StatsRequestScope { earliest_time_in_backlog: false, ..TOPIC_STATS_REQUEST_SCOPE },
-        ..topic_with(vec![sub("orders-sub", Some(0), Some(vec![]))], BacklogAge::NoBacklog)
+        stats_request_scope: StatsRequestScope {
+            earliest_time_in_backlog: false,
+            ..TOPIC_STATS_REQUEST_SCOPE
+        },
+        ..topic_with(
+            vec![sub("orders-sub", Some(0), Some(vec![]))],
+            BacklogAge::NoBacklog,
+        )
     };
     assert!(!derive_anomalies("orders", &stats, 0)
         .iter()
@@ -239,7 +290,9 @@ fn an_unrequested_backlog_age_is_marked_indeterminate_even_when_the_parsed_value
 
     let indeterminate = derive_indeterminate_checks("orders", &stats);
     assert!(
-        indeterminate.iter().any(|c| c.kind == AnomalyKind::BacklogOlderThanThreshold && c.subscription.is_none()),
+        indeterminate
+            .iter()
+            .any(|c| c.kind == AnomalyKind::BacklogOlderThanThreshold && c.subscription.is_none()),
         "got {indeterminate:?}"
     );
 }
@@ -258,5 +311,7 @@ fn a_requested_backlog_age_is_unaffected_by_this_fix() {
     );
     assert!(stats.stats_request_scope.earliest_time_in_backlog);
     let found = derive_anomalies("orders", &stats, 3600);
-    assert!(found.iter().any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
+    assert!(found
+        .iter()
+        .any(|a| a.kind == AnomalyKind::BacklogOlderThanThreshold));
 }

@@ -26,13 +26,22 @@ pub struct WallpaperStatus {
 
 impl WallpaperStatus {
     fn disabled(message: Option<&str>) -> Self {
-        Self { state: "disabled".into(), message: message.map(str::to_string) }
+        Self {
+            state: "disabled".into(),
+            message: message.map(str::to_string),
+        }
     }
     fn running() -> Self {
-        Self { state: "running".into(), message: None }
+        Self {
+            state: "running".into(),
+            message: None,
+        }
     }
     fn error(message: impl Into<String>) -> Self {
-        Self { state: "error".into(), message: Some(message.into()) }
+        Self {
+            state: "error".into(),
+            message: Some(message.into()),
+        }
     }
 }
 
@@ -73,7 +82,11 @@ pub fn wallpaper_set_enabled(
     mgr: State<'_, WallpaperManager>,
     enabled: bool,
 ) -> Result<WallpaperStatus, String> {
-    let status = if enabled { platform_enable(&app) } else { platform_disable(&app) };
+    let status = if enabled {
+        platform_enable(&app)
+    } else {
+        platform_disable(&app)
+    };
     mgr.set(status.clone());
     emit_status(&app, &status);
     Ok(status)

@@ -35,7 +35,7 @@ import {
   manifestPath,
 } from "./generation-watch.js";
 import { runtimeIdentity } from "../../knowledge-cli/src/runtime-identity.js";
-import { QueryWorkerPool, withBoundedQueryTimings } from "../../knowledge-cli/src/query-server.ts";
+import { QueryWorkerPool, withBoundedQueryTimings } from "../../knowledge-cli/src/query-server.js";
 import { hasTypedMcpToolError, mcpResultText } from "./result-text.js";
 import {
   callGrpcWeb,
@@ -459,8 +459,12 @@ const LISTED_TOOL_ORDER = new Map(MCP_LISTED_TOOL_DEFS.map((tool, index) => [too
 const generationState = createGenerationState();
 const generationManifestFile = manifestPath();
 const generationMtime = { value: -1 };
-const generationLease = acquireGenerationLease(generationManifestFile, generationState.startupBuildId);
-const releaseGeneration = () => releaseGenerationLease(generationLease);
+let generationLease = acquireGenerationLease(generationManifestFile, generationState.startupBuildId);
+const releaseGeneration = () => {
+  if (generationLease === null) return;
+  releaseGenerationLease(generationLease);
+  generationLease = null;
+};
 process.once("exit", releaseGeneration);
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   process.once(signal, () => {

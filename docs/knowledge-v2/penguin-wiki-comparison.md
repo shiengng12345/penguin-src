@@ -72,7 +72,7 @@ Penguin 早期曾包含一套基于 Nomic embedding 模型和 ONNX runtime 的�
 1. **仍可按名字调用、但已从 tools/list 中摘除的 capability。** `packages/knowledge-contracts/src/semantic.ts` 以及 `knowledge.semantic_status`/`knowledge.semantic_control` 两个 capability id 仍然保留在 contracts manifest 里——这也是为什么本仓库里自动生成的 [Capability Matrix](./capability-matrix.md)、[CLI Reference](./cli-reference.md)、[MCP Reference](./mcp-reference.md) 目前仍会把它们列为 `available`/`implemented`。MCP 的 `tools/list` 已经不会再展示这两个 tool（见 Task 4），但 MCP dispatch 机制仍然认得 `knowledge_semantic_status`/`knowledge_semantic_control` 这两个名字、可以按名字直接调用它们——也就是说它们是**可调用但未被列出（callable but unlisted）**，并不只是停留在"声明"层面；背后也没有任何真正执行语义/向量搜索的 CLI/MCP/Tauri 实现在响应它们。彻底清除这两个声明需要同时重写生成式 onboarding 文案和一份 golden test snapshot，被判定为一次独立、更彻底的后续任务，不在本轮移除范围内。
 2. **仍被接受、但已失效的搜索选项。** 通用搜索 API 的 `options.semantic: "off" | "fallback" | "blend"` 字段仍会被接受（避免破坏还在传这个字段的旧客户端），但搜索引擎现在无条件忽略它，始终只返回确定性的 graph/lexical/source 结果。这与 `mode` 字段不同——`mode` 已经彻底不再接受 `"semantic"` 这个取值，属于完全移除。
 3. **每次搜索响应里始终存在、取值恒定的 `diagnostics.semantic` 输出块。** 这是上面 `options.semantic` 输入字段的输出侧对应物：每个 `knowledge.search` 响应的 `diagnostics.semantic` 都会带上一个形如 `{"requested":false,"applied":false,"reason":"not_requested","ready":0,"expected":0,"activeGenerationIds":[],"lanesUsed":[...]}` 的对象——`requested`/`applied`/`reason`/`ready`/`expected`/`activeGenerationIds` 永远固定在这组"未请求、未生效、零进度"的取值上（只有 `lanesUsed` 会随实际搜索到的确定性 lane 变化），因为搜索引擎里为语义子系统预留的进度查询函数已经被硬编码为返回空摘要。与 `options.semantic` 字段一样，这是一处刻意保留、可安全忽略的表面残留。
-4. **过时的原生运行时清单。** `src-tauri/src/knowledge.rs` 里的 runtime-integrity manifest（`native_runtime_dependencies()` / `versioned_runtime_manifest()`）仍然把已删除的 `nomic-embed-text-v1.5` 模型文件、以及不再随包分发的 `onnxruntime-node`/`sharp` 列为预期的原生依赖，其 `model_hash` 字段目前是一个永久占位值而非真实哈希。这是它与 `packages/knowledge-cli/src/runtime-identity.ts` 之间一次跨进程运行时握手协议的一部分，需要单独、谨慎地调查后才能安全修正，因此本轮移除有意未触碰它。
+4. **运行时清单已与移除后的 bundle 对齐。** 后续修正已清除 `src-tauri/src/knowledge.rs` 里对已删除的 `nomic-embed-text-v1.5`、`onnxruntime-node` 和 `sharp` 的硬编码依赖；当前清单只校验仍由 `scripts/vendor-knowledge-runtime.mjs` 分发的 Node、better-sqlite3 和 sqlite-vec。为了兼容现有 CLI/MCP 协议，`modelHash` 字段仍保留，但现在标识 deterministic-only runtime contract，而不是虚构一个未随包发布的模型。Rust 回归测试和 release-bundle gate 都必须证明这组依赖与实际 artifact 一致。
 
 ## 3. 与其他工具的定位对比
 
@@ -399,4 +399,3 @@ Penguin 当前不是所有维度都胜过 Obsidian、CodeGraph、Understand Anyt
 - [CodeGraph README](https://github.com/codegraph-ai/CodeGraph)
 - [Understand Anything README](https://github.com/razor-ai/understand-anything)
 - [Graphify concepts](https://graphify.com/concepts)
-

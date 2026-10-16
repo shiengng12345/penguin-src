@@ -6,19 +6,54 @@ authors = ["Penguin"]
 edition = "2021"
 default-run = "penguin"
 
+[features]
+default = []
+# D0 consumer/seed fixture only; never included in default product builds.
+broker-sim = []
+# Explicit fixture builds isolate integration-library and full-App tests from
+# product data without enabling the native measurement report command.
+owned-fixture-db = []
+# Compile the native Phase E report command only into the measurement binary.
+# The normal product binary does not expose this command or its file sink.
+phase-e-native-harness = []
+
+# Phase E release measurement must use one explicit, repeatable profile. Keep
+# the development profile unchanged; these settings apply only to packaged
+# release artifacts and do not publish, sign, or notarize anything.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+debug = 0
+incremental = false
+
 [lib]
 name = "penguin_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
+# Keep this outside src/bin: Tauri CLI also scans that directory after its
+# required-features filter and would otherwise re-add this fixture binary.
+[[bin]]
+name = "broker_sim"
+path = "fixtures/broker/broker_sim.rs"
+required-features = ["broker-sim"]
+
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+serde_json = "1"
+tauri-build = { version = "=2.6.3", features = [] }
+
+[dev-dependencies]
+# Property tests exercise URL-origin normalization and credential redaction
+# beyond the fixed adversarial examples in broker/security/tests.rs.
+proptest = "1"
 
 [dependencies]
 # `unstable` unlocks the multi-webview API (Manager::webviews/get_window,
 # WebviewBuilder, Window::add_child). The API itself works in 2.10 — the
 # gate just means Tauri reserves the right to refactor it before 3.0.
 # Used by `inline_webview` to embed Vault / ArgoCD UIs natively.
-tauri = { version = "2", features = ["unstable"] }
+tauri = { version = "=2.11.1", features = ["unstable"] }
 tauri-plugin-shell = "2"
 # Native folder picker for onboarding's one-click "pick a repo and index it".
 tauri-plugin-dialog = "2"
@@ -31,12 +66,19 @@ tauri-plugin-process = "2"
 # OS clipboard API directly, no gesture / permission check.
 tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+# Diagnostic object-key redaction uses NFKC plus the maintained Unicode TR39
+# confusable skeleton; ASCII keys keep the existing separator/token semantics.
+disarm = "0.16"
+unicode-normalization = "0.1"
+libc = "0.2"
+regex = "1"
 # Attaches a JSON path (e.g. `subscriptions.foo.msgBacklog`) to a serde_json
 # deserialize error. Used by broker::stats so a malformed stats payload names
 # the offending field instead of just "invalid type: string ... expected u64".
 serde_path_to_error = "0.1"
 sha2 = "0.10"
+uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 toml_edit = "0.25"
 glob = "0.3"
@@ -44,6 +86,12 @@ dirs = "6"
 # Use rustls so gRPC-Web requests can negotiate HTTP/2 via ALPN on macOS.
 # Native-tls reached this CDN but failed when the request was pinned to h2.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2"] }
+# The Pulsar crate's `tokio-runtime` uses native-tls. These direct entries are
+# needed by the trusted binary adapter's bounded TLS preflight so a generic
+# Pulsar handshake error can be classified as TLS failure without exposing a
+# JWT in logs.
+native-tls = "0.2"
+tokio-native-tls = "0.3"
 # Used by broker::security::EndpointGuard so the guard's notion of a URL's
 # origin agrees with what reqwest itself will actually connect to — a
 # hand-rolled parser and reqwest's own url-crate-based parser can disagree on
@@ -94,17 +142,16 @@ pulsar = { version = "6.9", default-features = false, features = ["tokio-runtime
 # log line for the real cause. Not used by the shipped app itself.
 log = { version = "0.4", features = ["std"] }
 
-# (REST module secrets now live in app_kv via SqliteKeychain — see
-# src/rest/keychain.rs. The old `keyring` dependency was removed because
-# the OS-keychain prompt loop in dev was unacceptable UX and Postman /
-# Insomnia / Bruno all store secrets in a local file anyway.)
+# Desktop broker/REST credentials are stored through the platform credential
+# store. Tests inject MockKeychain; there is no plaintext SQLite fallback.
 
 # Live Wallpaper submodule (macOS only) — drop a dedicated webview window to
 # the desktop-icon window level via AppKit. Versions match what the tauri stack
 # already locks. objc2-app-kit is heavily feature-gated: only the classes used
 # below are enabled.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
+keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-core-graphics = "0.3"
 objc2-app-kit = { version = "0.3", features = [
@@ -114,5 +161,23 @@ objc2-app-kit = { version = "0.3", features = [
   "NSScreen",
   "NSColor",
   "NSApplication",
+  "NSRunningApplication",
   "NSGraphics",
 ] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3.6", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Kernel keyutils alone is session-scoped and can disappear across reboot or
+# logout. The persistent combo uses Secret Service first and keyutils as its
+# fallback, so a successful legacy migration is not silently lost on Linux.
+keyring = { version = "3.6", default-features = false, features = ["linux-native-sync-persistent"] }
+
+# The upstream 6.9 producer silently reconnects and resends an in-flight
+# message after a data-plane disconnect. Phase A requires one send attempt and
+# an explicit UnknownOutcome instead, so this exact version is pinned to the
+# audited local patch under vendor/pulsar-6.9.0.
+[patch.crates-io]
+pulsar = { path = "../vendor/pulsar-6.9.0" }

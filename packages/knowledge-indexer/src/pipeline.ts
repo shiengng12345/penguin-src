@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { assertOwnedRepository } from "@penguin/knowledge-core";
 import { readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, relative, resolve as pathResolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -1322,6 +1323,7 @@ export async function indexRepo(input: {
 }): Promise<IndexReport> {
   const runStartedAt = Date.now();
   const { store, rootPath, mode } = input;
+  assertOwnedRepository(rootPath);
   const git = readGitContext(rootPath);
   // Prefer the git remote's repo name (e.g. penguin-src); fall back to the local
   // folder name for non-git checkouts or remote-less repos.
@@ -1329,6 +1331,7 @@ export async function indexRepo(input: {
   // subdir — so a subdir and its repo root map to ONE repo with consistent
   // repo-root-relative paths (no duplicate penguin-src).
   const scanRoot = git.checkoutPath;
+  assertOwnedRepository(scanRoot);
   const repoId = store.registerRepo({
     name: git.repoName ?? basename(scanRoot),
     rootPath: scanRoot,
@@ -1542,7 +1545,9 @@ export async function indexRepo(input: {
 
     // Collect the file list first so progress has a total for a % bar.
     stageStart("scan");
-    const discovery = discoverRepoCoverage(scanRoot);
+    // Source ingestion below reads one admitted file at a time. Retaining the
+    // whole tree's decoded content here defeats the bounded parser read-ahead.
+    const discovery = discoverRepoCoverage(scanRoot, { includeContent: false });
     // coverage_records is the current repository corpus, not an append-only
     // history table. Paths that disappear from discovery (deleted, newly
     // ignored, or newly classified as package-manager cache) must leave the

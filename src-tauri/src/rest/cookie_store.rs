@@ -21,8 +21,20 @@
 use rusqlite::{params, OptionalExtension};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(not(test))]
 use crate::db::open_product_db_shared;
 use crate::rest::RestCookie;
+
+#[cfg(test)]
+thread_local! {
+    static COOKIE_TEST_DATABASE: crate::startup::test_support::OwnedFixture =
+        crate::startup::test_support::OwnedFixture::new();
+}
+
+#[cfg(test)]
+fn open_product_db_shared() -> Result<rusqlite::Connection, String> {
+    COOKIE_TEST_DATABASE.with(|fixture| crate::db::open_owned_test_db(fixture.path()))
+}
 
 fn unix_millis() -> i64 {
     SystemTime::now()
@@ -164,9 +176,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    // Use a unique collection id per test so parallel cargo test runs don't
-    // step on each other. The DB itself is shared with the user's real
-    // Pengvi state — we use distinct scope IDs as isolation.
+    // Each test thread owns a private SQLite fixture, removed on thread exit.
+    // Unique collection IDs also exercise scoping within that database.
     fn unique_collection() -> String {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);

@@ -1,122 +1,84 @@
-// ConnectionTable — lists saved broker connections.
-//
-// Built on `DataTable` (Task 16). Its row markup used to have no seam for a
-// per-row DOM attribute, which is exactly what marking the active
-// connection needs (`aria-current` on that row's own `role="row"` div) —
-// so this component previously bypassed DataTable and hand-rolled row
-// markup instead. That bypass is gone: `DataTable` now takes a `rowProps`
-// prop (`src/components/ui/data-table.tsx` / `data-table-row-props.ts`)
-// that merges caller-supplied attributes onto its row without losing the
-// row's own role/className, and this is that seam's first real consumer.
-//
-// `lastStatus` and `brokerVersion` are rendered as plain text, never colour
-// alone, and a connection that has not been tested shows "Unknown" /
-// "Not measured" rather than a guess — this project's spec forbids
-// presenting inference as fact (see CapabilitySnapshot.canWriteProbed for
-// the same principle applied to write capability).
-import type { HTMLAttributes } from "react";
+import { useRef } from "react";
 import type { BrokerConnection, ConnectionStatus } from "@penguin/broker-contracts";
-import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import type { DataTableState } from "@/components/ui/data-table-types";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-
+import { adminEvidence, currentProbe, endpointEvidence, hasRetainedProbe, probeFreshness, useEvidenceClock } from "./workspace/BrokerConnectionEvidence";
 export interface ConnectionTableProps {
-  connections: BrokerConnection[];
-  activeId: string | null;
-  state: DataTableState;
-  errorMessage?: string;
-  onTest: (id: string) => void;
-  onEdit: (id: string) => void;
-  onDelete: (id: string) => void;
-  onSetActive: (id: string) => void;
+    connections: BrokerConnection[];
+    activeId: string | null;
+    state: DataTableState;
+    errorMessage?: string;
+    selectedId?: string | null;
+    disabled?: boolean;
+    onSelect?: (id: string) => void;
+    onTest: (id: string) => void;
+    onEdit: (id: string) => void;
+    onDelete: (id: string) => void;
+    onSetActive: (id: string) => void;
 }
-
-const STATUS_LABELS: Record<ConnectionStatus, string> = {
-  unknown: "Unknown",
-  ok: "OK",
-  unreachable: "Unreachable",
-  unauthorized: "Unauthorized",
-  forbidden: "Forbidden",
-  tls_error: "TLS error",
-};
-
-export function ConnectionTable({
-  connections,
-  activeId,
-  state,
-  errorMessage,
-  onTest,
-  onEdit,
-  onDelete,
-  onSetActive,
-}: ConnectionTableProps) {
-  const columns: DataTableColumn<BrokerConnection>[] = [
-    { key: "name", header: "Name", width: 160, render: (c) => c.name },
-    {
-      key: "adminUrl",
-      header: "Admin URL",
-      // The other identifier worth reading in full: admin URLs can run long
-      // (host + port, sometimes a path), and this column previously wasn't
-      // shown at all. `grow` gives it the space the narrower status/version
-      // columns don't need instead of leaving it dead; `title` covers the
-      // narrow-window case where it still gets truncated.
-      width: 260,
-      grow: true,
-      render: (c) => <span title={c.adminUrl}>{c.adminUrl}</span>,
-    },
-    { key: "status", header: "Status", width: 110, render: (c) => STATUS_LABELS[c.lastStatus] },
-    { key: "version", header: "Version", width: 110, render: (c) => c.brokerVersion ?? "Not measured" },
-    {
-      key: "access",
-      header: "Access",
-      width: 130,
-      render: (c) =>
-        c.readOnly ? (
-          <Badge variant="secondary">Read-only</Badge>
-        ) : (
-          <Badge variant="destructive">Read-write</Badge>
-        ),
-    },
-    {
-      key: "actions",
-      header: "Actions",
-      width: 320,
-      render: (c) => (
-        <div className="flex flex-wrap gap-1">
-          <Button type="button" size="sm" variant="outline" onClick={() => onSetActive(c.id)}>
-            {c.id === activeId ? "Active" : "Set active"}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onTest(c.id)}>
-            Test
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => onEdit(c.id)}>
-            Edit
-          </Button>
-          <Button type="button" size="sm" variant="destructive" onClick={() => onDelete(c.id)}>
-            Delete
-          </Button>
-        </div>
-      ),
-    },
-  ];
-
-  return (
-    <DataTable
-      columns={columns}
-      rows={connections}
-      total={connections.length}
-      offset={0}
-      limit={Math.max(connections.length, 1)}
-      rowKey={(c) => c.id}
-      state={state}
-      errorMessage={errorMessage}
-      // Connections aren't paged in Rust the way topics are — the whole
-      // list is always in memory — so there is nothing to report here.
-      onPageChange={() => {}}
-      rowProps={(c): HTMLAttributes<HTMLDivElement> =>
-        c.id === activeId ? { "aria-current": "true" } : {}
-      }
-    />
-  );
+const STATUS_LABELS: Record<ConnectionStatus, string> = { unknown: "Unknown", ok: "OK", unreachable: "Unreachable", unauthorized: "Unauthorized", forbidden: "Forbidden", tls_error: "TLS error" };
+function binaryStatus(connection: BrokerConnection): { label: string; reason?: string } {
+    const probe = currentProbe(connection)?.endpoints.binary_protocol;
+    return { label: endpointEvidence(probe), reason: probe?.reason ?? undefined };
+}
+function producerStatus(connection: BrokerConnection): {
+    label: string;
+    reason: string;
+} {
+    const capabilities = currentProbe(connection);
+    if (!capabilities?.canProduceProbed) {
+        return {
+            label: "Not measured",
+            reason: "Producer permission was not measured; binary handshake reachability is not Producer authorization.",
+        };
+    }
+    return capabilities.canProduce
+        ? { label: "Granted", reason: "Producer permission was measured and granted." }
+        : { label: "Denied", reason: "Producer permission was measured and denied." };
+}
+/** A saved check is an observation, never current reachability or permission. */
+function adminCheckLabel(connection: BrokerConnection, now: number): string {
+    const admin = adminEvidence(connection);
+    if (admin === "Not measured") return "Admin check: Not measured";
+    const freshness = { Measured: "Fresh", Stale: "Needs refresh", Skew: "Clock skew", "Not measured": "Time not measured" }[probeFreshness(connection, now)];
+    return `Admin check: ${admin} · ${hasRetainedProbe(connection) ? "Retained · " : ""}${freshness}`;
+}
+/** Compact selectable master list; actions live in its selected detail. */
+export function ConnectionTable({ connections, activeId, selectedId, onSelect, onEdit, state, errorMessage, disabled }: ConnectionTableProps) {
+    const now = useEvidenceClock();
+    const refs = useRef(new Map<string, HTMLButtonElement>());
+    const selected = selectedId ?? activeId ?? connections[0]?.id;
+    return <div className="broker-connection-list" aria-label="Saved connections">
+    {state === "loading" && <p role="status">Loading connections…</p>}
+    {errorMessage && <p role="alert">{errorMessage}</p>}
+    {state !== "loading" && connections.length === 0 && <p role="status">No saved connections. Add a connection to start.</p>}
+    <div role="listbox" aria-label="Connections">
+      {connections.map((connection, index) => <button key={connection.id}
+        aria-description={`Admin: ${adminEvidence(connection)}. Binary: ${binaryStatus(connection).label}. Producer: ${producerStatus(connection).label}. Aggregate: ${connection.lastCheckedAt === null ? "Unknown" : STATUS_LABELS[connection.lastStatus]}. Version: ${connection.lastStatus === "unknown" ? "Not measured" : connection.brokerVersion ?? "Not measured"}. ${currentProbe(connection) ? probeFreshness(connection, now) : "Not measured"}.`}
+        ref={(node) => { if (node)
+            refs.current.set(connection.id, node);
+        else
+            refs.current.delete(connection.id); }} type="button" role="option" aria-selected={connection.id === selected} aria-current={connection.id === activeId ? "true" : undefined} disabled={disabled} tabIndex={connection.id === selected ? 0 : -1} onClick={() => (onSelect ?? onEdit)(connection.id)} onKeyDown={(event) => {
+                let next = index;
+                if (event.key === "ArrowDown")
+                    next = Math.min(connections.length - 1, index + 1);
+                else if (event.key === "ArrowUp")
+                    next = Math.max(0, index - 1);
+                else if (event.key === "Home")
+                    next = 0;
+                else if (event.key === "End")
+                    next = connections.length - 1;
+                else
+                    return;
+                event.preventDefault();
+                const id = connections[next].id;
+                (onSelect ?? onEdit)(id);
+                refs.current.get(id)?.focus();
+            }}>
+        <strong>{connection.name} {connection.id === activeId && <small>Active</small>}</strong>
+        <span className="broker-technical-value" title={connection.adminUrl}>{connection.adminUrl}</span>
+        <span>{connection.readOnly ? "Read-only" : "Read-write configured"}</span>
+        <span className="broker-connection-row-meta">{adminCheckLabel(connection, now)}</span>
+      </button>)}
+    </div>
+  </div>;
 }

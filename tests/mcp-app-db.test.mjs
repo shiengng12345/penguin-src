@@ -22,7 +22,14 @@ async function loadAppDbModule() {
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
   });
-  const encoded = Buffer.from(outputText).toString("base64");
+  const coreSource = await readFile(new URL("../packages/knowledge-core/src/owned-storage.ts", import.meta.url), "utf8");
+  const coreText = ts.transpileModule(coreSource, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const coreUrl = "data:text/javascript;base64," + Buffer.from(coreText).toString("base64");
+  const helperSource = await readFile(new URL("../packages/mcp/src/owned-app-db.ts", import.meta.url), "utf8");
+  const helperText = ts.transpileModule(helperSource, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/from ["']@penguin\/knowledge-core["']/g, "from " + JSON.stringify(coreUrl));
+  const helperUrl = "data:text/javascript;base64," + Buffer.from(helperText).toString("base64");
+  const linkedText = outputText.replace(/from ["']@penguin\/knowledge-core["']/g, "from " + JSON.stringify(coreUrl)).replace(/from ["']\.\/owned-app-db\.js["']/g, "from " + JSON.stringify(helperUrl));
+  const encoded = Buffer.from(linkedText).toString("base64");
   // In this data:-URL module, createRequire(import.meta.url) throws, so the
   // module exercises its sqlite3-CLI fallback path — the one with the
   // quadratic-JSON history and the timeout guard.

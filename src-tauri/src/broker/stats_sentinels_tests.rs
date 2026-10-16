@@ -22,7 +22,9 @@ fn a_missing_optional_field_yields_a_default_not_an_error() {
     // own "no backlog has ever existed" sentinel (see the dedicated tests
     // below) — an absent field means we genuinely do not know.
     let mut raw = real_fixture();
-    raw.as_object_mut().unwrap().remove("oldestBacklogMessageAgeSeconds");
+    raw.as_object_mut()
+        .unwrap()
+        .remove("oldestBacklogMessageAgeSeconds");
     let stats = parse_topic_stats(&raw).expect("still parses");
     assert_eq!(stats.oldest_backlog_message_age, BacklogAge::Unknown);
 }
@@ -60,7 +62,10 @@ fn a_positive_backlog_age_is_carried_through_as_seconds() {
     let mut raw = real_fixture();
     raw["oldestBacklogMessageAgeSeconds"] = serde_json::json!(42);
     let stats = parse_topic_stats(&raw).expect("parses");
-    assert_eq!(stats.oldest_backlog_message_age, BacklogAge::Seconds { seconds: 42 });
+    assert_eq!(
+        stats.oldest_backlog_message_age,
+        BacklogAge::Seconds { seconds: 42 }
+    );
 }
 
 #[test]
@@ -138,7 +143,12 @@ fn a_real_subscription_type_is_carried_through_as_named() {
         .iter()
         .find(|s| s.name == "rg_deposit_accumulate_LOCAL")
         .unwrap();
-    assert_eq!(sub.sub_type, SubscriptionType::Named { name: "Shared".to_string() });
+    assert_eq!(
+        sub.sub_type,
+        SubscriptionType::Named {
+            name: "Shared".to_string()
+        }
+    );
 }
 
 #[test]
@@ -148,7 +158,10 @@ fn subscription_type_serialises_to_the_pinned_wire_shape() {
     // other silently, so pin the wire shape here, the way `BacklogAge` and
     // `ConsumerTimestamp` are pinned above.
     assert_eq!(
-        serde_json::to_value(SubscriptionType::Named { name: "Shared".to_string() }).unwrap(),
+        serde_json::to_value(SubscriptionType::Named {
+            name: "Shared".to_string()
+        })
+        .unwrap(),
         serde_json::json!({"state": "named", "name": "Shared"})
     );
     assert_eq!(
@@ -184,7 +197,10 @@ fn pulsars_zero_timestamp_sentinel_becomes_never_not_the_unix_epoch() {
         .iter()
         .find(|s| s.name == "rg_deposit_accumulate_LOCAL")
         .unwrap();
-    assert_eq!(sub.consumers.as_ref().unwrap()[0].last_acked_timestamp, ConsumerTimestamp::Never);
+    assert_eq!(
+        sub.consumers.as_ref().unwrap()[0].last_acked_timestamp,
+        ConsumerTimestamp::Never
+    );
     assert_eq!(
         sub.consumers.as_ref().unwrap()[0].last_consumed_timestamp,
         ConsumerTimestamp::Never
@@ -223,14 +239,25 @@ fn a_withheld_timestamp_a_never_acked_timestamp_and_a_real_timestamp_are_all_dis
         .unwrap();
 
     let by_name = |name: &str| {
-        consumers.iter().find(|c| c.consumer_name.as_deref() == Some(name)).unwrap()
+        consumers
+            .iter()
+            .find(|c| c.consumer_name.as_deref() == Some(name))
+            .unwrap()
     };
 
-    assert_eq!(by_name("withheld").last_acked_timestamp, ConsumerTimestamp::Unknown);
-    assert_eq!(by_name("never-acked").last_acked_timestamp, ConsumerTimestamp::Never);
+    assert_eq!(
+        by_name("withheld").last_acked_timestamp,
+        ConsumerTimestamp::Unknown
+    );
+    assert_eq!(
+        by_name("never-acked").last_acked_timestamp,
+        ConsumerTimestamp::Never
+    );
     assert_eq!(
         by_name("real-timestamp").last_acked_timestamp,
-        ConsumerTimestamp::Millis { millis: 1_700_000_000_000 }
+        ConsumerTimestamp::Millis {
+            millis: 1_700_000_000_000
+        }
     );
 }
 
@@ -241,7 +268,10 @@ fn consumer_timestamp_serialises_to_the_pinned_wire_shape() {
     // silently, so pin the wire shape here, the way `BacklogAge` is pinned
     // above and `BrokerSource` is pinned in envelope.rs.
     assert_eq!(
-        serde_json::to_value(ConsumerTimestamp::Millis { millis: 1_700_000_000_000 }).unwrap(),
+        serde_json::to_value(ConsumerTimestamp::Millis {
+            millis: 1_700_000_000_000
+        })
+        .unwrap(),
         serde_json::json!({"state": "millis", "millis": 1_700_000_000_000i64})
     );
     assert_eq!(

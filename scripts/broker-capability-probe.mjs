@@ -1,9 +1,43 @@
 // scripts/broker-capability-probe.mjs
+import { randomUUID } from "node:crypto";
+
 // Executable form of the Phase 0 validation matrix. Creates its own scratch
-// topics/tenant/namespace under a `broker-probe` prefix and deletes them
-// afterwards — even on error, via try/finally — it must never mutate
+// topics/tenant/namespace under a run-scoped `broker-probe` prefix and deletes
+// them afterwards — even on error, via try/finally — it must never mutate
 // business topics.
 const PREFIX = "broker-probe";
+
+export function createRunScopedPrefix() {
+  return `${PREFIX}-${process.pid}-${Date.now()}-${randomUUID()}`;
+}
+
+export function isAcceptedDeleteStatus(status) {
+  return status === 404 || (Number.isInteger(status) && status >= 200 && status < 300);
+}
+
+export function isOwnedCreateStatus(status) {
+  return status === 204;
+}
+
+function describeError(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+export function combineProbeFailures(primaryError, cleanupFailures) {
+  if (cleanupFailures.length === 0) return primaryError;
+
+  const cleanupDetail = cleanupFailures
+    .map(({ name, error }) => `${name}: ${describeError(error)}`)
+    .join("; ");
+  if (primaryError) {
+    return new AggregateError(
+      [primaryError, ...cleanupFailures.map(({ error }) => error)],
+      `broker capability probe failed; primary failure: ${describeError(primaryError)}; ` +
+      `cleanup failure(s): ${cleanupDetail}`,
+    );
+  }
+  return new Error(`broker capability probe cleanup failure(s): ${cleanupDetail}`);
+}
 
 async function req(url, opts = {}) {
   const started = Date.now();
@@ -18,26 +52,43 @@ async function req(url, opts = {}) {
   }
 }
 
-// Cleanup must never throw: a failed delete must not mask whatever error (if
-// any) triggered the enclosing finally block.
 async function safeDelete(url) {
-  try {
-    await req(url, { method: "DELETE" });
-  } catch { /* swallow: cleanup must not throw */ }
+  const response = await req(url, { method: "DELETE" });
+  if (!isAcceptedDeleteStatus(response.status)) {
+    const status = response.status === null ? "transport error" : `HTTP ${response.status}`;
+    throw new Error(`DELETE cleanup failed with ${status}`);
+  }
+  return response;
 }
 
-export async function probe(adminUrl) {
+async function createOwned(url, label, opts = {}) {
+  const response = await req(url, { ...opts, method: "PUT" });
+  if (isOwnedCreateStatus(response.status)) return response;
+  const status = response.status === null ? "transport error" : `HTTP ${response.status}`;
+  throw new Error(`${label} was not created by this run (${status}); refusing to claim ownership`);
+}
+
+export async function probe(adminUrl, { runPrefix = createRunScopedPrefix() } = {}) {
   const ns = "public/default";
   const findings = {};
   const record = (id, ok, status, detail, extra = {}) => { findings[id] = { id, ok, status, detail, ...extra }; };
 
   // Every scratch resource this run might create, named up front so the
   // `finally` block can always find them regardless of where the body fails.
-  const plain = `${PREFIX}-plain`;
-  const part = `${PREFIX}-part`;
-  const e8Topic = `${PREFIX}-e8`;
-  const tenant = `${PREFIX}-t`;
-  const namespace = `${PREFIX}-ns`;
+  const plain = `${runPrefix}-plain`;
+  const part = `${runPrefix}-part`;
+  const e8Topic = `${runPrefix}-e8`;
+  const tenant = `${runPrefix}-t`;
+  const namespace = `${runPrefix}-ns`;
+
+  let primaryFailure = null;
+  const owned = {
+    plain: false,
+    part: false,
+    e8Topic: false,
+    tenant: false,
+    namespace: false,
+  };
 
   try {
     const version = await req(`${adminUrl}/admin/v2/brokers/version`);
@@ -50,10 +101,12 @@ export async function probe(adminUrl) {
       "pagination params are ignored; full array returned");
 
     // scratch fixtures
-    await req(`${adminUrl}/admin/v2/persistent/${ns}/${plain}`, { method: "PUT" });
-    await req(`${adminUrl}/admin/v2/persistent/${ns}/${part}/partitions`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: "3",
+    await createOwned(`${adminUrl}/admin/v2/persistent/${ns}/${plain}`, "plain topic");
+    owned.plain = true;
+    await createOwned(`${adminUrl}/admin/v2/persistent/${ns}/${part}/partitions`, "partitioned topic", {
+      headers: { "Content-Type": "application/json" }, body: "3",
     });
+    owned.part = true;
 
     // V-A6 — topic list returns expanded partitions, logical topics only via /partitioned
     const listed = JSON.parse((await req(`${adminUrl}/admin/v2/persistent/${ns}`)).text);
@@ -125,13 +178,15 @@ export async function probe(adminUrl) {
     record("V-E5", produce.status === 405, produce.status, "Admin REST has no produce capability");
 
     // V-E6 — deletes have a dependency order: a tenant with namespaces is a 409.
-    await req(`${adminUrl}/admin/v2/tenants/${tenant}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" },
+    await createOwned(`${adminUrl}/admin/v2/tenants/${tenant}`, "scratch tenant", {
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ allowedClusters: ["standalone"] }),
     });
-    await req(`${adminUrl}/admin/v2/namespaces/${tenant}/${namespace}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}",
+    owned.tenant = true;
+    await createOwned(`${adminUrl}/admin/v2/namespaces/${tenant}/${namespace}`, "scratch namespace", {
+      headers: { "Content-Type": "application/json" }, body: "{}",
     });
+    owned.namespace = true;
     const tenantWithNs = await req(`${adminUrl}/admin/v2/tenants/${tenant}`, { method: "DELETE" });
     record("V-E6", tenantWithNs.status === 409, tenantWithNs.status,
       "deleting a tenant that still has namespaces conflicts");
@@ -141,14 +196,19 @@ export async function probe(adminUrl) {
     // V-E8 — the server permits writes from anyone; read_only is ours to
     // enforce. `ok` is derived from an actually observed write, never
     // hardcoded: create a broker-probe-prefixed topic and check the broker
-    // really accepted it (204), or that it already exists from a prior
-    // partial run (409) — either way the server took the write.
+    // really accepted it (204). A 409 is treated as a collision and fails
+    // closed; this probe must never force-delete a resource it did not create.
     const e8Put = await req(`${adminUrl}/admin/v2/persistent/${ns}/${e8Topic}`, { method: "PUT" });
-    record("V-E8", e8Put.status === 204 || e8Put.status === 409, e8Put.status,
+    if (!isOwnedCreateStatus(e8Put.status)) {
+      const status = e8Put.status === null ? "transport error" : `HTTP ${e8Put.status}`;
+      throw new Error(`e8 topic was not created by this run (${status}); refusing to claim ownership`);
+    }
+    owned.e8Topic = true;
+    record("V-E8", true, e8Put.status,
       "local broker accepts unauthenticated writes (topic create succeeded); read_only is enforced in Rust");
 
     // V-E7 — `force` semantics are inverted between namespace and topic
-    const nsForce = await req(`${adminUrl}/admin/v2/namespaces/${PREFIX}-none?force=true`, { method: "DELETE" });
+    const nsForce = await req(`${adminUrl}/admin/v2/namespaces/${runPrefix}-none?force=true`, { method: "DELETE" });
     record("V-E7", nsForce.status === 405 || nsForce.status === 404, nsForce.status,
       "namespace DELETE rejects force=true; topic DELETE requires it");
 
@@ -157,16 +217,41 @@ export async function probe(adminUrl) {
       clusters: clusters.status === 200 ? JSON.parse(clusters.text) : [],
       findings,
     };
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
     // Cleanup every scratch resource the probe can possibly have created,
     // regardless of where the body above failed. Order matters: a
     // partitioned topic's partitions before its logical parent, and a
     // namespace before its owning tenant (V-E6's own dependency finding).
-    await safeDelete(`${adminUrl}/admin/v2/persistent/${ns}/${part}/partitions?force=true`);
-    await safeDelete(`${adminUrl}/admin/v2/persistent/${ns}/${plain}?force=true`);
-    await safeDelete(`${adminUrl}/admin/v2/persistent/${ns}/${e8Topic}?force=true`);
-    await safeDelete(`${adminUrl}/admin/v2/namespaces/${tenant}/${namespace}`);
-    await safeDelete(`${adminUrl}/admin/v2/tenants/${tenant}`);
+    const cleanupFailures = [];
+    const cleanupOne = async (name, url) => {
+      try {
+        await safeDelete(url);
+      } catch (error) {
+        cleanupFailures.push({ name, error });
+      }
+    };
+
+    if (owned.part) {
+      await cleanupOne(`delete ${part} partitions`, `${adminUrl}/admin/v2/persistent/${ns}/${part}/partitions?force=true`);
+    }
+    if (owned.plain) {
+      await cleanupOne(`delete ${plain}`, `${adminUrl}/admin/v2/persistent/${ns}/${plain}?force=true`);
+    }
+    if (owned.e8Topic) {
+      await cleanupOne(`delete ${e8Topic}`, `${adminUrl}/admin/v2/persistent/${ns}/${e8Topic}?force=true`);
+    }
+    if (owned.namespace) {
+      await cleanupOne(`delete ${tenant}/${namespace}`, `${adminUrl}/admin/v2/namespaces/${tenant}/${namespace}`);
+    }
+    if (owned.tenant) {
+      await cleanupOne(`delete ${tenant}`, `${adminUrl}/admin/v2/tenants/${tenant}`);
+    }
+
+    const combinedFailure = combineProbeFailures(primaryFailure, cleanupFailures);
+    if (combinedFailure) throw combinedFailure;
   }
 }
 

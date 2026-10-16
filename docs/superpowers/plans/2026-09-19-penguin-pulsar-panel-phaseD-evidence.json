@@ -1,0 +1,376 @@
+{
+  "phase": "D",
+  "scope": "D-local",
+  "status": "passed-with-accepted-environment-exceptions",
+  "verdict": "PASS WITH ACCEPTED ENVIRONMENT EXCEPTIONS",
+  "ownerDecision": {
+    "decision": "pass",
+    "acceptedOn": "2026-09-20",
+    "acceptedExceptions": [
+      "native Tauri walkthrough remains environment-blocked",
+      "Windows runtime/reparse/junction evidence remains unverified",
+      "D-external Pulsar remains deferred pending SRE whitelist"
+    ],
+    "meaning": "Phase D is accepted for roadmap progression by the user; these exceptions are not runtime evidence and do not constitute a production-ready claim."
+  },
+  "sourceSnapshot": {
+    "baseCommit": "cdea90d7d9f728904e9c0882888e21d9807bf9f1",
+    "branch": "feat/broker-module",
+    "worktree": "dirty",
+    "externalPulsar": "not available; SRE whitelist pending"
+  },
+  "localEvidence": [
+    {
+      "gate": "PD0-shared-contract-and-migration",
+      "status": "pass",
+      "command": "pnpm -F @penguin/broker-contracts build; cargo test --manifest-path src-tauri/Cargo.toml legacy_connection_schema_gets_the_connection_metadata_migration"
+    },
+    {
+      "gate": "PD0-phase-d-contract",
+      "status": "pass",
+      "command": "vitest broker-phase-d-contract.test.ts",
+      "result": "13 passed"
+    },
+    {
+      "gate": "PD1-to-PD5-focused-ui-matrix",
+      "status": "pass",
+      "command": "pnpm exec vitest run [Phase D focused matrix]",
+      "result": "Phase D contract/topology matrix 3 files/49 passed; current diagnostics/client/wiring hardening matrix 3 files/76 passed; Phase D Node/docs/property subset 41 passed"
+    },
+    {
+      "gate": "PD2-rust-redaction-and-file-export",
+      "status": "pass",
+      "command": [
+        "cargo test --manifest-path src-tauri/Cargo.toml broker::commands::developer -- --nocapture"
+      ],
+      "result": "38 passed; shared 25-case exact-expected corpus, raw bytes/depth/node preflight, delimiter-underflow rejection, finalize command boundary, independent preview request serde fixture, strict rejection of export-only preview fields, preview/write JSON and Markdown byte parity, writer plus write/sync fault injection, native path/symlink boundary, macOS /tmp alias resolution, FIFO regular-file guard, existing-file 0600 tightening, writer-level symlink rejection independent of pre-validation, input/output bounds, sensitive-key boundary, safe-properties preservation, transport-redacted object keys, NFKC/TR39 confusable skeleton, ASCII fast path, mixed-script and localized-key regression cases, complete finite localized-alias coverage, benign multi-script boundaries, NormalizedSensitiveKey type boundary, three 512-case normalization/tokenizer properties, ASCII case-folding parity, and dynamic Markdown fence"
+    },
+    {
+      "gate": "PD2-native-export-wiring",
+      "status": "pass",
+      "command": "vitest BrokerTopicsTab.wiring.test.tsx",
+"result": "20 passed; webview preview calls the shared Rust preview boundary, format-specific save buttons require the matching preview, stale preview responses, config revision changes, and renderer-contract-version changes invalidate state, identity mismatch is fail-closed, and cancel/native cancel/rejection remain visible; native save dialog and export IPC boundary remain covered with a stub"
+    },
+    {
+      "gate": "typecheck-and-format",
+      "status": "pass",
+      "command": "pnpm typecheck; pnpm typecheck:e2e; cargo fmt --manifest-path src-tauri/Cargo.toml -- --check; git diff --check"
+    },
+    {
+      "gate": "windows-cross-compile",
+      "status": "pass",
+      "command": "cargo check --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-gnu --no-default-features --tests",
+      "result": "Windows GNU target library and test code type-check with warnings only; runtime-dependent knowledge-runtime tests explicitly ignore on Windows because the fixture requires a platform-native executable. cargo test --target x86_64-pc-windows-gnu --no-default-features --no-run could not link on macOS MinGW (x86_64-w64-mingw32-ld: export ordinal too large: 186727), so this is not Windows runtime/reparse/junction evidence"
+    },
+    {
+      "gate": "full-local-matrix",
+      "status": "partial-with-native-and-external-gates",
+      "command": [
+        "pnpm test:ui",
+        "pnpm test:e2e",
+        "pnpm test",
+        "pnpm broker:gate",
+        "cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast",
+        "pnpm build",
+        "pnpm typecheck",
+        "pnpm typecheck:e2e",
+        "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+        "git diff --check"
+      ],
+"result": "Historical UI full rerun 30 files/343 passed; historical post-version rerun 30 files/344 passed; latest renderer-branch-hardening rerun 30 files/345 passed (8.99s command duration; jsdom tracked 28.90s); the added topology regression asserts that stale tenant data plus an in-flight namespace request reports loading with subjects=[namespaces], and the stale-only inverse subject is asserted. Phase D contract/topology matrix 3 files/49 passed; polling focused 3 passed; ConnectionForm input tests use a real paste-event helper and vitest UI timeout is bounded at 15 seconds. The prior UI JSON timing distribution remains historical for 318 tests and is not presented as the current test distribution. Phase D Node/docs/property subset 41/41 passed. TS diagnostics suite is 50 passed and broker client tests consume the shared preview IPC fixture; the shared TS/Rust redaction corpus contains 25 exact-expected cases and additionally covers URL/Bearer adjacency to Chinese text, Unicode prefix/suffix, NBSP, ASCII case-folding lookalikes, and rule-ordering boundaries. Historical serial Rust full run passed 512/26/14 suites with exit 0 in 4.72 seconds; developer focused passed 32. The first serial full-repository pnpm test had one MCP stdio initialize timeout during startup; the targeted test passed on rerun and the second serial full run exited 0 after the build completed. pnpm typecheck, pnpm typecheck:e2e, format, diff checks, and Windows GNU cross-compile passed. Fresh pnpm build exited 0 after transforming 3101 modules and built in 28.80 seconds, with existing dynamic/static import and chunk-size warnings only. Fresh pnpm test:e2e passed 5/5 in 5.0 seconds using Chromium and IPC stubs. Serial pnpm broker:gate passed D0/Stage 0 with baseline 0, final open-only state, and zero fixture residue. Focused evidence is local and does not replace native Tauri WebView, Windows runtime, or external Pulsar gates."
+    },
+    {
+      "gate": "final-local-regression-rerun",
+      "status": "pass-local",
+      "command": [
+        "pnpm test:ui",
+        "pnpm test",
+        "pnpm typecheck",
+        "pnpm typecheck:e2e",
+        "pnpm build",
+        "pnpm test:e2e",
+        "pnpm broker:gate",
+        "cargo test --manifest-path src-tauri/Cargo.toml --no-fail-fast",
+        "cargo fmt --manifest-path src-tauri/Cargo.toml -- --check",
+        "git diff --check",
+        "jq empty docs/superpowers/plans/2026-09-19-penguin-pulsar-panel-phaseD-evidence.json"
+      ],
+      "result": "Current rerun: UI 30 files/345 passed; full pnpm test exit 0; Rust 518 passed/26 ignored across 14 suites in 5.13s; developer-focused 38 passed; pnpm build exit 0 after 3101 modules in 31.56s; Chromium E2E 5/5 passed in 27.4s; broker:gate PASSED D0/Stage 0 with baseline 0, final open-only state, and zero run-scoped fixture residue; typechecks, format, diff, and evidence JSON checks passed. All are local/fixture evidence and do not close native Tauri, Windows runtime, or external Pulsar gates."
+    },
+    {
+      "gate": "native-tauri-walkthrough",
+      "status": "environment-blocked",
+      "command": "pnpm tauri dev",
+      "result": "Rust binary compiled and started; the initial Computer Use call returned `Computer Use requires nodeRepl.createElicitation`; after resetting and retrying the native pipe, `@oai/sky` returned `Sky Computer Use native pipe is unavailable` (an initial import also surfaced `process is not defined`).",
+      "reason": "Actual window/save-dialog/shortcut actions were not executed. Shutdown also emitted the existing RUNTIME_NOT_INSTALLED environment warning; the retry confirms the blocker is still the Computer Use environment, not an app assertion."
+    }
+  ],
+  "reviewers": {
+    "claudeCode": "Current final D-R29 follow-up review: ACCEPT WITH RESERVATIONS, no P0/P1. Claude directly verified NormalizedSensitiveKey, the three 512-case properties, finite alias coverage, benign multi-script boundaries, camel token lists, and the 518/26/38 local evidence. Remaining reservations are native Tauri walkthrough, Windows runtime/toolchain, external Pulsar, and optional P2 maintenance items; no current code defect was found.",
+    "deepSeek": "Current final D-R29 follow-up review: PASS WITH OPEN ENVIRONMENT GATES, no P0/P1. The prior alias, benign-boundary, camel token-list, fast-path, helper-contract, and property follow-ups are resolved in the described current code. Remaining reservations are Windows GNU/MinGW runtime evidence, native Computer Use, external Pulsar pending SRE whitelist, and routine re-verification when those gates change."
+  },
+  "reviewFollowUps": [
+    {
+      "id": "D-R1",
+      "priority": "stability",
+      "status": "closed",
+      "summary": "The historical UI full run passed 30 files/343 tests; the historical post-version run passed 30 files/344 tests; latest renderer-branch-hardening run passed 30 files/345 tests, and the fresh serial full-repository pnpm test via rtk test pnpm test exited 0 after a targeted retry of one MCP stdio startup timeout; retain the historical runner hang and concurrent broker-residue attempt as diagnostic context, not as current failures."
+    },
+    {
+      "id": "D-R2",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Core diagnostic default-name, raw input bytes/depth/node preflight, delimiter-underflow rejection, post-parse depth/node, rendered output size bounds, command-level finalize behavior, preview request serde shape, preview/write JSON+Markdown byte parity, and safe-properties preservation are implemented and covered by 32 Rust focused tests; residual path/resource risks are tracked by D-R7 and D-R12."
+    },
+    {
+      "id": "D-R3",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Explicitly unrequested, not measured, not probed, and unmeasured reasons map to notMeasured; contract coverage is included in the current 13-test contract file."
+    },
+    {
+      "id": "D-R4",
+      "priority": "P3",
+      "status": "closed",
+      "summary": "A failed current probe marks the preserved capability snapshot stale in the UI and has component coverage; native/external evidence remains separate."
+    },
+    {
+      "id": "D-R5",
+      "priority": "environment",
+      "status": "blocked",
+      "summary": "The native binary compiled and started, but Computer Use first returned `Computer Use requires nodeRepl.createElicitation`; after a session reset, `@oai/sky` returned `Sky Computer Use native pipe is unavailable` (with an initial `process is not defined` import error), so the native walkthrough cannot run in the current environment."
+    },
+    {
+      "id": "D-R6",
+      "priority": "external",
+      "status": "deferred",
+      "summary": "External Pulsar and SRE whitelist are unavailable until SRE approval."
+    },
+    {
+      "id": "D-R7",
+      "priority": "P1",
+      "status": "open-platform-evidence",
+      "summary": "Unix component-by-component openat with O_NOFOLLOW rejects the tested final-file and parent-directory symlink cases. Windows GNU cross-compile passes, but Windows runtime/reparse/junction/TOCTOU behavior is not verified and is not claimed equivalent."
+    },
+    {
+      "id": "D-R8",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Test-only generation reset semantics are documented and focused tests prove stale releases do not decrement the fresh generation or start a fifth fresh read; no production resource-reset or live concurrency guarantee is claimed. Optional build-time gating remains P2 hardening."
+    },
+    {
+      "id": "D-R9",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "A regression case now asserts that a reason containing both permission/denied and not-requested wording resolves to notMeasured rather than forbidden; the focused contract suite passes."
+    },
+    {
+      "id": "D-R10",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Reviewed Markdown scope now escapes blockquote, image punctuation, parentheses, strike syntax, and embedded newlines with regression coverage; enum-like controlled fields remain an explicit safe-value exception."
+    },
+    {
+      "id": "D-R11",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "The historical UI full rerun covers 30 files/343 tests in 8.99s command duration (jsdom tracked 28.90s); the historical post-version rerun covers 30 files/344 tests in 6.72s (jsdom tracked 19.83s); the latest renderer-branch-hardening rerun covers 30 files/345 tests; the earlier JSON timing observation covers 318 tests and remains historical. Neither is a long-term performance threshold."
+    },
+    {
+      "id": "D-R12",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Raw input bytes and lexical depth are bounded before serde_json::Value construction, while post-parse node/depth/output limits remain; residual allocator behavior within the 1 MiB raw bound is documented for future parser-boundary hardening."
+    },
+    {
+      "id": "D-R13",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Hook tests now assert the failed subject for single-side partial results and the active namespace subject when stale tenant data coexists with an in-flight namespace request, while TopologyTree tests assert actionable single-subject wording and neutral wording for ambiguous/no-subject states; the focused 3-file/49-test matrix passes."
+    },
+    {
+      "id": "D-R14",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Rust sensitive-key redaction no longer uses substring matching that could drop incidental names such as curl, urlencode, withdraw, obsession, or tokenizer; camelCase/separator token-boundary and compound-key regression coverage passes."
+    },
+    {
+      "id": "D-R15",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Topology precedence now prefers active loading over a stale sibling; a regression asserts loading plus subjects=[namespaces] for the in-flight namespace case, and the focused UI matrix passes."
+    },
+    {
+      "id": "D-R16",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "The final Rust sanitizer no longer drops an entire properties map; ordinary metadata survives while nested password/token/authorization keys are still recursively removed, with a focused regression."
+    },
+    {
+      "id": "D-R17",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "DiagnosticOutput seam now covers both write failure and sync failure; the sync-failure test proves write completed first and the flush error is returned. Real OS fsync/disk faults and Windows runtime remain explicit residuals."
+    },
+    {
+      "id": "D-R18",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Single-label host redaction uses an explicit Unicode word boundary, while URL/auth/cookie/JWT/bracketed/qualified-host patterns use matching ASCII token semantics in TS and Rust instead of language-specific \\b behavior. The shared 25-case corpus is consumed by both runners with exact expected-output assertions and covers broker:6650, timestamp/clock/ratio false positives, Unicode prefix/suffix cases, URL/Bearer-adjacent Chinese, NBSP, rule ordering, and ASCII case-folding lookalike negatives; conservative generic word:NN over-redaction remains intentional fail-safe behavior."
+    },
+    {
+      "id": "D-R19",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Unix writer canonicalizes the existing parent before component-wise openat(O_NOFOLLOW), allowing legitimate macOS /tmp aliases while retaining final-file and replacement-race protections."
+    },
+    {
+      "id": "D-R20",
+      "priority": "P1",
+      "status": "closed",
+      "summary": "Unix final open uses O_NONBLOCK and requires regular-file metadata, with a FIFO regression proving the writer cannot block waiting for a reader."
+    },
+    {
+      "id": "D-R21",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Existing diagnostic files are tightened to mode 0600 with an explicit fchmod regression."
+    },
+    {
+      "id": "D-R22",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "Rust literal case-folding is explicitly ASCII-aligned with TS, non-sensitive object keys receive transport redaction, and Markdown fences exceed any backtick run in the serialized JSON; focused Rust developer coverage is now 34 passed and the shared TS/Rust corpus has 25 exact-expected cases. The production Topics path now uses the Rust renderer for both preview and save, so the old TS formatter is test/tooling-only. Non-ASCII homoglyph sensitive-key names, Windows runtime, and real native/external behavior remain explicit residuals."
+    },
+    {
+      "id": "D-R23",
+      "priority": "P1",
+      "status": "closed",
+"summary": "The Topics webview now calls a Rust-owned redacted preview before invoking the native diagnostic save boundary; format-specific save buttons require the matching preview, and Rust preview/write share one renderer with byte-parity tests. The 20-test wiring suite covers preview-only no-export, format gating, stale response/config revision invalidation, identity mismatch, renderer-contract-version mismatch, cancel, and native cancel/rejection. Native Tauri save-dialog/window walkthrough remains a separate environment gate."
+    },
+    {
+      "id": "D-R24",
+      "priority": "P1",
+      "status": "closed-local",
+      "summary": "The detailed specification §16.6 summary is now implemented locally: PhaseDDiagnosticSummary includes scope, timing, backlog, instance counts, errors, versions, explicit known/unknown/notRequested/notApplicable/partial evidence, and incomplete partition coverage. Rust final sanitization remains the trusted boundary; native, Windows runtime, and external evidence remain separate gates."
+    },
+    {
+      "id": "D-R25",
+      "priority": "P1/P2",
+      "status": "closed-local",
+"summary": "The previous reviewer follow-up for in-dialog feedback/busy state, explicit format, modal/focus semantics, stale preview invalidation and renderer-contract-version mismatch, config revision invalidation, identity mismatch, and cancel/rejection coverage is implemented locally and covered by 20 Topics wiring tests plus broker-client IPC assertions; Claude post-fix review is ACCEPT and DeepSeek is ACCEPT WITH RESERVATIONS with no code P0/P1, while native/Windows/external evidence remains separate."
+    },
+    {
+      "id": "D-R27",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "The prepared renderer contract now has a pure identity/document version guard with current/current, stale/current, current/stale, and stale/stale assertions; the follow-up is closed without changing native, Windows runtime, or external evidence gates."
+    },
+    {
+      "id": "D-R28",
+      "priority": "P2",
+      "status": "closed",
+      "summary": "The preview IPC request now uses serde deny_unknown_fields, and a direct Rust command-contract regression rejects export-only defaultName instead of silently accepting an ambiguous preview shape. The shared valid fixture and preview/write parity remain covered; native, Windows runtime, and external gates are unchanged."
+    },
+    {
+      "id": "D-R29",
+      "priority": "P1/P2",
+      "status": "closed-local",
+      "summary": "The partial hand-written Unicode sensitive-key mapping was replaced with NFKC plus a segmented maintained TR39 confusable skeleton for non-ASCII runs; ASCII and NFKC-produced ASCII separators retain the original token/separator semantics. After a strict DeepSeek review raised alias completeness, benign non-Latin false-positive, camel token-list, fast-path parity, and helper-contract evidence gaps, the implementation added complete finite-alias coverage, benign multi-script boundaries, explicit ASCII/NFKC parity, camel token-list regression, a generated token-boundary property, helper-contract documentation, and the NormalizedSensitiveKey type boundary. The local Rust matrix passes 518/26 across 14 suites; three properties are configured for 512 generated cases. Claude's final review is ACCEPT WITH RESERVATIONS and DeepSeek's final review is PASS WITH OPEN ENVIRONMENT GATES; both report no current code P0/P1. Native, Windows runtime, and external evidence remain separate gates."
+    },
+    {
+      "id": "D-R26",
+      "priority": "P0",
+      "status": "closed",
+      "summary": "Claude found that the first preview command reused DiagnosticExportRequest and therefore required defaultName, while TS preview omitted it. The command now has an independent DiagnosticPreviewRequest; tests consume the shared phase-d-preview-ipc.json fixture from both TS and Rust serde paths and preview/save parity is covered for JSON and Markdown."
+    }
+  ],
+  "externalEvidence": [
+    {
+      "gate": "D-external-pulsar-and-sre-whitelist",
+      "status": "deferred",
+      "reason": "User cannot provide the external Pulsar until SRE whitelist approval."
+    }
+  ],
+  "implementationFiles": [
+    "packages/broker-contracts/src/connection.ts",
+    "src/lib/broker-phase-d.ts",
+    "src/lib/broker-polling.ts",
+    "src/lib/broker-diagnostics.ts",
+    "src/lib/broker-template-store.ts",
+    "src/lib/broker-environment.ts",
+    "src/components/broker/BrokerPage.tsx",
+    "src/components/broker/BrokerDeveloperTab.tsx",
+    "src/components/broker/BrokerSendTab.tsx",
+    "src/components/broker/BrokerMetricCurve.tsx",
+    "packages/broker-contracts/src/send.ts",
+    "src/lib/__tests__/broker-phase-d-contract.test.ts",
+    "src/hooks/useBrokerTopology.ts",
+    "src/hooks/__tests__/useBrokerTopology.test.tsx",
+    "src/components/broker/TopologyTree.tsx",
+    "src/components/broker/__tests__/TopologyTree.test.tsx",
+    "src-tauri/src/broker/commands/developer.rs",
+    "src-tauri/Cargo.toml",
+    "src-tauri/src/broker/commands/connection.rs",
+    "src-tauri/src/broker/commands/send.rs",
+    "src-tauri/src/broker/capability.rs",
+    "src-tauri/src/broker/store.rs",
+    "src-tauri/src/db.rs",
+    "e2e/broker-panel-harness.tsx",
+    "tests/e2e/broker-panel.spec.ts",
+    "tests/e2e/global-setup.ts",
+    "playwright.config.ts",
+    "tests/fixtures/broker/diagnostic-redaction-corpus.json",
+    "tests/fixtures/broker/phase-d-preview-ipc.json",
+    "src/lib/__tests__/broker-client.test.tsx",
+    "src/components/broker/__tests__/BrokerTopicsTab.wiring.test.tsx"
+  ],
+  "currentAuthoritativeMatrix": {
+    "ui": "30 files / 345 tests passed",
+    "topicsWiring": "20 tests passed",
+    "tsDiagnostics": "50 tests passed",
+    "rust": "518 tests passed / 26 ignored live/secure-broker tests / 14 suites / 5.13s",
+    "rustDeveloperFocused": "38 tests passed",
+    "unicodeProperties": "3 properties / 512 generated cases each",
+    "chromiumE2e": "5/5 passed / 27.4s",
+    "fullNode": "pnpm test exit 0 (serial)",
+    "build": "exit 0 / 3101 modules / 31.56s",
+    "brokerGate": "PASSED — D0 / Stage 0 / baseline 0 / open-only / zero residue",
+    "typecheckE2e": "passed",
+    "externalPulsar": "deferred pending SRE whitelist",
+    "nativeTauri": "open / environment-blocked",
+    "windowsRuntime": "not verified; GNU cargo check is typecheck evidence only"
+  },
+  "notes": [
+    "The environment kind and stable fingerprint now cross the TS/Rust/SQLite boundary; probe output is excluded from the stable fingerprint.",
+    "The export document is narrowed in TypeScript and recursively sanitized again in Rust before writing; the webview previews through the same Rust renderer used for the saved Markdown/JSON artifact, with explicit format gating and shared IPC serde fixture. The detailed-spec statistics/backlog/instance/error/version summary is implemented locally, while native/Windows/external evidence remains separate.",
+    "Probe runtime updates use an atomic config_version predicate; zero-row updates explicitly discard stale observations without a fallback upsert.",
+    "The TS/Rust redaction tests consume the same corpus and assert the same expected output; stale history responses are ignored by request generation and cleanup guards; non-live metric samples render as separate curve segments.",
+    "Connection edits clear probe-owned runtime evidence when environment kind, environment fingerprint, or credentials change; display-only edits preserve it, and the renderer fails closed when no current probe exists.",
+    "The Rust diagnostics writer uses component-by-component openat with Unix O_NOFOLLOW and regression tests prove final-file and parent-directory symlink cases are rejected; Unix directory-fd replacement remains a documented TOCTOU residual. The Windows cfg writer compiles for x86_64-pc-windows-gnu but has no Windows runtime/reparse/junction evidence and is explicitly not claimed equivalent. The browser suite includes a real Developer UX flow through shortcut 5.",
+    "Native Tauri compile/start evidence is recorded separately from the blocked native UI walkthrough; Computer Use native pipe and bundled runtime dependency remain environment gates.",
+    "PD6 toolchain audit on 2026-09-20 found no tauri-driver, WebDriver/Appium, XCTest harness, Wine, or cargo-xwin; xcrun --find xctest is unavailable. Playwright is headless Chromium plus an in-memory IPC fixture, so no safe local substitute closes the native WebView/save-dialog/shortcut gate. This audit changed no source and does not upgrade cross-compile or fixture evidence to runtime PASS.",
+    "A Claude review first returned REJECT because the preview IPC reused an export DTO requiring defaultName; D-R26 records the fix. The latest Claude post-fix review returned ACCEPT with no code P0/P1, and DeepSeek returned ACCEPT WITH RESERVATIONS with no code P0/P1. Native walkthrough, Windows runtime, external Pulsar, Unix directory-fd replacement, and real fsync residual remain explicit; conservative generic word:NN over-redaction is documented as fail-safe behavior.",
+    "An earlier historical UI full run is 30 files/343 tests passed, TS diagnostics suite is 48 passed, Topics wiring is 19 passed, the shared TS/Rust corpus has 25 exact-expected cases, the shared preview IPC fixture is consumed by TS and Rust, Phase D contract/topology focused matrix is 3 files/49 passed, and the targeted Node/docs/property subset is 41/41; the fresh serial full repository pnpm test via rtk test pnpm test exited 0 after one targeted MCP stdio startup-timeout retry.",
+    "The fresh serial Rust matrix passed 512 tests with 26 ignored across 14 suites in 4.72 seconds; developer focused passed 32. This is local Rust evidence only and does not close native, Windows runtime, or external gates.",
+    "Diagnostic raw bytes/depth/node bounds including delimiter underflow, notMeasured mapping including combined reason precedence, known/unknown/notRequested/notApplicable/partial evidence, safe integer boundaries, stale capability rendering, Markdown escaping plus dynamic code-fence selection, shared TS/Rust preview IPC serde shape, preview/write byte parity, preview-before-save sequencing, format gating, config revision invalidation, stale response isolation, polling generation isolation, component-wise Unix writer protection, canonical parent resolution, FIFO regular-file rejection, 0600 permission tightening, write/sync fault injection, sensitive-key token boundaries, safe-properties and object-key preservation/redaction, ASCII case-folding parity, loading-over-stale precedence, and topology subjects/neutral wording received focused coverage; parser allocator residual, Unix directory-fd replacement, Windows runtime writer behavior, real native walkthrough, and non-Unix equivalence remain explicit limitations.",
+    "DeepSeek's array-redaction, stale-topic-detail/loading wording, and metric-reset concerns were not reproduced as P0 defects in the current source/test review; Windows runtime/reparse/junction/TOCTOU remains a P1 evidence reservation rather than a closed gate.",
+    "The latest cross-platform review evidence is explicit: the non-Unix runtime fixture helper is fail-loud, all eight source()-dependent tests carry a Windows ignore reason, the schema-only test remains runnable, and diagnostics tests cover both incomplete partition coverage -> partial and missing coverage metadata -> unknown. Windows cargo check --tests is test code/typecheck evidence only; macOS MinGW cargo test --no-run failed to link with export ordinal too large and produced no Windows test binary.",
+    "Post-helper verification on 2026-09-20: serial Rust full run passed 512 with 26 ignored across 14 suites in 5.36 seconds; pnpm typecheck passed; diagnostics focused passed 49; the serial full pnpm test rerun exited 0 after an earlier ENOSPC-only attempt was cleaned up; Chromium E2E passed 5/5 in 2.8 seconds; pnpm build exited 0 after 3101 modules in 35.11 seconds with existing warnings only; broker:gate passed D0/Stage 0 with baseline 0, open-only final state, and zero residue.",
+    "Pre-D-R27 post-version UI rerun on 2026-09-20 passed 30 files/344 tests in 6.72 seconds (jsdom tracked 19.83 seconds); Topics wiring is 20 passed and TS diagnostics is 49 passed. The renderer-contract-version stale-preview regression is covered; this is a historical pre-D-R27 snapshot and is superseded by the current 345/50 renderer-branch-hardening matrix.",
+    "Post-version final checks: Rust fixture rerun passed 512 with 26 ignored across 14 suites in 5.80 seconds; current pnpm build exited 0 after 3101 modules in 31.30 seconds; current Chromium E2E passed 5/5 in 2.8 seconds. Build warnings remain existing dynamic/static import and chunk-size warnings only; native Tauri walkthrough is still not claimed.",
+    "The browser E2E harness has a bounded fail-closed isolated Chromium readiness gate with real Connections/QAT/Set active assertions; the formal tests still use fresh pages and full business assertions, and the gate is not external Pulsar evidence.",
+    "Post-version reviewer closure: Claude and DeepSeek both returned ACCEPT WITH RESERVATIONS with no P0 for the sanitizer-1-limits-1 contract version, stale-preview fail-closed behavior, Windows helper/test gate, and partition evidence. Reservations are native/Windows/external runtime absence plus finer prepared-identity/document-version branch assertions; they are not code rejects. The shared preview fixture now explicitly asserts exportVersion=phase-d-developer-v1-sanitizer-1-limits-1 in the broker-client contract test, and the renderer version is composed from named sanitizer/limits constants.",
+    "Historical post-version snapshot: UI 30 files/344 passed, Topics wiring 20 passed, TS diagnostics 49 passed; superseded by the current renderer-branch-hardening matrix UI 30 files/345 passed, Topics wiring 20 passed, TS diagnostics 50 passed, Rust 512 passed/26 ignored across 14 suites, Chromium E2E 5/5 passed. Earlier 343/19/48 values remain historical snapshots only and do not override this matrix.",
+    "Renderer-branch hardening on 2026-09-20 added the pure identity/document version contract with current/current, stale/current, current/stale, and stale/stale assertions. The current UI matrix is 30 files/345 tests passed, diagnostics is 50 tests passed, the three-file focused matrix is 76 passed, and pnpm typecheck passes; this closes D-R27 without changing native, Windows runtime, or external evidence gates.",
+    "Previous full local matrix after D-R27: serial pnpm test exited 0; Rust passed 512 with 26 ignored across 14 suites in 4.42 seconds using a temporary target removed after verification; Chromium E2E passed 5/5 in 4.4 seconds; pnpm build exited 0 after 3101 modules in 47.14 seconds; broker:gate passed D0/Stage 0 with baseline 0, open-only final state, and zero residue; typecheck:e2e, cargo fmt --check, and git diff --check passed.",
+    "Current Rust contract hardening after D-R28 on 2026-09-20: temporary-target full Rust matrix passed 513 with 26 ignored across 14 suites in 3.79 seconds; focused preview IPC regression `preview_ipc_rejects_export_only_fields` first failed before the implementation change and then passed with serde deny_unknown_fields. This closes the strict local preview-shape follow-up without changing native Tauri, Windows runtime, or external Pulsar evidence gates.",
+    "Final D-R28 reviewer closure on 2026-09-20: Claude evidence-only review returned ACCEPT WITH RESERVATIONS with no code P0/P1, and DeepSeek returned PASS WITH RESERVATIONS with no P0/P1. Both explicitly accepted the red-to-green strict preview shape regression and current local matrix; code closure is not blocked. A broader Claude repository review attempt timed out and is not treated as a verdict. Remaining reservations are native Tauri walkthrough, Windows runtime, and external Pulsar deferred by SRE whitelist.",
+    "Historical final reviewer confirmation on 2026-09-20: Claude and DeepSeek both returned ACCEPT WITH RESERVATIONS with no P0/P1 before the latest strict DeepSeek follow-up. It is retained as a historical D-R29 snapshot, not current closure; native Tauri walkthrough, Windows runtime, and external Pulsar evidence remain separate gates.",
+    "D-R29 local Unicode hardening on 2026-09-20 replaced the partial hand-written non-ASCII key mapping with NFKC plus a segmented maintained TR39 confusable skeleton for non-ASCII runs, while ASCII and NFKC-produced ASCII separators use a path that preserves prior token/separator semantics. A strict DeepSeek follow-up then required complete finite-alias coverage, benign multi-script boundaries, explicit ASCII/NFKC fast-path parity, camel token-list evidence, helper-contract clarification, and stronger property coverage; all were added. `NormalizedSensitiveKey` now carries the production normalized-only helper precondition by type. The redaction threat model is explicit: false negatives can preserve secret-bearing fields, while false positives only omit diagnostic metadata; every new localized alias requires exact-positive and benign-boundary regressions plus reviewer inspection. The latest focused/full Rust evidence passes the Cyrillic, Greek, mixed-script camel-boundary, fullwidth, mathematical-letter, ASCII/NFKC separator, localized-alias, benign-script, checked-index, normalization/token-list property cases; Rust passes 518 with 26 ignored across 14 suites in 5.13 seconds and developer focused passes 38. Claude's latest follow-up review is ACCEPT WITH RESERVATIONS with no P0/P1; DeepSeek final re-review is PASS WITH OPEN ENVIRONMENT GATES with no P0/P1. Native/Windows/external evidence remains separate and unverified/deferred.",
+    "Post-D-R29 local matrix: pnpm test:ui passed 30 files/345 tests in 6.78 seconds; serial pnpm test exited 0; pnpm typecheck and typecheck:e2e passed; pnpm build exited 0 after 3101 modules in 21.90 seconds; Chromium E2E passed 5/5 in 35.5 seconds; pnpm broker:gate passed D0/Stage 0 with baseline 0, open-only final state, and zero residue. These are local/fixture evidence only.",
+    "The current Rust full-run 26 ignored tests are explicitly live/secure-broker or platform/environment-gated cases; they are not silently skipped Phase D local assertions. The focused developer suite and all three 512-case Unicode/tokenizer properties are runnable locally and passed.",
+    "Redaction boundary pointers are explicit: src-tauri/src/broker/commands/developer.rs owns final recursive object-key/value sanitization and preview/save rendering, while src/lib/broker-diagnostics.ts owns the webview diagnostic-text redaction and shared text corpus. There is intentionally no duplicate TS object-key denylist to drift from Rust.",
+    "No external Pulsar, real ACL, Proxy/Lookup/SASE, target Broker/SDK, or production-ready claim is represented by this manifest."
+  ]
+}

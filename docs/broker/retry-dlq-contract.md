@@ -1,8 +1,12 @@
 # Retry / DLQ message contract (observed)
 
+> **文档角色**：一次性本机诊断证据，不是面板运行时能力清单。这里的 Admin REST `peek` 只由 `broker_sim`/诊断流程使用；产品面板当前不调用 Peek，也不因此创建 Consumer、Reader 或 Subscription。
+
 Source: local Pulsar 4.2.4 (container `pulsar`, standalone), `cargo run --bin
 broker_sim -- pulsar://localhost:6650` (`src-tauri/src/bin/broker_sim.rs`),
 2026-09-15.
+
+当前入口（2026-10-11）：模拟器位于 `src-tauri/fixtures/broker/broker_sim.rs`，仅通过 `cargo run --features broker-sim --bin broker_sim -- [broker_url] [admin_url]` 显式启用；默认产品构建与打包不包含它。复验使用 `pnpm broker:gate`，由 gate 提供 run-scoped fixture 前缀并核对创建前后的 broker baseline。上方命令和路径保留原诊断记录。
 
 Resolves V-B7: the bundled `pulsar-client` CLI has no nack/DLQ flags, so
 these names had never been observed on the wire before this task. Everything

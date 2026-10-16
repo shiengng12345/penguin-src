@@ -7,25 +7,44 @@
 // `scripts/broker-capability-probe.mjs`'s own V-B2 check only has an empty
 // scratch topic to work with (Admin REST cannot produce — V-E5), so it can
 // only prove peek doesn't fabricate cursor movement, not that it leaves a
-// real message's cursor untouched. `src-tauri/src/bin/broker_sim.rs` is the
+// real message's cursor untouched. `src-tauri/fixtures/broker/broker_sim.rs` is the
 // only thing in Phase 0 with a real producer, so it seeds
-// `broker-sim-peek-backlog` with real messages and a real subscription,
+// the run-scoped peek-backlog topic with real messages and a real subscription,
 // making the strong proof possible here for the first time. The existing
 // empty-topic V-B2 assertion in the probe script is untouched — both stand.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import {
+  BROKER_SIM_FIXTURE_PREFIX_ENV,
+  createFixturePlan,
+} from "../scripts/broker-phase0-gate-logic.mjs";
 
 const ADMIN = process.env.BROKER_ADMIN_URL ?? "http://localhost:8080";
-const DLQ_PATH = "public/default/broker-sim-source-DLQ";
-const BACKLOG_TOPIC = "persistent://public/default/broker-sim-peek-backlog";
-const BACKLOG_TOPIC_PATH = "public/default/broker-sim-peek-backlog";
-const BACKLOG_SUB = "broker-sim-peek-sub";
+const FIXTURE_PREFIX = process.env[BROKER_SIM_FIXTURE_PREFIX_ENV];
+const FIXTURES = FIXTURE_PREFIX ? createFixturePlan(FIXTURE_PREFIX) : null;
+
+async function fetchEventually(url, attempts = 40) {
+  let response;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    response = await fetch(url);
+    if (response.status !== 404 || attempt === attempts - 1) return response;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return response;
+}
 
 test("DLQ messages carry the documented properties", async (t) => {
-  const res = await fetch(`${ADMIN}/admin/v2/persistent/${DLQ_PATH}/subscription/insp/position/1`);
+  if (!FIXTURES) {
+    t.skip(`${BROKER_SIM_FIXTURE_PREFIX_ENV} must be provided by the D0 gate`);
+    return;
+  }
+  const dlqPath = `public/default/${FIXTURES.topicNames[1]}`;
+  const res = await fetchEventually(
+    `${ADMIN}/admin/v2/persistent/${dlqPath}/subscription/${FIXTURES.dlqSubscription}/position/1`,
+  );
   if (res.status === 404) {
-    t.skip("run `cargo run --bin broker_sim` first to populate the DLQ");
+    t.skip("run `cargo run --features broker-sim --bin broker_sim` first to populate the DLQ");
     return;
   }
   assert.equal(res.status, 200);
@@ -43,35 +62,42 @@ test("DLQ messages carry the documented properties", async (t) => {
 });
 
 test("peeking never advances the cursor on a populated topic (V-B2, strong)", async (t) => {
+  if (!FIXTURES) {
+    t.skip(`${BROKER_SIM_FIXTURE_PREFIX_ENV} must be provided by the D0 gate`);
+    return;
+  }
+  const backlogTopic = FIXTURES.backlogTopic;
+  const backlogTopicPath = `public/default/${FIXTURES.topicNames[2]}`;
+  const backlogSub = FIXTURES.backlogSubscription;
   // Read markDeletePosition / readPosition (internalStats) and msgBacklog
   // (stats) before touching anything.
-  const statsUrl = `${ADMIN}/admin/v2/persistent/${BACKLOG_TOPIC_PATH}/stats`;
-  const internalUrl = `${ADMIN}/admin/v2/persistent/${BACKLOG_TOPIC_PATH}/internalStats`;
+  const statsUrl = `${ADMIN}/admin/v2/persistent/${backlogTopicPath}/stats`;
+  const internalUrl = `${ADMIN}/admin/v2/persistent/${backlogTopicPath}/internalStats`;
 
-  const beforeInternalRes = await fetch(internalUrl);
+  const beforeInternalRes = await fetchEventually(internalUrl);
   if (beforeInternalRes.status === 404) {
-    t.skip(`run \`cargo run --bin broker_sim\` first to populate ${BACKLOG_TOPIC} with a real backlog`);
+    t.skip(`run \`cargo run --features broker-sim --bin broker_sim\` first to populate ${backlogTopic} with a real backlog`);
     return;
   }
   assert.equal(beforeInternalRes.status, 200);
   const beforeInternal = await beforeInternalRes.json();
-  const beforeCursor = beforeInternal.cursors?.[BACKLOG_SUB];
-  assert.ok(beforeCursor, `subscription "${BACKLOG_SUB}" must exist on ${BACKLOG_TOPIC} — run broker_sim first`);
+  const beforeCursor = beforeInternal.cursors?.[backlogSub];
+  assert.ok(beforeCursor, `subscription "${backlogSub}" must exist on ${backlogTopic} — run broker_sim first`);
 
-  const beforeStatsRes = await fetch(statsUrl);
+  const beforeStatsRes = await fetchEventually(statsUrl);
   assert.equal(beforeStatsRes.status, 200);
   const beforeStats = await beforeStatsRes.json();
-  const beforeBacklog = beforeStats.subscriptions?.[BACKLOG_SUB]?.msgBacklog;
+  const beforeBacklog = beforeStats.subscriptions?.[backlogSub]?.msgBacklog;
   assert.ok(
     typeof beforeBacklog === "number" && beforeBacklog > 0,
-    `expected a real backlog on ${BACKLOG_TOPIC}, got ${beforeBacklog} — this proof requires populated messages, ` +
+    `expected a real backlog on ${backlogTopic}, got ${beforeBacklog} — this proof requires populated messages, ` +
       "not an empty topic (that weaker case is already covered by V-B2 in broker-capability-probe.mjs)"
   );
 
   // Peek several real messages through the Admin REST peek endpoint.
   for (const pos of [1, 2, 3]) {
     const peekRes = await fetch(
-      `${ADMIN}/admin/v2/persistent/${BACKLOG_TOPIC_PATH}/subscription/${BACKLOG_SUB}/position/${pos}`
+      `${ADMIN}/admin/v2/persistent/${backlogTopicPath}/subscription/${backlogSub}/position/${pos}`
     );
     assert.equal(peekRes.status, 200, `peek at position ${pos} must succeed`);
   }
@@ -80,12 +106,12 @@ test("peeking never advances the cursor on a populated topic (V-B2, strong)", as
   const afterInternalRes = await fetch(internalUrl);
   assert.equal(afterInternalRes.status, 200);
   const afterInternal = await afterInternalRes.json();
-  const afterCursor = afterInternal.cursors?.[BACKLOG_SUB];
+  const afterCursor = afterInternal.cursors?.[backlogSub];
 
   const afterStatsRes = await fetch(statsUrl);
   assert.equal(afterStatsRes.status, 200);
   const afterStats = await afterStatsRes.json();
-  const afterBacklog = afterStats.subscriptions?.[BACKLOG_SUB]?.msgBacklog;
+  const afterBacklog = afterStats.subscriptions?.[backlogSub]?.msgBacklog;
 
   assert.equal(
     afterCursor.markDeletePosition,

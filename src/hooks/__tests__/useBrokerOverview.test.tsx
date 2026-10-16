@@ -6,6 +6,7 @@
 // never defaulted to `[]` when a real report exists (task-14-brief.md,
 // non-negotiable 4).
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import type { OverviewReport, ResultEnvelope } from "@penguin/broker-contracts";
 
@@ -81,6 +82,42 @@ describe("deriveOverviewResult", () => {
 });
 
 describe("useBrokerOverview", () => {
+  it.each([
+    { label: "connection switch", next: { id: "B", version: 1, fingerprint: "A" } },
+    { label: "same-ID revision rotation", next: { id: "A", version: 2, fingerprint: "A" } },
+    { label: "same-ID fingerprint rotation", next: { id: "A", version: 1, fingerprint: "B" } },
+  ])("masks all prior results during the first $label commit", async ({ next }) => {
+    let resolveNext!: (value: ResultEnvelope<OverviewReport>) => void;
+    getOverviewMock.mockResolvedValueOnce(envelope({ warnings: ["original A warning"] })).mockReturnValueOnce(new Promise((resolve) => { resolveNext = resolve; }));
+    const commits: Array<{ identity: string; value: ReturnType<typeof useBrokerOverview> }> = [];
+    const { result, rerender } = renderHook(({ id, version, fingerprint }) => {
+      const value = useBrokerOverview(id, { configVersion: version, environmentFingerprint: fingerprint });
+      useLayoutEffect(() => { commits.push({ identity: JSON.stringify([id, version, fingerprint]), value }); });
+      return value;
+    }, { initialProps: { id: "A", version: 1, fingerprint: "A" } });
+    await waitFor(() => expect(result.current.state).toBe("stale"));
+    rerender(next);
+    try {
+      const changed = commits.filter((commit) => commit.identity === JSON.stringify([next.id, next.version, next.fingerprint]));
+      expect(changed.length).toBeGreaterThan(0);
+      for (const { value } of changed) {
+        expect(value.report).toBeNull(); expect(value.envelope).toBeNull();
+        expect(value.state).toBe("loading"); expect(value.warnings).toEqual([]); expect(value.errorMessage).toBeUndefined();
+      }
+    } finally { await act(async () => resolveNext(envelope())); }
+  });
+  it("ignores A's late Overview after B and blocks disabled reads", async () => {
+    let resolveA!: (value: ResultEnvelope<OverviewReport>) => void;
+    getOverviewMock.mockReturnValueOnce(new Promise((resolve) => { resolveA = resolve; })).mockResolvedValueOnce(envelope({ data: { ...REPORT, namespace: "B" } }));
+    const { result, rerender } = renderHook(({ id, enabled }) => useBrokerOverview(id, { enabled, configVersion: 1, environmentFingerprint: id }), { initialProps: { id: "A", enabled: true } });
+    rerender({ id: "B", enabled: true });
+    await waitFor(() => expect(result.current.report?.namespace).toBe("B"));
+    await act(async () => { resolveA(envelope()); });
+    expect(result.current.report?.namespace).toBe("B");
+    rerender({ id: "B", enabled: false });
+    await act(async () => result.current.refresh());
+    expect(getOverviewMock).toHaveBeenCalledTimes(2);
+  });
   it("populates report from a successful fetch", async () => {
     getOverviewMock.mockResolvedValueOnce(envelope());
     const { result } = renderHook(() => useBrokerOverview("conn-1"));

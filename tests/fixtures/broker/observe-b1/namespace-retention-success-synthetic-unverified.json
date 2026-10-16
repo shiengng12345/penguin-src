@@ -1,0 +1,4 @@
+{
+  "retentionTimeInMinutes": 60,
+  "retentionSizeInMB": 1024
+}

@@ -14,7 +14,9 @@ pub enum RuntimeError {
 impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            RuntimeError::Unsupported => write!(f, "prevent sleep is not supported on this platform"),
+            RuntimeError::Unsupported => {
+                write!(f, "prevent sleep is not supported on this platform")
+            }
             RuntimeError::EngageFailed(m) => write!(f, "unable to prevent sleep: {m}"),
             RuntimeError::ReleaseFailed(m) => write!(f, "unable to release sleep hold: {m}"),
         }

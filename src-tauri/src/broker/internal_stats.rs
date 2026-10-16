@@ -99,7 +99,10 @@ impl Position {
         let entry_id = entry
             .parse::<i64>()
             .map_err(|_| format!("non-integer entryId in `{raw}`"))?;
-        Ok(Position { ledger_id, entry_id })
+        Ok(Position {
+            ledger_id,
+            entry_id,
+        })
     }
 }
 
@@ -176,11 +179,16 @@ struct RawCursor {
 /// offending field named via `serde_path_to_error`, exactly as
 /// `parse_topic_stats` does for `stats`.
 pub fn parse_internal_stats(raw: &serde_json::Value) -> Result<InternalStats, BrokerError> {
-    let parsed: RawInternalStats = serde_path_to_error::deserialize(raw).map_err(|e| BrokerError {
-        code: BrokerErrorCode::MalformedResponse,
-        message: format!("failed to parse internal stats at `{}`: {}", e.path(), e.inner()),
-        retryable: false,
-    })?;
+    let parsed: RawInternalStats =
+        serde_path_to_error::deserialize(raw).map_err(|e| BrokerError {
+            code: BrokerErrorCode::MalformedResponse,
+            message: format!(
+                "failed to parse internal stats at `{}`: {}",
+                e.path(),
+                e.inner()
+            ),
+            retryable: false,
+        })?;
 
     let mut cursors: Vec<CursorPosition> = parsed
         .cursors
@@ -217,15 +225,29 @@ mod tests {
     #[test]
     fn parses_real_internal_stats_with_both_cursors() {
         let internal = parse_internal_stats(&real_fixture()).expect("parses");
-        let subs: Vec<_> = internal.cursors.iter().map(|c| c.subscription.as_str()).collect();
-        assert!(subs.contains(&"rg_deposit_accumulate_LOCAL"), "got {subs:?}");
-        assert!(subs.contains(&"anti_addiction_deposit_limit_fpmsnt"), "got {subs:?}");
+        let subs: Vec<_> = internal
+            .cursors
+            .iter()
+            .map(|c| c.subscription.as_str())
+            .collect();
+        assert!(
+            subs.contains(&"rg_deposit_accumulate_LOCAL"),
+            "got {subs:?}"
+        );
+        assert!(
+            subs.contains(&"anti_addiction_deposit_limit_fpmsnt"),
+            "got {subs:?}"
+        );
     }
 
     #[test]
     fn cursors_are_sorted_by_subscription_name() {
         let internal = parse_internal_stats(&real_fixture()).expect("parses");
-        let subs: Vec<_> = internal.cursors.iter().map(|c| c.subscription.clone()).collect();
+        let subs: Vec<_> = internal
+            .cursors
+            .iter()
+            .map(|c| c.subscription.clone())
+            .collect();
         let mut sorted = subs.clone();
         sorted.sort();
         assert_eq!(subs, sorted);
@@ -257,7 +279,10 @@ mod tests {
         let internal = parse_internal_stats(&real_fixture()).expect("parses");
         assert_eq!(
             internal.last_confirmed_entry,
-            Some(Position { ledger_id: 251, entry_id: -1 })
+            Some(Position {
+                ledger_id: 251,
+                entry_id: -1
+            })
         );
     }
 
@@ -285,7 +310,8 @@ mod tests {
         let err = parse_internal_stats(&raw).expect_err("must not coerce to a default position");
         assert_eq!(err.code, BrokerErrorCode::MalformedResponse);
         assert!(
-            err.message.contains("cursors.rg_deposit_accumulate_LOCAL.markDeletePosition"),
+            err.message
+                .contains("cursors.rg_deposit_accumulate_LOCAL.markDeletePosition"),
             "message did not name the offending path: {}",
             err.message
         );
@@ -300,13 +326,13 @@ mod tests {
     fn a_position_with_one_bad_component_is_an_error_not_a_half_invented_one() {
         for bad in ["5:abc", "abc:5"] {
             let mut raw = real_fixture();
-            raw["cursors"]["rg_deposit_accumulate_LOCAL"]["readPosition"] =
-                serde_json::json!(bad);
+            raw["cursors"]["rg_deposit_accumulate_LOCAL"]["readPosition"] = serde_json::json!(bad);
             let err = parse_internal_stats(&raw)
                 .expect_err("a half-parsable position must not yield a half-invented one");
             assert_eq!(err.code, BrokerErrorCode::MalformedResponse, "for {bad}");
             assert!(
-                err.message.contains("cursors.rg_deposit_accumulate_LOCAL.readPosition"),
+                err.message
+                    .contains("cursors.rg_deposit_accumulate_LOCAL.readPosition"),
                 "message did not name the offending path for {bad}: {}",
                 err.message
             );

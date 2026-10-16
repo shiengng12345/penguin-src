@@ -4,11 +4,14 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  lstatSync,
+  linkSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
+  statSync,
   unlinkSync,
   utimesSync,
   writeFileSync,
@@ -39,7 +42,7 @@ const {
   acquireGenerationLease,
   releaseGenerationLease,
   readGenerationManifest,
-} = await import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
+} = await import(`data:text/javascript;base64,${Buffer.from(outputText.replaceAll('"@penguin/knowledge-core"', JSON.stringify(new URL("../packages/knowledge-core/dist/index.js", import.meta.url).href))).toString("base64")}`);
 
 // A stdio MCP server outlives the app update that replaces its code. These
 // tests pin the detection contract: the manifest is the READY marker, the
@@ -118,6 +121,9 @@ test("a server started without a manifest never self-reports outdated", () => {
 
 test("unchanged mtime short-circuits before re-reading the file", () => {
   const path = scratchManifest({ buildId: "aaa" });
+  // Keep the initial timestamp exactly representable through utimes seconds;
+  // APFS sub-microsecond mtimes do not round-trip through a JS number.
+  utimesSync(path, 1_700_000_000, 1_700_000_000);
   const state = createGenerationState(path);
   const mtime = { value: -1 };
   checkGeneration(state, path, mtime);
@@ -128,6 +134,7 @@ test("unchanged mtime short-circuits before re-reading the file", () => {
   // read-every-call one would see "bbb" and flip to outdated.
   writeFileSync(path, JSON.stringify({ buildId: "bbb" }));
   utimesSync(path, seen / 1000, seen / 1000);
+  assert.equal(statSync(path).mtimeMs, seen, "fixture must preserve the exact observed mtime");
   checkGeneration(state, path, mtime);
   assert.equal(state.outdated, false);
   assert.equal(state.currentBuildId, "aaa");
@@ -345,4 +352,40 @@ test("upgrade replay report proves the fresh launcher moved to runtime B", () =>
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+for (const attack of ['manifest-alias', 'lease-hardlink', 'build-traversal']) test(`owned generation ${attack} fails closed without touching protected bytes`, () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'penguin-owned-generation-'))); chmodSync(root, 0o700);
+  const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 });
+  const runtime = join(home, '.penguin', 'runtimes'); mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  const generation = join(runtime, 'build1'); mkdirSync(generation, { mode: 0o700 });
+  const identity = p => { const st = lstatSync(p, { bigint: true }); return { dev: String(st.dev), ino: String(st.ino), uid: String(st.uid) }; };
+  const old = [process.env.PENGUIN_KNOWLEDGE_OWNED_MODE, process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT];
+  process.env.PENGUIN_KNOWLEDGE_OWNED_MODE = '1'; process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
+  const protectedPath = join(root, 'protected'); writeFileSync(protectedPath, '{"buildId":"outside"}', { mode: 0o600 });
+  try {
+    const manifest = join(runtime, 'manifest.json');
+    if (attack === 'manifest-alias') { symlinkSync(protectedPath, manifest); assert.throws(() => readGenerationManifest(manifest), /OWNED/); }
+    if (attack === 'lease-hardlink') { mkdirSync(join(generation, '.leases'), { mode: 0o700 }); linkSync(protectedPath, join(generation, '.leases', `${process.pid}.lease`)); assert.throws(() => acquireGenerationLease(manifest, 'build1'), /OWNED/); }
+    if (attack === 'build-traversal') assert.throws(() => acquireGenerationLease(manifest, '../../../protected'), /OWNED/);
+    assert.equal(readFileSync(protectedPath, 'utf8'), '{"buildId":"outside"}');
+  } finally { for (const [key, value] of [['PENGUIN_KNOWLEDGE_OWNED_MODE', old[0]], ['PENGUIN_KNOWLEDGE_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
+});
+
+test('owned generation lease is private, removed by its creator and never removes a substituted file', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'penguin-owned-generation-'))); chmodSync(root, 0o700);
+  const home = join(root, 'home'); mkdirSync(home, { mode: 0o700 });
+  const runtime = join(home, '.penguin', 'runtimes'); mkdirSync(runtime, { recursive: true, mode: 0o700 });
+  const generation = join(runtime, 'build1'); mkdirSync(generation, { mode: 0o700 });
+  const identity = p => { const st = lstatSync(p, { bigint: true }); return { dev: String(st.dev), ino: String(st.ino), uid: String(st.uid) }; };
+  const old = [process.env.PENGUIN_KNOWLEDGE_OWNED_MODE, process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT];
+  process.env.PENGUIN_KNOWLEDGE_OWNED_MODE = '1'; process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
+  try {
+    const manifest = join(runtime, 'manifest.json'); writeFileSync(manifest, JSON.stringify({ buildId: 'build1', appVersion: '1' }), { mode: 0o600 });
+    assert.equal(createGenerationState(manifest).startupBuildId, 'build1');
+    const lease = acquireGenerationLease(manifest, 'build1'); assert.equal(lstatSync(lease).mode & 0o777, 0o600);
+    releaseGenerationLease(lease); assert.equal(existsSync(lease), false);
+    const second = acquireGenerationLease(manifest, 'build1'); unlinkSync(second); writeFileSync(second, 'replacement', { mode: 0o600 });
+    assert.throws(() => releaseGenerationLease(second), /OWNED_RUNTIME/); assert.equal(readFileSync(second, 'utf8'), 'replacement');
+  } finally { for (const [key, value] of [['PENGUIN_KNOWLEDGE_OWNED_MODE', old[0]], ['PENGUIN_KNOWLEDGE_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
 });

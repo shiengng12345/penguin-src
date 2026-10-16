@@ -26,17 +26,6 @@ export function materialize(
   db: Database,
   events: LedgerEvent[],
 ): { applied: number } {
-  const state = db
-    .prepare("SELECT materialized_seq FROM ledger_state WHERE id='main'")
-    .get() as { materialized_seq: number };
-  const pending = events
-    .filter((e) => e.seq > state.materialized_seq)
-    .sort((a, b) => a.seq - b.seq);
-  if (pending.length === 0) return { applied: 0 };
-  // 只允许从 materialized_seq+1 连续物化；断档必须由调用方全量重放补齐。
-  if (pending[0].seq !== state.materialized_seq + 1) {
-    throw new LedgerGapError(state.materialized_seq + 1, pending[0].seq);
-  }
 
   const insertEvent = db.prepare(`
     INSERT INTO events (id, ledger_seq, ts, event_type, node_id, edge_id,
@@ -75,6 +64,8 @@ export function materialize(
   const setEdgeStatus = db.prepare(
     "UPDATE edges SET status = @status, method = @method, confidence = @confidence WHERE id = @id",
   );
+  const lookupEdge = db.prepare("SELECT id FROM edges WHERE id = ?");
+  const deleteEdge = db.prepare("UPDATE edges SET status = 'deleted' WHERE id = ?");
   const undoAlias = db.prepare(`
     UPDATE node_aliases SET valid_to = @valid_to
     WHERE node_id = @node_id AND alias_key = @alias_key AND alias_type = @alias_type
@@ -86,15 +77,36 @@ export function materialize(
     "UPDATE ledger_state SET materialized_seq = ?, materialized_at = ? WHERE id = 'main'",
   );
 
-  const run = db.transaction((batch: LedgerEvent[]) => {
-    for (const e of batch) {
+  // Acquire the writer lock before selecting replay state. Concurrent startup
+  // connections must observe a peer commit before deciding which events to apply.
+  const run = db.transaction((events: LedgerEvent[]) => {
+    const state = db
+      .prepare("SELECT materialized_seq FROM ledger_state WHERE id='main'")
+      .get() as { materialized_seq: number };
+    const pending = events
+      .filter((e) => e.seq > state.materialized_seq)
+      .sort((a, b) => a.seq - b.seq);
+    if (pending.length === 0) return { applied: 0 };
+    // 只允许从 materialized_seq+1 连续物化；断档必须由调用方全量重放补齐。
+    if (pending[0].seq !== state.materialized_seq + 1) {
+      throw new LedgerGapError(state.materialized_seq + 1, pending[0].seq);
+    }
+    for (const e of pending) {
+      const p = (e.payload ?? {}) as Record<string, unknown>;
+      // Historical CLI/MCP delete bodies carry an edge id in target.node_id.
+      // Preserve those checksummed ledger bytes; project the existing edge into the
+      // correct SQLite FK. Unknown ids remain an audited no-op.
+      const deletingEdge = e.type === "manual_edge_deleted";
+      const edgeTarget = deletingEdge
+        ? lookupEdge.get(String(p.edge_id ?? "")) as { id: string } | undefined
+        : undefined;
       insertEvent.run({
         id: e.id,
         ledger_seq: e.seq,
         ts: e.ts,
         event_type: e.type,
-        node_id: e.target?.node_id ?? null,
-        edge_id: e.target?.edge_id ?? null,
+        node_id: deletingEdge ? null : e.target?.node_id ?? null,
+        edge_id: deletingEdge ? edgeTarget?.id ?? null : e.target?.edge_id ?? null,
         branch_id: e.target?.branch_id ?? null,
         repo_id: e.target?.repo_id ?? null,
         workspace_id: e.target?.workspace_id ?? null,
@@ -104,7 +116,6 @@ export function materialize(
         provenance: JSON.stringify(e.provenance ?? {}),
       });
 
-      const p = (e.payload ?? {}) as Record<string, unknown>;
       switch (e.type) {
         case "node_alias_added": {
           const nodeId = e.target?.node_id;
@@ -138,6 +149,12 @@ export function materialize(
             confidence: typeof p.confidence === "number" ? p.confidence : 1.0,
             provenance: JSON.stringify(e.provenance ?? {}),
           });
+          break;
+        }
+        case "manual_edge_deleted": {
+          // Keep the row for event references and deterministic replay; normal
+          // graph/list readers already exclude every non-active edge.
+          if (edgeTarget) deleteEdge.run(edgeTarget.id);
           break;
         }
         case "ai_suggestion_created": {
@@ -196,10 +213,10 @@ export function materialize(
           break; // 其余类型只落 events 行（V1）
       }
     }
-    const last = batch[batch.length - 1];
+    const last = pending[pending.length - 1];
     advance.run(last.seq, new Date().toISOString());
+    return { applied: pending.length };
   });
 
-  run(pending);
-  return { applied: pending.length };
+  return run.immediate(events);
 }

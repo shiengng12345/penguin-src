@@ -169,7 +169,7 @@ Postman 风格 HTTP 客户端，与 API Client 完全独立的数据与 UI。
 
 ### 4.3 鉴权与密钥
 - 四种：No Auth / **Bearer** / **Basic** / **API Key**（header 或 query）。
-- 密钥模型采用 Postman 式**本地明文**：存于 `~/.penguin/penguin.sqlite3` 的 `app_kv` 表（键前缀 `rest:secret:`）。曾用 OS Keychain（`keyring`）但 macOS 反复弹密码框，已回退。前端只拿到掩码句柄（`••••后四位`），发送时由 Rust 注入，只允许注入到 header / query。
+- 密钥模型采用桌面系统安全凭据存储（macOS Keychain / Windows Credential Manager / Linux native backend）。前端只拿到掩码句柄，发送时由 Rust 注入，只允许注入到 header / query。旧版本 `app_kv` 中的明文条目仅作为一次性迁移来源：成功写入系统凭据库后立即删除，不再作为生产回退。
 
 ### 4.4 发送与限制
 默认超时 30 s；跟随重定向最多 10 次或关闭；响应体上限 100 MB（超出标记 truncated）；非 UTF-8 响应 base64 包装；未手填 Content-Type 时 JSON 模式默认 `application/json`。

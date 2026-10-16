@@ -20,6 +20,9 @@ pub struct PreventSleepPolicy {
 impl Default for PreventSleepPolicy {
     fn default() -> Self {
         // Spec default: automatically when Penguin starts.
-        Self { mode: PreventSleepMode::OnStartup, auto_conditions: Vec::new() }
+        Self {
+            mode: PreventSleepMode::OnStartup,
+            auto_conditions: Vec::new(),
+        }
     }
 }

@@ -10,6 +10,13 @@ export interface EndpointProbe {
   reason: string | null;
 }
 
+export type DiscoveryStatus =
+  | "unknown"
+  | "healthy"
+  | "admin_only"
+  | "binary_only"
+  | "both_failed";
+
 /** Most flags here are measured per-connection, never configured, and each
  *  traces to a validation ID in the spec. Five are the exception —
  *  `canPeek`, `peekRequiresSubscription`, `peekOnPartitionedAllowed`,
@@ -18,7 +25,10 @@ export interface EndpointProbe {
  *  constants derived from a one-time measurement against local Pulsar
  *  4.2.4, not a live probe of each connection; they're marked below. That's
  *  fine today (nothing renders them yet), but Phase B must start probing
- *  them per-connection before any caller may treat them as measured facts. */
+ *  them per-connection before any caller may treat them as measured facts.
+ *  Separately, D0 does not measure Producer permission at all: callers must
+ *  check `canProduceProbed` and must not infer permission from
+ *  `binaryProtocolReachable`. */
 export interface CapabilitySnapshot {
   probedAt: number;
   brokerVersion: string | null;
@@ -30,18 +40,37 @@ export interface CapabilitySnapshot {
   batchFrameSeen: boolean;           // V-B5 — constant today (not yet observed by Phase B), not yet probed per connection
   binaryProtocolReachable: boolean;  // V-C3 — probed per connection
   webSocketEnabled: boolean;         // V-C1 — informational only, not a code path; constant today, not yet probed per connection
-  canProduce: boolean;               // V-E5 — only ever via binary; probed per connection
-  canWrite: boolean;                 // V-E8 — what the server allows; inferred, never probed by an actual write (Stage 0 Task 2)
-  /** True only when a read-only admin call came back 401/403 — a refusal IS
-   *  a measurement: a credential that cannot even read certainly cannot
-   *  write. False in every other case, including a successful read: a
-   *  successful read is NOT evidence of write access. This stage never
-   *  attempts an actual write to find out either way (see
-   *  `src-tauri/src/broker/capability.rs`'s `probe_write` removal — B-07,
-   *  §11.9, §14.3 all forbid it). A UI reading `canWriteProbed: false` must
-   *  render "not measured", never "cannot write". */
+  canProduce: boolean;               // V-E5 — authorization result; false in D0 because no Producer probe is allowed
+  /** True only after an explicit Producer-permission measurement. D0 performs
+   *  a handshake only, so this remains false even when
+   *  `binaryProtocolReachable` is true. */
+  canProduceProbed: boolean;
+  canWrite: boolean;                 // V-E8 — false in D0 because no write authorization probe is allowed
+  /** D0 always leaves this false: a read-only Admin result, including 401/403,
+   *  cannot establish a separate Producer/topic-write ACL result. A future
+   *  explicit, approved write-permission measurement may set it true. A UI
+   *  reading `canWriteProbed: false` must render "not measured", never
+   *  "cannot write". */
   canWriteProbed: boolean;
+  /** Whether both required transports were measured successfully, or which
+   * side failed. `both_failed` is diagnostic evidence, never a healthy empty
+   * capability result. */
+  discoveryStatus: DiscoveryStatus;
   hasMetrics: boolean;
   warnings: string[];
   source: BrokerSource;
+  /**
+   * Phase B records operation-level Observe probes here when available. The
+   * capability matrix UI and interaction remain Phase D; an absent field is
+   * not evidence that every operation is supported.
+   */
+  observeOperations?: ObserveCapabilityProbe[];
+}
+
+export interface ObserveCapabilityProbe {
+  operationId: string;
+  supported: boolean;
+  brokerVersion?: string;
+  sdkVersion?: string;
+  reason?: string;
 }

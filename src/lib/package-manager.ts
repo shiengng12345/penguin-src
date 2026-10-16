@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isAllowedSnsoftPackageSpec } from "@penguin/core";
 import { NODE_PATH_SETUP } from "./sidecar";
+import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 import type { ProtocolTab, InstalledPackage } from "./store";
 
 interface RawProtoFile {
@@ -49,7 +50,11 @@ export async function listInstalledPackages(
 
 const INSTALL_TIMEOUT_MS = 300_000;
 
-async function shellCmd(script: string, cwd: string) {
+async function shellCmd(script: string, cwd: string, ownedArgs: string[]) {
+  const owned = await getOwnedChildContext(cwd);
+  if (owned) {
+    return ownedChildCommand(owned, ownedArgs[0] === "install" ? "npm-install" : "npm-uninstall", ownedArgs, cwd);
+  }
   const { Command } = await import("@tauri-apps/plugin-shell");
   return Command.create("npm-package", ["-l", "-c", `${NODE_PATH_SETUP}; cd ${JSON.stringify(cwd)} && ${script}`]);
 }
@@ -64,9 +69,10 @@ async function runLoggedCommand(
   script: string,
   cwd: string,
   onLog: (line: string) => void,
-  timeoutMessage: string
+  timeoutMessage: string,
+  ownedArgs: string[],
 ): Promise<CommandRunResult> {
-  const cmd = await shellCmd(script, cwd);
+  const cmd = await shellCmd(script, cwd, ownedArgs);
 
   let finished = false;
   let output = "";
@@ -176,6 +182,10 @@ function npmInstallScript(packageSpec: string, cacheDir: string): string {
 
 const installLocks = new Map<string, Promise<boolean>>();
 
+function npmInstallArgs(packageSpec: string, cacheDir: string): string[] {
+  return ["install", "--save", "--no-audit", "--no-fund", "--fetch-timeout=30000", "--fetch-retries=1", "--cache", cacheDir, "--prefer-online", packageSpec];
+}
+
 async function installPackageOnce(
   protocol: ProtocolTab,
   packageSpec: string,
@@ -196,7 +206,8 @@ async function installPackageOnce(
     npmInstallScript(packageSpec, cacheDir),
     dir,
     onLog,
-    "Installation timed out (5 min). Killing process..."
+    "Installation timed out (5 min). Killing process...",
+    npmInstallArgs(packageSpec, cacheDir),
   );
 
   // The install already forces a fresh manifest (--prefer-online), so an
@@ -218,7 +229,8 @@ async function installPackageOnce(
       npmInstallScript(packageSpec, cacheDir),
       dir,
       onLog,
-      "Retry timed out (5 min). Killing process..."
+      "Retry timed out (5 min). Killing process...",
+      npmInstallArgs(packageSpec, cacheDir),
     );
   }
 
@@ -267,7 +279,8 @@ export async function uninstallPackage(
     `npm uninstall --no-audit --no-fund ${JSON.stringify(packageName)}`,
     dir,
     onLog,
-    "Uninstall timed out (5 min). Killing process..."
+    "Uninstall timed out (5 min). Killing process...",
+    ["uninstall", "--no-audit", "--no-fund", packageName],
   );
 
   if (result.ok) onLog("Package removed!");

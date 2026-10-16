@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
-import { KnowledgeStore } from "../packages/knowledge-core/dist/index.js";
+import { KnowledgeStore, getSourceHit, searchSource } from "../packages/knowledge-core/dist/index.js";
 import { indexRepo } from "../packages/knowledge-indexer/dist/index.js";
 import { EXTRACT_MAX_BYTES } from "../packages/knowledge-indexer/dist/extract.js";
 
@@ -100,5 +101,103 @@ test("a repo of oversized generated files indexes within a small heap", () => {
     !coverage.some((row) => row.parser_status === "failed"),
     `nothing actually failed, got ${JSON.stringify(coverage)}`,
   );
+
+  // Parser exclusion must preserve every oversized file in the exact source
+  // corpus, including the end of the text rather than just a content sample.
+  const scope = store.db.prepare(`
+    SELECT e.snapshot_id AS snapshotId, f.repo_id AS repoId
+    FROM effective_snapshot_sources e JOIN source_facts f ON f.id=e.source_fact_id
+    WHERE e.file_path='data/blob0.js'
+  `).get();
+  assert.ok(scope, "oversized files must enter the revision source manifest");
+  const sourceFiles = store.db.prepare("SELECT file_path FROM effective_snapshot_sources WHERE snapshot_id=? AND file_path LIKE 'data/blob%.js'")
+    .all(scope.snapshotId).map(row => row.file_path).sort();
+  const expectedPaths = Array.from({ length: 40 }, (_, i) => `data/blob${i}.js`).sort();
+  assert.deepEqual(sourceFiles, expectedPaths);
+  const fixtureBytes = readFileSync(join(root, "data/blob0.js"));
+  const blob = store.db.prepare(`
+    SELECT b.content_hash, b.byte_size, b.decoded_content
+    FROM effective_snapshot_sources e JOIN source_blobs b ON b.id=e.source_blob_id
+    WHERE e.snapshot_id=? AND e.file_path='data/blob0.js'
+  `).get(scope.snapshotId);
+  assert.equal(blob.content_hash, createHash("sha256").update(fixtureBytes).digest("hex"));
+  assert.equal(blob.byte_size, fixtureBytes.length);
+  assert.equal(blob.decoded_content, fixtureBytes.toString("utf8"));
+  const hits = searchSource(store, scope, {
+    query: "module.exports = [", mode: "exact",
+    options: { caseSensitive: true, wholeWord: false, includeGenerated: true, includeVendor: true },
+  });
+  assert.deepEqual(hits.map(hit => hit.filePath).sort(), expectedPaths);
+  assert.ok(hits.every(hit => hit.verified && hit.startLine === 1));
+  const first = getSourceHit(store, { ...scope, filePath: "data/blob0.js", startLine: 1, contextLines: 0 });
+  const last = getSourceHit(store, { ...scope, filePath: "data/blob39.js", startLine: 110_002, contextLines: 0 });
+  assert.equal(first?.snippet, "module.exports = [");
+  assert.equal(last?.snippet, "];", "source retrieval must retain the final line of parser-excluded text");
   store.close();
+});
+
+test("metadata indexing retains generated, vendor and BOM text in the exact source corpus", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "pk-metadata-source-"));
+  const dbDir = mkdtempSync(join(tmpdir(), "pk-metadata-source-db-"));
+  t.after(() => { rmSync(root, { recursive: true, force: true }); rmSync(dbDir, { recursive: true, force: true }); });
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  const fixtures = [
+    ["dist/generated.js", "// GeneratedNeedle\nexport const generated = true;\n", "utf8", "generated", null],
+    ["public/vendor/lib.js", "// VendorNeedle\nexport const vendor = true;\n", "utf8", "vendor", null],
+    ["docs/bom.txt", "BomNeedle 中\r\nlast\n", "utf8", "documentation", [0xef, 0xbb, 0xbf]],
+    ["docs/le.txt", "LeNeedle 中\r\nlast\n", "utf16le", "documentation", [0xff, 0xfe]],
+    ["docs/be.txt", "BeNeedle 中\r\nlast\n", "utf16be", "documentation", [0xfe, 0xff]],
+  ];
+  const originals = new Map();
+  for (const [path, text, encoding, , bom] of fixtures) {
+    let bytes = Buffer.from(text, encoding === "utf8" ? "utf8" : "utf16le");
+    if (encoding === "utf16be") bytes.swap16();
+    if (bom) bytes = Buffer.concat([Buffer.from(bom), bytes]);
+    const full = join(root, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, bytes);
+    originals.set(path, bytes);
+  }
+  writeFileSync(join(root, ".env"), "TEST_ONLY_SECRET=fixture");
+  writeFileSync(join(root, "binary.bin"), Buffer.from([0, 1, 2]));
+  writeFileSync(join(root, ".gitignore"), "ignored.txt\n");
+  writeFileSync(join(root, "ignored.txt"), "IgnoredNeedle");
+  execFileSync("git", ["add", "dist/generated.js"], { cwd: root });
+  const store = KnowledgeStore.open({ dbPath: join(dbDir, "k.db"), ledgerPath: join(dbDir, "l.jsonl") });
+  t.after(() => store.close());
+  const report = await indexRepo({ store, rootPath: root, mode: "rebuild" });
+  assert.equal(report.errors, 0);
+  const scope = store.db.prepare(`
+    SELECT e.snapshot_id AS snapshotId, f.repo_id AS repoId
+    FROM effective_snapshot_sources e JOIN source_facts f ON f.id=e.source_fact_id
+    WHERE e.file_path='dist/generated.js'
+  `).get();
+  assert.ok(scope);
+  for (const [path, text, encoding, classification] of fixtures) {
+    const row = store.db.prepare(`
+      SELECT b.encoding, b.raw_bytes, b.decoded_content, f.coverage_json
+      FROM effective_snapshot_sources e JOIN source_facts f ON f.id=e.source_fact_id
+      JOIN source_blobs b ON b.id=e.source_blob_id
+      WHERE e.snapshot_id=? AND e.file_path=?
+    `).get(scope.snapshotId, path);
+    assert.ok(row, `${path} must remain in the revision source manifest`);
+    assert.equal(row.encoding, encoding);
+    assert.equal(row.decoded_content, text);
+    assert.deepEqual(row.raw_bytes ?? Buffer.from(row.decoded_content, "utf8"), originals.get(path));
+    const coverage = JSON.parse(row.coverage_json);
+    assert.equal(coverage.classification, classification);
+    assert.equal(coverage.gitState, path === "dist/generated.js" ? "tracked" : "untracked");
+    const marker = text.match(/\w+Needle/)[0];
+    const hits = searchSource(store, scope, {
+      query: marker, mode: "exact",
+      options: { caseSensitive: true, wholeWord: false, includeGenerated: true, includeVendor: true },
+    });
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].filePath, path);
+    assert.equal(hits[0].verified, true);
+    assert.ok(getSourceHit(store, { ...scope, filePath: path, startLine: 1, contextLines: 0 })?.snippet.includes(marker));
+  }
+  for (const excluded of [".env", "binary.bin", "ignored.txt"]) {
+    assert.equal(getSourceHit(store, { ...scope, filePath: excluded }), null);
+  }
 });

@@ -15,12 +15,10 @@ const LOG_SCOPE = "dev-mode-store";
 // same tier. To add one: `printf "<token>" | shasum -a 256` and append it.
 const NORMAL_TOKEN_HASHES = [
   "7eb26c3596d5691379d0107ec58f21db2cb0a4aad9af9894337ce2902e169bff",
-  // nse0428@
   "75f6bab8b3d293f091d7e56beac328730447adeba2b89123b452600a3dcfe1e3",
 ];
 const SUPERADMIN_TOKEN_HASHES = [
   "b30412f69b46ee4d67eb1960247086a17ac4aaf05cc5347e7bec40a39ddda5fd",
-  // NgShiEng12345@
   "4d99f670a2a42c07fcda0c04a6acb0f5edcc3b30f4829cdcb1e125d37f6d0651",
 ];
 

@@ -80,7 +80,10 @@ fn payload_size_of(meta: &[u8]) -> Option<u64> {
     None
 }
 
-pub fn parse_batch(payload: &[u8], num_messages: u32) -> Result<Vec<BatchedMessage>, BatchFrameError> {
+pub fn parse_batch(
+    payload: &[u8],
+    num_messages: u32,
+) -> Result<Vec<BatchedMessage>, BatchFrameError> {
     // The batch count comes from a broker-supplied header and is not trusted.
     // Growing the Vec is cheap; a huge pre-allocation is an uncatchable abort
     // (handle_alloc_error), not a panic we could catch.
@@ -95,25 +98,40 @@ pub fn parse_batch(payload: &[u8], num_messages: u32) -> Result<Vec<BatchedMessa
         // broker-supplied bytes (metadata length, payload size).
         let remaining = payload.len() - pos;
         if remaining < 4 {
-            return Err(BatchFrameError::Truncated { offset: pos, needed: 4 - remaining });
+            return Err(BatchFrameError::Truncated {
+                offset: pos,
+                needed: 4 - remaining,
+            });
         }
-        let meta_len = u32::from_be_bytes([payload[pos], payload[pos + 1], payload[pos + 2], payload[pos + 3]]) as usize;
+        let meta_len = u32::from_be_bytes([
+            payload[pos],
+            payload[pos + 1],
+            payload[pos + 2],
+            payload[pos + 3],
+        ]) as usize;
         pos += 4;
 
         let remaining = payload.len() - pos;
         if meta_len > remaining {
-            return Err(BatchFrameError::Truncated { offset: pos, needed: meta_len - remaining });
+            return Err(BatchFrameError::Truncated {
+                offset: pos,
+                needed: meta_len - remaining,
+            });
         }
         let meta = &payload[pos..pos + meta_len];
         pos += meta_len;
 
-        let size = payload_size_of(meta).ok_or(BatchFrameError::MalformedMetadata { offset: pos })?;
+        let size =
+            payload_size_of(meta).ok_or(BatchFrameError::MalformedMetadata { offset: pos })?;
         let remaining = payload.len() - pos;
         // Compare as u64 BEFORE any downcast: `size` can be near u64::MAX
         // from a crafted varint, and `size as usize` on a 32-bit target would
         // truncate it into something a naive `pos + size` check could pass.
         if size > remaining as u64 {
-            return Err(BatchFrameError::Truncated { offset: pos, needed: (size - remaining as u64) as usize });
+            return Err(BatchFrameError::Truncated {
+                offset: pos,
+                needed: (size - remaining as u64) as usize,
+            });
         }
         // Safe: just proved size <= remaining <= payload.len(), which fits usize.
         let size = size as usize;
@@ -128,7 +146,10 @@ pub fn parse_batch(payload: &[u8], num_messages: u32) -> Result<Vec<BatchedMessa
     }
 
     if out.len() as u32 != num_messages {
-        return Err(BatchFrameError::CountMismatch { expected: num_messages, actual: out.len() as u32 });
+        return Err(BatchFrameError::CountMismatch {
+            expected: num_messages,
+            actual: out.len() as u32,
+        });
     }
     Ok(out)
 }
@@ -182,13 +203,19 @@ mod tests {
     fn rejects_a_truncated_frame_instead_of_panicking() {
         let mut truncated = frame();
         truncated.truncate(5);
-        assert!(matches!(parse_batch(&truncated, 2), Err(BatchFrameError::Truncated { .. })));
+        assert!(matches!(
+            parse_batch(&truncated, 2),
+            Err(BatchFrameError::Truncated { .. })
+        ));
     }
 
     #[test]
     fn rejects_a_count_mismatch() {
         // Claiming 5 messages in a 2-message frame must be an error, not a short read.
-        assert!(matches!(parse_batch(&frame(), 5), Err(BatchFrameError::CountMismatch { .. })));
+        assert!(matches!(
+            parse_batch(&frame(), 5),
+            Err(BatchFrameError::CountMismatch { .. })
+        ));
     }
 
     /// Captured 2026-09-15 from the unauthenticated `pulsar` container (broker
@@ -203,7 +230,8 @@ mod tests {
     #[test]
     fn parses_a_real_frame_captured_from_pulsar() {
         const FIXTURE: &[u8] = include_bytes!("../../../../tests/fixtures/broker/batch-frame.bin");
-        const HEADERS: &str = include_str!("../../../../tests/fixtures/broker/batch-frame.headers.txt");
+        const HEADERS: &str =
+            include_str!("../../../../tests/fixtures/broker/batch-frame.headers.txt");
 
         let num_messages: u32 = HEADERS
             .lines()
@@ -236,7 +264,10 @@ mod tests {
         buf.extend_from_slice(&meta);
         buf.extend_from_slice(b"hi");
 
-        assert!(matches!(parse_batch(&buf, 1), Err(BatchFrameError::Truncated { .. })));
+        assert!(matches!(
+            parse_batch(&buf, 1),
+            Err(BatchFrameError::Truncated { .. })
+        ));
     }
 
     #[test]
@@ -248,7 +279,13 @@ mod tests {
         // could catch, the whole test process would die instead of failing.
         // `frame()` yields 2 messages, so u32::MAX can only ever mismatch.
         let result = parse_batch(&frame(), u32::MAX);
-        assert!(matches!(result, Err(BatchFrameError::CountMismatch { expected: u32::MAX, actual: 2 })));
+        assert!(matches!(
+            result,
+            Err(BatchFrameError::CountMismatch {
+                expected: u32::MAX,
+                actual: 2
+            })
+        ));
     }
 
     #[test]
@@ -266,6 +303,24 @@ mod tests {
         buf.extend_from_slice(&meta);
         buf.extend_from_slice(b"hi");
 
-        assert!(matches!(parse_batch(&buf, 1), Err(BatchFrameError::MalformedMetadata { .. })));
+        assert!(matches!(
+            parse_batch(&buf, 1),
+            Err(BatchFrameError::MalformedMetadata { .. })
+        ));
+    }
+
+    #[test]
+    fn parses_a_large_single_message_without_truncating_the_payload() {
+        let payload = vec![b'P'; 256 * 1024];
+        let mut meta = vec![0x18]; // field 3, wire 0 (payload_size)
+        meta.extend(varint_encode(payload.len() as u64));
+        let mut buf = Vec::with_capacity(4 + meta.len() + payload.len());
+        buf.extend_from_slice(&(meta.len() as u32).to_be_bytes());
+        buf.extend_from_slice(&meta);
+        buf.extend_from_slice(&payload);
+
+        let messages = parse_batch(&buf, 1).expect("large single-message frame should parse");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].payload, payload);
     }
 }

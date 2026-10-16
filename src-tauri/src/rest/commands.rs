@@ -336,9 +336,7 @@ fn apply_body(
         // Binary body: decode per `encoding` into raw bytes and send those
         // exact bytes. "hex" / "base64" let the user emit arbitrary binary
         // (e.g. a gRPC-Web frame); "utf8" sends the string verbatim (legacy).
-        RestBody::Binary { content, encoding } => {
-            rb.body(decode_binary_body(content, encoding)?)
-        }
+        RestBody::Binary { content, encoding } => rb.body(decode_binary_body(content, encoding)?),
         RestBody::None => rb,
     })
 }
@@ -350,7 +348,10 @@ fn apply_body(
 fn decode_binary_body(content: &str, encoding: &str) -> Result<Vec<u8>, RestError> {
     match encoding.to_ascii_lowercase().as_str() {
         "hex" => {
-            let cleaned: String = content.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+            let cleaned: String = content
+                .chars()
+                .filter(|c| !c.is_ascii_whitespace())
+                .collect();
             if cleaned.len() % 2 != 0 {
                 return Err(RestError {
                     kind: "invalid-body".to_string(),
@@ -535,11 +536,7 @@ pub async fn rest_delete_cookie(payload: DeleteCookiePayload) -> Result<(), Rest
 /// subdomain of it (leading dot tolerated), and the request path sits under
 /// the cookie path (default "/"). Expired cookies never reach here —
 /// list_cookies filters them.
-pub fn build_cookie_header(
-    cookies: &[super::RestCookie],
-    host: &str,
-    path: &str,
-) -> String {
+pub fn build_cookie_header(cookies: &[super::RestCookie], host: &str, path: &str) -> String {
     if host.is_empty() {
         return String::new();
     }
@@ -550,8 +547,7 @@ pub fn build_cookie_header(
         if domain.is_empty() {
             continue;
         }
-        let domain_matches =
-            host_lc == domain || host_lc.ends_with(&format!(".{domain}"));
+        let domain_matches = host_lc == domain || host_lc.ends_with(&format!(".{domain}"));
         if !domain_matches {
             continue;
         }
@@ -652,7 +648,10 @@ mod tests {
             decode_binary_body("00 00 00 00 00", "hex").unwrap(),
             vec![0u8, 0, 0, 0, 0]
         );
-        assert_eq!(decode_binary_body("deadBEEF", "hex").unwrap(), vec![0xde, 0xad, 0xbe, 0xef]);
+        assert_eq!(
+            decode_binary_body("deadBEEF", "hex").unwrap(),
+            vec![0xde, 0xad, 0xbe, 0xef]
+        );
     }
 
     #[test]
@@ -757,7 +756,12 @@ mod tests {
         assert!(c.expires_at.unwrap() > 1_700_000_000_000);
     }
 
-    fn cookie(domain: &str, path: Option<&str>, name: &str, value: &str) -> crate::rest::RestCookie {
+    fn cookie(
+        domain: &str,
+        path: Option<&str>,
+        name: &str,
+        value: &str,
+    ) -> crate::rest::RestCookie {
         crate::rest::RestCookie {
             domain: domain.to_string(),
             name: name.to_string(),
@@ -786,7 +790,10 @@ mod tests {
             cookie("api.example.com", Some("/admin"), "adm", "1"),
             cookie("api.example.com", Some("/"), "all", "2"),
         ];
-        assert_eq!(build_cookie_header(&cookies, "api.example.com", "/v1"), "all=2");
+        assert_eq!(
+            build_cookie_header(&cookies, "api.example.com", "/v1"),
+            "all=2"
+        );
         assert_eq!(
             build_cookie_header(&cookies, "api.example.com", "/admin/x"),
             "adm=1; all=2"

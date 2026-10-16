@@ -5,6 +5,9 @@
 // actual handler (knowledge-tools.ts) is dynamically imported on first call.
 import { isLogInvestigationTool } from "./log-investigation-tool-defs.js";
 import { CAPABILITIES, CAPABILITY_ALIASES, canonicalInputSchema } from "@penguin/knowledge-contracts";
+import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+
+type KnowledgeToolDefinition = Tool & { "x-penguin-capability-id"?: string };
 
 function mcpInputSchema(capabilityId: string) {
   const schema = canonicalInputSchema(capabilityId);
@@ -22,7 +25,7 @@ function mcpInputSchema(capabilityId: string) {
     },
   };
 }
-export const KNOWLEDGE_TOOL_DEFS = [
+export const KNOWLEDGE_TOOL_DEFS: KnowledgeToolDefinition[] = [
   {
     name: "knowledge_capabilities",
     description: "Return the canonical shared capability manifest, hash, and MCP registration status without requiring an initialized knowledge database.",

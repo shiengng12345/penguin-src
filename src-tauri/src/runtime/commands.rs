@@ -52,12 +52,20 @@ pub async fn runtime_set_prevent_sleep(
 ) -> Result<bool, String> {
     let transition = state.set_manual(enabled).await.map_err(|e| e.to_string())?;
     if transition == RuntimeTransition::Failed {
-        return Err("Unable to prevent computer sleep. Penguin will continue running normally.".into());
+        return Err(
+            "Unable to prevent computer sleep. Penguin will continue running normally.".into(),
+        );
     }
     let now = state.is_prevent_sleep_enabled().await;
-    if matches!(transition, RuntimeTransition::Engaged | RuntimeTransition::Released) {
+    if matches!(
+        transition,
+        RuntimeTransition::Engaged | RuntimeTransition::Released
+    ) {
         use tauri::Emitter;
-        let _ = app.emit("runtime://transition", serde_json::json!({ "enabled": now }));
+        let _ = app.emit(
+            "runtime://transition",
+            serde_json::json!({ "enabled": now }),
+        );
     }
     Ok(now)
 }
@@ -76,7 +84,10 @@ pub async fn runtime_register_source(
     source: RuntimeSource,
     state: State<'_, RuntimeState>,
 ) -> Result<(), String> {
-    state.register_source(source).await.map_err(|e| e.to_string())?;
+    state
+        .register_source(source)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
@@ -85,6 +96,9 @@ pub async fn runtime_unregister_source(
     source: RuntimeSource,
     state: State<'_, RuntimeState>,
 ) -> Result<(), String> {
-    state.unregister_source(source).await.map_err(|e| e.to_string())?;
+    state
+        .unregister_source(source)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
