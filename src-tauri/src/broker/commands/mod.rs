@@ -31,6 +31,8 @@
 
 mod cache_read;
 mod connection;
+#[cfg(test)]
+mod connection_delete_tests;
 mod developer;
 mod send;
 mod summaries;

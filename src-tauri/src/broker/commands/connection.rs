@@ -425,10 +425,25 @@ pub async fn broker_delete_connection(connection_id: String) -> Result<(), Strin
     if let Ok(Some(policy)) = store::get_produce_policy(&conn, &connection_id) {
         purge_produce_secret(policy.produce_secret_handle_id.as_deref());
     }
-    store::delete_connection(&conn, &connection_id).map_err(|e| e.message)?;
-    // A deleted connection's topic sessions end with it (Invariant 9).
-    crate::broker::topic_session::TopicSessionRegistry::global().end_connection(&connection_id);
-    Ok(())
+    delete_row_ending_sessions(
+        &conn,
+        crate::broker::topic_session::TopicSessionRegistry::global(),
+        &connection_id,
+    )
+}
+
+/// Deletes the connection's rows and ends its topic sessions whatever the
+/// delete returns (fail-closed, Invariant 9): `store::delete_connection` is
+/// not one transaction, so a part-way failure can already have removed the
+/// row, and an old session must never match a re-created id.
+pub(super) fn delete_row_ending_sessions(
+    conn: &rusqlite::Connection,
+    registry: &crate::broker::topic_session::TopicSessionRegistry,
+    connection_id: &str,
+) -> Result<(), String> {
+    let result = store::delete_connection(conn, connection_id).map_err(|e| e.message);
+    registry.end_connection(connection_id);
+    result
 }
 
 /// Deletes a connection's keychain entry outright. A handle that was never
