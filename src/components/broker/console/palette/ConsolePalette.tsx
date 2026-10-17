@@ -5,6 +5,7 @@
 // drawer and the open confirm underneath yield Escape to a modal dialog.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import type { ConsoleDestination } from "@/lib/broker-console/workspace-state";
 import type { UseConsoleWorkspaceResult } from "@/hooks/useConsoleWorkspace";
 import type { UseTopicSummariesResult } from "@/hooks/useTopicSummaries";
 import { NAME_INDEX_CAPPED_SENTENCE, useNamespaceNameIndex } from "@/hooks/useNamespaceNameIndex";
@@ -45,26 +46,32 @@ function fuzzy(text: string, query: string): boolean {
   return true;
 }
 
-export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
+export function ConsolePalette({ workspace, summaries, onClose, onRefresh, onNavigate }: {
   workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; onClose(): void; onRefresh(): void;
+  /** Destination changes go through the page's navigation guard (unsaved Connections edits), not workspace.setDestination. */
+  onNavigate(destination: ConsoleDestination): void;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [notice, setNotice] = useState<Notice | null>(null);
   const busy = useRef(false);
   const mounted = useRef(true);
+  // Callers pass inline callbacks and re-render every second; the ranking and the
+  // scroll position must not depend on their identity, so the latest are read from a ref.
+  const callbacks = useRef({ onClose, onRefresh, onNavigate });
+  callbacks.current = { onClose, onRefresh, onNavigate };
   useEffect(() => () => { mounted.current = false; }, []);
   const id = useId();
   const { connection, scope } = workspace;
   const index = useNamespaceNameIndex(connection, true);
-  const { openTopic, setDestination, showTopicList } = workspace;
+  const { openTopic, showTopicList } = workspace;
 
   // Closes only once the open rule has run, so a rejected open is reported here
   // rather than lost with an unmounted palette.
   // The promise settles with the open, so the busy guard holds for its whole length.
   const openFullName = (fullName: string): Promise<void> => new Promise((resolve) => {
     const started = openByFullName(connection, async (target) => {
-      try { await openTopic(target); if (mounted.current) onClose(); } finally { resolve(); }
+      try { await openTopic(target); if (mounted.current) callbacks.current.onClose(); } finally { resolve(); }
     }, fullName, (message) => {
       if (mounted.current) setNotice({ text: `Could not open ${fullName}.`, info: message });
     });
@@ -89,10 +96,10 @@ export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
     }
     if (malformed) return { entries: [], total: 0 };
     const commands: Entry[] = [
-      { id: "go:topics", label: "Go to Topics", detail: "Command", run: () => { onClose(); setDestination("topics"); showTopicList(); } },
-      { id: "go:subscriptions", label: "Go to Subscriptions", detail: "Command", run: () => { onClose(); setDestination("subscriptions"); } },
-      { id: "go:connections", label: "Go to Connections", detail: "Command", run: () => { onClose(); setDestination("connections"); } },
-      { id: "refresh", label: "Refresh topics", detail: "Command", run: () => { onClose(); onRefresh(); } },
+      { id: "go:topics", label: "Go to Topics", detail: "Command", run: () => { callbacks.current.onClose(); callbacks.current.onNavigate("topics"); showTopicList(); } },
+      { id: "go:subscriptions", label: "Go to Subscriptions", detail: "Command", run: () => { callbacks.current.onClose(); callbacks.current.onNavigate("subscriptions"); } },
+      { id: "go:connections", label: "Go to Connections", detail: "Command", run: () => { callbacks.current.onClose(); callbacks.current.onNavigate("connections"); } },
+      { id: "refresh", label: "Refresh topics", detail: "Command", run: () => { callbacks.current.onClose(); callbacks.current.onRefresh(); } },
     ];
     const seen = new Set<string>();
     const topic = (fullName: string, detail: string): Entry[] => (seen.has(fullName) ? [] : (seen.add(fullName), [{ id: `topic:${fullName}`, label: fullName, detail, run: () => openFullName(fullName) }]));
@@ -111,11 +118,13 @@ export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
     if (query.trim()) scored.sort((a, b) => a.score - b.score || namespaceOf(a.entry.label).localeCompare(namespaceOf(b.entry.label)) || a.entry.label.localeCompare(b.entry.label));
     return { entries: scored.slice(0, MAX_RESULTS).map((row) => row.entry), total: scored.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, connection, workspace.favorites, workspace.recents, summaries.data, index.names, openTopic, setDestination, showTopicList, onClose, onRefresh]);
+  }, [query, connection, workspace.favorites, workspace.recents, summaries.data, index.names, openTopic, showTopicList]);
 
   const current = Math.min(active, Math.max(0, entries.length - 1));
-  // Keyboard navigation keeps the active option visible in the scrolling list.
-  useEffect(() => { document.getElementById(`${id}-${current}`)?.scrollIntoView?.({ block: "nearest" }); }, [id, current, entries]);
+  // Keyboard navigation keeps the active option visible; keyed on the option itself so a
+  // re-render or an index publish that leaves it in place never snaps the list back.
+  const activeId = entries[current]?.id;
+  useEffect(() => { document.getElementById(`${id}-${current}`)?.scrollIntoView?.({ block: "nearest" }); }, [id, current, activeId]);
   const choose = async (position: number) => {
     if (malformed) { setNotice({ text: INVALID_TOPIC_URI_SENTENCE }); return; }
     const entry = entries[position];

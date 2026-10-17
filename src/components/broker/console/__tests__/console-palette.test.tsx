@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 import { ipcLoadClass } from "@/lib/broker-console/ipc-classes";
@@ -18,12 +18,23 @@ const { ConsolePalette } = await import("../palette/ConsolePalette");
 const onClose = vi.fn();
 const SEARCH = { name: "Search topics and commands" };
 const PAYMENTS = { fullName: "persistent://public/default/payments", shortName: "payments", persistent: true, partitioned: false };
-function Harness({ openTopic }: { openTopic?: (topic: unknown) => unknown } = {}) {
+const onNavigate = vi.fn();
+function Harness({ openTopic, navigate }: { openTopic?: (topic: unknown) => unknown; navigate?: (destination: string) => void } = {}) {
   const controller = useMemo(() => ({ connections: [CONNECTION], activeId: "c1", state: "ready" as const, setActive: vi.fn(), save: vi.fn(), remove: vi.fn(), test: vi.fn() }), []);
   const workspace = useConsoleWorkspace(controller, { persist: false });
   const summaries = useTopicSummaries(workspace.connection, workspace.scope, { random: () => 0 });
   const effective = openTopic ? { ...workspace, openTopic: openTopic as typeof workspace.openTopic } : workspace;
-  return <ConsolePalette workspace={effective} summaries={summaries} onClose={onClose} onRefresh={summaries.refresh} />;
+  return <ConsolePalette workspace={effective} summaries={summaries} onClose={onClose} onRefresh={summaries.refresh} onNavigate={navigate ?? onNavigate} />;
+}
+
+/** A page that re-renders every second and hands the palette a fresh inline onClose each time (as 1e/1f do). */
+function TickingParent() {
+  const [, setTick] = useState(0);
+  useEffect(() => { const timer = setInterval(() => setTick((value) => value + 1), 1000); return () => clearInterval(timer); }, []);
+  const controller = useMemo(() => ({ connections: [CONNECTION], activeId: "c1", state: "ready" as const, setActive: vi.fn(), save: vi.fn(), remove: vi.fn(), test: vi.fn() }), []);
+  const workspace = useConsoleWorkspace(controller, { persist: false });
+  const summaries = useTopicSummaries(workspace.connection, workspace.scope, { random: () => 0 });
+  return <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => onClose()} onRefresh={() => summaries.refresh()} onNavigate={(destination) => onNavigate(destination)} />;
 }
 async function flush(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 const nameListCalls = () => ipc.calls.filter((call) => call.command === "broker_list_topic_names");
@@ -39,7 +50,7 @@ beforeEach(() => {
     broker_list_topic_names: (args) => envelope(args.namespace === "default" ? [PAYMENTS] : []),
   });
 });
-afterEach(() => { vi.useRealTimers(); onClose.mockReset(); });
+afterEach(() => { vi.useRealTimers(); onClose.mockReset(); onNavigate.mockReset(); });
 
 describe("ConsolePalette (spec §3)", () => {
   it("finds topics in the current namespace and, after warming, in other namespaces", async () => {
@@ -296,7 +307,7 @@ describe("ConsolePalette (spec §3)", () => {
       const controller = useMemo(() => ({ connections: [CONNECTION], activeId: "c1", state: "ready" as const, setActive: vi.fn(), save: vi.fn(), remove: vi.fn(), test: vi.fn() }), []);
       const workspace = useConsoleWorkspace(controller, { persist: false });
       const summaries = useTopicSummaries(workspace.connection, workspace.scope, { random: () => 0 });
-      return <ConsolePalette workspace={workspace} summaries={summaries} onClose={close} onRefresh={summaries.refresh} />;
+      return <ConsolePalette workspace={workspace} summaries={summaries} onClose={close} onRefresh={summaries.refresh} onNavigate={workspace.setDestination} />;
     }
     render(<Opener />);
     const trigger = screen.getByRole("button", { name: "Open palette" });
@@ -355,5 +366,52 @@ describe("ConsolePalette (spec §3)", () => {
     expect(onCancel).not.toHaveBeenCalled();
     expect(screen.getByRole("alertdialog", { name: "Open idle?" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Send to orders" })).toBeInTheDocument();
+  });
+
+  it("palette_rerender_with_new_onClose_neither_rescrolls_nor_reranks (Final review I1)", async () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      render(<TickingParent />);
+      await flush();
+      await flush();
+      const input = screen.getByRole("combobox", SEARCH);
+      fireEvent.change(input, { target: { value: "o" } });
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      const names = () => screen.getAllByRole("option").map((option) => option.getAttribute("aria-label"));
+      const before = names();
+      expect(before.length).toBeGreaterThan(1);
+      const calls = scroll.mock.calls.length;
+      await flush(5000);
+      expect(scroll.mock.calls.length).toBe(calls);
+      expect(names()).toEqual(before);
+      expect(screen.getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
+    } finally { Element.prototype.scrollIntoView = original; }
+  });
+
+  it("palette_destination_commands_go_through_onNavigate (Final review cross-plan 2)", async () => {
+    const setDestination = vi.fn();
+    function Guarded() {
+      const controller = useMemo(() => ({ connections: [CONNECTION], activeId: "c1", state: "ready" as const, setActive: vi.fn(), save: vi.fn(), remove: vi.fn(), test: vi.fn() }), []);
+      const workspace = useConsoleWorkspace(controller, { persist: false });
+      const summaries = useTopicSummaries(workspace.connection, workspace.scope, { random: () => 0 });
+      return <ConsolePalette workspace={{ ...workspace, setDestination }} summaries={summaries} onClose={onClose} onRefresh={summaries.refresh} onNavigate={onNavigate} />;
+    }
+    render(<Guarded />);
+    await flush();
+    fireEvent.click(screen.getByRole("option", { name: /Go to Subscriptions/ }));
+    await flush();
+    expect(onNavigate).toHaveBeenCalledWith("subscriptions");
+    expect(setDestination).not.toHaveBeenCalled();
+    onNavigate.mockReset();
+    fireEvent.click(screen.getByRole("option", { name: /Go to Connections/ }));
+    await flush();
+    expect(onNavigate).toHaveBeenCalledWith("connections");
+    onNavigate.mockReset();
+    fireEvent.click(screen.getByRole("option", { name: /Go to Topics/ }));
+    await flush();
+    expect(onNavigate).toHaveBeenCalledWith("topics");
+    expect(setDestination).not.toHaveBeenCalled();
   });
 });

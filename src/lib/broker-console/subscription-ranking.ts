@@ -59,7 +59,7 @@ export function rankSubscriptions(summaries: TopicSummaries, subscriptionSamples
 export function subscriptionsCaption(result: SubscriptionRanking, snapshotAge: number | null): string {
   const parts = [`Loaded ${result.loadedTopics}/${result.totalTopics} topics`];
   if (snapshotAge !== null) parts.push(`snapshot ${formatDuration(snapshotAge)} old`);
-  if (result.ageMeasured < result.rows.length) parts.push(`age measured ${result.ageMeasured}/${result.rows.length}`);
+  // The age column is "not measured" until a later phase measures it; no coverage clause until then.
   if (result.partialTopics) parts.push(`${result.partialTopics} partial (lower bounds, not assessed)`);
   return parts.join(" · ");
 }

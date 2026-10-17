@@ -34,7 +34,7 @@ describe("ranking", () => {
     expect(result.loadedTopics).toBe(4);
     expect(result.totalTopics).toBe(7);
     expect(result.ageMeasured).toBe(0);
-    expect(subscriptionsCaption(result, 12_000)).toBe("Loaded 4/7 topics · snapshot 12 s old · age measured 0/4");
+    expect(subscriptionsCaption(result, 12_000)).toBe("Loaded 4/7 topics · snapshot 12 s old");
   });
 
   it("ranks nothing when the snapshot is stale (every topic becomes unknown)", () => {

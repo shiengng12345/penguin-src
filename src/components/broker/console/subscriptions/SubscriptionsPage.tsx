@@ -1,9 +1,10 @@
+import { RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { UseConsoleWorkspaceResult } from "@/hooks/useConsoleWorkspace";
 import type { UseTopicSummariesResult } from "@/hooks/useTopicSummaries";
 import { openByFullName } from "@/lib/broker-console/open-topic";
 import { rankSubscriptions, subscriptionsCaption, type RankedSubscription } from "@/lib/broker-console/subscription-ranking";
-import { namesOnlySentence, refreshFailedSentence } from "@/lib/broker-console/topics-sentences";
+import { namesOnlySentence, refreshFailedSentence, type Sentence } from "@/lib/broker-console/topics-sentences";
 import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, lowerBoundValue, rateValue, snapshotAgeMs, snapshotIsStale, type DisplayValue } from "@/lib/broker-console/values";
 import type { WorkspaceTab } from "@/lib/broker-console/workspace-state";
 import { ConsoleGrid, type GridColumn } from "../primitives/ConsoleGrid";
@@ -31,9 +32,13 @@ function emptySentence(data: NonNullable<UseTopicSummariesResult["data"]>, loade
   return problemsOnly ? "No problems found in loaded topics." : "No subscriptions in loaded topics.";
 }
 
+function SentenceLine({ line, label, role }: { line: Sentence; label: string; role?: "alert" }) {
+  return <p className="bc-sentence" data-tone={line.tone} role={role}>{line.text}{line.info && <InfoTip label={label}>{line.info}</InfoTip>}</p>;
+}
+
 export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; nowMs: number }) {
   const { connection, scope } = workspace;
-  const [openError, setOpenError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<Sentence | null>(null);
   const ranking = useMemo(() => (summaries.data ? rankSubscriptions(summaries.data, summaries.subscriptionSamples, nowMs, workspace.ageThresholdMs) : null), [summaries.data, summaries.subscriptionSamples, nowMs, workspace.ageThresholdMs]);
   if (!connection || !scope) return <div className="bc-page" aria-label="Subscriptions"><p className="bc-sentence" data-tone="grey">Choose a connection to rank its subscriptions.</p></div>;
   const problemsOnly = scope.subscriptionsProblemsOnly;
@@ -41,12 +46,18 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
   const open = (row: RankedSubscription, tab: WorkspaceTab) => {
     setOpenError(null);
     // The open rule, the confirm and every IPC belong to the workspace (spec §4.2).
-    openByFullName(connection, (target) => workspace.openTopic(target, { tab }), row.topic.fullName, (message) => setOpenError(`Could not open ${row.topic.fullName}. ${message}`));
+    openByFullName(connection, (target) => workspace.openTopic(target, { tab }), row.topic.fullName, (message) => setOpenError({ tone: "red", text: `Could not open ${row.topic.fullName}.`, info: message }));
   };
   const data = summaries.data;
   const snapshotAge = data ? snapshotAgeMs(data.snapshot, nowMs) : null;
   const names = data && !summaries.error ? namesOnlySentence(data.snapshot, data.statsUpdateFrequency, nowMs) : null;
   const stale = data?.snapshot.state === "available" && snapshotIsStale(data.snapshot, data.statsUpdateFrequency, nowMs);
+  const lines: Sentence[] = [];
+  if (!data && summaries.error) lines.push({ tone: "red", text: "Subscriptions are unavailable.", info: summaries.error });
+  if (data && summaries.error) lines.push(refreshFailedSentence(summaries.observedAtMs, nowMs, summaries.error));
+  else if (names) lines.push(names);
+  if (summaries.autoRefresh === "stoppedAuth") lines.push({ tone: "red", text: "Auto-refresh stopped: access was denied.", info: summaries.error ?? undefined });
+  if (summaries.warnings.length > 0) lines.push({ tone: "grey", text: "Some details are unavailable.", info: summaries.warnings.join(" ") });
   // Ledger G2: a partly loaded topic's subscription figures cover only its loaded partitions.
   const bound = (row: RankedSubscription, value: DisplayValue) => (row.assessed ? value : lowerBoundValue(value));
   const columns: GridColumn<RankedSubscription>[] = [
@@ -76,13 +87,12 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
     <div className="bc-page" aria-label="Subscriptions">
       <div className="bc-page-header">
         <h1 className="bc-page-title">Subscriptions <span className="bc-mono">{scope.tenant}/{scope.namespace}</span></h1>
+        <button type="button" className="bc-button" aria-label="Refresh subscriptions" disabled={summaries.refreshing} onClick={summaries.refresh}><RefreshCw size={14} aria-hidden="true" /></button>
         <button type="button" className="bc-chip" aria-pressed={problemsOnly} onClick={() => workspace.setScope({ subscriptionsProblemsOnly: !problemsOnly })}>Problems only</button>
         {ranking && data && <span className="bc-caption" role="status">{subscriptionsCaption(ranking, snapshotAge)}</span>}
       </div>
-      {names && <p className="bc-sentence" data-tone={names.tone}>{names.text}{names.info && <InfoTip label="Details">{names.info}</InfoTip>}</p>}
-      {data && summaries.error && <p className="bc-sentence" data-tone="amber">{refreshFailedSentence(summaries.observedAtMs, nowMs, summaries.error).text}<InfoTip label="Details">{summaries.error}</InfoTip></p>}
-      {!data && summaries.error && <p className="bc-sentence" data-tone="red">Subscriptions are unavailable.<InfoTip label="Details">{summaries.error}</InfoTip></p>}
-      {openError && <p className="bc-sentence" data-tone="red" role="alert">{openError}</p>}
+      {lines.map((line, index) => <SentenceLine key={index} line={line} label="Details" />)}
+      {openError && <SentenceLine line={openError} label="Details" role="alert" />}
       <ConsoleGrid label="Subscriptions" columns={columns} rows={rows} rowKey={(row) => row.key} rowHeight={workspace.density === "comfortable" ? 44 : 36}
         onActivate={(row) => open(row, "subscriptions")}
         empty={data && ranking ? <p className="bc-sentence" data-tone="grey" style={{ padding: 12 }}>{emptySentence(data, ranking.loadedTopics, problemsOnly, stale)}</p> : null} />

@@ -44,7 +44,8 @@ describe("SubscriptionsPage (spec §4.5)", () => {
     expect(dataRows()).toHaveLength(1);
     expect(dataRows()[0]).toHaveTextContent("billing");
     expect(dataRows()[0]).toHaveTextContent("No consumers with a backlog");
-    expect(screen.getByRole("status")).toHaveTextContent("Loaded 4/7 topics · snapshot 12 s old · age measured 0/4");
+    expect(screen.getByRole("status")).toHaveTextContent("Loaded 4/7 topics · snapshot 12 s old");
+    expect(screen.getByRole("status")).not.toHaveTextContent("age measured");
     // Backlog age and delivered-not-acked are not in the snapshot: "—", never a number.
     expect(within(dataRows()[0]).getAllByText("—").length).toBeGreaterThanOrEqual(2);
     fireEvent.click(screen.getByRole("button", { name: "Problems only" }));
@@ -167,10 +168,42 @@ describe("SubscriptionsPage (spec §4.5)", () => {
     fireEvent.click(dataRows()[0]);
     await flush();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("alert")).toHaveTextContent("Could not open persistent://public/p1/orders. boom");
+    // The broker's text sits behind the info tip, not in the primary sentence (copy rule §3.2).
+    expect(screen.getByRole("alert").firstChild).toHaveTextContent(/^Could not open persistent:\/\/public\/p1\/orders\.$/);
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: /Details/ })).toHaveAccessibleDescription("boom");
     spy.mockImplementation(async () => undefined);
     fireEvent.click(dataRows()[0]);
     await flush();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("after an auth failure it says why refresh stopped and offers a refresh control", async () => {
+    render(<Harness />);
+    await flush();
+    ipc.handlers.broker_get_topic_summaries = () => ({ source: "pulsar-admin-rest", observedAt: "x", freshnessMs: 0, warnings: [], error: { code: "FORBIDDEN", message: "superuser required", retryable: false } });
+    await flush(15_000);
+    expect(screen.getByText("Auto-refresh stopped: access was denied.")).toBeTruthy();
+    expect(screen.getAllByText(/^Refresh failed; showing data from .+ ago\.$/)).toHaveLength(1);
+    ipc.handlers.broker_get_topic_summaries = defaultHandlers().broker_get_topic_summaries;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh subscriptions" }));
+    await flush();
+    expect(screen.queryByText("Auto-refresh stopped: access was denied.")).toBeNull();
+    expect(screen.queryByText(/^Refresh failed/)).toBeNull();
+  });
+
+  it("shows list warnings behind an info tip, like Topics", async () => {
+    const base = defaultHandlers().broker_get_topic_summaries;
+    ipc.handlers.broker_get_topic_summaries = (args) => { const result = base(args) as { warnings: string[] }; return { ...result, warnings: ["partition lookup skipped"] }; };
+    render(<Harness />);
+    await flush();
+    expect(screen.getByText("Some details are unavailable.")).toBeTruthy();
+    expect(within(screen.getByText("Some details are unavailable.")).getByRole("button", { name: /Details/ })).toHaveAccessibleDescription("partition lookup skipped");
+  });
+
+  it("writes no NUL into the row key", async () => {
+    render(<Harness />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Problems only" }));
+    for (const row of dataRows()) expect(row.getAttribute("data-topic")).not.toContain("\u0000");
   });
 });

@@ -266,8 +266,9 @@ describe("useTopicSummaries (spec §6.1 cadence)", () => {
     const { result } = start();
     await flush();
     expect(result.current.topicSamples.get("persistent://public/p1/split")).toEqual([{ at: 1_000, value: null }]);
-    const splitSubs = [...result.current.subscriptionSamples].filter(([key]) => key.startsWith("persistent://public/p1/split\u0000"));
+    const splitSubs = [...result.current.subscriptionSamples].filter(([key]) => key === subscriptionSampleKey("persistent://public/p1/split", (JSON.parse(key) as string[])[1]));
     expect(splitSubs.length).toBeGreaterThan(0);
+    expect(splitSubs.every(([key]) => !key.includes("\u0000"))).toBe(true);
     expect(splitSubs.every(([, samples]) => samples.every((sample) => sample.value === null))).toBe(true);
   });
 

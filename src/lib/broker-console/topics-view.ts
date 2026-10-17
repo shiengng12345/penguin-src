@@ -9,7 +9,8 @@ import { carriesMetrics, effectiveLoadState } from "./values";
 import type { TopicsFilters, TopicsSortColumn } from "./workspace-state";
 
 export interface BacklogSample { at: number; value: number | null }
-export const subscriptionSampleKey = (fullName: string, subscription: string) => `${fullName}\u0000${subscription}`;
+/** A structured, printable key: it is also written to the grid's data-topic attribute. */
+export const subscriptionSampleKey = (fullName: string, subscription: string) => JSON.stringify([fullName, subscription]);
 export type ProblemKind = "noConsumer" | "backlogGrowing";
 export const PROBLEM_LABEL: Record<ProblemKind, string> = { noConsumer: "no consumer", backlogGrowing: "backlog growing" };
 
