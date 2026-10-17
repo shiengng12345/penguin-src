@@ -126,9 +126,15 @@ pub(crate) fn admin_for_connection(
     connection_id: &str,
 ) -> Result<(ConnectionRow, PulsarAdminRest), String> {
     let row = load_row(connection_id)?;
-    let token = resolve_secret(row.secret_handle_id.as_deref())?;
-    let admin = admin_for_row(&row, token).map_err(|e| e.message)?;
+    let admin = admin_for_loaded_row(&row)?;
     Ok((row, admin))
+}
+
+/// `admin_for_connection` for a row the caller already loaded: resolves the
+/// secret in-process and builds the pooled adapter (building sends nothing).
+pub(crate) fn admin_for_loaded_row(row: &ConnectionRow) -> Result<PulsarAdminRest, String> {
+    let token = resolve_secret(row.secret_handle_id.as_deref())?;
+    admin_for_row(row, token).map_err(|e| e.message)
 }
 
 /// The runtime settings captured by the last capability probe (spec §6.1:

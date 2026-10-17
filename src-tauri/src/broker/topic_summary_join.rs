@@ -8,10 +8,11 @@
 use crate::broker::envelope::BrokerError;
 use crate::broker::stats::SubscriptionType;
 use crate::broker::stats_snapshot::{NamespaceSnapshot, SnapshotTopic};
+use crate::broker::topic_folding::partition_suffix;
 use crate::broker::topic_summary::{
     snapshot_unavailable, MaxBacklogDto, SummarySubscriptionDto, TopicLoadState,
     TopicSummaryMetricsDto, IDLE_REASON, NO_SUBSCRIPTIONS_REASON, PARTITIONS_DELETED_REASON,
-    SNAPSHOT_NOT_REQUESTED_REASON,
+    PARTITION_GAP_REASON, SNAPSHOT_NOT_REQUESTED_REASON,
 };
 use std::collections::BTreeMap;
 
@@ -67,7 +68,15 @@ pub(crate) fn classify_row_with(
         return (TopicLoadState::Idle, None, reasons);
     }
     let state = if entries.len() == physical.len() {
-        TopicLoadState::Loaded
+        // Ruling B16: the metadata's partition count is a loading read, so a
+        // gap in the listed indices is the only evidence before open that
+        // partitions were deleted; every listed one loaded is then partial.
+        if is_partitioned && !listed_indices_are_contiguous(physical) {
+            reasons.insert("partitions".to_string(), PARTITION_GAP_REASON.to_string());
+            TopicLoadState::Partial
+        } else {
+            TopicLoadState::Loaded
+        }
     } else {
         reasons.insert(
             "partitions".to_string(),
@@ -81,6 +90,13 @@ pub(crate) fn classify_row_with(
     };
     let metrics = merge_entries(is_partitioned, &entries, &mut reasons);
     (state, Some(metrics), reasons)
+}
+
+/// Whether the listed partitions (sorted by index) are exactly `0..n`.
+pub(crate) fn listed_indices_are_contiguous(partitions: &[String]) -> bool {
+    partitions.iter().enumerate().all(|(position, name)| {
+        partition_suffix(name).map(|(_, index)| index) == Some(position as u64)
+    })
 }
 
 /// Sum that is unknown as soon as any contribution is unknown.

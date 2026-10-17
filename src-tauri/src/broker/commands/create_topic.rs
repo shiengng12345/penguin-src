@@ -9,7 +9,11 @@
 //! app never adds a subscription or changes a policy to keep a created topic
 //! alive; the dialog shows the consequence instead.
 
-use super::{admin_for_connection, find_topic_in_lists, full_topic_name, stored_runtime_settings};
+use super::{
+    admin_for_connection, admin_for_loaded_row, find_topic_in_lists, full_topic_name, load_row,
+    stored_runtime_settings,
+};
+use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::adapters::pulsar::admin_write::CREATE_TOPIC_ACTION;
 use crate::broker::envelope::{BrokerError, BrokerErrorCode, BrokerSource, ResultEnvelope};
 use crate::broker::inactive_policy::{read_policy_before_open, EffectiveInactivePolicy};
@@ -17,6 +21,7 @@ use crate::broker::observe::ObserveValue;
 use crate::broker::ports::{BrokerAdmin, BrokerTopicCreator, CreateTopicOutcome, TopicRef};
 use crate::broker::runtime_settings::BrokerRuntimeSettings;
 use crate::broker::security::WriteGuard;
+use crate::broker::store::ConnectionRow;
 use serde::{Deserialize, Serialize};
 
 /// The workspace reads at most 256 partitions (`PARTITIONED_STATS_MAX_PARTITIONS`);
@@ -223,17 +228,30 @@ pub async fn create_topic_policy_with(
     read_policy_before_open(admin, tenant, namespace, settings).await
 }
 
-/// The read-only refusal happens inside `create_topic_with`, before any
-/// request (building the pooled adapter sends nothing).
+/// Create for a stored connection. A read-only row is refused from the row
+/// alone, before `build_admin` resolves its secret (review m1): a missing
+/// keychain entry must not turn the read-only answer into an error.
+async fn create_for_row(
+    row: &ConnectionRow,
+    request: &CreateTopicRequestDto,
+    build_admin: impl FnOnce(&ConnectionRow) -> Result<PulsarAdminRest, String>,
+) -> Result<CreateTopicResultDto, String> {
+    if row.read_only {
+        return Ok(failed(CreateTopicErrorCode::ReadOnly, READ_ONLY_MESSAGE));
+    }
+    let admin = build_admin(row)?;
+    let guard = WriteGuard::new(row.read_only);
+    Ok(create_topic_with(&admin, &admin, &guard, request).await)
+}
+
 #[tauri::command]
 pub async fn broker_create_topic(
     connection_id: String,
     request: CreateTopicRequestDto,
 ) -> Result<ResultEnvelope<CreateTopicResultDto>, String> {
-    let (row, admin) = admin_for_connection(&connection_id)?;
-    let guard = WriteGuard::new(row.read_only);
+    let row = load_row(&connection_id)?;
     Ok(ResultEnvelope::ok(
-        create_topic_with(&admin, &admin, &guard, &request).await,
+        create_for_row(&row, &request, admin_for_loaded_row).await?,
         BrokerSource::AdminRest,
     ))
 }
@@ -289,5 +307,65 @@ mod golden {
             "outcomeUnknown": json(failed(OutcomeUnknown, OUTCOME_UNKNOWN_MESSAGE)),
         });
         assert_golden("create-topic-results.wire.json", &cases);
+    }
+}
+
+/// Review m1 (Ruling G1): a read-only connection answers `readOnly` even when
+/// its keychain secret is missing; nothing is resolved, built or sent.
+#[cfg(test)]
+mod read_only_row {
+    use super::*;
+
+    fn row(read_only: bool) -> ConnectionRow {
+        ConnectionRow {
+            id: "c1".into(),
+            kind: "pulsar".into(),
+            environment_kind: "unknown".into(),
+            config_version: 1,
+            name: "Local".into(),
+            color: "green".into(),
+            admin_url: "http://127.0.0.1:9".into(),
+            broker_url: "pulsar://127.0.0.1:6650".into(),
+            auth_type: "token".into(),
+            secret_handle_id: Some("missing-handle".into()),
+            default_tenant: "public".into(),
+            default_namespace: "default".into(),
+            read_only,
+            tls_verify: true,
+            tls_ca_path: None,
+            timeout_ms: 1_000,
+            last_status: "unknown".into(),
+            last_checked_at: None,
+            broker_version: None,
+            capabilities_json: None,
+            created_at: 1,
+            updated_at: 1,
+        }
+    }
+
+    fn request() -> CreateTopicRequestDto {
+        serde_json::from_value(serde_json::json!({
+            "tenant": "public", "namespace": "p1", "name": "fresh", "persistent": true, "partitions": 0
+        }))
+        .unwrap()
+    }
+
+    fn missing_secret(_: &ConnectionRow) -> Result<PulsarAdminRest, String> {
+        Err("keychain entry missing for handle \"missing-handle\"".into())
+    }
+
+    #[tokio::test]
+    async fn a_read_only_row_with_a_missing_secret_is_read_only() {
+        let result = create_for_row(&row(true), &request(), missing_secret).await;
+        assert_eq!(
+            result,
+            Ok(failed(CreateTopicErrorCode::ReadOnly, READ_ONLY_MESSAGE))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_writable_row_with_a_missing_secret_still_reports_the_keychain_error() {
+        let result = create_for_row(&row(false), &request(), missing_secret).await;
+        assert!(result.unwrap_err().contains("keychain entry missing"));
     }
 }

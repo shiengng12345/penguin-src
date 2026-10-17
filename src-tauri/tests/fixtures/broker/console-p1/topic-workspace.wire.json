@@ -8,14 +8,21 @@
     "ageScope": "measured",
     "anomalies": [
       {
-        "detail": "Subscription \"measured\" has a backlog entry older than the 60s threshold.",
-        "kind": "backlogOlderThanThreshold",
-        "observedValue": "oldest backlog entry is 86s old (threshold 60s)",
-        "subscription": "measured",
-        "topic": "fpms_topup"
+        "detail": "Subscription \"billing\" has a backlog and no consumer is attached to receive it.",
+        "kind": "backlogWithNoConsumer",
+        "observedValue": "14 messages backlogged, 0 consumers attached",
+        "subscription": "billing",
+        "topic": "orders"
+      },
+      {
+        "detail": "Subscription \"unreported\" has a backlog and no consumer is attached to receive it.",
+        "kind": "backlogWithNoConsumer",
+        "observedValue": "5 messages backlogged, 0 consumers attached",
+        "subscription": "unreported",
+        "topic": "orders"
       }
     ],
-    "fullName": "persistent://public/default/fpms_topup",
+    "fullName": "persistent://public/p1/orders",
     "inactivePolicy": {
       "freshness": "live",
       "observedAt": "2026-10-16T08:00:00+00:00",
@@ -34,8 +41,14 @@
       {
         "kind": "backlogOlderThanThreshold",
         "reason": "the broker's publish time is ahead of this host's clock",
-        "subscription": "skewed",
-        "topic": "fpms_topup"
+        "subscription": "audit",
+        "topic": "orders"
+      },
+      {
+        "kind": "backlogOlderThanThreshold",
+        "reason": "the broker did not report a usable backlog age for this subscription",
+        "subscription": "unreported",
+        "topic": "orders"
       }
     ],
     "internal": {
@@ -122,15 +135,28 @@
       "backlogSize": "0",
       "msgInCounter": "0",
       "msgOutCounter": "0",
-      "msgRateIn": 0.0,
-      "msgRateOut": 0.0,
+      "msgRateIn": 2.5,
+      "msgRateOut": 3.0,
       "msgThroughputIn": 0.0,
       "msgThroughputOut": 0.0,
       "oldestBacklogMessageAge": {
         "state": "unknown"
       },
       "ownerBroker": "127.0.0.1:8080",
-      "publishers": [],
+      "publishers": [
+        {
+          "accessMode": "Shared",
+          "address": "/127.0.0.1:50000",
+          "averageMsgSize": 100.0,
+          "clientVersion": "Pulsar-Java-v4.2.4",
+          "connectedSince": "2026-10-16T07:00:00Z",
+          "metadata": {},
+          "msgRateIn": 2.5,
+          "msgThroughputIn": 250.0,
+          "producerId": 0,
+          "producerName": "p-1"
+        }
+      ],
       "statsRequestScope": {
         "earliestTimeInBacklog": true,
         "excludeConsumers": false,
@@ -141,22 +167,78 @@
       "storageSize": "0",
       "subscriptions": [
         {
-          "consumers": [],
-          "msgBacklog": 0,
-          "msgRateOut": 0.0,
-          "name": "anti_addiction_deposit_limit_fpmsnt",
+          "consumers": [
+            {
+              "address": "/10.0.0.5:5555",
+              "availablePermits": 1000,
+              "blockedOnUnackedMsgs": false,
+              "clientVersion": "Pulsar-Java-v4.2.4",
+              "consumerName": "c-1",
+              "lastAckedTimestamp": {
+                "state": "unknown"
+              },
+              "lastConsumedTimestamp": {
+                "state": "unknown"
+              },
+              "msgRateOut": 1.5,
+              "unackedMessages": 2
+            }
+          ],
+          "msgBacklog": 3,
+          "msgRateOut": 1.5,
+          "name": "audit",
           "subType": {
-            "state": "unset"
+            "name": "Failover",
+            "state": "named"
+          },
+          "unackedMessages": 2
+        },
+        {
+          "consumers": [],
+          "msgBacklog": 14,
+          "msgRateOut": 0.0,
+          "name": "billing",
+          "subType": {
+            "name": "Shared",
+            "state": "named"
           },
           "unackedMessages": 0
         },
         {
-          "consumers": [],
+          "consumers": [
+            {
+              "address": "/10.0.0.5:5555",
+              "availablePermits": 1000,
+              "blockedOnUnackedMsgs": false,
+              "clientVersion": "Pulsar-Java-v4.2.4",
+              "consumerName": "c-1",
+              "lastAckedTimestamp": {
+                "state": "unknown"
+              },
+              "lastConsumedTimestamp": {
+                "state": "unknown"
+              },
+              "msgRateOut": 1.5,
+              "unackedMessages": 2
+            }
+          ],
           "msgBacklog": 0,
-          "msgRateOut": 0.0,
-          "name": "rg_deposit_accumulate_LOCAL",
+          "msgRateOut": 1.5,
+          "name": "drained",
           "subType": {
-            "state": "unset"
+            "name": "Exclusive",
+            "state": "named"
+          },
+          "unackedMessages": 2
+        },
+        {
+          "consumers": [],
+          "msgBacklog": 5,
+          "msgRateOut": 0.0,
+          "name": "unreported",
+          "subType": {
+            "name": "Shared",
+            "state": "named"
           },
           "unackedMessages": 0
         }
@@ -166,18 +248,18 @@
     "subscriptionAges": [
       {
         "age": {
-          "ageMs": 86305,
-          "earliestPublishMs": 1792160213695,
-          "state": "measured"
+          "earliestPublishMs": 1792137700000,
+          "state": "clockSkew"
         },
-        "subscription": "measured"
+        "subscription": "audit"
       },
       {
         "age": {
-          "earliestPublishMs": 1792160400000,
-          "state": "clockSkew"
+          "ageMs": 120000,
+          "earliestPublishMs": 1792137480000,
+          "state": "measured"
         },
-        "subscription": "skewed"
+        "subscription": "billing"
       },
       {
         "age": {
@@ -201,7 +283,14 @@
       "reason": "The effective inactive-topic policy was not requested.",
       "status": "notRequested"
     },
-    "indeterminate": [],
+    "indeterminate": [
+      {
+        "kind": "backlogOlderThanThreshold",
+        "reason": "the backlog age was not measured for this read",
+        "subscription": "billing",
+        "topic": "events"
+      }
+    ],
     "internal": {
       "reason": "Ledger detail is not read for a partitioned topic in Phase 1.",
       "status": "notRequested"
@@ -251,15 +340,28 @@
       "backlogSize": "0",
       "msgInCounter": "0",
       "msgOutCounter": "0",
-      "msgRateIn": 0.0,
-      "msgRateOut": 0.0,
+      "msgRateIn": 2.5,
+      "msgRateOut": 1.5,
       "msgThroughputIn": 0.0,
       "msgThroughputOut": 0.0,
       "oldestBacklogMessageAge": {
         "state": "unknown"
       },
       "ownerBroker": "127.0.0.1:8080",
-      "publishers": [],
+      "publishers": [
+        {
+          "accessMode": "Shared",
+          "address": "/127.0.0.1:50000",
+          "averageMsgSize": 100.0,
+          "clientVersion": "Pulsar-Java-v4.2.4",
+          "connectedSince": "2026-10-16T07:00:00Z",
+          "metadata": {},
+          "msgRateIn": 2.5,
+          "msgThroughputIn": 250.0,
+          "producerId": 0,
+          "producerName": "p-1"
+        }
+      ],
       "statsRequestScope": {
         "earliestTimeInBacklog": false,
         "excludeConsumers": false,
@@ -270,24 +372,31 @@
       "storageSize": "0",
       "subscriptions": [
         {
-          "consumers": [],
-          "msgBacklog": 0,
-          "msgRateOut": 0.0,
-          "name": "anti_addiction_deposit_limit_fpmsnt",
+          "consumers": [
+            {
+              "address": "/10.0.0.5:5555",
+              "availablePermits": 1000,
+              "blockedOnUnackedMsgs": false,
+              "clientVersion": "Pulsar-Java-v4.2.4",
+              "consumerName": "c-1",
+              "lastAckedTimestamp": {
+                "state": "unknown"
+              },
+              "lastConsumedTimestamp": {
+                "state": "unknown"
+              },
+              "msgRateOut": 1.5,
+              "unackedMessages": 2
+            }
+          ],
+          "msgBacklog": 7,
+          "msgRateOut": 1.5,
+          "name": "billing",
           "subType": {
-            "state": "unset"
+            "name": "Failover",
+            "state": "named"
           },
-          "unackedMessages": 0
-        },
-        {
-          "consumers": [],
-          "msgBacklog": 0,
-          "msgRateOut": 0.0,
-          "name": "rg_deposit_accumulate_LOCAL",
-          "subType": {
-            "state": "unset"
-          },
-          "unackedMessages": 0
+          "unackedMessages": 2
         }
       ]
     },

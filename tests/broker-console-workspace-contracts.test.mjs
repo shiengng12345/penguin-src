@@ -73,15 +73,15 @@ test("open results reject malformed input", () => {
 test("the Rust observed-workspace golden parses with every backlog-age state", () => {
   const observed = parseTopicWorkspace(workspace().observed);
   assert.equal(observed.state, "observed");
-  assert.equal(observed.fullName, "persistent://public/default/fpms_topup");
+  assert.equal(observed.fullName, "persistent://public/p1/orders");
   assert.equal(observed.partitioned, false);
   assert.equal(observed.ageScope, "measured");
   assert.equal(observed.partitionCount, null);
   assert.equal(observed.partitionsListed, null);
   assert.equal(observed.metricsAreLowerBounds, false);
   assert.deepEqual(observed.subscriptionAges, [
-    { subscription: "measured", age: { state: "measured", ageMs: 86305, earliestPublishMs: 1792160213695 } },
-    { subscription: "skewed", age: { state: "clockSkew", earliestPublishMs: 1792160400000 } },
+    { subscription: "audit", age: { state: "clockSkew", earliestPublishMs: 1792137700000 } },
+    { subscription: "billing", age: { state: "measured", ageMs: 120000, earliestPublishMs: 1792137480000 } },
     { subscription: "drained", age: { state: "noBacklog" } },
     { subscription: "unreported", age: { state: "unknown" } },
   ]);
@@ -89,10 +89,28 @@ test("the Rust observed-workspace golden parses with every backlog-age state", (
   assert.equal(observed.internal.status, "known");
   assert.equal(observed.inactivePolicy.value.deletes, true);
   assert.equal(observed.inactivePolicy.value.topicPolicyMayDiffer, false);
-  assert.deepEqual(observed.anomalies.map((a) => [a.kind, a.subscription]), [["backlogOlderThanThreshold", "measured"]]);
-  assert.deepEqual(observed.indeterminate.map((c) => [c.kind, c.subscription]), [["backlogOlderThanThreshold", "skewed"]]);
+  // Derived by the backend's own checks (workspace_checks), not hand-copied.
+  assert.deepEqual(observed.anomalies.map((a) => [a.kind, a.subscription]), [["backlogWithNoConsumer", "billing"], ["backlogWithNoConsumer", "unreported"]]);
+  assert.deepEqual(observed.indeterminate.map((c) => [c.kind, c.subscription]), [["backlogOlderThanThreshold", "audit"], ["backlogOlderThanThreshold", "unreported"]]);
+  assert.deepEqual(observed.stats.publishers.map((p) => p.producerName), ["p-1"]);
+  assert.deepEqual(observed.stats.subscriptions.find((sub) => sub.name === "audit").consumers.map((c) => [c.address, c.blockedOnUnackedMsgs]), [["/10.0.0.5:5555", false]]);
   assert.equal(observed.statsElapsedMs, 12);
   assert.equal(observed.observedAt, "2026-10-16T08:00:00+00:00");
+});
+
+// Review I3 (Ruling G1): every subscription an age, anomaly or check names is
+// one the stats report, in both observed cases.
+test("the workspace goldens are internally consistent", () => {
+  for (const key of ["observed", "observedLowerBounds"]) {
+    const data = parseTopicWorkspace(workspace()[key]);
+    const names = data.stats.subscriptions.map((sub) => sub.name).sort();
+    assert.deepEqual(data.subscriptionAges.map((age) => age.subscription).sort(), names, key);
+    for (const named of [...data.anomalies, ...data.indeterminate]) {
+      assert.ok(names.includes(named.subscription), `${key}: ${named.subscription} is not in stats`);
+    }
+  }
+  const partial = parseTopicWorkspace(workspace().observedLowerBounds);
+  assert.ok(partial.partitionsListed < partial.partitionCount);
 });
 
 test("a partitioned workspace covering part of its partitions says its metrics are lower bounds", () => {
@@ -127,7 +145,8 @@ test("workspace snapshots reject malformed input; clock skew is a state, never a
   negative.subscriptionAges[1].age = { state: "measured", ageMs: -2000, earliestPublishMs: 1 };
   assert.throws(() => parseTopicWorkspace(negative), /ageMs/);
   const skewWithAge = structuredClone(observed);
-  skewWithAge.subscriptionAges[1].age.ageMs = 0;
+  assert.equal(skewWithAge.subscriptionAges[0].age.state, "clockSkew");
+  skewWithAge.subscriptionAges[0].age.ageMs = 0;
   assert.throws(() => parseTopicWorkspace(skewWithAge), /unknown field: ageMs/);
   const badAge = structuredClone(observed);
   badAge.subscriptionAges[2].age = { state: "stale" };
@@ -206,11 +225,30 @@ test("create results reject codes and shapes Rust never emits", () => {
   assert.throws(() => parseCreateTopicResult({ ...created, partitions: 4 }), /partitions/);
 });
 
+// Review m9 (Ruling G1): the internal names are read from the sources, so the
+// check covers names that really exist (a name that was never declared would
+// pass vacuously): every `console-validate.ts` export except the error class,
+// and every non-exported top-level function/const of the two parser modules.
+function internalNames() {
+  const src = (name) => fs.readFileSync(path.join(import.meta.dirname, "../packages/broker-contracts/src", name), "utf8");
+  const names = [];
+  for (const m of src("console-validate.ts").matchAll(/^export (?:function|const) (\w+)/gm)) names.push(m[1]);
+  for (const file of ["console-workspace.ts", "console.ts"]) {
+    for (const m of src(file).matchAll(/^(?:function|const) (\w+)/gm)) names.push(m[1]);
+  }
+  return names;
+}
+
 test("the contract surface exports the new parsers, not their helpers", () => {
   for (const parser of ["parseOpenTopicResult", "parseTopicWorkspace", "parseCreateTopicResult"]) {
     assert.equal(typeof contracts[parser], "function", parser);
   }
-  for (const helper of ["contractBool", "contractCount", "contractRecord", "LOAD_STATES", "parsePolicyObservation", "parseBacklogAge"]) {
+  const internal = internalNames();
+  for (const known of ["contractBool", "contractCount", "contractRecord", "LOAD_STATES", "contractPolicyObservation", "parseBacklogAge", "contractPartitionCoverage", "CREATE_ERROR_CODES"]) {
+    assert.ok(internal.includes(known), `${known} is declared internally`);
+  }
+  for (const helper of internal) {
     assert.equal(helper in contracts, false, `${helper} must stay internal`);
   }
+  assert.equal("ConsoleContractError" in contracts, true);
 });

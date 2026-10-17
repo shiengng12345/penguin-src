@@ -184,6 +184,25 @@ fn some_loaded_partitions_make_the_row_partial() {
     assert!(half.unknown_reasons["partitions"].starts_with("1 of 2 partitions"));
 }
 
+/// Review m3 (Ruling G1, B16 shared): a gap in the listed partition indices
+/// means partitions were deleted, so even with every listed one loaded the
+/// table row is partial (lower bounds), exactly as the open rule decides.
+#[test]
+fn a_gap_in_the_listed_partitions_makes_a_loaded_row_partial() {
+    let snap = snapshot();
+    let mut gapped = lists();
+    gapped
+        .persistent
+        .retain(|name| name != "persistent://public/p1/events-partition-0");
+    let dto = summarize(&gapped, Ok(&snap));
+    let events = row(&dto, "events");
+    assert_eq!(events.load_state, TopicLoadState::Partial);
+    assert!(events.metrics_are_lower_bounds);
+    assert_eq!(events.partitions_listed, 1);
+    assert_eq!(events.unknown_reasons["partitions"], PARTITION_GAP_REASON);
+    assert_eq!(dto.coverage.partial, 1);
+}
+
 #[test]
 fn a_partition_without_consumers_makes_the_consumer_count_unknown() {
     let mut snap = snapshot();

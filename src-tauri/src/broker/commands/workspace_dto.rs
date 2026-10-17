@@ -117,7 +117,6 @@ pub enum TopicWorkspaceDto {
 #[cfg(test)]
 mod golden {
     use super::*;
-    use crate::broker::anomaly::AnomalyKind;
     use crate::broker::inactive_policy::InactivePolicySource;
     use crate::broker::observe::ObserveFreshness;
     use crate::broker::runtime_settings::InactiveTopicDeleteMode;
@@ -182,103 +181,163 @@ mod golden {
         assert_golden("open-topic-results.wire.json", &cases);
     }
 
-    fn observed_plain() -> TopicWorkspaceDto {
-        let raw: serde_json::Value = serde_json::from_str(STATS).unwrap();
-        let internal_raw: serde_json::Value = serde_json::from_str(INTERNAL).unwrap();
-        let stats =
-            parse_topic_stats_with_scope(&raw, stats_scope_for(AgeScope::Measured)).unwrap();
-        let age = |subscription: &str, age| SubscriptionAgeDto {
-            subscription: subscription.into(),
-            age,
-        };
-        TopicWorkspaceDto::Observed(Box::new(ObservedWorkspaceDto {
-            full_name: "persistent://public/default/fpms_topup".into(),
-            partitioned: false,
-            age_scope: AgeScope::Measured,
-            // The workspace replaces the topic-level age check with
-            // per-subscription ones (`subscription_age_checks`).
-            anomalies: vec![Anomaly {
-                kind: AnomalyKind::BacklogOlderThanThreshold,
-                topic: "fpms_topup".into(),
-                subscription: Some("measured".into()),
-                detail:
-                    "Subscription \"measured\" has a backlog entry older than the 60s threshold."
-                        .into(),
-                observed_value: "oldest backlog entry is 86s old (threshold 60s)".into(),
-            }],
-            indeterminate: vec![IndeterminateCheck {
-                kind: AnomalyKind::BacklogOlderThanThreshold,
-                topic: "fpms_topup".into(),
-                subscription: Some("skewed".into()),
-                reason: "the broker's publish time is ahead of this host's clock".into(),
-            }],
-            stats,
-            partition_count: None,
-            partitions_listed: None,
-            metrics_are_lower_bounds: false,
-            subscription_ages: vec![
-                age(
-                    "measured",
-                    SubscriptionBacklogAge::Measured {
-                        age_ms: 86_305,
-                        earliest_publish_ms: 1_792_160_213_695,
-                    },
-                ),
-                age(
-                    "skewed",
-                    SubscriptionBacklogAge::ClockSkew {
-                        earliest_publish_ms: 1_792_160_400_000,
-                    },
-                ),
-                age("drained", SubscriptionBacklogAge::NoBacklog),
-                age("unreported", SubscriptionBacklogAge::Unknown),
-            ],
-            internal: ObserveValue::known(
-                crate::broker::internal_stats::parse_internal_stats(&internal_raw).unwrap(),
-                ObserveFreshness::Live,
-                AT,
-            ),
-            inactive_policy: policy(true, false),
-            observe: TopicObserveDto::not_requested(),
-            stats_elapsed_ms: 12,
-            observed_at: AT.into(),
-        }))
+    /// The workspace's clock for the observed cases: `AT` in epoch ms (ages
+    /// and publish times below are relative to it).
+    const NOW_MS: i64 = 1_792_137_600_000;
+
+    /// (name, msgBacklog, earliestMsgPublishTimeInBacklog or absent, type,
+    /// one connected consumer with 2 unacked at 1.5 msg/s).
+    type Sub<'a> = (&'a str, u64, Option<i64>, &'a str, bool);
+
+    /// A real Pulsar 4.2.4 `/stats` body (`topic-stats.json`) with one
+    /// publisher and `subscriptions` replaced by `subscriptions`, each built
+    /// from that body's own subscription entry (Ruling G1, review I3).
+    fn stats_body(subscriptions: &[Sub]) -> serde_json::Value {
+        let mut raw: serde_json::Value = serde_json::from_str(STATS).unwrap();
+        let template = raw["subscriptions"]
+            .as_object()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let mut subs = serde_json::Map::new();
+        for &(name, backlog, earliest, sub_type, consumer) in subscriptions {
+            let mut sub = template.clone();
+            sub["msgBacklog"] = backlog.into();
+            sub["type"] = sub_type.into();
+            if consumer {
+                sub["unackedMessages"] = 2.into();
+                sub["msgRateOut"] = 1.5.into();
+            }
+            match earliest {
+                Some(ms) => sub["earliestMsgPublishTimeInBacklog"] = ms.into(),
+                None => {
+                    sub.as_object_mut()
+                        .unwrap()
+                        .remove("earliestMsgPublishTimeInBacklog");
+                }
+            }
+            if consumer {
+                sub["consumers"] = serde_json::json!([{
+                    "msgRateOut": 1.5, "msgThroughputOut": 150.0, "bytesOutCounter": 1000, "msgOutCounter": 10,
+                    "msgRateRedeliver": 0.0, "availablePermits": 1000, "unackedMessages": 2,
+                    "blockedConsumerOnUnackedMsgs": false, "consumerName": "c-1",
+                    "address": "/10.0.0.5:5555", "connectedSince": "2026-10-16T07:00:00Z",
+                    "clientVersion": "Pulsar-Java-v4.2.4", "metadata": {}
+                }]);
+            }
+            subs.insert(name.into(), sub);
+        }
+        raw["subscriptions"] = subs.into();
+        raw["msgRateIn"] = 2.5.into();
+        // The topic's dispatch rate is the sum of its subscriptions' rates.
+        let consumed = subscriptions.iter().filter(|sub| sub.4).count();
+        raw["msgRateOut"] = (1.5 * consumed as f64).into();
+        raw["publishers"] = serde_json::json!([{
+            "accessMode": "Shared", "msgRateIn": 2.5, "msgThroughputIn": 250.0, "averageMsgSize": 100.0,
+            "producerId": 0, "producerName": "p-1", "address": "/127.0.0.1:50000",
+            "connectedSince": "2026-10-16T07:00:00Z", "clientVersion": "Pulsar-Java-v4.2.4", "metadata": {}
+        }]);
+        raw
     }
 
-    /// A partitioned topic with 2 of its 3 partitions listed: the aggregate
-    /// covers part of the topic, so its metrics are lower bounds.
-    fn observed_lower_bounds() -> TopicWorkspaceDto {
-        let raw: serde_json::Value = serde_json::from_str(STATS).unwrap();
-        let stats =
-            parse_topic_stats_with_scope(&raw, stats_scope_for(AgeScope::NotMeasured)).unwrap();
-        TopicWorkspaceDto::Observed(Box::new(ObservedWorkspaceDto {
-            full_name: "persistent://public/p1/events".into(),
-            partitioned: true,
-            age_scope: AgeScope::NotMeasured,
-            anomalies: Vec::new(),
-            indeterminate: Vec::new(),
+    /// Every field the workspace derives from `raw` goes through the
+    /// production steps (`subscription_backlog_ages`, `workspace_checks`,
+    /// `partition_coverage`), so the golden is a state the backend produces.
+    fn observed(
+        full_name: &str,
+        raw: &serde_json::Value,
+        scope: AgeScope,
+        listed: Option<&[String]>,
+    ) -> ObservedWorkspaceDto {
+        use super::super::{partition_coverage, workspace_checks};
+        use crate::broker::backlog_age::subscription_backlog_ages;
+        let stats = parse_topic_stats_with_scope(raw, stats_scope_for(scope)).unwrap();
+        let ages = subscription_backlog_ages(raw, scope, NOW_MS);
+        let short_name = full_name.rsplit('/').next().unwrap();
+        let (anomalies, indeterminate) = workspace_checks(short_name, &stats, &ages);
+        let (partition_count, partitions_listed, metrics_are_lower_bounds) =
+            partition_coverage(raw, listed);
+        ObservedWorkspaceDto {
+            full_name: full_name.into(),
+            partitioned: listed.is_some(),
+            age_scope: scope,
             stats,
-            partition_count: Some(3),
-            partitions_listed: Some(2),
-            metrics_are_lower_bounds: true,
-            subscription_ages: vec![SubscriptionAgeDto {
-                subscription: "billing".into(),
-                age: SubscriptionBacklogAge::NotMeasured,
-            }],
-            internal: ObserveValue::not_requested(
-                "Ledger detail is not read for a partitioned topic in Phase 1.",
-            ),
+            partition_count,
+            partitions_listed,
+            metrics_are_lower_bounds,
+            subscription_ages: ages
+                .into_iter()
+                .map(|(subscription, age)| SubscriptionAgeDto { subscription, age })
+                .collect(),
+            internal: ObserveValue::not_requested("Ledger detail was not requested."),
             inactive_policy: ObserveValue::not_requested(
                 "The effective inactive-topic policy was not requested.",
             ),
+            anomalies,
+            indeterminate,
             observe: TopicObserveDto::not_requested(),
-            stats_elapsed_ms: 340,
+            stats_elapsed_ms: 12,
             observed_at: AT.into(),
-        }))
+        }
+    }
+
+    /// A plain topic, measured scope: `billing` (no consumers) 2 min old
+    /// (anomaly), `audit` stamped ahead of this host's clock (indeterminate),
+    /// `drained` with no backlog (no check), `unreported` without the age
+    /// field (indeterminate). Plan 1e's `BUSY` is `billing` + `audit`.
+    fn observed_plain() -> TopicWorkspaceDto {
+        let raw = stats_body(&[
+            ("billing", 14, Some(NOW_MS - 120_000), "Shared", false),
+            ("audit", 3, Some(NOW_MS + 100_000), "Failover", true),
+            ("drained", 0, Some(-1), "Exclusive", true),
+            ("unreported", 5, None, "Shared", false),
+        ]);
+        let internal_raw: serde_json::Value = serde_json::from_str(INTERNAL).unwrap();
+        let mut dto = observed(
+            "persistent://public/p1/orders",
+            &raw,
+            AgeScope::Measured,
+            None,
+        );
+        dto.internal = ObserveValue::known(
+            crate::broker::internal_stats::parse_internal_stats(&internal_raw).unwrap(),
+            ObserveFreshness::Live,
+            AT,
+        );
+        dto.inactive_policy = policy(true, false);
+        TopicWorkspaceDto::Observed(Box::new(dto))
+    }
+
+    /// A partitioned topic whose aggregate (`partitioned-stats`, V2 shape)
+    /// reports 3 partitions while 2 are listed: lower bounds, no-age scope.
+    fn observed_lower_bounds() -> TopicWorkspaceDto {
+        let mut raw = stats_body(&[("billing", 7, Some(0), "Failover", true)]);
+        raw["metadata"] = serde_json::json!({"partitions": 3, "deleted": false});
+        raw["partitions"] = serde_json::json!({});
+        let listed: Vec<String> = (0..2)
+            .map(|i| format!("persistent://public/p1/events-partition-{i}"))
+            .collect();
+        let mut dto = observed(
+            "persistent://public/p1/events",
+            &raw,
+            AgeScope::NotMeasured,
+            Some(&listed),
+        );
+        dto.internal = ObserveValue::not_requested(
+            "Ledger detail is not read for a partitioned topic in Phase 1.",
+        );
+        dto.stats_elapsed_ms = 340;
+        TopicWorkspaceDto::Observed(Box::new(dto))
     }
 
     #[test]
     fn workspace_answers_match_the_golden_file() {
+        let at_ms = chrono::DateTime::parse_from_rfc3339(AT)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(at_ms, NOW_MS, "the golden clock is AT");
         let cases = serde_json::json!({
             "observed": json(observed_plain()),
             "observedLowerBounds": json(observed_lower_bounds()),

@@ -29,6 +29,10 @@ use crate::broker::topic_summary_join::classify_row_with;
 pub const IDLE_REASON: &str = "Not loaded on this broker; opening it may load it.";
 pub const PARTITIONS_DELETED_REASON: &str =
     "Partitions deleted by the broker; only the partitioned metadata remains.";
+/// A gap in the listed partition indices (Ruling B16): some partitions were
+/// deleted, so even fully loaded metrics cover only part of the topic.
+pub const PARTITION_GAP_REASON: &str =
+    "Some partitions are no longer listed; metrics are lower bounds.";
 /// Every row's `metrics` reason when the caller skipped the snapshot read
 /// (Ruling F1: a poller that hit 401/403 on it keeps refreshing names only).
 pub const SNAPSHOT_NOT_REQUESTED_REASON: &str =

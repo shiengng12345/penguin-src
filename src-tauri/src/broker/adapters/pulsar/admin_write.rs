@@ -56,10 +56,9 @@ impl BrokerTopicCreator for PulsarAdminRest {
                 .header("Content-Type", "application/json")
                 .body(partitions.to_string());
         }
-        // Ruling B20: how far the request got decides what may be said.
-        // Never connected → nothing was sent, a definite error. Connected
-        // but no status back (timeout, reset, EOF) → the broker may have
-        // acted on it, so the outcome is unconfirmed, never an error.
+        // Ruling B20: never connected → nothing sent, a definite error.
+        // Connected but no status back (timeout, reset, EOF) → the broker may
+        // have acted on it: unconfirmed, never an error.
         let mut response = match put.send().await {
             Ok(response) => response,
             Err(error) if error.is_connect() => return Err(map_reqwest_error(&error)),
@@ -79,21 +78,18 @@ impl BrokerTopicCreator for PulsarAdminRest {
                 retryable: false,
             });
         }
-        // The status decides (Ruling B14): a 2xx means the broker created the
-        // topic, so a body that then fails to arrive must not turn it into an
-        // error. Only refusals carry a `reason` worth reading.
-        if matches!(status, 200 | 204) {
+        // The status decides (Rulings B14, G1): any 2xx is the broker's
+        // acceptance, even with a lost body. Only refusals carry a `reason`.
+        if (200..300).contains(&status) {
             return Ok(CreateTopicOutcome::Created);
         }
-        // A 5xx (from the broker or a proxy in front of it) does not say the
-        // topic was not created: the upstream may still be creating it.
+        // A 5xx (broker or proxy) does not say the topic was not created.
         if status >= 500 {
             return Ok(CreateTopicOutcome::Unconfirmed {
                 cause: UnconfirmedCreate::ServerError { status },
             });
         }
-        // A 4xx is a definite refusal; its body only adds the reason, so a
-        // body cut off midway keeps the status's meaning.
+        // A 4xx is a definite refusal; a cut-off body keeps the status's meaning.
         let mut body = Vec::new();
         while let Ok(Some(chunk)) = response.chunk().await {
             if body.len() + chunk.len() > WRITE_RESPONSE_LIMIT_BYTES {
@@ -203,6 +199,24 @@ mod tests {
             request.ends_with("\r\n\r\n"),
             "a plain create carries no body: {request:?}"
         );
+    }
+
+    /// Ruling G1 (I2): any 2xx is the broker's acceptance, never "not created".
+    #[tokio::test]
+    async fn every_success_status_is_created() {
+        for status in [
+            "201 Created",
+            "202 Accepted",
+            "203 Non-Authoritative Information",
+        ] {
+            let (url, task) = serve(status, "", "").await;
+            let adapter = PulsarAdminRest::new(url, 1_000, true, None).unwrap();
+            let outcome = adapter
+                .create_topic(&permit(), &topic("orders", true), 0)
+                .await;
+            assert_eq!(outcome.unwrap(), CreateTopicOutcome::Created, "{status}");
+            task.await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -344,9 +358,8 @@ mod tests {
         );
     }
 
-    /// Ruling B14 M1: the permit is bound to its action in every build, not
-    /// only under `debug_assert`; a permit for another write is refused and
-    /// nothing is sent.
+    /// Ruling B14 M1: in every build a permit for another write is refused
+    /// and nothing is sent.
     #[tokio::test]
     async fn a_permit_for_another_action_is_refused_without_connecting() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -369,8 +382,7 @@ mod tests {
         );
     }
 
-    /// Ruling B14 M2: the status decides. A 2xx whose body then fails to
-    /// arrive still means the broker created the topic.
+    /// Ruling B14 M2: a 2xx whose body then fails to arrive is still created.
     #[tokio::test]
     async fn a_success_status_with_a_dropped_body_is_still_created() {
         let (url, task) = serve_raw(

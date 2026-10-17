@@ -4,13 +4,14 @@
 //! before it builds a single request.
 
 use super::topic_detail::{known_observation, observe_error_value};
-use super::workspace::listed_indices_are_contiguous;
 use super::{
     build_topic_observations, find_topic_with_partitions, full_topic_name, ObservedWorkspaceDto,
     SubscriptionAgeDto, TopicWorkspaceDto, WorkspaceRequestDto, OLDEST_BACKLOG_THRESHOLD_SECS,
 };
-use crate::broker::anomaly::{self, AnomalyKind};
-use crate::broker::backlog_age::{subscription_age_checks, subscription_backlog_ages};
+use crate::broker::anomaly::{self, Anomaly, AnomalyKind, IndeterminateCheck};
+use crate::broker::backlog_age::{
+    subscription_age_checks, subscription_backlog_ages, SubscriptionBacklogAge,
+};
 use crate::broker::envelope::{BrokerErrorCode, BrokerSource, ResultEnvelope};
 use crate::broker::inactive_policy::{
     parse_inactive_topic_policies, read_namespace_inactive_policy, read_policy_before_open,
@@ -20,10 +21,12 @@ use crate::broker::internal_stats::parse_internal_stats;
 use crate::broker::observe::{ObserveStatus, ObserveValue};
 use crate::broker::ports::{BrokerAdmin, TopicRef};
 use crate::broker::runtime_settings::BrokerRuntimeSettings;
-use crate::broker::stats::{parse_topic_stats_with_scope, stats_scope_for};
+use crate::broker::stats::{parse_topic_stats_with_scope, stats_scope_for, TopicStats};
 use crate::broker::topic_session::{
     not_opened_error, partition_mismatch_error, TopicSessionRegistry,
 };
+use crate::broker::topic_summary_join::listed_indices_are_contiguous;
+use std::collections::BTreeMap;
 
 /// Which opened topic a workspace read is for. `partitioned` is the
 /// webview's claim; it must equal the layout the open rule recorded, or the
@@ -84,6 +87,57 @@ async fn missing(
         }
     };
     ResultEnvelope::ok(dto, BrokerSource::AdminRest)
+}
+
+/// A partitioned aggregate's coverage: the partition count the topic reports
+/// (unreported stays `None`, Invariant 6), the count listed, and whether the
+/// metrics are lower bounds — fewer listed than reported, an unreported
+/// count, or a gap in the listed indices (Ruling B16 after open). `listed` is
+/// `None` for a non-partitioned topic. Shared with the wire golden.
+pub(crate) fn partition_coverage(
+    raw: &serde_json::Value,
+    listed: Option<&[String]>,
+) -> (Option<u32>, Option<u32>, bool) {
+    let Some(names) = listed else {
+        return (None, None, false);
+    };
+    let partition_count = raw
+        .get("metadata")
+        .and_then(|metadata| metadata.get("partitions"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|count| u32::try_from(count).ok());
+    let fewer_than_reported = match partition_count {
+        Some(count) => names.len() < count as usize,
+        None => true,
+    };
+    (
+        partition_count,
+        Some(u32::try_from(names.len()).unwrap_or(u32::MAX)),
+        fewer_than_reported || !listed_indices_are_contiguous(names),
+    )
+}
+
+/// The workspace's checks for one stats read: the shared topic checks, with
+/// the topic-scoped backlog-age check (it reads the never-trusted topic-level
+/// field, always indeterminate) replaced by the per-subscription ones.
+/// Shared with the wire golden.
+pub(crate) fn workspace_checks(
+    topic: &str,
+    stats: &TopicStats,
+    ages: &BTreeMap<String, SubscriptionBacklogAge>,
+) -> (Vec<Anomaly>, Vec<IndeterminateCheck>) {
+    let (age_anomalies, age_indeterminate) =
+        subscription_age_checks(topic, stats, ages, OLDEST_BACKLOG_THRESHOLD_SECS);
+    let topic_level_age = |kind: AnomalyKind, subscription: &Option<String>| {
+        kind == AnomalyKind::BacklogOlderThanThreshold && subscription.is_none()
+    };
+    let mut anomalies = anomaly::derive_anomalies(topic, stats, OLDEST_BACKLOG_THRESHOLD_SECS);
+    anomalies.retain(|a| !topic_level_age(a.kind, &a.subscription));
+    anomalies.extend(age_anomalies);
+    let mut indeterminate = anomaly::derive_indeterminate_checks(topic, stats);
+    indeterminate.retain(|c| !topic_level_age(c.kind, &c.subscription));
+    indeterminate.extend(age_indeterminate);
+    (anomalies, indeterminate)
 }
 
 /// The opened-topic workspace read (spec §4.2, §6.1). Refuses, before any
@@ -157,10 +211,17 @@ pub async fn build_topic_workspace(
         Ok(raw) => raw,
         Err(error) if error.code == BrokerErrorCode::NotFound => {
             // A 404 is "gone" only when the (non-loading) topic lists agree;
-            // otherwise it is reported as the error it is, never as a deletion.
+            // a topic recreated with the other layout is a layout change
+            // (review m2); otherwise it is the error it is, never a deletion.
             return match find_topic_with_partitions(admin, &gate.topic).await {
                 Ok((existence, _)) if !existence.exists => {
                     missing(admin, registry, gate, settings, false).await
+                }
+                Ok((existence, _)) if existence.partitioned != gate.partitioned => {
+                    ResultEnvelope::failed(
+                        partition_mismatch_error(&full_name),
+                        BrokerSource::AdminRest,
+                    )
                 }
                 Ok(_) => ResultEnvelope::failed(error, BrokerSource::AdminRest),
                 Err(list_error) => ResultEnvelope::failed(list_error, BrokerSource::AdminRest),
@@ -172,36 +233,10 @@ pub async fn build_topic_workspace(
         Ok(stats) => stats,
         Err(error) => return ResultEnvelope::failed(error, BrokerSource::AdminRest),
     };
-    // Unreported stays `None` (Invariant 6), never a guessed count.
-    let partition_count = if gate.partitioned {
-        raw.get("metadata")
-            .and_then(|metadata| metadata.get("partitions"))
-            .and_then(serde_json::Value::as_u64)
-            .and_then(|count| u32::try_from(count).ok())
-    } else {
-        None
-    };
-    // Fewer listed partitions than the topic reports (or an unreported
-    // count, or a gap in the listed indices) means the aggregate covers only
-    // part of the topic: its metrics are lower bounds (Invariant 6, Ruling
-    // B16 after open).
-    let partitions_listed = listed_partitions
-        .as_ref()
-        .map(|names| u32::try_from(names.len()).unwrap_or(u32::MAX));
-    let metrics_are_lower_bounds = listed_partitions.as_ref().is_some_and(|names| {
-        let fewer_than_reported = match partition_count {
-            Some(count) => names.len() < count as usize,
-            None => true,
-        };
-        fewer_than_reported || !listed_indices_are_contiguous(names)
-    });
+    let (partition_count, partitions_listed, metrics_are_lower_bounds) =
+        partition_coverage(&raw, listed_partitions.as_deref());
     let ages = subscription_backlog_ages(&raw, request.age_scope, now.timestamp_millis());
-    let (age_anomalies, age_indeterminate) = subscription_age_checks(
-        &gate.topic.topic,
-        &stats,
-        &ages,
-        OLDEST_BACKLOG_THRESHOLD_SECS,
-    );
+    let (anomalies, indeterminate) = workspace_checks(&gate.topic.topic, &stats, &ages);
     let subscription_ages = ages
         .into_iter()
         .map(|(subscription, age)| SubscriptionAgeDto { subscription, age })
@@ -241,18 +276,6 @@ pub async fn build_topic_workspace(
         ObserveValue::not_requested("The effective inactive-topic policy was not requested.")
     };
     let observe = build_topic_observations(admin, &gate.topic, &request.observe).await;
-    // The topic-scoped backlog-age check reads the never-trusted topic-level
-    // field (always indeterminate); replace it with the per-subscription checks.
-    let topic_level_age = |kind: AnomalyKind, subscription: &Option<String>| {
-        kind == AnomalyKind::BacklogOlderThanThreshold && subscription.is_none()
-    };
-    let mut anomalies =
-        anomaly::derive_anomalies(&gate.topic.topic, &stats, OLDEST_BACKLOG_THRESHOLD_SECS);
-    anomalies.retain(|a| !topic_level_age(a.kind, &a.subscription));
-    anomalies.extend(age_anomalies);
-    let mut indeterminate = anomaly::derive_indeterminate_checks(&gate.topic.topic, &stats);
-    indeterminate.retain(|c| !topic_level_age(c.kind, &c.subscription));
-    indeterminate.extend(age_indeterminate);
     ResultEnvelope::ok(
         TopicWorkspaceDto::Observed(Box::new(ObservedWorkspaceDto {
             full_name,

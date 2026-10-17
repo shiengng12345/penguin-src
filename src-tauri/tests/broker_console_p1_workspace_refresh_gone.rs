@@ -20,7 +20,7 @@ use support::console_fixture::{
 use support::open_topic::open;
 use support::recording_broker::{RecordingBroker, Reply};
 use support::workspace_read::{
-    gate, observed, orders_stats_key, request, workspace, workspace_envelope,
+    gate, observed, orders_stats_key, refusal, request, workspace, workspace_envelope,
     workspace_envelope_with,
 };
 
@@ -256,4 +256,42 @@ async fn reopening_forgets_the_earlier_applied_policy() {
             ..
         })
     ));
+}
+
+/// Review m2 (Ruling G1): a plain topic deleted and recreated as partitioned
+/// answers its `/stats` with 404 while the lists still name it — that is a
+/// layout change (1e returns the tab to name-only), not a raw "not found".
+#[tokio::test]
+async fn a_404_from_a_topic_recreated_partitioned_is_a_layout_change() {
+    let broker = RecordingBroker::canned(console_route(vec![])).await;
+    let registry = TopicSessionRegistry::new();
+    let session = registry.begin("c1", 1);
+    open(&broker, &registry, &session, "orders", false).await;
+    let recreated = RecordingBroker::canned(console_route(vec![
+        (
+            orders_stats_key(AgeScope::Measured),
+            Reply::json(404, ORDERS_NOT_FOUND),
+        ),
+        (
+            "GET /admin/v2/persistent/public/p1",
+            Reply::json(200, r#"["persistent://public/p1/orders-partition-0"]"#),
+        ),
+        (
+            "GET /admin/v2/persistent/public/p1/partitioned",
+            Reply::json(200, r#"["persistent://public/p1/orders"]"#),
+        ),
+    ]))
+    .await;
+    let envelope = workspace_envelope(
+        &recreated,
+        &registry,
+        &gate(&session, "orders", false),
+        AgeScope::Measured,
+    )
+    .await;
+    let message = refusal(envelope);
+    assert_eq!(
+        message,
+        "Partition layout changed: open persistent://public/p1/orders again."
+    );
 }
