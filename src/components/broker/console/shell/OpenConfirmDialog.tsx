@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
+import { InfoTip } from "../primitives/InfoTip";
 import { openConfirmSentence } from "@/lib/broker-console/inactive-policy-copy";
 
 /** Layers that outrank the confirm for Escape (ⓘ tip, status popover, select
@@ -45,6 +46,8 @@ export function OpenConfirmDialog({ pending, onConfirm, onCancel }: { pending: C
   return (
     <div className="bc-confirm" role="alertdialog" aria-label={`Open ${pending.target.shortName}?`} aria-describedby="bc-confirm-text">
       <p id="bc-confirm-text">{openConfirmSentence({ loadState: result.loadState, policy: result.policy, partitioned: result.partitioned })}</p>
+      {/* An unreadable policy's reason sits behind ⓘ, outside the described sentence. */}
+      {result.policy.status !== "known" && <InfoTip label="Policy">{result.policy.reason}</InfoTip>}
       <div className="bc-confirm-actions">
         <button type="button" className="bc-button" ref={cancel} onClick={() => onCancel(pending.key)}>Cancel</button>
         <button type="button" className="bc-button" data-variant="primary" onClick={() => onConfirm(pending.key)}>Open anyway</button>

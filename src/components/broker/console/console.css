@@ -234,3 +234,4 @@
 .bc-ws-tabs [role="tab"][aria-selected="true"] { color: var(--bc-text); border-bottom-color: var(--bc-brand); font-weight: 600; }
 .bc-ws-header .bc-caption { margin-left: 0; }
 .bc-ws-header .bc-caption[data-stale="true"] { color: var(--bc-amber, var(--bc-text)); }
+.bc-ws-state { display: flex; align-items: center; gap: 10px; padding: 24px var(--bc-gutter); }
