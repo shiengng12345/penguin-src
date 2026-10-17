@@ -6,10 +6,10 @@ const isMeasured = (value: number | null | undefined): value is number => typeof
  *  unknown sample (null / NaN / missing) breaks the line instead of being drawn as zero. */
 export function Sparkline({ samples, label, width = 72, height = 18 }: { samples: BacklogSample[]; label: string; width?: number; height?: number }) {
   const values = samples.map((sample) => sample.value).filter(isMeasured);
-  if (values.length < 2) return <span className="bc-sparkline-empty" role="img" aria-label={`${label}: not enough samples`} />;
+  if (values.length < 2) return <span className="bc-sparkline-empty" style={{ width, height }} role="img" aria-label={`${label}: not enough samples`} />;
   const min = Math.min(...values);
-  const range = Math.max(...values) - min || 1;
-  const step = samples.length > 1 ? width / (samples.length - 1) : width;
+  const range = Math.max(...values) - min;
+  const step = width / (samples.length - 1);
   const segments: string[][] = [];
   let current: string[] = [];
   samples.forEach((sample, index) => {
@@ -18,12 +18,13 @@ export function Sparkline({ samples, label, width = 72, height = 18 }: { samples
       current = [];
       return;
     }
-    const y = height - 1 - ((sample.value - min) / range) * (height - 2);
+    // Constant series: centre a nonzero level so it differs from a measured 0 (baseline).
+    const y = range === 0 ? (min === 0 ? height - 1 : (height - 1) / 2) : height - 1 - ((sample.value - min) / range) * (height - 2);
     current.push(`${(index * step).toFixed(1)},${y.toFixed(1)}`);
   });
   if (current.length) segments.push(current);
   return (
-    <svg className="bc-sparkline" role="img" aria-label={`${label}: ${values.length} samples, latest ${values[values.length - 1]}`} viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
+    <svg className="bc-sparkline" role="img" aria-label={`${label}: ${values.length} samples, ${isMeasured(samples[samples.length - 1].value) ? "latest" : "latest unknown, last measured"} ${values[values.length - 1]}`} viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
       {segments.map((points, index) => (
         points.length === 1
           ? <circle key={index} data-testid="sparkline-point" cx={points[0].split(",")[0]} cy={points[0].split(",")[1]} r="1.2" fill="currentColor" />
