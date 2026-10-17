@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SnapshotStatus, TopicSummaries } from "@penguin/broker-contracts";
 import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 import { ipcLoadClass } from "@/lib/broker-console/ipc-classes";
-import { CONNECTION, SUMMARIES, envelope } from "@/test/console-fixtures";
+import { CONNECTION, SUMMARIES, envelope, summariesWithPartialRow } from "@/test/console-fixtures";
 
 const ipc = vi.hoisted(() => ({ calls: [] as Array<{ command: string; args: Record<string, unknown> }>, respond: null as null | ((args: Record<string, unknown>) => unknown) }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -259,6 +259,16 @@ describe("useTopicSummaries (spec §6.1 cadence)", () => {
     clock = 61_000;
     await flush(15_000);
     expect(orders()).toEqual([{ at: 1_000, value: 14 }, { at: 61_000, value: 14 }]);
+  });
+
+  it("records a null sample for a partial row, so history never mixes lower bounds with exact values (D16)", async () => {
+    ipc.respond = () => envelope(observed(summariesWithPartialRow()));
+    const { result } = start();
+    await flush();
+    expect(result.current.topicSamples.get("persistent://public/p1/split")).toEqual([{ at: 1_000, value: null }]);
+    const splitSubs = [...result.current.subscriptionSamples].filter(([key]) => key.startsWith("persistent://public/p1/split\u0000"));
+    expect(splitSubs.length).toBeGreaterThan(0);
+    expect(splitSubs.every(([, samples]) => samples.every((sample) => sample.value === null))).toBe(true);
   });
 
   it("adds no sample for a names-only refresh", async () => {

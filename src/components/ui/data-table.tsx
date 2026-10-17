@@ -43,7 +43,8 @@
 // rows are mounted and where*, never which rows exist in `rows` or whether
 // they're reachable by scrolling once the container has a real size.
 import { useEffect, useMemo, useRef, useState, useCallback, type HTMLAttributes, type ReactNode } from "react";
-import { useVirtualizer, observeElementRect, type Rect } from "@tanstack/react-virtual";
+import { useVirtualizer, type Rect } from "@tanstack/react-virtual";
+import { observeRectWithFallback } from "@/lib/virtual-rect";
 import { DataTableStatusRegion } from "./data-table-status";
 import { DataTablePagination } from "./data-table-pagination";
 import { DataRow, ColumnHeaderCell } from "./data-table-cells";
@@ -93,14 +94,8 @@ const EXPANSION_HEIGHT_ESTIMATE = 96;
 const VIEWPORT_HEIGHT = 420;
 const FALLBACK_VIEWPORT_RECT: Rect = { width: 800, height: VIEWPORT_HEIGHT };
 
-// See the file header note: substitutes a fixed estimate only when the
-// scroll container's measured rect is 0x0 (always true in jsdom; also true
-// for a genuinely collapsed container in a real browser), and otherwise
-// passes the library's own, real measurement straight through unmodified.
-const observeElementRectWithFallback: typeof observeElementRect = (instance, cb) =>
-  observeElementRect(instance, (rect) => {
-    cb(rect.width > 0 && rect.height > 0 ? rect : FALLBACK_VIEWPORT_RECT);
-  });
+// See the file header note and lib/virtual-rect.ts (shared with the console grid).
+const observeElementRectWithFallback = observeRectWithFallback(FALLBACK_VIEWPORT_RECT);
 
 type SortState = { key: string; dir: "asc" | "desc" };
 

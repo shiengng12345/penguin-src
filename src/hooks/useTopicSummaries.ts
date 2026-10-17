@@ -136,8 +136,11 @@ export function useTopicSummaries(
           lastSampleAt.current = at;
           sampled = true;
           for (const row of data.rows) {
-            append(samples.current.topics, row.fullName, { at, value: row.metrics?.maxBacklog?.msgBacklog ?? null });
-            for (const sub of row.metrics?.subscriptions ?? []) append(samples.current.subs, subscriptionSampleKey(row.fullName, sub.name), { at, value: sub.msgBacklog });
+            // Ruling D16: a partial row's figures are lower bounds; record a gap, never a value
+            // that would mix with the exact ones in its history.
+            const exact = row.loadState !== "partial";
+            append(samples.current.topics, row.fullName, { at, value: exact ? row.metrics?.maxBacklog?.msgBacklog ?? null : null });
+            for (const sub of row.metrics?.subscriptions ?? []) append(samples.current.subs, subscriptionSampleKey(row.fullName, sub.name), { at, value: exact ? sub.msgBacklog : null });
           }
         }
         // Ruling D6: only a change between two snapshots sets the age.

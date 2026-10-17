@@ -101,3 +101,19 @@ export function defaultHandlers(overrides: IpcHandlers = {}): IpcHandlers {
     ...overrides,
   };
 }
+
+/** Ruling D2: SUMMARIES with `orders` replaced by a partly loaded sibling
+ *  (`split`, 1 of 2 partitions), built so metricsAreLowerBounds and the
+ *  coverage counts stay consistent and the result passes the strict parser. */
+export function summariesWithPartialRow(): TopicSummaries {
+  const wire = structuredClone(summariesGolden) as unknown as { rows: Array<Record<string, any>>; coverage: Record<string, number> };
+  const index = wire.rows.findIndex((row) => row.shortName === "orders");
+  const orders = wire.rows[index];
+  wire.rows[index] = {
+    ...orders, fullName: "persistent://public/p1/split", shortName: "split", partitioned: true, partitionsListed: 2,
+    loadState: "partial", metricsAreLowerBounds: true, metrics: { ...orders.metrics, partitionsLoaded: 1 },
+    unknownReasons: { partitions: "1 of 2 partitions are loaded on the broker." },
+  };
+  wire.coverage = { ...wire.coverage, loaded: wire.coverage.loaded - 1, partial: 1 };
+  return parseTopicSummaries(wire);
+}
