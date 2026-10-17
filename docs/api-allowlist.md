@@ -392,13 +392,28 @@ endpoint exists. The allowlist contains exactly one write verb, `PUT` (Invariant
 `the_allowlist_has_exactly_one_write_verb_and_no_peek_route` in `observe_tests.rs`. The PUT lives in
 `src-tauri/src/broker/adapters/pulsar/admin_write.rs`, requires a `WritePermit` issued for
 `broker.topic.create` (read-only connections cannot mint one; a permit for any other action is refused
-before anything is sent), and is never retried. A 2xx status is reported as created even if the
-response body then fails to arrive. The adapter has no production caller yet: the create command, with
-its list-based existence check before the PUT, arrives with Plan 1b Task 7.
+before anything is sent), and is never retried. Its one production caller is `broker_create_topic`
+(`src-tauri/src/broker/commands/create_topic.rs`): a read-only connection is refused from the stored
+row before its secret is read; then name and partition validation; then the list-based existence check
+(plain and partitioned lists, both non-loading); then the one PUT.
 
 | Operation ID | Method | Path template | Body | Status mapping (Phase 0 V6/V6b) |
 |---|---|---|---|---|
-| `createNonPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}` | none | 204 created · 409 alreadyExists · 412 invalidName |
-| `createPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions` | `N` (JSON integer) | 204 created · 409 alreadyExists (incl. metadata-only after GC) · 412 invalidName |
+| `createNonPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}` | none | see the table below |
+| `createPartitionedTopic` | PUT | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions` | `N` (JSON integer) | see the table below (409 includes metadata-only after GC) |
+
+How far the request got decides what may be said (Rulings B14, B19, B20, G1); only a definite answer
+says "not created":
+
+| What came back | Result (`code` for a failure) |
+|---|---|
+| any 2xx (204 from Pulsar; 200/201/202 from a proxy), even if the body then fails to arrive | `created` |
+| 409 | `alreadyExists` |
+| 412 | `invalidName` |
+| 401 / 403 | `forbidden` (credentials / permission denied) |
+| any other 4xx | `transport` — "The topic was not created: …" |
+| 3xx | refused as a redirect (never followed) — `transport`, nothing created |
+| connection never opened (nothing was sent) | `transport` — "The topic was not created: …" |
+| any 5xx, or no status back (timeout, reset, unreadable response) | one non-loading list read: listed → `created` with the listed layout (`partitioned`, listed partition count, possibly 0); absent or unreadable → `outcomeUnknown` — "The topic may have been created; refresh the list to check." Never re-sent. |
 
 No `subscription/*/position/*` (peek) route is registered (Invariant 8).

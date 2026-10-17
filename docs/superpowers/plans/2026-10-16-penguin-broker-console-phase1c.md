@@ -109,13 +109,15 @@ import {
 } from "@penguin/broker-contracts";
 import summariesGolden from "../../src-tauri/tests/fixtures/broker/console-p1/topic-summaries.wire.json";
 import workspaceGolden from "../../src-tauri/tests/fixtures/broker/console-p1/topic-workspace.wire.json";
-import confirmGolden from "../../src-tauri/tests/fixtures/broker/console-p1/open-topic-confirm.wire.json";
+import openGolden from "../../src-tauri/tests/fixtures/broker/console-p1/open-topic-results.wire.json";
 import policyGolden from "../../src-tauri/tests/fixtures/broker/console-p1/effective-inactive-policy.wire.json";
 
 export const NOW = Date.parse("2026-10-16T08:00:30Z");
 export const SUMMARIES: TopicSummaries = parseTopicSummaries(structuredClone(summariesGolden));
-export const OBSERVED_WORKSPACE: TopicWorkspace = parseTopicWorkspace(structuredClone(workspaceGolden));
-export const OPEN_CONFIRM: OpenTopicResult = parseOpenTopicResult(structuredClone(confirmGolden));
+// Both goldens are keyed by case (Plan 1b Task 8): workspace {observed, observedLowerBounds, gone,
+// partitionsDeleted}; open {confirmRequired, confirmRequiredPartial, opened, notFound}.
+export const OBSERVED_WORKSPACE: TopicWorkspace = parseTopicWorkspace(structuredClone(workspaceGolden.observed));
+export const OPEN_CONFIRM: OpenTopicResult = parseOpenTopicResult(structuredClone(openGolden.confirmRequired));
 export const V6B_POLICY: ObserveValue<EffectiveInactivePolicy> = {
   status: "known", freshness: "live", observedAt: "2026-10-16T08:00:00Z",
   value: structuredClone(policyGolden) as EffectiveInactivePolicy,
@@ -216,7 +218,7 @@ describe("broker-console-client", () => {
     invokeMock.mockResolvedValueOnce(undefined);
     await client.closeTopic("s-1", "persistent://public/p1/x");
     expect(invokeMock).toHaveBeenLastCalledWith("broker_close_topic", { sessionId: "s-1", fullName: "persistent://public/p1/x" });
-    invokeMock.mockResolvedValueOnce(envelope({ outcome: "created", fullName: "persistent://public/p1/new", partitions: 0 }));
+    invokeMock.mockResolvedValueOnce(envelope({ outcome: "created", fullName: "persistent://public/p1/new", partitioned: false, partitions: 0 }));
     await client.createTopic("c1", { tenant: "public", namespace: "p1", name: "new", persistent: true, partitions: 0 });
     expect(invokeMock).toHaveBeenLastCalledWith("broker_create_topic", { connectionId: "c1", request: { tenant: "public", namespace: "p1", name: "new", persistent: true, partitions: 0 } });
   });
@@ -479,7 +481,7 @@ describe("open confirm (spec §4.2)", () => {
 
   it("speaks about partitions and the kept name for a partitioned topic", () => {
     expect(openConfirmSentence({ loadState: "partial", policy: known(), partitioned: true })).toBe(
-      "Some partitions of this topic are idle on the broker. Opening it loads it; if it has no subscriptions, the broker's inactive-topic policy then deletes its partitions, with any messages they hold, at its next check (about 1–2 min); the name stays taken.",
+      "Some partitions of this topic are idle or missing on the broker. Opening it loads it; if it has no subscriptions, the broker's inactive-topic policy then deletes its partitions, with any messages they hold, at its next check (about 1–2 min); the name stays taken.",
     );
   });
 });
@@ -585,7 +587,7 @@ function openCondition(mode: InactiveTopicDeleteMode | null): string {
 
 export function openConfirmSentence(input: { loadState: TopicLoadState; policy: ObserveValue<EffectiveInactivePolicy>; partitioned: boolean }): string {
   const lead = input.loadState === "unknown" ? "This topic may be idle on the broker."
-    : input.loadState === "partial" ? "Some partitions of this topic are idle on the broker."
+    : input.loadState === "partial" ? "Some partitions of this topic are idle or missing on the broker."
     : "This topic is idle on the broker.";
   const what = input.partitioned ? "its partitions, with any messages they hold" : "it, with any messages it holds";
   const policy = knownPolicy(input.policy);

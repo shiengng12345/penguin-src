@@ -1452,9 +1452,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `validateTopicName(name: string): string | null` — the same rules, order and sentences as Rust `validate_topic_name` (1b Task 7).
   - `parsePartitions(text: string): { ok: true; partitions: number } | { ok: false; message: string }`.
   - `topicUriPreview(input: { tenant: string; namespace: string; persistent: boolean; name: string; partitions: number }): string`.
-  - `afterCreate(partitions: number, policy: ObserveValue<EffectiveInactivePolicy> | null): "open" | "offer"`.
+  - `afterCreate(partitioned: boolean, policy: ObserveValue<EffectiveInactivePolicy> | null): "open" | "offer"` — decided from the result's `partitioned`, never from `partitions`: after an unconfirmed PUT Plan 1b reports the *listed* layout, which can be `partitioned: true, partitions: 0` (metadata only).
   - `CreateTopicDialog({ connection: BrokerConnection; defaultTenant: string; defaultNamespace: string; onOpen(target: BrokerTopicRef, options: { confirmed: boolean }): void; onCreated(): void; onClose(): void })` — dialog `New topic`.
-  - Rules (spec §4.6, R22): a created non-partitioned topic opens (`confirmed: true`, because the PUT already loaded it and the dialog already stated the consequence); a partitioned topic opens only when the policy is known not to delete, otherwise the dialog shows `Created … · N partitions` with `Open`, which goes through the open rule unconfirmed; `alreadyExists` shows `Already exists` with `Open it`; nothing is retried.
+  - Rules (spec §4.6, R22; Rulings B19, G1): a created non-partitioned topic (`partitioned: false`) opens (`confirmed: true`, because the PUT already loaded it and the dialog already stated the consequence); a partitioned topic (`partitioned: true`, whatever `partitions` says) opens only when the policy is known not to delete, and then still unconfirmed (`confirmed: !data.partitioned`), otherwise the dialog shows `Created … · N partitions` with `Open`, which goes through the open rule unconfirmed; `alreadyExists` shows `Already exists` with `Open it`; `outcomeUnknown` shows its one sentence ("The topic may have been created; refresh the list to check.") with a **Refresh list** action (calls `onCreated()`), no Evidence-as-failure, and Create stays disabled; nothing is retried or re-sent.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1501,12 +1501,12 @@ describe("topicUriPreview", () => {
 describe("afterCreate (spec §4.6, ruling R22)", () => {
   const keeps: ObserveValue<EffectiveInactivePolicy> = { ...V6B_POLICY, value: { ...(V6B_POLICY as Extract<typeof V6B_POLICY, { status: "known" }>).value, deletes: false } } as ObserveValue<EffectiveInactivePolicy>;
   it("opens a plain topic, and a partitioned one only under a policy known not to delete", () => {
-    expect(afterCreate(0, V6B_POLICY)).toBe("open");
-    expect(afterCreate(0, null)).toBe("open");
-    expect(afterCreate(4, V6B_POLICY)).toBe("offer");
-    expect(afterCreate(4, { status: "forbidden", reason: "denied" })).toBe("offer");
-    expect(afterCreate(4, null)).toBe("offer");
-    expect(afterCreate(4, keeps)).toBe("open");
+    expect(afterCreate(false, V6B_POLICY)).toBe("open");
+    expect(afterCreate(false, null)).toBe("open");
+    expect(afterCreate(true, V6B_POLICY)).toBe("offer");
+    expect(afterCreate(true, { status: "forbidden", reason: "denied" })).toBe("offer");
+    expect(afterCreate(true, null)).toBe("offer");
+    expect(afterCreate(true, keeps)).toBe("open");
   });
 });
 ```
@@ -1538,7 +1538,7 @@ beforeEach(() => {
   ipc.handlers = defaultHandlers({
     broker_create_topic: (args) => {
       const request = args.request as { tenant: string; namespace: string; name: string; persistent: boolean; partitions: number };
-      return envelope({ outcome: "created", fullName: `${request.persistent ? "persistent" : "non-persistent"}://${request.tenant}/${request.namespace}/${request.name}`, partitions: request.partitions });
+      return envelope({ outcome: "created", fullName: `${request.persistent ? "persistent" : "non-persistent"}://${request.tenant}/${request.namespace}/${request.name}`, partitioned: request.partitions > 0, partitions: request.partitions });
     },
   });
 });
@@ -1601,6 +1601,35 @@ describe("CreateTopicDialog (spec §4.6)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }));
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ fullName: "persistent://public/p1/fresh" }), { confirmed: false });
     expect(ipc.calls.some((call) => call.command === "broker_open_topic" || call.command === "broker_get_topic_workspace")).toBe(false);
+  });
+
+  it("a partitioned topic listed with no partitions after an unconfirmed create is never auto-opened (Ruling G1)", async () => {
+    ipc.handlers.broker_create_topic = () => envelope({ outcome: "created", fullName: "persistent://public/p1/fresh", partitioned: true, partitions: 0 });
+    renderDialog();
+    fireEvent.change(nameInput(), { target: { value: "fresh" } });
+    fireEvent.change(partitionsInput(), { target: { value: "4" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByText("Created persistent://public/p1/fresh · partitioned")).toBeInTheDocument();
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ fullName: "persistent://public/p1/fresh" }), { confirmed: false });
+  });
+
+  it("an unknown outcome offers Refresh list and never re-sends the create (Ruling B19)", async () => {
+    ipc.handlers.broker_create_topic = () => envelope({ outcome: "failed", code: "outcomeUnknown", message: "The topic may have been created; refresh the list to check." });
+    renderDialog();
+    fireEvent.change(nameInput(), { target: { value: "maybe" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("The topic may have been created; refresh the list to check.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Evidence: details" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Create" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Refresh list" }));
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(ipc.calls.filter((call) => call.command === "broker_create_topic")).toHaveLength(1);
   });
 
   it("Already exists offers Open it and never retries", async () => {
@@ -1680,9 +1709,11 @@ export function topicUriPreview(input: { tenant: string; namespace: string; pers
 
 /** R22: creating a partitioned topic does not load its partitions, but
  *  opening it would, after which GC deletes them while the name stays taken.
- *  So a partitioned topic opens only under a policy known not to delete. */
-export function afterCreate(partitions: number, policy: ObserveValue<EffectiveInactivePolicy> | null): "open" | "offer" {
-  if (partitions === 0) return "open";
+ *  So a partitioned topic opens only under a policy known not to delete.
+ *  Decided from the result's `partitioned` (Ruling G1): after an unconfirmed
+ *  PUT the backend reports the listed layout, possibly partitions 0. */
+export function afterCreate(partitioned: boolean, policy: ObserveValue<EffectiveInactivePolicy> | null): "open" | "offer" {
+  if (!partitioned) return "open";
   return policy?.status === "known" && !policy.value.deletes ? "open" : "offer";
 }
 ```
@@ -1705,6 +1736,7 @@ import { InfoTip } from "../primitives/InfoTip";
 type Outcome =
   | { kind: "offer"; target: BrokerTopicRef; label: string }
   | { kind: "exists"; target: BrokerTopicRef | null }
+  | { kind: "unknown"; message: string }
   | { kind: "failed"; message: string; evidence: string };
 
 const options = (values: string[], current: string) => [...new Set([current, ...values].filter(Boolean))].map((value) => ({ value, label: value }));
@@ -1754,10 +1786,13 @@ export function CreateTopicDialog({ connection, defaultTenant, defaultNamespace,
         onCreated();
         const target = parseBrokerFullTopicName(connection, data.fullName);
         if (!target) setOutcome({ kind: "failed", message: `Created ${data.fullName}, but its name could not be opened.`, evidence: data.fullName });
-        else if (afterCreate(data.partitions, policy) === "open") onOpen(target, { confirmed: data.partitions === 0 });
-        else setOutcome({ kind: "offer", target, label: `Created ${topicUriPreview({ tenant, namespace, persistent, name, partitions: data.partitions })}` });
+        else if (afterCreate(data.partitioned, policy) === "open") onOpen(target, { confirmed: !data.partitioned });
+        else setOutcome({ kind: "offer", target, label: `Created ${topicUriPreview({ tenant, namespace, persistent, name, partitions: data.partitions })}${data.partitioned && data.partitions === 0 ? " · partitioned" : ""}` });
       } else if (data.code === "alreadyExists") {
         setOutcome({ kind: "exists", target: parseBrokerFullTopicName(connection, fullName) });
+      } else if (data.code === "outcomeUnknown") {
+        // Ruling B19: the PUT may have reached the broker; only a list refresh can tell. Never re-sent.
+        setOutcome({ kind: "unknown", message: data.message });
       } else {
         setOutcome({ kind: "failed", message: data.message, evidence: data.code });
       }
@@ -1802,12 +1837,16 @@ export function CreateTopicDialog({ connection, defaultTenant, defaultNamespace,
           <div className="bc-create-result"><p className="bc-sentence" data-tone="red" role="alert">Already exists</p>
             {outcome.target && <button type="button" className="bc-button" onClick={() => onOpen(outcome.target!, { confirmed: false })}>Open it</button>}</div>
         )}
+        {outcome?.kind === "unknown" && (
+          <div className="bc-create-result"><p className="bc-sentence" data-tone="amber" role="status">{outcome.message}</p>
+            <button type="button" className="bc-button" onClick={onCreated}>Refresh list</button></div>
+        )}
         {outcome?.kind === "failed" && (
           <p className="bc-sentence" data-tone="red" role="alert">{outcome.message}<InfoTip label="Evidence">{outcome.evidence}</InfoTip></p>
         )}
         <div className="bc-confirm-actions">
-          <button type="button" className="bc-button" onClick={onClose}>{outcome?.kind === "offer" ? "Close" : "Cancel"}</button>
-          <button type="button" className="bc-button" data-variant="primary" disabled={!valid || creating || connection.readOnly || outcome?.kind === "offer"} onClick={() => void submit()}>
+          <button type="button" className="bc-button" onClick={onClose}>{outcome?.kind === "offer" || outcome?.kind === "unknown" ? "Close" : "Cancel"}</button>
+          <button type="button" className="bc-button" data-variant="primary" disabled={!valid || creating || connection.readOnly || outcome?.kind === "offer" || outcome?.kind === "unknown"} onClick={() => void submit()}>
             {creating ? "Creating…" : "Create"}
           </button>
         </div>
@@ -1883,7 +1922,7 @@ Append to `console.css`:
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/lib/broker-console/__tests__/create-topic.test.ts src/components/broker/console/__tests__/create-topic-dialog.test.tsx src/components/broker/console/__tests__/broker-console-page.test.tsx`
-Expected: PASS (14 create-topic tests, 8 dialog tests, 3 page tests).
+Expected: PASS (14 create-topic tests, 10 dialog tests, 3 page tests).
 
 - [ ] **Step 4: Commit**
 
@@ -3573,7 +3612,9 @@ with
       return envelope({
         state: "observed", fullName: topic.fullName, partitioned: topic.partitions > 0, ageScope: request.ageScope,
         stats: { ...detail.stats, subscriptions: state.topicSubscriptions ?? detail.stats.subscriptions },
-        partitionCount: topic.partitions > 0 ? topic.partitions : null, subscriptionAges: [],
+        partitionCount: topic.partitions > 0 ? topic.partitions : null,
+        partitionsListed: topic.partitions > 0 ? topic.partitionNames.length : null,
+        metricsAreLowerBounds: topic.partitions > 0 && topic.partitionNames.length < topic.partitions, subscriptionAges: [],
         internal: request.internalStats ? known(detail.internal) : notRequested,
         inactivePolicy: request.inactivePolicy ? known(fixturePolicy) : notRequested,
         anomalies: [], indeterminate: [], observe: observeFor(request.observe ?? {}, topic),
@@ -3589,7 +3630,7 @@ with
       state.lastCreate = request;
       topics.push({ fullName, shortName: request.name, tenant: request.tenant, namespace: request.namespace, persistent: request.persistent, partitions: request.partitions,
         partitionNames: Array.from({ length: request.partitions }, (_, partition) => `${fullName}-partition-${partition}`) });
-      return envelope({ outcome: "created", fullName, partitions: request.partitions });
+      return envelope({ outcome: "created", fullName, partitioned: request.partitions > 0, partitions: request.partitions });
     }
 ```
 
@@ -3632,7 +3673,7 @@ In `e2e/broker-console-fixture.ts`, inside `createConsoleFixture`, add to the `h
     broker_cancel_send: () => ({ requestId: "console-req-1", status: "cancelledBeforeSend", startedAt: null, endedAt: Date.now(), messageId: null, partition: null, producerName: null, closeConfirmed: null, error: null }),
     broker_create_topic: (args) => {
       const request = args.request as { tenant: string; namespace: string; name: string; persistent: boolean; partitions: number };
-      return envelope({ outcome: "created", fullName: `${request.persistent ? "persistent" : "non-persistent"}://${request.tenant}/${request.namespace}/${request.name}`, partitions: request.partitions });
+      return envelope({ outcome: "created", fullName: `${request.persistent ? "persistent" : "non-persistent"}://${request.tenant}/${request.namespace}/${request.name}`, partitioned: request.partitions > 0, partitions: request.partitions });
     },
     broker_preview_diagnostics: () => "# Diagnostic (fixture)",
     broker_export_diagnostics: () => ({ path: null, format: "markdown", bytes: 0, cancelled: true }),

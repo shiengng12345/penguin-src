@@ -61,6 +61,8 @@ These apply to every task in every Phase 1 plan (1a–1f).
 | `src/hooks/useTopicWorkspace.ts` | Create | Active-tab refresh, on-demand sections, age fallback, gone handling, series |
 | `src/hooks/useConsoleWorkspace.ts` | Modify | `markRestored(key)` |
 | `src/lib/broker-console/workspace-view.ts` | Create | Workspace derivations: slowest backlog, oldest age, statuses, blocked, problem subscriptions |
+| `src/lib/broker-console/partition-coverage.ts` | Create | Lower-bound marking (`≥`) and the one coverage sentence for a refresh that covers only some partitions (Invariant 6) |
+| `src/test/workspace-fixtures.ts` | Create | `BUSY` and `LOWER_BOUNDS` derived from the Rust workspace golden; workspace test helpers |
 | `src/components/broker/console/workspace/ConsoleChart.tsx` | Create | Axis chart with blank gaps and session-range label |
 | `src/components/broker/console/workspace/WorkspaceHeader.tsx`, `WorkspaceTabs.tsx`, `TopicTabStrip.tsx` | Create | Header, ⋯ menu, tab bar, open-topic strip |
 | `src/components/broker/console/workspace/OpenConfirmDialog.tsx`, `WorkspaceStates.tsx`, `MessagesTab.tsx` | Create | Confirm, restored/opening/not-found/failed/gone states, Phase 2 notice |
@@ -353,7 +355,7 @@ describe("useTopicWorkspace (spec §4.2, §6.1)", () => {
   });
 
   it("returns the tab to name-only when the backend refuses its session", async () => {
-    ipc.respond = () => ({ source: "pulsar-admin-rest", observedAt: "x", freshnessMs: 0, warnings: [], error: { code: "READ_ONLY_BLOCKED", message: "Not opened in this session: persistent://public/p1/orders. Open the topic first.", retryable: false } });
+    ipc.respond = () => ({ source: "pulsar-admin-rest", observedAt: "x", freshnessMs: 0, warnings: [], error: { code: "READ_ONLY_BLOCKED", message: "Not opened in this session: open persistent://public/p1/orders first.", retryable: false } });
     renderHook(() => useTopicWorkspace(controls, opened, noNeeds, runtime, { random: () => 0 }));
     await flush();
     expect(controls.markRestored).toHaveBeenCalledWith("k-orders");
@@ -943,6 +945,13 @@ describe("WorkspaceHeader (spec §4.2)", () => {
     expect(screen.queryByText("Deleted when inactive")).toBeNull();
     expect(screen.getByText("paused")).toBeInTheDocument();
   });
+
+  it("marks the partition count as a lower bound when the refresh covers only listed partitions (Invariant 6)", () => {
+    const entry = entryWithNoSubscriptions();
+    entry.data = { ...entry.data!, partitioned: true, partitionCount: null, partitionsListed: 2, metricsAreLowerBounds: true };
+    render(<WorkspaceHeader tab={opened("orders", true)} entry={entry} favorite={false} paused={false} problems={0} onToggleFavorite={vi.fn()} onRefresh={vi.fn()} onTogglePause={vi.fn()} onOpenEvidence={vi.fn()} />);
+    expect(screen.getByText("≥ 2 partitions")).toBeInTheDocument();
+  });
 });
 
 describe("WorkspaceTabs and TopicTabStrip", () => {
@@ -1001,7 +1010,14 @@ export function WorkspaceHeader({ tab, entry, favorite, paused, problems, onSend
     return () => document.removeEventListener("keydown", onKey);
   }, [menu]);
   const opened = tab.status.state === "opened" ? tab.status.result : null;
-  const partitions = opened?.partitioned ? entry?.data?.partitionCount ?? opened.partitionsListed : null;
+  const data = entry?.data ?? null;
+  // The topic's own partition count when the refresh reported it; otherwise the listed count,
+  // marked "≥" when the refresh says it covers only part of the topic (Invariant 6; Plan 1b
+  // `metricsAreLowerBounds`, final review I4).
+  const partitions = !opened?.partitioned ? null
+    : data?.partitionCount != null ? `${data.partitionCount} partitions`
+    : data?.metricsAreLowerBounds ? `≥ ${data.partitionsListed ?? opened.partitionsListed} partitions`
+    : `${opened.partitionsListed} partitions`;
   const badge = entry?.policy && entry.data ? inactiveBadge(entry.policy, entry.data.stats.subscriptions.length, !!opened?.partitioned) : null;
   const act = (run: () => void) => () => { setMenu(false); run(); };
   const copy = async () => {
@@ -1012,7 +1028,7 @@ export function WorkspaceHeader({ tab, entry, favorite, paused, problems, onSend
     <header className="bc-ws-header">
       <div className="bc-ws-title">
         <h1 className="bc-mono" title={tab.target.fullName}>{tab.target.shortName}</h1>
-        {partitions !== null && <StateBadge tone="grey">{`${partitions} partitions`}</StateBadge>}
+        {partitions !== null && <StateBadge tone="grey">{partitions}</StateBadge>}
         {problems > 0 && <StateBadge tone="amber">{problems === 1 ? "1 problem" : `${problems} problems`}</StateBadge>}
         {badge && <StateBadge tone="amber" info={badge.detail} infoLabel="Deleted when inactive">{badge.label}</StateBadge>}
         {paused && <StateBadge tone="grey">paused</StateBadge>}
@@ -1122,7 +1138,7 @@ Append to `console.css`:
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/workspace-chrome.test.tsx`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 4: Commit**
 
@@ -1323,6 +1339,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `src/components/broker/console/workspace/OverviewTab.tsx`
+- Create: `src/lib/broker-console/partition-coverage.ts`
 - Create: `src/test/workspace-fixtures.ts`
 - Create: `src/components/broker/console/__tests__/overview-tab.test.tsx`
 - Modify: `src/components/broker/console/console.css` (append)
@@ -1330,16 +1347,18 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `WorkspaceRuntimeEntry`, `WorkspaceNeeds`, `WorkspaceRuntime` (Task 2); `ConsoleChart` (Task 3); `subscriptionViews`, `slowestBacklog`, `oldestBacklogAge`, `problemSubscriptions` (Task 4); value helpers and `BACKLOG_INFO`, `rateWindowLabel`; `MetricValue`, `StateBadge`, `InfoTip`.
 - Produces:
-  - `src/test/workspace-fixtures.ts`: `observedWith(subscriptions: SubscriptionStats[], ages: ObservedTopicWorkspace["subscriptionAges"], patch?: Partial<ObservedTopicWorkspace>): ObservedTopicWorkspace`; `consumer(blocked: boolean | null, name?: string): ConsumerStats`; `runtimeEntry(data: ObservedTopicWorkspace, extra?: Partial<WorkspaceRuntimeEntry>): WorkspaceRuntimeEntry`; `BUSY` (a two-subscription workspace: `billing` backlog 14 with no consumers and a 2 min age; `audit` backlog 3 with one unblocked consumer and clock skew).
-  - `OverviewTab({ entry: WorkspaceRuntimeEntry; frequency: { ms: number; assumed: boolean }; nowMs: number; thresholdMs: number; partitioned: boolean; onShowSubscriptions(): void; onNeeds(next: Partial<WorkspaceNeeds>): void })` — cards `In / Out msg/s` and `Backlog`; charts `Rates` and `Backlog`; `Problem subscriptions`; collapsed `Producers`, `Partitions`, `Ledger` sections (opening Partitions or Ledger calls `onNeeds`).
+  - `src/test/workspace-fixtures.ts`: `observedWith(subscriptions: SubscriptionStats[], ages: ObservedTopicWorkspace["subscriptionAges"], patch?: Partial<ObservedTopicWorkspace>): ObservedTopicWorkspace`; `consumer(blocked: boolean | null, name?: string): ConsumerStats`; `runtimeEntry(data: ObservedTopicWorkspace, extra?: Partial<WorkspaceRuntimeEntry>): WorkspaceRuntimeEntry`; `BUSY` (the Rust golden's `billing` — backlog 14, no consumers, 2 min age — and `audit` — backlog 3, one unblocked consumer, clock skew — with the checks the backend derived for them and no producer); `LOWER_BOUNDS` (the golden `observedLowerBounds`: `events`, 2 of 3 partitions listed, `metricsAreLowerBounds: true`).
+  - `src/lib/broker-console/partition-coverage.ts`: `partitionCoverage(data: ObservedTopicWorkspace): string | null` (one sentence, `null` when the refresh covers the whole topic); `atLeast(value: DisplayValue, lowerBound: boolean): DisplayValue` (a measured value as `≥ …`, keeping the backlog's `≈`).
+  - `OverviewTab({ entry: WorkspaceRuntimeEntry; frequency: { ms: number; assumed: boolean }; nowMs: number; thresholdMs: number; partitioned: boolean; onShowSubscriptions(): void; onNeeds(next: Partial<WorkspaceNeeds>): void })` — cards `In / Out msg/s` and `Backlog`; charts `Rates` and `Backlog`; `Problem subscriptions`; collapsed `Producers`, `Partitions`, `Ledger` sections (opening Partitions or Ledger calls `onNeeds`). When `metricsAreLowerBounds`, every card and problem-table value renders `≥` and one sentence under the cards says `Covers N of M partitions.` (Invariant 6).
 
 - [ ] **Step 1: Write the fixtures and the failing test**
 
 Create `src/test/workspace-fixtures.ts`:
 
 ```ts
-import type { ConsumerStats, ObservedTopicWorkspace, SubscriptionStats } from "@penguin/broker-contracts";
+import { parseTopicWorkspace, type ConsumerStats, type ObservedTopicWorkspace, type SubscriptionStats } from "@penguin/broker-contracts";
 import { WorkspaceRuntime, type WorkspaceRuntimeEntry } from "@/hooks/useTopicWorkspace";
+import workspaceGolden from "../../src-tauri/tests/fixtures/broker/console-p1/topic-workspace.wire.json";
 import { OBSERVED_WORKSPACE, V6B_POLICY } from "./console-fixtures";
 
 export function consumer(blocked: boolean | null, name = "c-1"): ConsumerStats {
@@ -1360,16 +1379,22 @@ export function runtimeEntry(data: ObservedTopicWorkspace, extra: Partial<Worksp
   return entry;
 }
 
-export const BUSY = observedWith(
-  [
-    { name: "billing", msgBacklog: 14, unackedMessages: 0, msgRateOut: 0, subType: { state: "named", name: "Shared" }, consumers: [] },
-    { name: "audit", msgBacklog: 3, unackedMessages: 2, msgRateOut: 1.5, subType: { state: "named", name: "Failover" }, consumers: [consumer(false)] },
-  ],
-  [
-    { subscription: "billing", age: { state: "measured", ageMs: 120_000, earliestPublishMs: 1_000 } },
-    { subscription: "audit", age: { state: "clockSkew", earliestPublishMs: 9_999_999_999_999 } },
-  ],
+// The Rust golden's two backlogged subscriptions with a known age state — `billing` (no
+// consumers, 2 min old) and `audit` (one unblocked consumer, clock skew) — with the checks the
+// backend derived for them and no producer connected: never a state the backend cannot produce
+// (Plan 1b final review I3).
+const golden = OBSERVED_WORKSPACE as ObservedTopicWorkspace;
+const busyNames = new Set(["billing", "audit"]);
+const busyOnly = <T,>(items: T[], name: (item: T) => string | null) => structuredClone(items.filter((item) => busyNames.has(name(item) ?? "")));
+export const BUSY: ObservedTopicWorkspace = observedWith(
+  busyOnly(golden.stats.subscriptions, (sub) => sub.name),
+  busyOnly(golden.subscriptionAges, (age) => age.subscription),
+  { anomalies: busyOnly(golden.anomalies, (check) => check.subscription), indeterminate: busyOnly(golden.indeterminate, (check) => check.subscription) },
 );
+BUSY.stats.publishers = [];
+
+/** The golden partitioned refresh that lists 2 of the topic's 3 partitions (lower bounds). */
+export const LOWER_BOUNDS = parseTopicWorkspace(structuredClone(workspaceGolden.observedLowerBounds)) as ObservedTopicWorkspace;
 ```
 
 Create `src/components/broker/console/__tests__/overview-tab.test.tsx`:
@@ -1377,7 +1402,8 @@ Create `src/components/broker/console/__tests__/overview-tab.test.tsx`:
 ```tsx
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BUSY, runtimeEntry } from "@/test/workspace-fixtures";
+import { BUSY, LOWER_BOUNDS, runtimeEntry } from "@/test/workspace-fixtures";
+import { partitionCoverage } from "@/lib/broker-console/partition-coverage";
 import { OverviewTab } from "../workspace/OverviewTab";
 
 const frequency = { ms: 60_000, assumed: false };
@@ -1398,6 +1424,8 @@ describe("OverviewTab (spec §4.2)", () => {
     expect(backlog).toHaveTextContent("billing");
     expect(backlog).toHaveTextContent("Oldest 2 min");
     expect(backlog).not.toHaveTextContent(/messages/i);
+    expect(backlog).not.toHaveTextContent("≥");
+    expect(screen.queryByText(/^Covers /)).toBeNull();
     expect(screen.getByRole("figure", { name: "Rates" })).toHaveTextContent("60 s avg; a new point only when the broker's average changes");
     expect(screen.getByRole("figure", { name: "Backlog" })).toHaveTextContent("sampled every refresh");
   });
@@ -1429,6 +1457,15 @@ describe("OverviewTab (spec §4.2)", () => {
     render(<OverviewTab entry={entry()} frequency={frequency} nowMs={100_000} thresholdMs={300_000} partitioned onShowSubscriptions={vi.fn()} onNeeds={onNeeds} />);
     expect(screen.getByText("Ledger").closest("details")!).toHaveTextContent("Ledger detail is not read for a partitioned topic in Phase 1.");
   });
+
+  it("shows a refresh covering only some partitions as lower bounds with one coverage sentence (Invariant 6)", () => {
+    render(<OverviewTab entry={runtimeEntry(LOWER_BOUNDS)} frequency={frequency} nowMs={100_000} thresholdMs={300_000} partitioned onShowSubscriptions={vi.fn()} onNeeds={vi.fn()} />);
+    expect(screen.getByText("Covers 2 of 3 partitions.")).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "In / Out msg/s" })).toHaveTextContent("≥ 2.5 / ≥ 1.5");
+    expect(screen.getByRole("article", { name: "Backlog" })).toHaveTextContent("≥ ≈ 7");
+    expect(partitionCoverage({ ...LOWER_BOUNDS, partitionCount: null })).toBe("Covers 2 listed partitions; the partition count is unknown.");
+    expect(partitionCoverage(BUSY)).toBeNull();
+  });
 });
 ```
 
@@ -1437,10 +1474,35 @@ Expected: FAIL — module not found.
 
 - [ ] **Step 2: Implement**
 
+Create `src/lib/broker-console/partition-coverage.ts`:
+
+```ts
+// Partial partition coverage of an opened partitioned topic's refresh (spec §4.2, Invariant 6;
+// Plan 1b `metricsAreLowerBounds`, final review I4): an aggregate over only some partitions gives
+// lower bounds, shown with "≥" and one coverage sentence, never as complete.
+import type { ObservedTopicWorkspace } from "@penguin/broker-contracts";
+import type { DisplayValue } from "./values";
+
+export function partitionCoverage(data: ObservedTopicWorkspace): string | null {
+  if (!data.metricsAreLowerBounds) return null;
+  const listed = data.partitionsListed ?? 0;
+  return data.partitionCount === null
+    ? `Covers ${listed} listed partitions; the partition count is unknown.`
+    : `Covers ${listed} of ${data.partitionCount} partitions.`;
+}
+
+/** A measured value from a partial aggregate as a lower bound ("≥"), keeping the backlog's "≈". */
+export function atLeast(value: DisplayValue, lowerBound: boolean): DisplayValue {
+  if (!lowerBound || value.kind !== "measured") return value;
+  return { kind: "measured", text: `≥ ${value.approximate ? "≈ " : ""}${value.text}`, approximate: false };
+}
+```
+
 Create `src/components/broker/console/workspace/OverviewTab.tsx`:
 
 ```tsx
 import type { WorkspaceNeeds, WorkspaceRuntimeEntry } from "@/hooks/useTopicWorkspace";
+import { atLeast, partitionCoverage } from "@/lib/broker-console/partition-coverage";
 import { oldestBacklogAge, problemSubscriptions, slowestBacklog, subscriptionViews } from "@/lib/broker-console/workspace-view";
 import { BACKLOG_INFO, backlogAgeValue, backlogValue, formatDuration, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
@@ -1457,6 +1519,8 @@ export function OverviewTab({ entry, frequency, nowMs, thresholdMs, partitioned,
   const slowest = slowestBacklog(data);
   const oldest = oldestBacklogAge(views);
   const problems = problemSubscriptions(views);
+  const coverage = partitionCoverage(data);
+  const lower = (value: DisplayValue) => atLeast(value, data.metricsAreLowerBounds);
   const window = rateWindowLabel({ seconds: frequency.ms / 1000, assumed: frequency.assumed });
   const lastChange = [...entry.ratePoints].reverse().find((point) => point.kind !== "gap");
   const backlog: DisplayValue = slowest === "noSubscriptions" ? { kind: "unavailable", reason: "No subscriptions" }
@@ -1469,18 +1533,19 @@ export function OverviewTab({ entry, frequency, nowMs, thresholdMs, partitioned,
       <div className="bc-ws-kpis">
         <article className="bc-kpi" aria-label="In / Out msg/s">
           <span className="bc-section-label">In / Out msg/s</span>
-          <strong className="bc-kpi-value"><MetricValue label="In msg/s" value={rateValue(data.stats.msgRateIn)} /> / <MetricValue label="Out msg/s" value={rateValue(data.stats.msgRateOut)} /></strong>
+          <strong className="bc-kpi-value"><MetricValue label="In msg/s" value={lower(rateValue(data.stats.msgRateIn))} /> / <MetricValue label="Out msg/s" value={lower(rateValue(data.stats.msgRateOut))} /></strong>
           <small>{window}{lastChange ? ` · updated ${formatDuration(Math.max(0, nowMs - lastChange.at))} ago` : ""}</small>
         </article>
         <article className="bc-kpi" aria-label="Backlog">
           <span className="bc-section-label">Backlog<InfoTip label="Backlog">{BACKLOG_INFO}</InfoTip></span>
-          <strong className="bc-kpi-value"><MetricValue label="Backlog" value={backlog} /></strong>
+          <strong className="bc-kpi-value"><MetricValue label="Backlog" value={lower(backlog)} /></strong>
           <small>
             {typeof slowest === "object" && slowest ? <span className="bc-mono">{slowest.subscription}</span> : null}
-            <span> · Oldest </span><MetricValue label="Oldest backlog age" value={backlogAgeValue(oldest)} />
+            <span> · Oldest </span><MetricValue label="Oldest backlog age" value={lower(backlogAgeValue(oldest))} />
           </small>
         </article>
       </div>
+      {coverage && <p className="bc-sentence" data-tone="amber">{coverage}</p>}
       <div className="bc-ws-charts">
         <ConsoleChart title="Rates" nowMs={nowMs} caption={`${window}; a new point only when the broker's average changes`}
           series={[{ label: "In msg/s", tone: "brand", step: true, points: rateSeries("rateIn") }, { label: "Out msg/s", tone: "green", step: true, points: rateSeries("rateOut") }]} />
@@ -1497,8 +1562,8 @@ export function OverviewTab({ entry, frequency, nowMs, thresholdMs, partitioned,
               <tr key={view.sub.name}>
                 <td className="bc-mono">{view.sub.name}</td>
                 <td><StateBadge tone={view.status === "red" ? "red" : "amber"}>{view.status === "red" ? "blocked" : "warning"}</StateBadge> {view.reasons[0]}</td>
-                <td className="bc-num"><MetricValue label="Backlog" value={backlogValue(view.sub.msgBacklog)} /></td>
-                <td className="bc-num"><MetricValue label="Oldest" value={backlogAgeValue(view.age)} /></td>
+                <td className="bc-num"><MetricValue label="Backlog" value={lower(backlogValue(view.sub.msgBacklog))} /></td>
+                <td className="bc-num"><MetricValue label="Oldest" value={lower(backlogAgeValue(view.age))} /></td>
               </tr>
             ))}</tbody>
           </table>
@@ -1561,12 +1626,12 @@ Append to `console.css`:
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/overview-tab.test.tsx`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/components/broker/console/workspace/OverviewTab.tsx src/test/workspace-fixtures.ts \
+git add src/components/broker/console/workspace/OverviewTab.tsx src/lib/broker-console/partition-coverage.ts src/test/workspace-fixtures.ts \
   src/components/broker/console/__tests__/overview-tab.test.tsx src/components/broker/console/console.css
 git commit -m "feat(broker-ui): workspace Overview with rate window, backlog age, charts and on-demand detail
 
@@ -1582,9 +1647,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/components/broker/console/console.css` (append)
 
 **Interfaces:**
-- Consumes: `WorkspaceRuntimeEntry`; `subscriptionViews`, `blockedOf`; value helpers (`backlogValue`, `backlogAgeValue`, `rateValue`, `countValue`, `formatDuration`, `BACKLOG_INFO`, `CLOCK_SKEW_REASON`); `Sparkline`, `MetricValue`, `StateBadge`, `InfoTip`; test fixtures `BUSY`, `runtimeEntry`, `consumer`.
+- Consumes: `WorkspaceRuntimeEntry`; `subscriptionViews`, `blockedOf`; `partitionCoverage`, `atLeast` (Task 7); value helpers (`backlogValue`, `backlogAgeValue`, `rateValue`, `countValue`, `formatDuration`, `BACKLOG_INFO`, `CLOCK_SKEW_REASON`); `Sparkline`, `MetricValue`, `StateBadge`, `InfoTip`; test fixtures `BUSY`, `LOWER_BOUNDS`, `runtimeEntry`, `consumer`.
 - Produces:
-  - `SubscriptionsTab({ entry: WorkspaceRuntimeEntry; thresholdMs: number; onViewBacklog(subscription: string): void })` — `table` labelled `Subscriptions` with columns Subscription, Type, Backlog (ⓘ), Trend, Oldest unconsumed, Out msg/s, Delivered-not-acked, Consumers, Status; each row has `Consumers of <name>` (expand, `aria-expanded`) and `View backlog messages for <name>`; the expanded row is a `table` labelled `Consumers of <name>` with Name, Address, Permits, Unacked, Blocked.
+  - `SubscriptionsTab({ entry: WorkspaceRuntimeEntry; thresholdMs: number; onViewBacklog(subscription: string): void })` — when `metricsAreLowerBounds`, one `Covers N of M partitions.` sentence above the table and `≥` on every numeric column (Invariant 6); `table` labelled `Subscriptions` with columns Subscription, Type, Backlog (ⓘ), Trend, Oldest unconsumed, Out msg/s, Delivered-not-acked, Consumers, Status; each row has `Consumers of <name>` (expand, `aria-expanded`) and `View backlog messages for <name>`; the expanded row is a `table` labelled `Consumers of <name>` with Name, Address, Permits, Unacked, Blocked.
   - `ProducersTab({ entry: WorkspaceRuntimeEntry })` — `table` labelled `Producers`: Name, Address, Rate, Msg size, Connected since; one sentence when none or not returned.
   - `ConfigTab({ entry: WorkspaceRuntimeEntry; partitioned: boolean })` — sections `Schema`, `Namespace policies`, `Partitions`, `Inactive-topic policy` (deletes, condition, inactive for, checked every, source, partitioned metadata).
   - `EvidenceDisclosure({ entry: WorkspaceRuntimeEntry; open: boolean; onToggle(open: boolean): void })` — `details` whose summary is `Evidence`, containing request scope, elapsed time, ages and policy source as JSON.
@@ -1596,7 +1661,7 @@ Create `src/components/broker/console/__tests__/workspace-tabs-content.test.tsx`
 ```tsx
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { BUSY, observedWith, runtimeEntry } from "@/test/workspace-fixtures";
+import { BUSY, LOWER_BOUNDS, observedWith, runtimeEntry } from "@/test/workspace-fixtures";
 import { CLOCK_SKEW_REASON } from "@/lib/broker-console/values";
 import { SubscriptionsTab } from "../workspace/SubscriptionsTab";
 import { ProducersTab } from "../workspace/ProducersTab";
@@ -1621,6 +1686,15 @@ describe("SubscriptionsTab (spec §4.2)", () => {
     expect(billing).toHaveTextContent("No consumers with a backlog");
     fireEvent.click(within(billing).getByRole("button", { name: "View backlog messages for billing" }));
     expect(onViewBacklog).toHaveBeenCalledWith("billing");
+    expect(screen.queryByText(/^Covers /)).toBeNull();
+  });
+
+  it("marks a refresh covering only some partitions as lower bounds (Invariant 6)", () => {
+    render(<SubscriptionsTab entry={runtimeEntry(LOWER_BOUNDS)} thresholdMs={300_000} onViewBacklog={vi.fn()} />);
+    expect(screen.getByText("Covers 2 of 3 partitions.")).toBeInTheDocument();
+    const billing = within(screen.getByRole("table", { name: "Subscriptions" })).getAllByRole("row").find((row) => row.textContent?.includes("billing"))!;
+    expect(billing).toHaveTextContent("≥ ≈ 7");
+    expect(billing).toHaveTextContent("≥ 1.5");
   });
 });
 
@@ -1679,8 +1753,9 @@ Expected: FAIL — modules not found.
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { WorkspaceRuntimeEntry } from "@/hooks/useTopicWorkspace";
+import { atLeast, partitionCoverage } from "@/lib/broker-console/partition-coverage";
 import { subscriptionViews } from "@/lib/broker-console/workspace-view";
-import { BACKLOG_INFO, backlogAgeValue, backlogValue, countValue, rateValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogAgeValue, backlogValue, countValue, rateValue, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
 import { MetricValue } from "../primitives/MetricValue";
 import { Sparkline } from "../primitives/Sparkline";
@@ -1692,7 +1767,11 @@ export function SubscriptionsTab({ entry, thresholdMs, onViewBacklog }: { entry:
   const [expanded, setExpanded] = useState<string | null>(null);
   const views = subscriptionViews(entry.data!, entry.subscriptionSamples, thresholdMs);
   if (views.length === 0) return <p className="bc-sentence" data-tone="grey">No subscriptions.</p>;
+  const coverage = partitionCoverage(entry.data!);
+  const lower = (value: DisplayValue) => atLeast(value, entry.data!.metricsAreLowerBounds);
   return (
+    <>
+    {coverage && <p className="bc-sentence" data-tone="amber">{coverage}</p>}
     <table className="bc-table" aria-label="Subscriptions">
       <thead><tr>
         <th>Subscription</th><th>Type</th><th className="bc-num">Backlog<InfoTip label="Backlog">{BACKLOG_INFO}</InfoTip></th><th>Trend</th>
@@ -1712,12 +1791,12 @@ export function SubscriptionsTab({ entry, thresholdMs, onViewBacklog }: { entry:
                   <span className="bc-mono">{view.sub.name}</span>
                 </td>
                 <td>{type}</td>
-                <td className="bc-num"><MetricValue label="Backlog" value={backlogValue(view.sub.msgBacklog)} /></td>
+                <td className="bc-num"><MetricValue label="Backlog" value={lower(backlogValue(view.sub.msgBacklog))} /></td>
                 <td><Sparkline label="Backlog trend" samples={view.samples} /></td>
-                <td className="bc-num"><MetricValue label="Oldest unconsumed" value={backlogAgeValue(view.age)} /></td>
-                <td className="bc-num"><MetricValue label="Out msg/s" value={rateValue(view.sub.msgRateOut)} /></td>
-                <td className="bc-num"><MetricValue label="Delivered-not-acked" value={countValue(view.sub.unackedMessages)} /></td>
-                <td className="bc-num"><MetricValue label="Consumers" value={countValue(view.sub.consumers?.length, "Consumer detail was not returned.")} /></td>
+                <td className="bc-num"><MetricValue label="Oldest unconsumed" value={lower(backlogAgeValue(view.age))} /></td>
+                <td className="bc-num"><MetricValue label="Out msg/s" value={lower(rateValue(view.sub.msgRateOut))} /></td>
+                <td className="bc-num"><MetricValue label="Delivered-not-acked" value={lower(countValue(view.sub.unackedMessages))} /></td>
+                <td className="bc-num"><MetricValue label="Consumers" value={lower(countValue(view.sub.consumers?.length, "Consumer detail was not returned."))} /></td>
                 <td>
                   <StateBadge tone={view.status === "red" ? "red" : view.status === "amber" ? "amber" : "green"}>{view.status === "red" ? "blocked" : view.status === "amber" ? "warning" : "ok"}</StateBadge>
                   {view.reasons[0] && <span className="bc-reason"> {view.reasons[0]}</span>}
@@ -1748,6 +1827,7 @@ export function SubscriptionsTab({ entry, thresholdMs, onViewBacklog }: { entry:
         })}
       </tbody>
     </table>
+    </>
   );
 }
 ```
@@ -1881,7 +1961,7 @@ Append to `console.css`:
 - [ ] **Step 3: Run to verify pass**
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/workspace-tabs-content.test.tsx`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests).
 
 - [ ] **Step 4: Commit**
 
@@ -2222,7 +2302,8 @@ Create `e2e/broker-console-fixture.ts`:
 // backend serializes. It never reaches a broker.
 import summariesGolden from "../src-tauri/tests/fixtures/broker/console-p1/topic-summaries.wire.json";
 import workspaceGolden from "../src-tauri/tests/fixtures/broker/console-p1/topic-workspace.wire.json";
-import confirmGolden from "../src-tauri/tests/fixtures/broker/console-p1/open-topic-confirm.wire.json";
+// Both goldens are keyed by case (Plan 1b Task 8); the harness uses `.observed` / `.confirmRequired`.
+import openGolden from "../src-tauri/tests/fixtures/broker/console-p1/open-topic-results.wire.json";
 import policyGolden from "../src-tauri/tests/fixtures/broker/console-p1/effective-inactive-policy.wire.json";
 import { parseBrokerRuntimeSettings, type BrokerConnection, type TopicSummaries, type TopicSummaryRow } from "@penguin/broker-contracts";
 
@@ -2304,12 +2385,12 @@ export function createConsoleFixture(scenario: Scenario) {
     broker_find_topic: (args) => envelope({ fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}`, exists: args.topic !== "missing", partitioned: false, partitionsListed: 0 }),
     broker_begin_topic_session: () => `e2e-session-${++session}`,
     broker_open_topic: (args) => envelope(scenario === "confirm" && !args.confirmed
-      ? { ...clone(confirmGolden), fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}` }
-      : { ...clone(confirmGolden), state: "opened", loadState: "loaded", fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}` }),
+      ? { ...clone(openGolden.confirmRequired), fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}` }
+      : { ...clone(openGolden.confirmRequired), state: "opened", loadState: "loaded", fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}` }),
     broker_close_topic: () => undefined,
     broker_get_topic_workspace: (args) => envelope(scenario === "gone"
       ? { state: "gone", fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}`, deletedByInactivePolicy: true }
-      : { ...clone(workspaceGolden), fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}`, observedAt: new Date().toISOString() }),
+      : { ...clone(workspaceGolden.observed), fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}`, observedAt: new Date().toISOString() }),
     broker_get_create_topic_policy: () => envelope({ status: "known", freshness: "live", observedAt: OBSERVED_AT, value: clone(policyGolden) }),
     broker_list_send_history: () => [],
   };
