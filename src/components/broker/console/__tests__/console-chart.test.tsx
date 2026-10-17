@@ -131,4 +131,22 @@ describe("ConsoleChart (spec §4.2, §5)", () => {
     ])} />);
     expect(container.querySelectorAll('[data-testid="chart-segment"]')).toHaveLength(2);
   });
+
+  it("formats each series by its kind in the summary and Data table (E21)", () => {
+    render(<ConsoleChart title="Backlog" caption="x" nowMs={T0 + 60_000} series={[
+      { label: "Backlog", kind: "backlog", tone: "brand", points: [{ at: T0, value: 0 }, { at: T0 + 60_000, value: 1234 }] },
+      { label: "Rate", tone: "green", points: [{ at: T0, value: 12.34 }, { at: T0 + 60_000, value: 0 }] },
+      { label: "Consumers", kind: "count", tone: "amber", points: [{ at: T0, value: 1234 }, { at: T0 + 60_000, value: 2 }] },
+    ]} />);
+    expect(screen.getByRole("img", { name: /Backlog, 2 samples, latest ≈ 1,234, from 0 to ≈ 1,234/ })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /Rate, 2 samples, latest 0, from 0 to 12\.3/ })).toBeInTheDocument();
+    const cells = within(screen.getByRole("table", { name: "Backlog data" })).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells).toEqual(["0", "12.3", "1,234", "≈ 1,234", "0", "2"]);
+  });
+
+  it("marks single-point dots by series shape", () => {
+    const one = (label: string, tone: ChartSeries["tone"]): ChartSeries => ({ label, tone, points: [{ at: T0, value: 1 }, { at: T0 + 1000, value: null }] });
+    const { container } = render(<ConsoleChart title="D" caption="x" nowMs={T0 + 1000} series={[one("a", "brand"), one("b", "green"), one("c", "amber")]} />);
+    expect([...container.querySelectorAll('[data-testid="chart-point"]')].map((el) => el.tagName.toLowerCase())).toEqual(["circle", "rect", "polygon"]);
+  });
 });
