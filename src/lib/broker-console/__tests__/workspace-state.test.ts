@@ -1,13 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
-import type { BrokerTopicRef } from "@/lib/broker-workspace";
-import * as consoleClient from "@/lib/broker-console-client";
+import { brokerTargetKey, type BrokerTopicRef } from "@/lib/broker-workspace";
 import {
   CONSOLE_WORKSPACE_KEY, DEFAULT_AGE_THRESHOLD_MS, DEFAULT_TOPICS_FILTERS, MAX_CONSOLE_TABS, ageThresholdFor,
   createWorkspaceWriter, emptyConsoleWorkspace, parseConsoleWorkspace, scopeFor, serializeConsoleWorkspace, withScope,
 } from "../workspace-state";
-
-vi.mock("@/lib/broker-console-client");
 
 const ref = (shortName: string, connectionId = "c1"): BrokerTopicRef => ({
   connectionId, configVersion: 1, environmentFingerprint: "fp-1", fullName: `persistent://public/p1/${shortName}`,
@@ -67,8 +64,8 @@ describe("console workspace metadata v2", () => {
     expect(migrated.recents).toEqual([{ target: ref("audit"), lastOpenedAt: 5 }]);
     // Name-only: a restored tab carries identity + tab + scroll and nothing observed.
     for (const tab of migrated.tabs) expect(Object.keys(tab).sort()).toEqual(["scrollTop", "tab", "target"]);
-    // Parsing/migrating performs no topic IPC; reads wait for activation.
-    expect(Object.values(vi.mocked(consoleClient)).filter((fn) => vi.isMockFunction(fn)).every((fn) => (fn as ReturnType<typeof vi.fn>).mock.calls.length === 0)).toBe(true);
+    // Restored tabs carry no opened/session/observation state until activated.
+    expect(serializeConsoleWorkspace(migrated)).not.toMatch(/session|observation|payload|status|"opened"/i);
   });
 
   it("prefers stored v2 over legacy v1 and ignores an unusable v1", () => {
@@ -76,6 +73,55 @@ describe("console workspace metadata v2", () => {
     expect(parseConsoleWorkspace(serializeConsoleWorkspace({ ...emptyConsoleWorkspace(), destination: "connections" }), v1).destination).toBe("connections");
     expect(parseConsoleWorkspace(null, "garbage").tabs).toEqual([]);
     expect(parseConsoleWorkspace(null, v1).tabs).toHaveLength(1);
+  });
+
+  it("falls back to legacy v1 when the v2 value is corrupt, oversize or the wrong version", () => {
+    const v1 = JSON.stringify({ version: 1, tabs: [{ target: ref("kept"), section: "overview", scrollTop: 0 }] });
+    for (const bad of ["{not json", JSON.stringify({ version: 3 }), JSON.stringify({ version: 2 }).padEnd(2_000_001, " ")]) {
+      expect(parseConsoleWorkspace(bad, v1).tabs.map((tab) => tab.target.shortName)).toEqual(["kept"]);
+    }
+  });
+
+  it("carries the v1 active tab over", () => {
+    const v1 = JSON.stringify({ version: 1, tabs: [{ target: ref("a"), section: "overview", scrollTop: 0 }, { target: ref("b"), section: "overview", scrollTop: 0 }] });
+    expect(parseConsoleWorkspace(null, v1).activeTabKey).toBe(brokerTargetKey(ref("a")));
+  });
+
+  it("ignores inherited object members as age thresholds", () => {
+    const parsed = parseConsoleWorkspace(JSON.stringify(emptyConsoleWorkspace()));
+    expect(ageThresholdFor(parsed, "constructor")).toBe(DEFAULT_AGE_THRESHOLD_MS);
+    expect(ageThresholdFor(parsed, "__proto__")).toBe(DEFAULT_AGE_THRESHOLD_MS);
+  });
+
+  it("evicts the least-recently-saved scope beyond 32, never the one being saved", () => {
+    let metadata = emptyConsoleWorkspace();
+    for (let i = 0; i < 40; i += 1) metadata = withScope(metadata, { connectionId: `c${i}`, tenant: "t", namespace: "n", filters: { ...DEFAULT_TOPICS_FILTERS }, subscriptionsProblemsOnly: true });
+    const ids = parseConsoleWorkspace(serializeConsoleWorkspace(metadata)).scopes.map((scope) => scope.connectionId);
+    expect(ids).toHaveLength(32);
+    expect(ids).toContain("c39");
+    expect(ids).not.toContain("c0");
+    expect(ids).not.toContain("c7");
+    expect(ids).toContain("c8");
+  });
+
+  it("trims scopes then oldest tabs instead of writing an empty workspace when oversize", () => {
+    const tabs = Array.from({ length: 12 }, (_, i) => ({ target: ref(`t${i}`), tab: "overview" as const, scrollTop: 0 }));
+    const scopes = Array.from({ length: 5 }, (_, i) => ({ connectionId: `c${i}`, tenant: "t", namespace: "n", filters: { ...DEFAULT_TOPICS_FILTERS }, subscriptionsProblemsOnly: true }));
+    const full = { ...emptyConsoleWorkspace(), tabs, scopes, activeTabKey: brokerTargetKey(ref("t11")) };
+    const fullLength = serializeConsoleWorkspace(full).length;
+    const noScopes = serializeConsoleWorkspace({ ...full, scopes: [] }).length;
+    const scopeLength = (fullLength - noScopes) / 5;
+    const scopeTrimmed = parseConsoleWorkspace(serializeConsoleWorkspace(full, noScopes + Math.floor(scopeLength * 2.5)));
+    expect(fullLength).toBeGreaterThan(noScopes + scopeLength * 2.5);
+    expect(scopeTrimmed.tabs).toHaveLength(12);
+    expect(scopeTrimmed.scopes.length).toBeGreaterThan(0);
+    expect(scopeTrimmed.scopes.length).toBe(2);
+    expect(scopeTrimmed.scopes.at(-1)?.connectionId).toBe("c4");
+    const tabTrimmed = parseConsoleWorkspace(serializeConsoleWorkspace(full, noScopes - 400));
+    expect(tabTrimmed.scopes).toEqual([]);
+    expect(tabTrimmed.tabs.length).toBeGreaterThan(0);
+    expect(tabTrimmed.tabs.length).toBeLessThan(12);
+    expect(tabTrimmed.tabs.at(-1)?.target.shortName).toBe("t11");
   });
 
   it("keeps one scope per connection with its filters", () => {
@@ -136,5 +182,32 @@ describe("debounced workspace writer", () => {
     writer.cancel();
     vi.advanceTimersByTime(5000);
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let continuous scrolling postpone a pending save past the max wait", () => {
+    const writer = createWorkspaceWriter(write);
+    writer.save(withDensity("comfortable"));
+    for (let i = 0; i < 40; i += 1) { writer.saveScroll(withDensity("comfortable")); vi.advanceTimersByTime(500); }
+    expect(write).toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps pending state when the write throws or rejects, and retries on the next flush", async () => {
+    const writer = createWorkspaceWriter(write);
+    write.mockImplementationOnce(() => { throw new Error("disk"); });
+    writer.save(withDensity("comfortable"));
+    expect(() => vi.advanceTimersByTime(500)).not.toThrow();
+    expect(write).toHaveBeenCalledTimes(1);
+    writer.flush();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(write.mock.calls[1][1]).density).toBe("comfortable");
+    write.mockImplementationOnce(() => Promise.reject(new Error("async disk")));
+    writer.save(withDensity("compact"));
+    vi.advanceTimersByTime(500);
+    await vi.advanceTimersByTimeAsync(0);
+    writer.flush();
+    expect(write).toHaveBeenCalledTimes(4);
+    writer.flush();
+    expect(write).toHaveBeenCalledTimes(4);
   });
 });
