@@ -215,3 +215,22 @@
 .bc-chart-legend li[data-series="0"]::after { content: " ●"; }
 .bc-chart-legend li[data-series="1"]::after { content: " ■"; }
 .bc-chart-legend li[data-series="2"]::after { content: " ◆"; }
+
+/* Topic workspace chrome (spec §4.2) */
+/* The All topics button beside 1c's .bc-tabs; the strip takes over the tablist's gutter and rule. */
+.bc-tab-strip { display: flex; align-items: flex-end; gap: 6px; padding-left: var(--bc-gutter); border-bottom: 1px solid var(--bc-line); min-width: 0; }
+.bc-tab-strip > .bc-tabs { flex: 1; min-width: 0; padding-left: 0; border-bottom: 0; }
+.bc-tab-strip > .bc-button { margin-bottom: 4px; flex: none; }
+.bc-ws-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.bc-ws-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.bc-ws-title h1 { font-size: 19px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+.bc-ws-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+.bc-menu-anchor { position: relative; }
+.bc-menu { right: 0; left: auto; display: flex; flex-direction: column; padding: 4px; min-width: 200px; }
+.bc-menu [role="menuitem"] { border: 0; background: transparent; text-align: left; padding: 6px 8px; border-radius: 4px; font-size: 13px; }
+.bc-menu [role="menuitem"]:hover { background: var(--bc-selected); }
+.bc-ws-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--bc-line); }
+.bc-ws-tabs [role="tab"] { border: 0; background: transparent; padding: 8px 12px; font-size: 13px; color: var(--bc-muted); border-bottom: 2px solid transparent; }
+.bc-ws-tabs [role="tab"][aria-selected="true"] { color: var(--bc-text); border-bottom-color: var(--bc-brand); font-weight: 600; }
+.bc-ws-header .bc-caption { margin-left: 0; }
+.bc-ws-header .bc-caption[data-stale="true"] { color: var(--bc-amber, var(--bc-text)); }

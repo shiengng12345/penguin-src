@@ -67,17 +67,17 @@ describe("console shell wiring", () => {
   it("opens a restored tab only when the user activates it", async () => {
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    fireEvent.click(await screen.findByRole("tab", { name: "idle" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     await waitFor(() => expect(opens()).toHaveLength(1));
     expect(opens()[0].args).toMatchObject({ topic: "idle", confirmed: false });
-    expect(screen.getByRole("tab", { name: "idle" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveAttribute("aria-selected", "true");
   });
 
   it("renders the generated confirm sentence and opens only on Open anyway", async () => {
     ipc.handlers.broker_open_topic = (args) => (args.confirmed ? envelope({ ...structuredClone(OPEN_CONFIRM), state: "opened", loadState: "loaded", fullName: `persistent://public/p1/${args.topic}` }) : confirmFor(args));
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    fireEvent.click(await screen.findByRole("tab", { name: "idle" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Open idle?" });
     const result = OPEN_CONFIRM as Extract<typeof OPEN_CONFIRM, { loadState: unknown }>;
     const sentence = openConfirmSentence({ loadState: result.loadState, policy: result.policy, partitioned: result.partitioned });
@@ -95,7 +95,7 @@ describe("console shell wiring", () => {
     ipc.handlers.broker_open_topic = confirmFor;
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    fireEvent.click(await screen.findByRole("tab", { name: "idle" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(opens()).toHaveLength(1);
@@ -106,7 +106,7 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness withDrawer />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    await user.click(await screen.findByRole("tab", { name: "idle" }));
+    await user.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     const dialog = await screen.findByRole("alertdialog");
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus());
     await user.keyboard("{Escape}");
@@ -121,7 +121,7 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness withDrawer />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    await user.click(await screen.findByRole("tab", { name: "idle" }));
+    await user.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     await screen.findByRole("alertdialog");
     await user.click(screen.getByRole("button", { name: /^Admin:/ }));
     expect(screen.getByRole("dialog", { name: "Admin status" })).toBeInTheDocument();
@@ -141,10 +141,10 @@ describe("console shell wiring", () => {
       expect(tab.parentElement?.parentElement).toBe(list);
       expect(tab.closest("[role=tab]")).toBe(tab);
     }
-    const close = screen.getByRole("button", { name: "Close orders" });
+    const close = screen.getByRole("button", { name: "Close persistent://public/p1/orders" });
     expect(close.closest("[role=tab]")).toBeNull();
     expect(close).not.toHaveAttribute("tabindex", "-1");
-    const panel = screen.getByRole("tabpanel", { name: "orders" });
+    const panel = screen.getByRole("tabpanel", { name: "persistent://public/p1/orders" });
     expect(tabs[0]).toHaveAttribute("aria-controls", panel.id);
     expect(tabs[1]).not.toHaveAttribute("aria-controls");
     expect(tabs.map((tab) => tab.getAttribute("tabindex"))).toEqual(["0", "-1"]);
@@ -154,19 +154,19 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    screen.getByRole("tab", { name: "orders" }).focus();
+    screen.getByRole("tab", { name: "persistent://public/p1/orders" }).focus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "idle" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveFocus();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "orders" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/orders" })).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
-    expect(screen.getByRole("tab", { name: "idle" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveFocus();
     await user.keyboard("{Home}");
-    expect(screen.getByRole("tab", { name: "orders" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/orders" })).toHaveFocus();
     await user.keyboard("{End}");
-    expect(screen.getByRole("tab", { name: "idle" })).toHaveFocus();
-    expect(screen.getByRole("tab", { name: "idle" })).toHaveAttribute("tabindex", "0");
-    expect(screen.getByRole("tab", { name: "orders" })).toHaveAttribute("tabindex", "-1");
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/orders" })).toHaveAttribute("tabindex", "-1");
     expect(opens()).toHaveLength(0);
     await user.keyboard("{Enter}");
     await waitFor(() => expect(opens()).toHaveLength(1));
@@ -177,7 +177,7 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    const idle = await screen.findByRole("tab", { name: "idle" });
+    const idle = await screen.findByRole("tab", { name: "persistent://public/p1/idle" });
     await user.click(idle);
     const dialog = await screen.findByRole("alertdialog");
     const result = OPEN_CONFIRM as Extract<typeof OPEN_CONFIRM, { loadState: unknown }>;
@@ -194,9 +194,9 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    await user.click(await screen.findByRole("tab", { name: "idle" }));
+    await user.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     await screen.findByRole("alertdialog");
-    await user.click(screen.getByRole("tab", { name: "orders" }));
+    await user.click(screen.getByRole("tab", { name: "persistent://public/p1/orders" }));
     await waitFor(() => expect(opens()).toHaveLength(2));
     expect(opens().every((call) => call.args.confirmed === false)).toBe(true);
     expect(ipc.calls.map((call) => call.command).filter((command) => !["broker_begin_topic_session", "broker_open_topic"].includes(command) && command.startsWith("broker_"))).toEqual([]);
@@ -207,7 +207,7 @@ describe("console shell wiring", () => {
     const user = userEvent.setup();
     render(<Harness withDrawer />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    await user.click(await screen.findByRole("tab", { name: "idle" }));
+    await user.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     await screen.findByRole("alertdialog");
     screen.getByRole("button", { name: "Send" }).focus();
     await user.keyboard("{Escape}");
@@ -219,7 +219,7 @@ describe("console shell wiring", () => {
     ipc.handlers.broker_open_topic = confirmFor;
     render(<Harness />);
     await waitFor(() => expect(ipc.calls.some((call) => call.command === "broker_begin_topic_session")).toBe(true));
-    fireEvent.click(await screen.findByRole("tab", { name: "idle" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "persistent://public/p1/idle" }));
     await screen.findByRole("alertdialog");
     fireEvent.click(screen.getByRole("button", { name: "Subscriptions" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
