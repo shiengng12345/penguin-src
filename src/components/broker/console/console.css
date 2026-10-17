@@ -199,11 +199,16 @@
 .bc-chart-mark[data-tone="green"] { fill: var(--bc-green); }
 .bc-chart-mark[data-tone="amber"] { fill: var(--bc-amber); }
 .bc-chart-legend { display: flex; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 11px; color: var(--bc-muted); }
-.bc-chart-legend li::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 4px; vertical-align: middle; background: currentColor; }
-.bc-chart-legend li[data-tone="brand"]::before { background: var(--bc-brand); }
-.bc-chart-legend li[data-tone="green"]::before { background: var(--bc-green); }
-.bc-chart-legend li[data-tone="amber"]::before { background: var(--bc-amber); }
+.bc-chart-legend li::before { content: ""; display: inline-block; width: 12px; height: 2px; margin-right: 4px; vertical-align: middle; background: var(--bc-tone); }
+.bc-chart-legend li[data-tone="brand"] { --bc-tone: var(--bc-brand); }
+.bc-chart-legend li[data-tone="green"] { --bc-tone: var(--bc-green); }
+.bc-chart-legend li[data-tone="amber"] { --bc-tone: var(--bc-amber); }
 .bc-chart-caption { color: var(--bc-muted); font-size: 11px; }
 .bc-chart-data summary { cursor: pointer; font-size: 11px; color: var(--bc-muted); }
 .bc-chart-data table { border-collapse: collapse; font-size: 11px; margin-top: 4px; }
 .bc-chart-data th, .bc-chart-data td { padding: 2px 8px; text-align: left; font-weight: 400; color: var(--bc-text); }
+/* Series are also told apart without colour: solid / dashed / dotted, in the plot and the legend. */
+.bc-chart-line[data-series="1"] { stroke-dasharray: 6 3; }
+.bc-chart-line[data-series="2"] { stroke-dasharray: 2 3; }
+.bc-chart-legend li[data-series="1"]::before { background: repeating-linear-gradient(90deg, var(--bc-tone) 0 6px, transparent 6px 9px); }
+.bc-chart-legend li[data-series="2"]::before { background: repeating-linear-gradient(90deg, var(--bc-tone) 0 2px, transparent 2px 5px); }

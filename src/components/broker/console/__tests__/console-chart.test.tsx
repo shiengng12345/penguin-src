@@ -83,4 +83,52 @@ describe("ConsoleChart (spec §4.2, §5)", () => {
     expect(rows[2]).toHaveTextContent("—");
     expect(within(rows[2]).getByRole("cell")).toHaveTextContent(/^—$/);
   });
+
+  it("keeps the Data table and aria summary exact while axis ticks stay rounded (E20)", () => {
+    render(<ConsoleChart title="Backlog" caption="x" nowMs={T0 + 60_000} series={backlog([{ at: T0, value: 12345 }, { at: T0 + 60_000, value: 1234567 }])} />);
+    expect(screen.getByRole("img", { name: /latest 1,234,567, from 12,345 to 1,234,567/ })).toBeInTheDocument();
+    const cells = within(screen.getByRole("table", { name: "Backlog data" })).getAllByRole("cell").map((c) => c.textContent);
+    expect(cells).toEqual(["12,345", "1,234,567"]);
+    const ticks = [...document.querySelectorAll('[data-axis-label="y"]')].map((el) => el.textContent);
+    expect(ticks).toContain("1,230,000");
+  });
+
+  it("labels Data rows to the second and keeps repeated series labels apart", () => {
+    render(<ConsoleChart title="Rates" caption="x" nowMs={T0 + 40_000} series={[
+      { label: "In", tone: "brand", points: [{ at: T0, value: 1 }, { at: T0 + 18_000, value: 2 }] },
+      { label: "In", tone: "green", points: [{ at: T0, value: 3 }, { at: T0 + 18_000, value: 4 }] },
+    ]} />);
+    const rows = within(screen.getByRole("table", { name: "Rates data" })).getAllByRole("row");
+    expect(rows[1].querySelector("th")!.textContent).not.toBe(rows[2].querySelector("th")!.textContent);
+    expect(rows[1].querySelector("th")!.textContent).toMatch(/^\d\d:\d\d:\d\d$/);
+  });
+
+  it("tells series apart without colour", () => {
+    const { container } = render(<ConsoleChart title="Rates" caption="x" nowMs={T0 + 60_000} series={[
+      { label: "In", tone: "brand", points: [{ at: T0, value: 1 }, { at: T0 + 60_000, value: 2 }] },
+      { label: "Out", tone: "green", points: [{ at: T0, value: 3 }, { at: T0 + 60_000, value: 4 }] },
+    ]} />);
+    const marks = [...container.querySelectorAll('[data-testid="chart-segment"]')].map((el) => el.getAttribute("data-series"));
+    expect(marks).toEqual(["0", "1"]);
+    expect([...container.querySelectorAll(".bc-chart-legend li")].map((el) => el.getAttribute("data-series"))).toEqual(["0", "1"]);
+  });
+
+  it("holds a final step run to the end of the session and draws a lone step point as a held line", () => {
+    const { container } = render(<ConsoleChart title="Rates" caption="x" nowMs={T0 + 100_000} series={[
+      { label: "In", tone: "brand", step: true, points: [{ at: T0, value: 2 }, { at: T0 + 20_000, value: 5 }] },
+      { label: "Out", tone: "green", step: true, points: [{ at: T0 + 50_000, value: 3 }] },
+    ]} />);
+    const [a, b] = [...container.querySelectorAll('[data-testid="chart-segment"]')].map((el) => el.getAttribute("d")!);
+    const endX = 40 + 312;
+    expect(Number(a.match(/H([\d.]+)$/)![1])).toBeCloseTo(endX, 1);
+    expect(Number(b.match(/H([\d.]+)$/)![1])).toBeCloseTo(endX, 1);
+    expect(container.querySelector('[data-testid="chart-point"]')).toBeNull();
+  });
+
+  it("treats Infinity as a gap", () => {
+    const { container } = render(<ConsoleChart title="B" caption="x" nowMs={T0 + 120_000} series={backlog([
+      { at: T0, value: 1 }, { at: T0 + 30_000, value: 2 }, { at: T0 + 60_000, value: Number.POSITIVE_INFINITY }, { at: T0 + 90_000, value: 3 }, { at: T0 + 120_000, value: 4 },
+    ])} />);
+    expect(container.querySelectorAll('[data-testid="chart-segment"]')).toHaveLength(2);
+  });
 });
