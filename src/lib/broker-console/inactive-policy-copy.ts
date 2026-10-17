@@ -4,16 +4,17 @@
 // an unreadable policy is always worded as "may delete … (policy unknown)".
 import type { EffectiveInactivePolicy, InactiveTopicDeleteMode, ObserveValue, TopicLoadState } from "@penguin/broker-contracts";
 
-function scaled(lowSeconds: number, highSeconds: number, unitSeconds: number, unit: string): string {
-  const low = Math.max(1, Math.round(lowSeconds / unitSeconds));
-  const high = Math.max(low, Math.round(highSeconds / unitSeconds));
-  return low === high ? `about ${high} ${unit}` : `about ${low}–${high} ${unit}`;
-}
+// The displayed window must contain the real one: floor the low end, ceil the
+// high end, and step to a smaller unit when the low end is under one unit.
+const UNITS = [{ seconds: 3600, label: "h" }, { seconds: 60, label: "min" }, { seconds: 1, label: "s" }] as const;
 
 export function formatDurationRange(lowSeconds: number, highSeconds: number): string {
-  if (highSeconds < 120) return lowSeconds === highSeconds ? `about ${highSeconds} s` : `about ${lowSeconds}–${highSeconds} s`;
-  if (highSeconds < 7200) return scaled(lowSeconds, highSeconds, 60, "min");
-  return scaled(lowSeconds, highSeconds, 3600, "h");
+  let index = highSeconds >= 7200 ? 0 : highSeconds >= 120 ? 1 : 2;
+  while (index < UNITS.length - 1 && lowSeconds < UNITS[index].seconds) index += 1;
+  const { seconds, label } = UNITS[index];
+  const low = Math.floor(lowSeconds / seconds);
+  const high = Math.ceil(highSeconds / seconds);
+  return low === high ? `about ${high} ${label}` : `about ${low}–${high} ${label}`;
 }
 
 export function gcWindow(policy: EffectiveInactivePolicy): string | null {
@@ -48,13 +49,14 @@ export function openConfirmSentence(input: { loadState: TopicLoadState; policy: 
   }
   const window = gcWindow(policy);
   const when = window ? `, at its next check (${window})` : ", at its next check";
-  const name = input.partitioned && policy.partitionedMetadataDeleted !== true ? "; the name stays taken" : "";
+  const name = input.partitioned && policy.partitionedMetadataDeleted === false ? "; the name stays taken" : "";
   return `${lead} Opening it loads it; ${openCondition(policy.mode)}, the broker's inactive-topic policy then deletes ${what}${when}${name}.`;
 }
 
 export type ConsequenceCopy = { sentence: string; tone: "amber" | "grey"; reason?: string } | null;
 
 function afterCondition(mode: InactiveTopicDeleteMode | null, plural: boolean): string {
+  if (mode === null) return plural ? "they are inactive" : "it is inactive";
   const subject = plural ? "they have" : "it has";
   return mode === "delete_when_subscriptions_caught_up"
     ? `${subject} no producers and no subscriptions, or only caught-up subscriptions`
@@ -69,8 +71,8 @@ export function createConsequence(policy: ObserveValue<EffectiveInactivePolicy> 
   const window = gcWindow(value);
   const timing = window ? ` ${window}` : "";
   if (partitions > 0) {
-    const name = value.partitionedMetadataDeleted === true ? "the name is released" : "the name stays taken";
-    return { sentence: `The broker deletes this topic's partitions${timing} after ${afterCondition(value.mode, true)}; ${name}.`, tone: "amber" };
+    const name = value.partitionedMetadataDeleted === false ? "; the name stays taken" : value.partitionedMetadataDeleted === true ? "; the name is released" : "";
+    return { sentence: `The broker deletes this topic's partitions${timing} after ${afterCondition(value.mode, true)}${name}.`, tone: "amber" };
   }
   return { sentence: `The broker deletes this topic${timing} after ${afterCondition(value.mode, false)}.`, tone: "amber" };
 }

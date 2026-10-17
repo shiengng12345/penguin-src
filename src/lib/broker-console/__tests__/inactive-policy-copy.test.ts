@@ -136,3 +136,46 @@ describe("badge and gone pages (spec §4.2)", () => {
     expect(goneSentence("partitionsDeleted", false)).toBe("This topic's partitions no longer exist; only its partitioned metadata remains.");
   });
 });
+
+describe("fix round 1 (Ruling C12)", () => {
+  it("never shifts the displayed window later or narrower than the real one", () => {
+    expect(formatDurationRange(90, 150)).toBe("about 1–3 min");
+    expect(formatDurationRange(100, 200)).toBe("about 1–4 min");
+    expect(formatDurationRange(30, 150)).toBe("about 30–150 s");
+    expect(formatDurationRange(60, 7200)).toBe("about 1–120 min");
+    expect(formatDurationRange(60, 120)).toBe("about 1–2 min");
+    expect(formatDurationRange(7200, 7200)).toBe("about 2 h");
+  });
+
+  it("names no deletion condition for an unknown mode", () => {
+    const nullMode = known({ mode: null });
+    expect(createConsequence(nullMode, 0)?.sentence).toBe("The broker deletes this topic about 1–2 min after it is inactive.");
+    expect(createConsequence(nullMode, 2)?.sentence).toBe("The broker deletes this topic's partitions about 1–2 min after they are inactive; the name stays taken.");
+    expect(sendConsequence({ loadState: "idle", policy: nullMode, partitioned: false })).toBe(
+      "The broker deletes this topic, and the message you send, about 1–2 min after it is inactive.",
+    );
+    expect(inactiveBadge(nullMode, 0, false)?.detail).toBe("The broker deletes this topic about 1–2 min after it is inactive.");
+  });
+
+  it("claims the name stays taken only when partitionedMetadataDeleted is false", () => {
+    const withMeta = (v: boolean | null) => createConsequence(known({ partitionedMetadataDeleted: v }), 2)?.sentence;
+    expect(withMeta(false)).toMatch(/; the name stays taken\.$/);
+    expect(withMeta(true)).toMatch(/; the name is released\.$/);
+    expect(withMeta(null)).toBe("The broker deletes this topic's partitions about 1–2 min after they have no subscriptions and no producers.");
+    expect(openConfirmSentence({ loadState: "idle", policy: known({ partitionedMetadataDeleted: true }), partitioned: true })).not.toMatch(/name stays taken/);
+    expect(openConfirmSentence({ loadState: "idle", policy: known({ partitionedMetadataDeleted: null }), partitioned: true })).not.toMatch(/name stays taken/);
+    expect(openConfirmSentence({ loadState: "idle", policy: known({ partitionedMetadataDeleted: false }), partitioned: true })).toMatch(/; the name stays taken\.$/);
+  });
+
+  it("words an unknown or non-deleting policy for a partitioned topic", () => {
+    expect(openConfirmSentence({ loadState: "idle", policy: unknown, partitioned: true })).toBe(
+      "This topic is idle on the broker. Opening it loads it; the broker may then delete its partitions, with any messages they hold, if its inactive-topic policy deletes inactive topics (policy unknown).",
+    );
+    expect(sendConsequence({ loadState: "idle", policy: unknown, partitioned: true })).toBe(
+      "The broker may delete this topic's partitions, and the message you send, after they have no subscriptions and no producers (policy unknown).",
+    );
+    expect(openConfirmSentence({ loadState: "idle", policy: known({ deletes: false, topicPolicyMayDiffer: false }), partitioned: true })).toBe(
+      "This topic is idle on the broker. Opening it loads it; the broker's inactive-topic policy does not delete its partitions.",
+    );
+  });
+});
