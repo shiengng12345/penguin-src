@@ -1,0 +1,17 @@
+== 2026-10-17T00:11:01Z tenants
+["public","pulsar"]
+
+== namespaces/public
+["public/default","public/functions"]
+
+== namespaces/pulsar
+["pulsar/system"]
+
+== persistent/public/default
+0 []
+== partitioned/public/default
+0
+== persistent/public/functions
+3 ['persistent://public/functions/assignments', 'persistent://public/functions/coordinate', 'persistent://public/functions/metadata']
+== partitioned/public/functions
+0

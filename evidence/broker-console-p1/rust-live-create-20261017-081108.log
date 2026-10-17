@@ -1,0 +1,201 @@
+warning: variable does not need to be mutable
+   --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app-console/vendor/pulsar-6.9.0/src/consumer/engine.rs:440:9
+    |
+440 |         mut payload: Payload,
+    |         ----^^^^^^^
+    |         |
+    |         help: remove this `mut`
+    |
+    = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `io::Write`
+ --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app-console/vendor/pulsar-6.9.0/src/producer.rs:4:5
+  |
+4 |     io::Write,
+  |     ^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+   --> /Users/shieng/Desktop/PenguinDevelopment/penguin-app-console/vendor/pulsar-6.9.0/src/producer.rs:862:5
+    |
+862 |     mut message: ProducerMessage,
+    |     ----^^^^^^^
+    |     |
+    |     help: remove this `mut`
+
+warning: `pulsar` (lib) generated 3 warnings (run `cargo fix --lib -p pulsar` to apply 2 suggestions)
+warning: unused import: `error::RuntimeError`
+ --> src/runtime/mod.rs:9:9
+  |
+9 | pub use error::RuntimeError;
+  |         ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `identities`
+   --> src/packages.rs:458:9
+    |
+458 |     let identities = roots.iter().map(|path| {
+    |         ^^^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_identities`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `open_shared_producer` is never used
+   --> src/broker/adapters/pulsar/binary.rs:627:10
+    |
+627 | async fn open_shared_producer(
+    |          ^^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: function `produce_one_with_key_receipt_inner` is never used
+   --> src/broker/adapters/pulsar/binary.rs:817:10
+    |
+817 | async fn produce_one_with_key_receipt_inner<FSend, FReceipt>(
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: methods `operation`, `method`, `path`, and `query_profile` are never used
+    --> src/broker/observe.rs:1060:19
+     |
+ 742 | impl AdminRequest {
+     | ----------------- methods in this implementation
+...
+1060 |     pub(crate) fn operation(&self) -> AdminOperationId {
+     |                   ^^^^^^^^^
+...
+1064 |     pub(crate) fn method(&self) -> AdminHttpMethod {
+     |                   ^^^^^^
+...
+1068 |     pub(crate) fn path(&self) -> &str {
+     |                   ^^^^
+...
+1081 |     pub(crate) fn query_profile(&self) -> AdminQueryProfile {
+     |                   ^^^^^^^^^^^^^
+
+warning: associated function `for_request` is never used
+    --> src/broker/observe.rs:1335:19
+     |
+1334 | impl ObserveCacheIdentity {
+     | ------------------------- associated function in this implementation
+1335 |     pub(crate) fn for_request(
+     |                   ^^^^^^^^^^^
+
+warning: function `request_matches_cache_identity` is never used
+    --> src/broker/observe.rs:1390:4
+     |
+1390 | fn request_matches_cache_identity(
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `canonical_registered_query_profile` is never used
+    --> src/broker/observe.rs:1543:4
+     |
+1543 | fn canonical_registered_query_profile(profile: AdminQueryProfile) -> String {
+     |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `is_active` is never used
+  --> src/runtime/controller.rs:14:14
+   |
+ 8 | pub trait SleepController: Send + Sync {
+   |           --------------- method in this trait
+...
+14 |     async fn is_active(&self) -> bool;
+   |              ^^^^^^^^^
+
+warning: struct `FakeSleepController` is never constructed
+  --> src/runtime/controller.rs:23:12
+   |
+23 | pub struct FakeSleepController {
+   |            ^^^^^^^^^^^^^^^^^^^
+
+warning: associated items `new`, `engage_calls`, `release_calls`, and `engage_invocations` are never used
+  --> src/runtime/controller.rs:36:12
+   |
+35 | impl FakeSleepController {
+   | ------------------------ associated items in this implementation
+36 |     pub fn new() -> Self {
+   |            ^^^
+...
+44 |     pub fn engage_calls(&self) -> u32 {
+   |            ^^^^^^^^^^^^
+...
+47 |     pub fn release_calls(&self) -> u32 {
+   |            ^^^^^^^^^^^^^
+...
+50 |     pub fn engage_invocations(&self) -> u32 {
+   |            ^^^^^^^^^^^^^^^^^^
+
+warning: struct `UnsupportedSleepController` is never constructed
+   --> src/runtime/controller.rs:130:12
+    |
+130 | pub struct UnsupportedSleepController;
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: variants `Unsupported` and `ReleaseFailed` are never constructed
+  --> src/runtime/error.rs:7:5
+   |
+ 5 | pub enum RuntimeError {
+   |          ------------ variants in this enum
+ 6 |     /// Prevent-sleep is not implemented on this platform.
+ 7 |     Unsupported,
+   |     ^^^^^^^^^^^
+...
+11 |     ReleaseFailed(String),
+   |     ^^^^^^^^^^^^^
+   |
+   = note: `RuntimeError` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+
+warning: methods `install_bundled_knowledge_runtime`, `switch_knowledge_runtime`, and `rollback_knowledge_runtime` are never used
+   --> src/runtime/knowledge_runtime.rs:106:12
+    |
+ 96 | impl KnowledgeRuntimeManager {
+    | ---------------------------- methods in this implementation
+...
+106 |     pub fn install_bundled_knowledge_runtime(
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+230 |     pub fn switch_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+239 |     pub fn rollback_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: method `auto_wants` is never used
+   --> src/runtime/manager.rs:236:18
+    |
+ 24 | impl RuntimeManager {
+    | ------------------- method in this implementation
+...
+236 |     pub async fn auto_wants(&self, source: RuntimeSource) -> bool {
+    |                  ^^^^^^^^^^
+
+warning: fields `version`, `cli_sha256`, `mcp_sha256`, and `node_sha256` are never read
+  --> src/startup.rs:17:5
+   |
+16 | pub(crate) struct FullStartupAssets {
+   |                   ----------------- fields in this struct
+17 |     version: u32,
+   |     ^^^^^^^
+...
+20 |     cli_sha256: String,
+   |     ^^^^^^^^^^
+21 |     mcp_sha256: String,
+   |     ^^^^^^^^^^
+22 |     node_sha256: String,
+   |     ^^^^^^^^^^^
+
+warning: `penguin` (lib) generated 16 warnings (run `cargo fix --lib -p penguin` to apply 2 suggestions)
+   Compiling penguin v1.16.0 (/Users/shieng/Desktop/PenguinDevelopment/penguin-app-console/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.44s
+     Running tests/broker_console_p1_live_create.rs (/Users/shieng/Desktop/PenguinDevelopment/penguin-app/src-tauri/target/debug/deps/broker_console_p1_live_create-d986c2b26dfcb50a)
+
+running 1 test
+test live_create_topic_reads_the_policy_and_gc_deletes_an_unsubscribed_topic ... P1-EVIDENCE create policy {"freshness":"live","observedAt":"2026-10-17T00:14:45.374958+00:00","status":"known","value":{"checkFrequencySeconds":60,"deletes":true,"maxInactiveSeconds":60,"mode":"delete_when_no_subscriptions","partitionedMetadataDeleted":false,"source":"broker","topicPolicyMayDiffer":true}}
+P1-EVIDENCE create gc {"deletedAfterSecs":110}
+P1-PRODUCT-REQUESTS create ["GET /admin/v2/brokers/configuration/runtime","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","PUT /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeplain","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","PUT /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeparted/partitions","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","PUT /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/broker-stats/topics","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/broker-stats/topics","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/broker-stats/topics","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeplain/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeplain/internalStats","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeplain/inactiveTopicPolicies?applied=true","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeparted/partitioned-stats?perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeparted/inactiveTopicPolicies?applied=true","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept/internalStats","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept/inactiveTopicPolicies?applied=true","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeplain/stats?getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned","GET /admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295/inactiveTopicPolicies","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295","GET /admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned"]
+P1-SCRATCH-REQUESTS create ["PUT http://localhost:8080/admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295 -> 204","PUT http://localhost:8080/admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept/subscription/keepalive -> 204","GET http://localhost:8080/admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned -> 200","DELETE http://localhost:8080/admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madeparted/partitions?force=true -> 204","GET http://localhost:8080/admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295 -> 200","DELETE http://localhost:8080/admin/v2/persistent/public/penguin-p1-rs-create-6012-1792196085295/madekept?force=true -> 204","GET http://localhost:8080/admin/v2/non-persistent/public/penguin-p1-rs-create-6012-1792196085295/partitioned -> 200","GET http://localhost:8080/admin/v2/non-persistent/public/penguin-p1-rs-create-6012-1792196085295 -> 200","DELETE http://localhost:8080/admin/v2/namespaces/public/penguin-p1-rs-create-6012-1792196085295 -> 204"]
+P1-CLEANUP create public/penguin-p1-rs-create-6012-1792196085295 Ok(())
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 110.66s
+
