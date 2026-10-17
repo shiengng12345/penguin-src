@@ -69,7 +69,8 @@ describe("KPI cards", () => {
     expect(kpis.rateOut).toBeCloseTo(1 + 2 + 0 + 3);
     expect(kpis.rateInLowerBound).toBe(false);
     expect(kpis.largest).toEqual({ topic: "persistent://public/p1/orders", subscription: "billing", backlog: 14 });
-    expect(kpis.problems).toEqual({ noConsumer: 1, backlogGrowing: 0, topics: 1 });
+    expect(kpis.problems).toEqual({ noConsumer: 1, backlogGrowing: 0, topics: 1, unknown: 3 });
+    expect(kpis.largestLowerBound).toBe(false);
     const none = computeKpis(buildRowViews({ ...SUMMARIES, rows: SUMMARIES.rows.filter((r) => !r.metrics) }, new Map(), new Set(), fresh));
     expect(none.rateIn).toBeNull();
     expect(none.largest).toBeNull();
@@ -84,7 +85,7 @@ describe("KPI cards", () => {
     expect(kpis.rateInLowerBound).toBe(true);
     expect(kpis.rateOutLowerBound).toBe(true);
     expect(kpis.largestLowerBound).toBe(true);
-    expect(kpis.problems.topics).toBe(1);
+    expect(kpis.problems).toMatchObject({ topics: 1, unknown: 4 });
   });
 
   it("marks a sum as a lower bound when a loaded row has a null rate", () => {
@@ -94,6 +95,24 @@ describe("KPI cards", () => {
     expect(kpis.rateIn).toBeCloseTo(2.5 + 0 + 3);
     expect(kpis.rateInLowerBound).toBe(true);
     expect(kpis.rateOutLowerBound).toBe(false);
+  });
+});
+
+describe("KPI largest-backlog bound", () => {
+  const kpisWith = (shortName: string, patch: (metrics: NonNullable<TopicSummaryRow["metrics"]>) => void) => {
+    const rows = structuredClone(SUMMARIES.rows).filter((r) => r.metrics);
+    patch(rows.find((r) => r.shortName === shortName)!.metrics!);
+    return computeKpis(buildRowViews({ ...SUMMARIES, rows }, new Map(), new Set(), fresh));
+  };
+  it("treats a loaded row with zero subscriptions as a known none", () => {
+    expect(kpisWith("live", () => {}).largestLowerBound).toBe(false);
+  });
+  it("is a lower bound when subscriptions are null or a backlog is unmeasured", () => {
+    expect(kpisWith("orders", (m) => { m.subscriptions = null; }).largestLowerBound).toBe(true);
+    expect(kpisWith("no-publishers", (m) => { m.subscriptions![0].msgBacklog = null; m.maxBacklog = null; }).largestLowerBound).toBe(true);
+  });
+  it("is a lower bound when some subscriptions are measured and some are null", () => {
+    expect(kpisWith("orders", (m) => { m.subscriptions![0].msgBacklog = null; }).largestLowerBound).toBe(true);
   });
 });
 
@@ -108,6 +127,20 @@ describe("filters and sorting", () => {
     expect(problems.views.map((view) => view.row.shortName)).toEqual(["orders"]);
     expect(problems.caption).toBe("Problems within loaded 4/7");
     expect(applyTopicsFilters(views(), filters()).caption).toBe("Loaded 4/7");
+  });
+
+  it("sorts malformed storage as unknown instead of throwing", () => {
+    const rows = structuredClone(SUMMARIES.rows);
+    rows.find((r) => r.shortName === "events")!.metrics!.storageSize = "12x";
+    const all = buildRowViews({ ...SUMMARIES, rows }, new Map(), new Set(), fresh);
+    const names = applyTopicsFilters(all, filters({ sort: { column: "storage", direction: "desc" } })).views.map((v) => v.row.shortName);
+    expect(names.slice(0, 4)).toEqual(["orders", "no-publishers", "live", "events"]);
+  });
+
+  it("sorts non-partitioned topics last by partitions, in both directions", () => {
+    const order = (direction: "asc" | "desc") => applyTopicsFilters(views(), filters({ sort: { column: "partitions", direction } })).views.map((v) => v.row.shortName);
+    expect(order("asc")).toEqual(["ghost", "events", "half", "live", "idle", "no-publishers", "orders"]);
+    expect(order("desc")).toEqual(["events", "half", "ghost", "live", "idle", "no-publishers", "orders"]);
   });
 
   it("names the partial rows in the caption and never lists one under Problems", () => {

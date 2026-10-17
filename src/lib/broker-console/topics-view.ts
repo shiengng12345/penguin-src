@@ -63,7 +63,8 @@ export interface TopicsKpis {
   largest: { topic: string; subscription: string; backlog: number } | null;
   /** True when a partial row or a loaded row with unknown backlog could hold a larger one. */
   largestLowerBound: boolean;
-  problems: { noConsumer: number; backlogGrowing: number; topics: number };
+  /** `unknown`: rows whose problems are not asserted (partial, idle, unknown, partitions deleted), so "0 problems" is never read as complete. */
+  problems: { noConsumer: number; backlogGrowing: number; topics: number; unknown: number };
 }
 
 export function computeKpis(views: TopicRowView[]): TopicsKpis {
@@ -80,8 +81,11 @@ export function computeKpis(views: TopicRowView[]): TopicsKpis {
     const max = view.row.metrics!.maxBacklog;
     if (max && (!largest || max.msgBacklog > largest.backlog)) largest = { topic: view.row.fullName, subscription: max.subscription, backlog: max.msgBacklog };
   }
-  // A null maxBacklog is only a known zero when the topic has no subscriptions.
-  const unknownBacklog = loaded.some((view) => !view.row.metrics!.maxBacklog && view.row.metrics!.subscriptions?.length !== 0);
+  // No subscriptions is a known none; otherwise every subscription must have a measured backlog (and a maximum) or the maximum may be understated.
+  const unknownBacklog = loaded.some((view) => {
+    const { subscriptions, maxBacklog } = view.row.metrics!;
+    return subscriptions?.length !== 0 && (!maxBacklog || !subscriptions || subscriptions.some((sub) => sub.msgBacklog === null));
+  });
   return {
     total: views.length,
     loaded: loaded.length,
@@ -96,6 +100,7 @@ export function computeKpis(views: TopicRowView[]): TopicsKpis {
       noConsumer: views.filter((view) => view.problems.includes("noConsumer")).length,
       backlogGrowing: views.filter((view) => view.problems.includes("backlogGrowing")).length,
       topics: views.filter((view) => view.problems.length > 0).length,
+      unknown: views.filter((view) => view.problemsUnknownReason !== null || !carriesMetrics(view.loadState)).length,
     },
   };
 }
@@ -116,14 +121,14 @@ export const SORT_LABEL: Record<TopicsSortColumn, string> = {
 function sortValue(view: TopicRowView, column: TopicsSortColumn): number | bigint | null {
   const metrics = carriesMetrics(view.loadState) ? view.row.metrics : null;
   switch (column) {
-    case "partitions": return view.row.partitioned ? view.row.partitionsListed : 0;
+    case "partitions": return view.row.partitioned ? view.row.partitionsListed : null;
     case "backlog": return view.backlog;
     case "rateIn": return metrics?.msgRateIn ?? null;
     case "rateOut": return metrics?.msgRateOut ?? null;
     case "subscriptions": return metrics?.subscriptions?.length ?? null;
     case "producers": return metrics?.publisherCount ?? null;
     case "consumers": return metrics?.consumerCount ?? null;
-    case "storage": return metrics?.storageSize ? BigInt(metrics.storageSize) : null;
+    case "storage": return metrics?.storageSize && /^\d+$/.test(metrics.storageSize) ? BigInt(metrics.storageSize) : null;
     default: return null;
   }
 }
@@ -144,11 +149,11 @@ export function applyTopicsFilters(views: TopicRowView[], filters: TopicsFilters
   const byName = (a: TopicRowView, b: TopicRowView) => a.row.fullName.localeCompare(b.row.fullName);
   // Metric sorts: rows with a value, then loaded rows without one, then rows
   // that carry no metrics; the last two tiers keep name order in both directions.
-  const tier = (view: TopicRowView, value: unknown) => (value !== null ? 0 : carriesMetrics(view.loadState) ? 1 : 2);
+  const tier = (view: TopicRowView, value: unknown) => (value !== null ? 0 : column === "partitions" || carriesMetrics(view.loadState) ? 1 : 2);
   const sorted = [...filtered].sort((a, b) => {
     if (column === "name") return sign * byName(a, b);
     const va = sortValue(a, column), vb = sortValue(b, column);
-    const ta = metricSort ? tier(a, va) : 0, tb = metricSort ? tier(b, vb) : 0;
+    const ta = tier(a, va), tb = tier(b, vb);
     if (ta !== tb) return ta - tb;
     if (va === null || vb === null || va === vb) return byName(a, b);
     return va < vb ? -sign : sign;
