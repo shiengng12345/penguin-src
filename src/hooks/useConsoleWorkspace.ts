@@ -29,7 +29,7 @@ export type OpenedResult = OpenableResult & { state: "opened" };
 export type ConfirmResult = OpenableResult & { state: "confirmRequired" };
 export type TabStatus =
   | { state: "restored" } | { state: "opening" } | { state: "confirm"; result: ConfirmResult } | { state: "opened"; result: OpenedResult }
-  | { state: "notFound" } | { state: "failed"; message: string } | { state: "gone"; sentence: string };
+  | { state: "notFound"; evidence?: string } | { state: "failed"; message: string; evidence?: string } | { state: "gone"; sentence: string; evidence?: string };
 export interface ConsoleTabView { key: string; target: BrokerTopicRef; tab: WorkspaceTab; scrollTop: number; status: TabStatus }
 
 /** A connection never measured (`unknown`) is usable; any failed check is not. */
@@ -54,10 +54,13 @@ const atRevision = (ref: BrokerTopicRef, connection: BrokerConnection): BrokerTo
 
 function statusOf(envelope: ResultEnvelope<OpenTopicResult>): TabStatus {
   const data = envelope.data;
-  if (!data) return { state: "failed", message: envelope.error?.message ?? "The topic could not be opened." };
+  if (!data) {
+    const error = envelope.error;
+    return { state: "failed", message: error?.message ?? "The topic could not be opened.", evidence: error ? `${error.code}: ${error.message}` : "The broker returned neither a result nor an error." };
+  }
   if (isOpened(data)) return { state: "opened", result: data };
   if (isConfirm(data)) return { state: "confirm", result: data };
-  return { state: "notFound" };
+  return { state: "notFound", evidence: `The broker answered that ${data.fullName} does not exist.` };
 }
 
 interface SessionSlot { started: Promise<string> | null; value: string | null }
@@ -136,7 +139,8 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
       const ref = { tenant: target.tenant, namespace: target.namespace, topic: target.shortName, persistent: target.persistent };
       status = statusOf(await topicQueue.run(key, () => openTopicIpc(current.id, id, ref, confirmed)));
     } catch (error) {
-      status = { state: "failed", message: error instanceof Error ? error.message : String(error) };
+      const message = error instanceof Error ? error.message : String(error);
+      status = { state: "failed", message, evidence: `The open request itself failed: ${message}` };
     }
     // A new session clears every token, so this also drops older-session answers.
     if (openTokens.current.get(key) !== token) {
@@ -325,10 +329,10 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const setScrollTop = useCallback((key: string, scrollTop: number) => updateTab(key, { scrollTop }, "scroll"), [updateTab]);
   /** A topic the broker deleted: its Rust session is ended too (Ruling E5), so
    *  no read permission outlives the topic. */
-  const markGone = useCallback((key: string, sentence: string) => {
+  const markGone = useCallback((key: string, sentence: string, evidence?: string) => {
     const status = statusRef.current[key];
     if (status?.state === "opened" && session.current.value) closeInRust(key, session.current.value, status.result.fullName);
-    setStatus(key, { state: "gone", sentence });
+    setStatus(key, { state: "gone", sentence, evidence });
   }, [closeInRust, setStatus]);
   /** Returns a tab to name-only after Rust refused its session (1e). A stale
    *  session restarts the session and re-opens the tab the user is looking at. */
@@ -340,7 +344,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     const last = restartedAt.current.get(key);
     const at = Date.now();
     if (last !== undefined && at - last < STALE_RESTART_WINDOW_MS) {
-      setStatus(key, { state: "failed", message: "This topic's session keeps expiring; open it again to retry." });
+      setStatus(key, { state: "failed", message: "This topic's session keeps expiring; open it again to retry.", evidence: "The broker refused this topic's session twice within a minute (stale session), so the app stopped re-opening it. Open it again to retry." });
       return;
     }
     restartedAt.current.set(key, at);

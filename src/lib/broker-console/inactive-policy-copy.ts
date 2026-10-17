@@ -105,3 +105,13 @@ export function goneSentence(state: "gone" | "partitionsDeleted", deletedByInact
     ? "Partitions deleted by the broker's inactive-topic policy; the name stays taken."
     : "This topic's partitions no longer exist; only its partitioned metadata remains.";
 }
+
+/** The ⓘ evidence for a gone tab: what the broker reported and whether the
+ *  inactive-topic policy is the known cause (true), ruled out (false) or unknown (null). */
+export function goneEvidence(state: "gone" | "partitionsDeleted", deletedByInactivePolicy: boolean | null): string {
+  const what = state === "gone" ? "The broker reported this topic missing while it was open" : "The broker reported this topic's partitions missing while its partitioned metadata remains";
+  const cause = deletedByInactivePolicy === true ? "The inactive-topic policy deleted it."
+    : deletedByInactivePolicy === false ? "The inactive-topic policy was not the cause."
+      : "Whether the inactive-topic policy deleted it is unknown.";
+  return `${what}. ${cause} Its session was closed and refreshing stopped.`;
+}

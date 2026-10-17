@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { BrokerTopicRef } from "@/lib/broker-workspace";
 import type { ConsoleTabView, TabStatus } from "@/hooks/useConsoleWorkspace";
-import { goneSentence } from "@/lib/broker-console/inactive-policy-copy";
+import { goneEvidence, goneSentence } from "@/lib/broker-console/inactive-policy-copy";
 import { OPEN_CONFIRM } from "@/test/console-fixtures";
 import { OpenConfirmDialog } from "../shell/OpenConfirmDialog";
 import { WorkspaceStates } from "../workspace/WorkspaceStates";
@@ -43,16 +43,26 @@ describe("OpenConfirmDialog (spec §4.2; 1c shell confirm)", () => {
 describe("WorkspaceStates", () => {
   it.each([
     [{ state: "restored" }, "Not opened in this session.", "Open"],
-    [{ state: "notFound" }, "This topic no longer exists.", "Close tab"],
-    [{ state: "failed", message: "Admin request timed out." }, "Admin request timed out.", "Retry"],
-    [{ state: "failed", message: "This topic's session keeps expiring; open it again to retry." }, "This topic's session keeps expiring; open it again to retry.", "Retry"],
-  ] as Array<[TabStatus, string, string]>)("%o says one line, an ⓘ and one action", (status, sentence, action) => {
+    [{ state: "notFound", evidence: "The broker answered NOT_FOUND." }, "This topic no longer exists.", "Close tab"],
+    [{ state: "failed", message: "Admin request timed out.", evidence: "TIMEOUT: no answer in 30 s" }, "Admin request timed out.", "Retry"],
+  ] as Array<[TabStatus, string, string]>)("%o says one line and one action", (status, sentence, action) => {
     const onOpen = vi.fn(), onClose = vi.fn();
     render(<WorkspaceStates tab={tab(status)} onOpen={onOpen} onClose={onClose} />);
     expect(screen.getByText(sentence)).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /details$/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: action }));
     expect(action === "Close tab" ? onClose : onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("shows the real evidence behind ⓘ, and no ⓘ when there is none", () => {
+    const expiring = "This topic's session keeps expiring; open it again to retry.";
+    const { rerender } = render(<WorkspaceStates tab={tab({ state: "failed", message: expiring, evidence: "Rust refused the session twice within 60 s (stale session)." })} onOpen={vi.fn()} onClose={vi.fn()} />);
+    const tip = screen.getByRole("button", { name: /details$/ });
+    expect(tip).toHaveAccessibleDescription("Rust refused the session twice within 60 s (stale session).");
+    expect(tip).not.toHaveAccessibleDescription(/not opened/i);
+    rerender(<WorkspaceStates tab={tab({ state: "failed", message: "x" })} onOpen={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /details$/ })).toBeNull();
+    rerender(<WorkspaceStates tab={tab({ state: "restored" })} onOpen={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: /details$/ })).toBeNull();
   });
 
   it.each([
@@ -61,12 +71,21 @@ describe("WorkspaceStates", () => {
   ] as const)("%s with deleted-by-policy %s renders its sentence, ⓘ and Close tab", (state, verdict) => {
     const sentence = goneSentence(state, verdict);
     const onClose = vi.fn(), onOpen = vi.fn();
-    render(<WorkspaceStates tab={tab({ state: "gone", sentence })} onOpen={onOpen} onClose={onClose} />);
+    render(<WorkspaceStates tab={tab({ state: "gone", sentence, evidence: goneEvidence(state, verdict) })} onOpen={onOpen} onClose={onClose} />);
     expect(screen.getByRole("status")).toHaveTextContent(sentence);
-    expect(screen.getAllByRole("button", { name: /details$/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /details$/ })).toHaveAccessibleDescription(goneEvidence(state, verdict));
     fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
     expect(onClose).toHaveBeenCalledOnce();
     expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("gone and partitionsDeleted evidence differ and state the verdict", () => {
+    expect(goneEvidence("partitionsDeleted", true)).toMatch(/partitions/i);
+    expect(goneEvidence("partitionsDeleted", true)).toMatch(/inactive-topic policy/);
+    expect(goneEvidence("gone", true)).not.toBe(goneEvidence("partitionsDeleted", true));
+    expect(new Set([true, false, null].map((v) => goneEvidence("gone", v))).size).toBe(3);
+    expect(new Set([true, false, null].map((v) => goneEvidence("partitionsDeleted", v))).size).toBe(3);
+    expect(goneEvidence("gone", null)).toMatch(/unknown|not known|could not/i);
   });
 
   it("alerts for a failure and a missing topic, and only reports status otherwise", () => {
@@ -87,7 +106,8 @@ describe("WorkspaceStates", () => {
   it("waits for the confirm dialog without opening anything itself", () => {
     const onOpen = vi.fn();
     render(<WorkspaceStates tab={tab({ state: "confirm", result: OPEN_CONFIRM as never })} onOpen={onOpen} onClose={vi.fn()} />);
-    expect(screen.getByRole("status")).toHaveTextContent("Waiting for your confirmation to open this topic.");
+    expect(screen.getByText("Waiting for your confirmation to open this topic.")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("button", { name: /^(Open|Retry)$/ })).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
   });

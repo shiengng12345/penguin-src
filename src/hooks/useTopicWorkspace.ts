@@ -13,7 +13,7 @@ import type { WorkspaceRequest } from "@penguin/broker-contracts";
 import { getTopicWorkspace } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
 import { pollingDelayMs, pollingDirective } from "@/lib/broker-polling";
-import { goneSentence } from "@/lib/broker-console/inactive-policy-copy";
+import { goneEvidence, goneSentence } from "@/lib/broker-console/inactive-policy-copy";
 import { frequencyMsFor, storedStatsFrequencySecs } from "@/lib/broker-console/series";
 import { topicSessionRefusal } from "@/lib/broker-console/topic-session-refusals";
 import type { ConsoleTabView, UseConsoleWorkspaceResult } from "./useConsoleWorkspace";
@@ -123,7 +123,7 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
       const data = result.data;
       if (data.state !== "observed") {
         halted.current = true;
-        latest.current.controls.markGone(key, goneSentence(data.state, data.deletedByInactivePolicy));
+        latest.current.controls.markGone(key, goneSentence(data.state, data.deletedByInactivePolicy), goneEvidence(data.state, data.deletedByInactivePolicy));
         return;
       }
       attempt.current = 0;

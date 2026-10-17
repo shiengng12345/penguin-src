@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { goneEvidence } from "@/lib/broker-console/inactive-policy-copy";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { parseTopicWorkspace, type ObservedTopicWorkspace } from "@penguin/broker-contracts";
 import { MAX_BROKER_POLLING_SLOTS, resetBrokerPollingBudgetForTests, withBrokerPollingSlot } from "@/lib/broker-polling";
@@ -413,7 +414,7 @@ describe("useTopicWorkspace: gone and refused sessions", () => {
     ipc.respond = () => envelope({ state: "gone", fullName: "persistent://public/p1/orders", deletedByInactivePolicy: true });
     renderHook(() => hook(opened));
     await flush();
-    expect(controls.markGone).toHaveBeenCalledWith("k-orders", "Deleted by the broker's inactive-topic policy.");
+    expect(controls.markGone).toHaveBeenCalledWith("k-orders", "Deleted by the broker's inactive-topic policy.", goneEvidence("gone", true));
     await flush(60_000);
     expect(requests()).toHaveLength(1);
   });
@@ -426,7 +427,7 @@ describe("useTopicWorkspace: gone and refused sessions", () => {
     ipc.respond = () => envelope({ state: "partitionsDeleted", fullName: "persistent://public/p1/orders", deletedByInactivePolicy: verdict });
     renderHook(() => hook(opened));
     await flush();
-    expect(controls.markGone).toHaveBeenCalledWith("k-orders", sentence);
+    expect(controls.markGone).toHaveBeenCalledWith("k-orders", sentence, goneEvidence("partitionsDeleted", verdict));
     await flush(60_000);
     expect(requests()).toHaveLength(1);
   });

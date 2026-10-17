@@ -112,7 +112,7 @@ describe("useConsoleWorkspace", () => {
       expect(result.current.sessionId).toBe("session-2");
       clock += 30_000;
       act(() => result.current.markRestored(key("orders"), "staleSession"));
-      expect(result.current.tabs[0].status).toEqual({ state: "failed", message: "This topic's session keeps expiring; open it again to retry." });
+      expect(result.current.tabs[0].status).toEqual({ state: "failed", message: "This topic's session keeps expiring; open it again to retry.", evidence: "The broker refused this topic's session twice within a minute (stale session), so the app stopped re-opening it. Open it again to retry." });
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(brokerCommands().filter((command) => command === "broker_begin_topic_session")).toHaveLength(2);
       clock += 61_000;
@@ -128,8 +128,8 @@ describe("useConsoleWorkspace", () => {
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
     await act(() => result.current.activateTab(key("orders")));
-    await act(async () => { result.current.markGone(key("orders"), "Deleted by the broker's inactive-topic policy."); });
-    expect(result.current.tabs[0].status).toEqual({ state: "gone", sentence: "Deleted by the broker's inactive-topic policy." });
+    await act(async () => { result.current.markGone(key("orders"), "Deleted by the broker's inactive-topic policy.", "The policy deleted it."); });
+    expect(result.current.tabs[0].status).toEqual({ state: "gone", sentence: "Deleted by the broker's inactive-topic policy.", evidence: "The policy deleted it." });
     await waitFor(() => expect(ipc.calls.filter((call) => call.command === "broker_close_topic")).toHaveLength(1));
     expect(ipc.calls.find((call) => call.command === "broker_close_topic")?.args).toEqual({ sessionId: "session-1", fullName: "persistent://public/p1/orders" });
   });
@@ -210,7 +210,7 @@ describe("useConsoleWorkspace", () => {
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
     await act(() => result.current.activateTab(key("orders")));
     await act(() => result.current.activateTab(key("idle")));
-    expect(result.current.tabs.map((tab) => tab.status)).toEqual([{ state: "notFound" }, { state: "failed", message: "Access denied." }]);
+    expect(result.current.tabs.map((tab) => tab.status)).toEqual([{ state: "notFound", evidence: "The broker answered that persistent://public/p1/orders does not exist." }, { state: "failed", message: "Access denied.", evidence: "FORBIDDEN: Access denied." }]);
   });
 
   it("a stale session answer starts a new session and re-issues that activation once, unconfirmed", async () => {
