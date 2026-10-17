@@ -848,11 +848,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/components/broker/console/console.css` (append)
 
 **Interfaces:**
-- Consumes: `listTenants`, `listNamespaces` (`@/lib/broker-client`, cache-backed non-loading lists); `ConsoleSelect`, `InfoTip`, `MetricValue`; `TopicsKpis` (Task 2); `rateWindowLabel`, `rateValue`, `backlogValue`, `formatDuration`, `BACKLOG_INFO` (1c Task 3); `StatsFrequency`.
+- Consumes: `listTenants`, `listNamespaces` (`@/lib/broker-client`, cache-backed non-loading lists); `ConsoleSelect`, `InfoTip`, `MetricValue`; `TopicsKpis` (Task 2); `rateWindowLabel`, `rateValue`, `backlogValue`, `lowerBoundValue`, `formatDuration`, `BACKLOG_INFO` (1c Task 3); `StatsFrequency`.
 - Produces:
   - `useTopologyOptions(connection: BrokerConnection | null, tenant: string): { tenants: string[]; namespaces: string[]; error: string | null }`.
   - `TopicsHeader({ connection: BrokerConnection; tenant: string; namespace: string; onScope(tenant: string, namespace: string): void; observedAtMs: number | null; nowMs: number; refreshing: boolean; onRefresh(): void; onCreateTopic(): void })`.
-  - `KpiRow({ kpis: TopicsKpis; frequency: StatsFrequency; rateChangedAtMs: number | null; nowMs: number })` — five `article`s labelled `Topics`, `In msg/s`, `Out msg/s`, `Backlog`, `Problems`.
+  - `KpiRow({ kpis: TopicsKpis; frequency: StatsFrequency; rateChangedAtMs: number | null; nowMs: number })` — five `article`s labelled `Topics`, `In msg/s`, `Out msg/s`, `Backlog`, `Problems`. When `kpis.partial > 0` the rate sums and the largest backlog go through `lowerBoundValue` (`≥`, `data-value-state="lowerBound"`; Ledger G2, final review M6).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -924,6 +924,10 @@ describe("KpiRow", () => {
     render(<KpiRow nowMs={0} rateChangedAtMs={null} frequency={{ seconds: 60, assumed: false }} kpis={{ total: 2, loaded: 2, partial: 1, rateIn: 3, rateOut: 1, largest: { topic: "persistent://public/p1/split", subscription: "s", backlog: 9 }, problems: { noConsumer: 0, backlogGrowing: 0, topics: 0 } }} />);
     expect(screen.getByRole("article", { name: "In msg/s" })).toHaveTextContent("1 partial (lower bound)");
     expect(screen.getByRole("article", { name: "Backlog" })).toHaveTextContent("split / s · 1 partial (lower bound)");
+    // Ledger G2: the values themselves are lower bounds, not only the caption.
+    expect(screen.getByRole("article", { name: "In msg/s" }).querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^≥ 3$/);
+    expect(screen.getByRole("article", { name: "Out msg/s" }).querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^≥ 1$/);
+    expect(screen.getByRole("article", { name: "Backlog" }).querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^≥ 9$/);
   });
 });
 ```
@@ -1021,7 +1025,7 @@ Create `src/components/broker/console/topics/KpiRow.tsx`:
 ```tsx
 import type { StatsFrequency } from "@penguin/broker-contracts";
 import type { TopicsKpis } from "@/lib/broker-console/topics-view";
-import { BACKLOG_INFO, backlogValue, formatDuration, rateValue, rateWindowLabel } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogValue, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
 import { MetricValue } from "../primitives/MetricValue";
 
@@ -1032,6 +1036,8 @@ function Card({ name, children }: { name: string; children: React.ReactNode }) {
 export function KpiRow({ kpis, frequency, rateChangedAtMs, nowMs }: { kpis: TopicsKpis; frequency: StatsFrequency; rateChangedAtMs: number | null; nowMs: number }) {
   const coverage = `loaded ${kpis.loaded}/${kpis.total}`;
   const partialNote = kpis.partial ? ` · ${kpis.partial} partial (lower bound)` : "";
+  // Ledger G2: sums that include partly loaded topics are lower bounds ("≥").
+  const bound = (value: DisplayValue) => (kpis.partial ? lowerBoundValue(value) : value);
   const rateCaption = `${rateWindowLabel(frequency)}${rateChangedAtMs === null ? "" : ` · changed ${formatDuration(Math.max(0, nowMs - rateChangedAtMs))} ago`}${partialNote}`;
   const breakdown = [
     kpis.problems.noConsumer ? `${kpis.problems.noConsumer} no consumer` : null,
@@ -1042,10 +1048,10 @@ export function KpiRow({ kpis, frequency, rateChangedAtMs, nowMs }: { kpis: Topi
   return (
     <div className="bc-kpi-row">
       <Card name="Topics"><strong className="bc-kpi-value bc-num">{kpis.total}</strong><small>{coverage}</small></Card>
-      <Card name="In msg/s"><strong className="bc-kpi-value"><MetricValue label="In msg/s" value={rateValue(kpis.rateIn, "No loaded topics")} /></strong><small>{rateCaption}</small></Card>
-      <Card name="Out msg/s"><strong className="bc-kpi-value"><MetricValue label="Out msg/s" value={rateValue(kpis.rateOut, "No loaded topics")} /></strong><small>{rateCaption}</small></Card>
+      <Card name="In msg/s"><strong className="bc-kpi-value"><MetricValue label="In msg/s" value={bound(rateValue(kpis.rateIn, "No loaded topics"))} /></strong><small>{rateCaption}</small></Card>
+      <Card name="Out msg/s"><strong className="bc-kpi-value"><MetricValue label="Out msg/s" value={bound(rateValue(kpis.rateOut, "No loaded topics"))} /></strong><small>{rateCaption}</small></Card>
       <Card name="Backlog">
-        <strong className="bc-kpi-value"><MetricValue label="Largest backlog" value={backlogValue(kpis.largest?.backlog, "No loaded subscription")} /></strong>
+        <strong className="bc-kpi-value"><MetricValue label="Largest backlog" value={bound(backlogValue(kpis.largest?.backlog, "No loaded subscription"))} /></strong>
         <small className="bc-mono">{kpis.largest ? `${shortTopic} / ${kpis.largest.subscription}${partialNote}` : ""}<InfoTip label="Backlog">{BACKLOG_INFO}</InfoTip></small>
       </Card>
       <Card name="Problems">
@@ -1103,11 +1109,11 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/components/broker/console/console.css` (append)
 
 **Interfaces:**
-- Consumes: `TopicRowView`, `PROBLEM_LABEL` (Task 2); `TopicsFilters["sort"]`, `TopicsSortColumn`; `MetricValue`, `StateBadge`, `InfoTip`, `Sparkline`; value helpers; `IDLE_REASON` text from spec.
+- Consumes: `TopicRowView`, `PROBLEM_LABEL` (Task 2); `TopicsFilters["sort"]`, `TopicsSortColumn`; `MetricValue`, `StateBadge`, `InfoTip`, `Sparkline`; value helpers including `lowerBoundValue` (1c Task 3); `IDLE_REASON` text from spec.
 - Produces:
   - `interface GridColumn<T> { id: string; label: string; width: string; align?: "left" | "right"; sortKey?: string; info?: string; render(row: T): ReactNode }`.
   - `ConsoleGrid<T>({ label: string; columns: GridColumn<T>[]; rows: T[]; rowKey(row: T): string; rowHeight: number; sort?: { key: string; direction: "asc" | "desc" }; onSort?(key: string): void; onActivate(row: T): void; empty?: ReactNode })` — `role="table"`, header `role="columnheader"` with `aria-sort`, body rows `role="row"` (focusable, Enter/click activates), virtualised with a jsdom-safe fallback rect.
-  - `TopicsTable({ views: TopicRowView[]; sort: TopicsFilters["sort"]; onSort(column: TopicsSortColumn): void; onOpen(view: TopicRowView): void; onToggleFavorite(view: TopicRowView): void; rowHeight: number })`.
+  - `TopicsTable({ views: TopicRowView[]; sort: TopicsFilters["sort"]; onSort(column: TopicsSortColumn): void; onOpen(view: TopicRowView): void; onToggleFavorite(view: TopicRowView): void; rowHeight: number })` — a `partial` row's metric values go through `lowerBoundValue` (`≥`, `data-value-state="lowerBound"`): they cover only its loaded partitions (Ledger G2, Invariant 6, final review M6).
   - `IDLE_INFO = "Not loaded on the broker; opening it loads it"` (spec §3.2 text).
 
 - [ ] **Step 1: Write the failing tests**
@@ -1173,6 +1179,18 @@ describe("TopicsTable (spec §4.1)", () => {
     expect(bodyRows.length).toBeGreaterThan(5);
     expect(bodyRows.length).toBeLessThan(200);
     expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "5001");
+  });
+
+  it("shows a partly loaded row's metrics as lower bounds (Ledger G2, Invariant 6)", () => {
+    const orders = SUMMARIES.rows.find((row) => row.shortName === "orders")!;
+    const split = { ...orders, fullName: "persistent://public/p1/split", shortName: "split", partitioned: true, partitionsListed: 2, loadState: "partial" as const, metrics: { ...orders.metrics!, partitionsLoaded: 1 } };
+    render(<TopicsTable views={buildRowViews({ ...SUMMARIES, rows: [orders, split] }, new Map(), new Set(), fresh)} sort={sort} onSort={vi.fn()} onOpen={vi.fn()} onToggleFavorite={vi.fn()} rowHeight={36} />);
+    const row = rowFor("persistent://public/p1/split");
+    expect(row).toHaveTextContent("partial 1/2");
+    expect(row).toHaveTextContent("≥ 14");
+    expect(row).not.toHaveTextContent("≈");
+    expect(row.querySelectorAll('[data-value-state="lowerBound"]').length).toBeGreaterThanOrEqual(2);
+    expect(rowFor("persistent://public/p1/orders").querySelector('[data-value-state="lowerBound"]')).toBeNull();
   });
 });
 ```
@@ -1259,7 +1277,7 @@ Create `src/components/broker/console/topics/TopicsTable.tsx`:
 import { Star } from "lucide-react";
 import type { TopicsFilters, TopicsSortColumn } from "@/lib/broker-console/workspace-state";
 import { PROBLEM_LABEL, type TopicRowView } from "@/lib/broker-console/topics-view";
-import { BACKLOG_INFO, backlogValue, bytesValue, carriesMetrics, countValue, rateValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogValue, bytesValue, carriesMetrics, countValue, lowerBoundValue, rateValue, type DisplayValue } from "@/lib/broker-console/values";
 import { ConsoleGrid, type GridColumn } from "../primitives/ConsoleGrid";
 import { MetricValue } from "../primitives/MetricValue";
 import { Sparkline } from "../primitives/Sparkline";
@@ -1296,6 +1314,8 @@ export function TopicsTable({ views, sort, onSort, onOpen, onToggleFavorite, row
   onOpen(view: TopicRowView): void; onToggleFavorite(view: TopicRowView): void; rowHeight: number;
 }) {
   const reason = (view: TopicRowView, key: string) => view.row.unknownReasons[key] ?? "Unknown";
+  // Ledger G2: a partial row's sums cover only its loaded partitions — lower bounds, never complete.
+  const bound = (view: TopicRowView, value: DisplayValue) => (view.loadState === "partial" ? lowerBoundValue(value) : value);
   const columns: GridColumn<TopicRowView>[] = [
     { id: "name", label: "Topic", width: "minmax(240px, 2.4fr)", sortKey: "name", render: (view) => <TopicCell view={view} onToggleFavorite={onToggleFavorite} /> },
     { id: "partitions", label: "Partitions", width: "84px", align: "right", sortKey: "partitions",
@@ -1306,22 +1326,22 @@ export function TopicsTable({ views, sort, onSort, onOpen, onToggleFavorite, row
         if (!m) return null;
         // Ruling F3: zero subscriptions is measured, not an unknown backlog.
         if (m.subscriptions?.length === 0) return <span className="bc-num" data-value-state="noSubscriptions">No subscriptions</span>;
-        return <MetricValue label="Backlog" value={backlogValue(view.backlog, reason(view, "maxBacklog"))} />;
+        return <MetricValue label="Backlog" value={bound(view, backlogValue(view.backlog, reason(view, "maxBacklog")))} />;
       } },
     { id: "trend", label: "Trend", width: "84px", render: (view) => (metricsOf(view) ? <Sparkline label="Backlog trend" samples={view.samples} /> : null) },
     { id: "rateIn", label: "In msg/s", width: "88px", align: "right", sortKey: "rateIn",
-      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="In msg/s" value={rateValue(m.msgRateIn, reason(view, "msgRateIn"))} /> : null; } },
+      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="In msg/s" value={bound(view, rateValue(m.msgRateIn, reason(view, "msgRateIn")))} /> : null; } },
     { id: "rateOut", label: "Out msg/s", width: "88px", align: "right", sortKey: "rateOut",
-      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Out msg/s" value={rateValue(m.msgRateOut, reason(view, "msgRateOut"))} /> : null; } },
+      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Out msg/s" value={bound(view, rateValue(m.msgRateOut, reason(view, "msgRateOut")))} /> : null; } },
     { id: "subscriptions", label: "Subscriptions", width: "104px", align: "right", sortKey: "subscriptions",
-      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Subscriptions" value={countValue(m.subscriptions?.length, reason(view, "subscriptions"))} /> : null; } },
+      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Subscriptions" value={bound(view, countValue(m.subscriptions?.length, reason(view, "subscriptions")))} /> : null; } },
     { id: "connections", label: "Producers / Consumers", width: "128px", align: "right", sortKey: "consumers",
       render: (view) => {
         const m = metricsOf(view);
-        return m ? <span className="bc-pair"><MetricValue label="Producers" value={countValue(m.publisherCount, reason(view, "publisherCount"))} /> / <MetricValue label="Consumers" value={countValue(m.consumerCount, reason(view, "consumerCount"))} /></span> : null;
+        return m ? <span className="bc-pair"><MetricValue label="Producers" value={bound(view, countValue(m.publisherCount, reason(view, "publisherCount")))} /> / <MetricValue label="Consumers" value={bound(view, countValue(m.consumerCount, reason(view, "consumerCount")))} /></span> : null;
       } },
     { id: "storage", label: "Storage", width: "96px", align: "right", sortKey: "storage",
-      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Storage" value={bytesValue(m.storageSize, reason(view, "storageSize"))} /> : null; } },
+      render: (view) => { const m = metricsOf(view); return m ? <MetricValue label="Storage" value={bound(view, bytesValue(m.storageSize, reason(view, "storageSize")))} /> : null; } },
   ];
   return (
     <ConsoleGrid label="Topics" columns={columns} rows={views} rowKey={(view) => view.row.fullName} rowHeight={rowHeight}
@@ -1353,7 +1373,7 @@ Append to `console.css`:
 - [ ] **Step 4: Run to verify pass**
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/topics-table.test.tsx`
-Expected: PASS (3 tests).
+Expected: PASS (4 tests; counts are advisory, Ruling C2).
 
 - [ ] **Step 5: Commit**
 
@@ -1436,7 +1456,8 @@ describe("TopicsPage", () => {
     await flush();
     expect(ipc.calls.at(-1)?.command).toBe("broker_open_topic");
     expect(ipc.calls.filter((call) => ipcLoadClass(call.command) === "loading")).toEqual([]);
-    expect(ipc.calls.every((call) => ["local", "nonLoading"].includes(ipcLoadClass(call.command)))).toBe(true);
+    // Persistence (`db_*` app_kv) is not a Broker command and is `unclassified`; classify the broker_* calls only.
+    expect(ipc.calls.filter((call) => call.command.startsWith("broker_")).every((call) => ["local", "nonLoading"].includes(ipcLoadClass(call.command)))).toBe(true);
   });
 
   it("an_unavailable_snapshot_renders_names_only_with_one_sentence", async () => {
@@ -1652,14 +1673,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `src/lib/broker-console/__tests__/subscription-ranking.test.ts`, `src/components/broker/console/__tests__/subscriptions-page.test.tsx`
 
 **Interfaces:**
-- Consumes: `TopicSummaries`, `SummarySubscription`, `TopicSummaryRow`; `effectiveLoadState`, `carriesMetrics`, `snapshotAgeMs`, `formatDuration`, value helpers; `isGrowing`, `BacklogSample`, `subscriptionSampleKey` (`topics-view.ts`, Tasks 1–2); `ConsoleGrid`; `UseConsoleWorkspaceResult`; `UseTopicSummariesResult`.
+- Consumes: `TopicSummaries`, `SummarySubscription`, `TopicSummaryRow`; `effectiveLoadState`, `carriesMetrics`, `snapshotAgeMs`, `formatDuration`, value helpers including `lowerBoundValue`; `isGrowing`, `BacklogSample`, `subscriptionSampleKey` (`topics-view.ts`, Tasks 1–2); `ConsoleGrid`; `UseConsoleWorkspaceResult`; `UseTopicSummariesResult`.
 - Produces:
   - `type SubscriptionStatus = "red" | "amber" | "green"`.
   - `subscriptionStatus(input: { subscription: SummarySubscription; growing: boolean; ageMs: number | null; thresholdMs: number; blocked: boolean | null }): { status: SubscriptionStatus; reasons: string[] }` — red only for a measured block; amber for no consumers with backlog > 0, growing backlog, or a measured age above the threshold; a non-zero backlog alone is never red; an unmeasured age never decides.
   - `interface RankedSubscription { key: string; topic: TopicSummaryRow; subscription: SummarySubscription; status: SubscriptionStatus; reasons: string[]; samples: BacklogSample[] }`.
   - `rankSubscriptions(summaries: TopicSummaries, subscriptionSamples: ReadonlyMap<string, BacklogSample[]>, nowMs: number, thresholdMs: number): { rows: RankedSubscription[]; loadedTopics: number; totalTopics: number; ageMeasured: number }`.
   - `subscriptionsCaption(result: { rows: RankedSubscription[]; loadedTopics: number; totalTopics: number; ageMeasured: number }, snapshotAge: number | null): string` — `"Loaded X/Y topics · snapshot Ns old · age measured M/N"` (the age part only while some rows lack it).
-  - `SubscriptionsPage({ workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; nowMs: number })`.
+  - `SubscriptionsPage({ workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; nowMs: number })` — a subscription of a `partial` topic shows its backlog, out rate and consumer count through `lowerBoundValue` (`≥`, `data-value-state="lowerBound"`; Ledger G2, final review M6).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1773,6 +1794,20 @@ describe("SubscriptionsPage (spec §4.5)", () => {
     expect(screen.getAllByText("Nothing to rank: this credential cannot read the broker's stats snapshot.")).toHaveLength(1);
     expect(screen.getAllByRole("row").filter((row) => row.hasAttribute("data-topic"))).toHaveLength(0);
   });
+
+  it("shows a partly loaded topic's subscription metrics as lower bounds (Ledger G2)", async () => {
+    const partial: TopicSummaries = {
+      ...structuredClone(SUMMARIES),
+      rows: SUMMARIES.rows.map((row) => (row.shortName === "orders" ? { ...row, partitioned: true, partitionsListed: 2, loadState: "partial" as const, metrics: { ...row.metrics!, partitionsLoaded: 1 } } : row)),
+    };
+    ipc.handlers.broker_get_topic_summaries = () => envelope(partial);
+    render(<Harness />);
+    await flush();
+    const billing = screen.getAllByRole("row").filter((row) => row.hasAttribute("data-topic")).find((row) => row.textContent?.includes("billing"))!;
+    expect(billing).toHaveTextContent("≥ 14");
+    expect(billing).not.toHaveTextContent("≈");
+    expect(billing.querySelectorAll('[data-value-state="lowerBound"]').length).toBeGreaterThanOrEqual(2);
+  });
 });
 ```
 
@@ -1846,7 +1881,7 @@ import type { UseConsoleWorkspaceResult } from "@/hooks/useConsoleWorkspace";
 import type { UseTopicSummariesResult } from "@/hooks/useTopicSummaries";
 import { parseBrokerFullTopicName } from "@/lib/broker-workspace";
 import { rankSubscriptions, subscriptionsCaption, type RankedSubscription } from "@/lib/broker-console/subscription-ranking";
-import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, rateValue, snapshotAgeMs } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, lowerBoundValue, rateValue, snapshotAgeMs, type DisplayValue } from "@/lib/broker-console/values";
 import type { WorkspaceTab } from "@/lib/broker-console/workspace-state";
 import { ConsoleGrid, type GridColumn } from "../primitives/ConsoleGrid";
 import { InfoTip } from "../primitives/InfoTip";
@@ -1868,16 +1903,18 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
     if (target) void workspace.openTopic(target, { tab });
   };
   const snapshot = summaries.data?.snapshot;
+  // Ledger G2: a partly loaded topic's subscription figures cover only its loaded partitions.
+  const bound = (row: RankedSubscription, value: DisplayValue) => (row.topic.loadState === "partial" ? lowerBoundValue(value) : value);
   const columns: GridColumn<RankedSubscription>[] = [
     { id: "topic", label: "Topic", width: "minmax(160px, 1.4fr)", render: (row) => <span className="bc-mono" title={row.topic.fullName}>{row.topic.shortName}</span> },
     { id: "subscription", label: "Subscription", width: "minmax(140px, 1.2fr)", render: (row) => <span className="bc-mono">{row.subscription.name}</span> },
     { id: "type", label: "Type", width: "90px", render: (row) => subTypeLabel(row) },
-    { id: "backlog", label: "Backlog", width: "100px", align: "right", info: BACKLOG_INFO, render: (row) => <MetricValue label="Backlog" value={backlogValue(row.subscription.msgBacklog)} /> },
+    { id: "backlog", label: "Backlog", width: "100px", align: "right", info: BACKLOG_INFO, render: (row) => <MetricValue label="Backlog" value={bound(row, backlogValue(row.subscription.msgBacklog))} /> },
     { id: "trend", label: "Trend", width: "84px", render: (row) => <Sparkline label="Backlog trend" samples={row.samples} /> },
     { id: "age", label: "Oldest unconsumed", width: "120px", align: "right", render: () => <MetricValue label="Oldest unconsumed" value={{ kind: "unavailable", reason: NOT_MEASURED_REASON }} /> },
-    { id: "out", label: "Out msg/s", width: "88px", align: "right", render: (row) => <MetricValue label="Out msg/s" value={rateValue(row.subscription.msgRateOut)} /> },
+    { id: "out", label: "Out msg/s", width: "88px", align: "right", render: (row) => <MetricValue label="Out msg/s" value={bound(row, rateValue(row.subscription.msgRateOut))} /> },
     { id: "unacked", label: "Delivered-not-acked", width: "130px", align: "right", render: () => <MetricValue label="Delivered-not-acked" value={{ kind: "unavailable", reason: NOT_MEASURED_REASON }} /> },
-    { id: "consumers", label: "Consumers", width: "90px", align: "right", render: (row) => <MetricValue label="Consumers" value={countValue(row.subscription.consumerCount, "The snapshot omits this subscription's consumers.")} /> },
+    { id: "consumers", label: "Consumers", width: "90px", align: "right", render: (row) => <MetricValue label="Consumers" value={bound(row, countValue(row.subscription.consumerCount, "The snapshot omits this subscription's consumers."))} /> },
     { id: "status", label: "Status", width: "minmax(160px, 1.2fr)", render: (row) => (
       <span className="bc-status-cell">
         <StateBadge tone={TONE[row.status]}>{row.status === "green" ? "ok" : row.status === "amber" ? "warning" : "blocked"}</StateBadge>
@@ -1922,7 +1959,7 @@ Append to `console.css`:
 - [ ] **Step 4: Run to verify pass**
 
 Run: `pnpm test:ui -- src/lib/broker-console/__tests__/subscription-ranking.test.ts src/components/broker/console/__tests__/subscriptions-page.test.tsx`
-Expected: PASS (6 tests).
+Expected: PASS (7 tests; counts are advisory, Ruling C2).
 
 - [ ] **Step 5: Commit**
 
@@ -1949,7 +1986,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: `listTenants`, `listNamespaces` (`@/lib/broker-client`); `listTopicNames`, `findTopic` (1c Task 1); `parseTopicUri` (Task 2); `parseBrokerFullTopicName`; `Dialog`, `DialogContent`, `DialogTitle` (`@/components/ui/dialog`); `UseConsoleWorkspaceResult`, `UseTopicSummariesResult`.
 - Produces:
   - `MAX_INDEXED_NAMESPACES = 100`, `NAME_INDEX_TTL_MS = 300_000`; `useNamespaceNameIndex(connection: BrokerConnection | null, enabled: boolean, current: { tenant: string; namespace: string } | null): { names: TopicName[]; warming: boolean; namespacesIndexed: number; error: string | null }` — name-only, cached per connection identity; a **complete** index is reused for five minutes (so a topic created elsewhere appears after at most one TTL), while a failed or partial build (a list error, or a list carrying a coverage warning) is shown with one sentence and **never cached**, so the next palette open retries (review 1d M5).
-  - `ConsolePalette({ workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; onClose(): void; onRefresh(): void })` — `Dialog` labelled `Broker command palette`, input `role="combobox"` labelled `Search topics and commands`, results `role="listbox"`.
+  - `ConsolePalette({ workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; onClose(): void; onRefresh(): void })` — `Dialog` labelled `Broker command palette`, input `role="combobox"` labelled `Search topics and commands`, results `role="listbox"`. The palette is a modal `Dialog` (`aria-modal="true"`): Escape closes it alone, because 1c's drawer and open confirm yield Escape to any modal dialog (final review I2/M8).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1957,11 +1994,14 @@ Create `src/components/broker/console/__tests__/console-palette.test.tsx`:
 
 ```tsx
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 import { ipcLoadClass } from "@/lib/broker-console/ipc-classes";
-import { CONNECTION, defaultHandlers, envelope } from "@/test/console-fixtures";
+import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
+import { CONNECTION, OPEN_CONFIRM, defaultHandlers, envelope } from "@/test/console-fixtures";
+import { ConsoleDrawer } from "../primitives/ConsoleDrawer";
+import { OpenConfirmDialog } from "../shell/OpenConfirmDialog";
 
 const ipc = vi.hoisted(() => ({ calls: [] as Array<{ command: string; args: Record<string, unknown> }>, handlers: {} as Record<string, (args: Record<string, unknown>) => unknown> }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: async (command: string, args: Record<string, unknown> = {}) => { ipc.calls.push({ command, args }); return ipc.handlers[command](args); } }));
@@ -2022,7 +2062,8 @@ describe("ConsolePalette (spec §3)", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     await flush();
     expect(ipc.calls.at(-1)).toMatchObject({ command: "broker_open_topic", args: { tenant: "other", namespace: "ns", topic: "known" } });
-    expect(ipc.calls.every((call) => ["local", "nonLoading"].includes(ipcLoadClass(call.command)))).toBe(true);
+    // Persistence (`db_*` app_kv) is not a Broker command and is `unclassified`; classify the broker_* calls only.
+    expect(ipc.calls.filter((call) => call.command.startsWith("broker_")).every((call) => ["local", "nonLoading"].includes(ipcLoadClass(call.command)))).toBe(true);
   });
 
   it("a palette reopened while the index is warming sees the build finish (re-review R2)", async () => {
@@ -2040,6 +2081,36 @@ describe("ConsolePalette (spec §3)", () => {
     expect(screen.queryByText(/Indexing other namespaces/)).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Search topics and commands" }), { target: { value: "paym" } });
     expect(screen.getByRole("option", { name: /persistent:\/\/public\/default\/payments/ })).toBeInTheDocument();
+  });
+
+  it("Escape closes only the palette: an open drawer and a pending open confirm stay (final review M8)", async () => {
+    // 1c's drawer and confirm yield Escape to any [aria-modal="true"] dialog (final review I2);
+    // the palette is a modal Dialog opened after them, the order a real session has.
+    const onCancel = vi.fn();
+    const pending = { key: "idle", tab: "overview", scrollTop: 0, status: { state: "confirm", result: OPEN_CONFIRM },
+      target: { connectionId: "c1", configVersion: 1, environmentFingerprint: "fp-1", fullName: "persistent://public/p1/idle", tenant: "public", namespace: "p1", shortName: "idle", persistent: true } } as ConsoleTabView;
+    function Layers() {
+      const [drawer, setDrawer] = useState(true);
+      const [palette, setPalette] = useState(false);
+      const closeDrawer = useCallback(() => setDrawer(false), []);
+      return (
+        <div className="broker-console">
+          <button type="button" onClick={() => setPalette(true)}>Palette</button>
+          <OpenConfirmDialog pending={pending} onConfirm={vi.fn()} onCancel={onCancel} />
+          <ConsoleDrawer open={drawer} title="Send to orders" expanded={false} onExpandedChange={vi.fn()} onClose={closeDrawer}>Body</ConsoleDrawer>
+          {palette && <Harness />}
+        </div>
+      );
+    }
+    render(<Layers />);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Palette" }));
+    await flush();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Search topics and commands" }), { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole("alertdialog", { name: "Open idle?" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Send to orders" })).toBeInTheDocument();
   });
 
   it("a failed index is shown once and retried on the next open, never cached", async () => {
@@ -2263,7 +2334,7 @@ The palette dialog is rendered inside `.broker-console` by its owner (Plan 1e) s
 - [ ] **Step 4: Run to verify pass**
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/console-palette.test.tsx`
-Expected: PASS (4 tests).
+Expected: PASS (5 tests; counts are advisory, Ruling C2).
 
 - [ ] **Step 5: Commit**
 

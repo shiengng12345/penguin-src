@@ -550,7 +550,8 @@ describe("SendDrawer (spec §4.3)", () => {
 
   it("an unknown load state and an unreadable policy still state the consequence", () => {
     render(<Harness initial={ref("elsewhere")} loadState={null} policy={{ status: "forbidden", reason: "Namespace inactive-topic policy unreadable (Forbidden: denied)" }} />);
-    expect(screen.getByText(/The broker may delete this topic, and the message you send, after it has no subscriptions and no producers \(policy unknown\)\./)).toBeInTheDocument();
+    // Ruling H2: an unread policy names no condition, the open confirm's neutral wording (1c sendConsequence).
+    expect(screen.getByText(/The broker may delete this topic, and the message you send, if its inactive-topic policy deletes inactive topics \(policy unknown\)\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Policy: details" })).toBeInTheDocument();
   });
 
@@ -1007,6 +1008,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Files:**
 - Create: `src/lib/broker-console/schema-reader.ts`, `src/lib/broker-console/__tests__/schema-reader.test.ts`
 - Create: `src/components/broker/console/SwitchConnectionDialog.tsx`
+- Modify: `src/components/broker/console/console.css` (append `.bc-modal`)
 - Modify (replace contents): `src/components/broker/console/BrokerConsolePage.tsx`
 - Modify: `src/components/broker/console/__tests__/broker-console-page.test.tsx` (persistence mock)
 - Create: `src/components/broker/console/__tests__/console-send-host.test.tsx`
@@ -1015,7 +1017,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: `useBrokerPlayground`, `BrokerPlaygroundOptions` (Task 1); `SendDrawer` (Task 3); `targetLoadState` (Task 2); `getTopicWorkspace`, `getCreateTopicPolicy` (1c Task 1); everything `BrokerConsolePage` consumed in Plan 1e.
 - Produces:
   - `workspaceSchemaReader(read: () => { tabs: ConsoleTabView[]; sessionId: string | null }): (target: BrokerTopicRef) => Promise<ObserveValue<SchemaObservationDto>>` — reads only through `broker_get_topic_workspace` with `{ ageScope: "notMeasured", internalStats: false, inactivePolicy: false, observe: { schemaCapabilityKnown: true, latestSchema: true } }` for a tab opened in this session; otherwise rejects with `"Open this topic to check its schema."` and issues nothing.
-  - `SwitchConnectionDialog({ from: string; to: string; count: number; onStay(): void; onSwitch(): void })` — dialog `Switch to <to>?`, `Stay` first.
+  - `SwitchConnectionDialog({ from: string; to: string; count: number; onStay(): void; onSwitch(): void })` — dialog `Switch to <to>?`, `Stay` first; its `DialogContent` uses `.bc-modal`, never 1c's `.bc-confirm` (the non-modal open confirm's absolutely positioned, amber-bordered class, which would override the dialog's layout — final review M12).
+  - CSS `.bc-modal`, `.bc-modal-sentence` — the console's small modal dialogs (Switch connection here; Discard changes and Delete connection in Task 6).
   - `export type BrokerNavigationGuard = (continuation: () => void) => void` from `BrokerConsolePage.tsx`.
   - `BrokerConsolePage({ onClose(): void; onRegisterExitGuard?(guard: BrokerNavigationGuard | null): void })` — the Plan 1e `render*` slots are removed; the console renders its own drawer (Task 3), create dialog (Task 5) and Connections page (Task 6).
   - Rules: the send controller lives for the console's lifetime, so a draft survives closing the drawer (Task 8 extends this to the app session, so it also survives leaving the module — ruling P4); the drawer target persists until the connection identity changes; the consequence uses the opened tab's open-rule policy, otherwise the non-loading before-open policy (`broker_get_create_topic_policy`); switching connection with unsent drafts or a pending confirmation asks once.
@@ -1274,9 +1277,9 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 export function SwitchConnectionDialog({ from, to, count, onStay, onSwitch }: { from: string; to: string; count: number; onStay(): void; onSwitch(): void }) {
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onStay(); }}>
-      <DialogContent className="bc-confirm" aria-label={`Switch to ${to}?`} onClose={onStay}>
+      <DialogContent className="bc-modal" aria-label={`Switch to ${to}?`} onClose={onStay}>
         <DialogTitle>Switch to {to}?</DialogTitle>
-        <p className="bc-confirm-sentence">{count === 1 ? `An unsent draft stays with ${from}.` : `${count} unsent drafts stay with ${from}.`}</p>
+        <p className="bc-modal-sentence">{count === 1 ? `An unsent draft stays with ${from}.` : `${count} unsent drafts stay with ${from}.`}</p>
         <div className="bc-confirm-actions">
           <button type="button" className="bc-button" onClick={onStay}>Stay</button>
           <button type="button" className="bc-button" data-variant="primary" onClick={onSwitch}>Switch</button>
@@ -1285,6 +1288,15 @@ export function SwitchConnectionDialog({ from, to, count, onStay, onSwitch }: { 
     </Dialog>
   );
 }
+```
+
+Append to `src/components/broker/console/console.css`:
+
+```css
+/* Small modal dialogs (Switch connection, Discard changes, Delete connection). Never .bc-confirm:
+   that is 1c's non-modal open confirm (absolute, amber border), final review M12. */
+.bc-modal { display: flex; flex-direction: column; gap: 10px; max-width: 520px; background: var(--bc-panel); color: var(--bc-text); border-color: var(--bc-line); }
+.bc-modal-sentence { font-size: 13px; line-height: 1.5; margin: 0; }
 ```
 
 Replace the contents of `src/components/broker/console/BrokerConsolePage.tsx` with:
@@ -1314,7 +1326,8 @@ import { ConsoleTopBar } from "./shell/ConsoleTopBar";
 import { SubscriptionsPage } from "./subscriptions/SubscriptionsPage";
 import { SwitchConnectionDialog } from "./SwitchConnectionDialog";
 import { TopicsPage } from "./topics/TopicsPage";
-import { TopicTabStrip } from "./workspace/TopicTabStrip";
+import { ConsoleWorkspacePanel, ConsoleWorkspaceTabs } from "./shell/ConsoleWorkspaceTabs";
+import { OpenConfirmDialog } from "./shell/OpenConfirmDialog";
 import { TopicWorkspace } from "./workspace/TopicWorkspace";
 
 export type BrokerNavigationGuard = (continuation: () => void) => void;
@@ -1403,12 +1416,13 @@ export function BrokerConsolePage({ onClose, onRegisterExitGuard }: { onClose():
         onSelectConnection={selectConnection} onRetry={() => void workspace.reconnect()}
         onDiagnostics={() => navigate("connections")} onPalette={() => setPalette(true)} onHome={() => requestNavigation(onClose)} />}>
       {workspace.destination === "topics" && workspace.tabs.length > 0 && (
-        <TopicTabStrip tabs={workspace.tabs} activeKey={workspace.workspaceVisible ? workspace.activeTab?.key ?? null : null}
+        <ConsoleWorkspaceTabs tabs={workspace.tabs} activeKey={workspace.workspaceVisible ? workspace.activeTab?.key ?? null : null}
           onActivate={(key) => void workspace.activateTab(key)} onClose={workspace.closeTab} onShowList={workspace.showTopicList} />
       )}
       {workspace.destination === "topics" && (workspace.workspaceVisible && workspace.activeTab
-        ? <TopicWorkspace workspace={workspace} runtime={runtime} nowMs={nowMs} onSend={openSend} />
+        ? <ConsoleWorkspacePanel activeKey={workspace.activeTab.key}><TopicWorkspace workspace={workspace} runtime={runtime} nowMs={nowMs} onSend={openSend} /></ConsoleWorkspacePanel>
         : <TopicsPage workspace={workspace} summaries={summaries} nowMs={nowMs} />)}
+      {workspace.destination === "topics" && <OpenConfirmDialog pending={workspace.pendingConfirm} onConfirm={(key) => void workspace.confirmOpen(key)} onCancel={workspace.cancelOpen} />}
       {workspace.destination === "subscriptions" && <SubscriptionsPage workspace={workspace} summaries={summaries} nowMs={nowMs} />}
       {workspace.destination === "connections" && <BrokerConnections {...connections} setActive={selectConnection} onRegisterNavigationGuard={registerGuard} />}
       {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} />}
@@ -1430,7 +1444,7 @@ Expected: PASS (2 + 5 + 3 tests).
 
 ```bash
 git add src/lib/broker-console/schema-reader.ts src/lib/broker-console/__tests__/schema-reader.test.ts \
-  src/components/broker/console/SwitchConnectionDialog.tsx src/components/broker/console/BrokerConsolePage.tsx \
+  src/components/broker/console/SwitchConnectionDialog.tsx src/components/broker/console/BrokerConsolePage.tsx src/components/broker/console/console.css \
   src/components/broker/console/__tests__/console-send-host.test.tsx src/components/broker/console/__tests__/broker-console-page.test.tsx
 git commit -m "feat(broker-ui): console-owned send controller, drawer host and connection-switch guard
 
@@ -2628,9 +2642,9 @@ export function ConnectionsPage({ controller, nowMs, ageThresholdMs, onSetAgeThr
         {error && <p className="bc-sentence" data-tone="red" role="alert">{error}</p>}
       </section>
       <Dialog open={discardOpen} onOpenChange={(open) => { if (!open) keepEditing(); }}>
-        <DialogContent className="bc-confirm" aria-label="Discard connection changes?" onClose={keepEditing}>
+        <DialogContent className="bc-modal" aria-label="Discard connection changes?" onClose={keepEditing}>
           <DialogTitle>Discard connection changes?</DialogTitle>
-          <p className="bc-confirm-sentence">Unsaved fields and credentials are discarded; nothing was saved.</p>
+          <p className="bc-modal-sentence">Unsaved fields and credentials are discarded; nothing was saved.</p>
           <div className="bc-confirm-actions">
             <button type="button" className="bc-button" onClick={keepEditing}>Keep editing</button>
             <button type="button" className="bc-button" data-variant="primary" onClick={discard}>Discard changes</button>
@@ -2638,9 +2652,9 @@ export function ConnectionsPage({ controller, nowMs, ageThresholdMs, onSetAgeThr
         </DialogContent>
       </Dialog>
       <Dialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open && !pending) setDeleteTarget(null); }}>
-        <DialogContent className="bc-confirm" aria-label="Delete connection" onClose={() => { if (!pending) setDeleteTarget(null); }}>
+        <DialogContent className="bc-modal" aria-label="Delete connection" onClose={() => { if (!pending) setDeleteTarget(null); }}>
           <DialogTitle>Delete connection</DialogTitle>
-          <p className="bc-confirm-sentence">Delete {deleteTarget?.name}? Its keychain entries are removed too.</p>
+          <p className="bc-modal-sentence">Delete {deleteTarget?.name}? Its keychain entries are removed too.</p>
           <div className="bc-confirm-actions">
             <button type="button" className="bc-button" disabled={pending} onClick={() => setDeleteTarget(null)}>Cancel</button>
             <button type="button" className="bc-button" data-variant="danger" disabled={pending}
@@ -2750,6 +2764,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/App.tsx` (one import), `src/lib/broker-client.ts`, `src/lib/__tests__/broker-client.test.tsx`
 - Modify: `src/components/layout/__tests__/Header.test.tsx` (it imports the deleted `workspace/BrokerConnections`; review 1f I4)
 - Rewrite: `src/lib/broker-console/ipc-classes.ts`, `src/lib/broker-console/__tests__/ipc-classes.test.ts`
+- Modify: `src/lib/broker-phase-d.ts`, `src/lib/broker-console/status-indicators.ts`, `src/lib/broker-console/__tests__/status-indicators.test.ts` (one evidence-freshness rule, Ruling C7, final review M9)
 - Modify: `src-tauri/src/lib.rs` (unregister five commands)
 - Delete (59 source files): `src/components/broker/{AnomalyPanel,BrokerDeveloperTab,BrokerMetricCurve,BrokerOverviewTab,BrokerSendTab,BrokerTopicsTab,ConnectionActions,ConnectionTable,ConsumerTable,DeliveryNotice,SubscriptionTable,TopicDetailPanel,TopicObserveSections,TopicTable,TopologyTree}.tsx`, `src/components/broker/{broker-panel-styles,broker-value}.ts`, `src/components/broker/broker-workspace.css`, `src/components/broker/styles/{connections,dialogs,evidence-pages,explorer,foundation,inspector,playground}.css`, `src/components/broker/workspace/{BrokerCapturedDiagnostic,BrokerCommandPalette,BrokerConnectionEvidence,BrokerConnectionSwitcher,BrokerConnections,BrokerDashboard,BrokerDiagnostics,BrokerEmptyState,BrokerExplorer,BrokerLegacyInspector,BrokerMessageAvailability,BrokerPlayground,BrokerPreparedPreview,BrokerRawEvidence,BrokerResourceTree,BrokerSendReceipt,BrokerShortcutHelp,BrokerSidebarContent,BrokerSplitView,BrokerStatus,BrokerTopicDiagnostic,BrokerTopicInspector,BrokerTopicMenu,BrokerTopicMetrics,BrokerTopicTabs,BrokerWorkspaceShell}.tsx`, `src/components/broker/workspace/BrokerResourceEvidence.ts`, `src/hooks/{useBrokerExplorer,useBrokerMetricSeries,useBrokerOverview,useBrokerTopology,useBrokerWorkspace,useTopicDetail}.ts`, `src/lib/broker-shortcuts.ts`
 - Delete (27 tests): `src/components/broker/__tests__/{AnomalyPanel,BrokerConnectionEvidence,BrokerConnections,BrokerDeveloperTab,BrokerMessageAvailability,BrokerMetricCurve,BrokerOverviewTab,BrokerSendTab,BrokerSplitView,BrokerTopicMetrics,BrokerTopicsTab,BrokerTopicsTab.wiring,BrokerWorkspaceShell,ConnectionTable,DeliveryNotice,SubscriptionTable,TopicDetailPanel,TopicObserveSections,TopicTable,TopologyTree}.test.tsx`, `src/components/broker/__tests__/broker-value.test.tsx`, `src/hooks/__tests__/{useBrokerExplorer,useBrokerOverview,useBrokerTopology,useBrokerWorkspace,useTopicDetail}.test.tsx`, `src/lib/__tests__/broker-shortcuts.test.ts`
@@ -2762,6 +2777,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `BrokerPage({ onClose(): void; onRegisterExitGuard?(guard: BrokerNavigationGuard | null): void })` — unchanged contract for `App.tsx`; `export type { BrokerNavigationGuard }`.
   - `BROKER_IPC_LOAD_CLASS` lists exactly the registered broker commands; the only `loading` entry is `broker_get_topic_workspace`.
   - `src/lib/broker-client.ts` no longer exports `listTopics`, `listNonPersistentTopics`, `getTopicDetail`, `getTopicDetailObserve` or `getOverview`.
+  - One evidence-freshness rule (Ruling C7): `broker-phase-d` survives the cutover (Connections, Task 6), so its `CAPABILITY_EVIDENCE_TTL_MS` becomes a re-export of 1c's `EVIDENCE_TTL_MS` (`status-indicators.ts`) instead of a second literal.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -3078,7 +3094,55 @@ git rm -q e2e/subscription-table-harness.html e2e/subscription-table-harness.tsx
 Run: `ls src/components/broker src/components/broker/workspace`
 Expected: `BrokerPage.tsx  ConnectionForm.tsx  __tests__  console  workspace` and `BrokerControls.tsx  BrokerMessageEditor.tsx  BrokerMessageOptions.tsx  BrokerSendHistory.tsx  BrokerTemplateMenu.tsx`.
 
-- [ ] **Step 7: Run to verify pass**
+- [ ] **Step 7: One evidence-freshness rule (Ruling C7, final review M9)**
+
+`src/lib/broker-phase-d.ts` survives the cutover, so its 15-minute literal and 1c's `EVIDENCE_TTL_MS` would be two rules. In `src/lib/broker-console/__tests__/status-indicators.test.ts` add `import fs from "node:fs";` and `import path from "node:path";` above the `vitest` import, and replace the test `keeps the local evidence TTL equal to the old workspace's until the 1f cutover` with:
+
+```ts
+  it("has one evidence-freshness rule after the cutover (Ruling C7)", () => {
+    expect(CAPABILITY_EVIDENCE_TTL_MS).toBe(EVIDENCE_TTL_MS);
+    const phaseD = fs.readFileSync(path.resolve(__dirname, "../../broker-phase-d.ts"), "utf8");
+    expect(phaseD).toMatch(/export const CAPABILITY_EVIDENCE_TTL_MS = EVIDENCE_TTL_MS;/);
+    expect(phaseD).not.toMatch(/CAPABILITY_EVIDENCE_TTL_MS\s*=\s*\d/);
+  });
+```
+
+Run: `rtk proxy npx vitest run src/lib/broker-console/__tests__/status-indicators.test.ts`
+Expected: FAIL — `broker-phase-d.ts` still declares `CAPABILITY_EVIDENCE_TTL_MS = 15 * 60 * 1000`.
+
+In `src/lib/broker-phase-d.ts`, directly after the type-import block that ends `  SendTopic,\n} from "@penguin/broker-contracts";`, add
+
+```ts
+import { EVIDENCE_TTL_MS } from "@/lib/broker-console/status-indicators";
+```
+
+and replace `export const CAPABILITY_EVIDENCE_TTL_MS = 15 * 60 * 1000;` with
+
+```ts
+// One evidence-freshness rule (Ruling C7): the console's status indicators own it.
+export const CAPABILITY_EVIDENCE_TTL_MS = EVIDENCE_TTL_MS;
+```
+
+(`status-indicators.ts` imports only `@penguin/broker-contracts` types, so there is no cycle.) In `src/lib/broker-console/status-indicators.ts` replace the header comment lines
+
+```ts
+// The evidence-freshness rule (15 min TTL) deliberately duplicates the old
+// workspace's logic; it is replaced at the Plan 1f cutover (ruling C7), so
+// this module does not import the old broker-phase-d module.
+```
+
+with
+
+```ts
+// The evidence-freshness rule (15 min TTL) is defined here once;
+// broker-phase-d's CAPABILITY_EVIDENCE_TTL_MS re-exports it (ruling C7, Plan
+// 1f cutover), so there is one rule.
+```
+
+Run: `rtk proxy npx vitest run src/lib/broker-console/__tests__/status-indicators.test.ts`
+Expected: PASS.
+
+- [ ] **Step 8: Run to verify pass**
 
 Run: `pnpm -F @penguin/broker-contracts build && pnpm test:ui -- src/lib/broker-console/__tests__/ipc-classes.test.ts src/components/broker/__tests__/broker-page.test.tsx src/lib/__tests__/broker-client.test.tsx src/components/layout/__tests__/Header.test.tsx`
 Expected: PASS (2 + 1 + the remaining broker-client tests + 2 Header tests).
@@ -3095,13 +3159,14 @@ Expected: no output.
 Run: `node --test tests/broker-console-registry.test.mjs tests/broker-console-contracts.test.mjs 2>&1 | tail -4` (the Plan 1a/1b registry and contract suites)
 Expected: `# fail 0`.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
 git add src/components/broker/BrokerPage.tsx src/components/broker/__tests__/broker-page.test.tsx src/App.tsx \
   src/components/layout/__tests__/Header.test.tsx \
   src/lib/broker-client.ts src/lib/__tests__/broker-client.test.tsx \
-  src/lib/broker-console/ipc-classes.ts src/lib/broker-console/__tests__/ipc-classes.test.ts src-tauri/src/lib.rs
+  src/lib/broker-console/ipc-classes.ts src/lib/broker-console/__tests__/ipc-classes.test.ts src-tauri/src/lib.rs \
+  src/lib/broker-phase-d.ts src/lib/broker-console/status-indicators.ts src/lib/broker-console/__tests__/status-indicators.test.ts
 git commit -m "feat(broker): cut over to the console and retire the five-destination UI and legacy loading commands
 
 The webview can no longer reach broker_get_overview, broker_get_topic_detail,
@@ -3857,10 +3922,10 @@ test.describe("Broker console browser flows (module harness)", () => {
     await page.getByRole("textbox", { name: "Filter topics" }).fill("synthetic-0002");
     await topicsReady(page, 1, "synthetic-0002");
     await page.locator('[data-topic="persistent://public/default/synthetic-0002"]').click();
-    await expect(page.getByRole("dialog", { name: "Open synthetic-0002" })).toContainText("This topic is idle on the broker.");
+    await expect(page.getByRole("alertdialog", { name: "Open synthetic-0002?" })).toContainText("This topic is idle on the broker.");
     expect(await page.evaluate(() => window.__BROKER_E2E__.calls.some((call) => call.command === "broker_get_topic_workspace"))).toBe(false);
     await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     expect(await page.evaluate(() => window.__BROKER_E2E__.calls.some((call) => call.command === "broker_get_topic_workspace"))).toBe(false);
   });
 });
@@ -4062,7 +4127,8 @@ test("the open confirm and the gone page", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await open(page, "confirm", "dark");
   await page.locator('[data-topic="persistent://public/p1/idle"]').click();
-  await expect(page.getByRole("dialog", { name: "Open idle" })).toBeVisible();
+  // 1c's shell confirm (final review M1): a non-modal alertdialog named "Open <shortName>?".
+  await expect(page.getByRole("alertdialog", { name: "Open idle?" })).toBeVisible();
   await scene(page, "confirm-dialog-1280x800-dark", { state: "confirm", screen: "workspace" });
   await open(page, "gone", "dark");
   await page.locator('[data-topic="persistent://public/p1/orders"]').click();
@@ -4690,6 +4756,18 @@ In the app: Broker → Connections → **New connection** `Local scratch` (Admin
 
 While flows 1–5 run, a second scratch topic `idle-native` created with `pulsar-admin topics create` and never opened must stay out of `broker-stats/topics` and must still exist after 3 GC cycles (≥ 3 min): `docker exec broker-pulsar-local bin/pulsar-admin topics list $NS` before and after, saved to `native-cli-inv9.log`.
 
+## Carried checks (Plans 1b–1c, final review M10)
+
+Checks that jsdom cannot prove; each is done in the bundled app (WKWebView).
+
+| # | Check | Steps | Must hold | Observed | Evidence |
+|---|---|---|---|---|---|
+| C1 | Last scroll and density survive an app quit | Open `orders-native`, scroll the workspace to the bottom, switch density to Comfortable, then quit with ⌘Q within one second (Tauri may not fire `pagehide`); relaunch → Broker | The same tab is restored name-only at the same scroll position and the density is Comfortable; if either is lost, the workspace store needs an explicit flush on app exit | | `native-c1-*.png` |
+| C2 | Closed ⓘ panels stay hidden | On a row or card showing `—`, look before clicking its ⓘ; click it; click elsewhere | No ⓘ reason is visible until its ⓘ is clicked, and it disappears again when closed (the `[hidden]` rule under `.broker-console`, not Tailwind preflight) | | `native-c2-*.png` |
+| C3 | Focus returns in WKWebView | Keyboard only: open the Send drawer from **Send message** and close it with Escape; activate an idle tab so the open confirm appears and press Cancel; open the Admin status popover and close it with Escape | Focus lands back on **Send message**, on the activated tab, and on the Admin indicator respectively (a visible focus ring each time), never on the page body | | `native-c3-*.png` |
+| C4 | The select trigger takes focus on click | Click the Tenant select's trigger, then press ↓ and Enter | The trigger shows focus on click and the keyboard moves through and picks options | | `native-c4-*.png` |
+| C5 | Escape order | With the Send drawer open, activate an idle tab so the open confirm appears, press ⌘K; press Escape three times | 1st Escape closes only ⌘K; 2nd closes only the confirm (the tab stays name-only); 3rd closes the drawer | | `native-c5-*.png` |
+
 ## Browser screenshots inspected (Task 9)
 
 Record who inspected `test-results/broker-console-visual/` and every finding (clipping, overlap, contrast, value states).
@@ -4707,7 +4785,7 @@ docker exec broker-pulsar-local bin/pulsar-admin namespaces list public | grep p
 Run: `mkdir -p evidence/broker-console-p1 && cd src-tauri && rtk proxy cargo test --test broker_console_p1_live -- --ignored --nocapture --test-threads=1 2>&1 | tee ../evidence/broker-console-p1/rust-live-$(date +%Y%m%d-%H%M%S).log | tail -15`
 Expected: every live test passes and each scratch namespace is deleted (the Plan 1b suite: Invariant 9 live, create-topic with GC, workspace age scopes).
 
-Walk flows 1–5 exactly as written, fill the `Observed` and `Evidence` columns with what happened (a flow that does not hold is a defect to fix before this plan is done, never a row to soften), save screenshots as `evidence/broker-console-p1/native-<flow>-<n>.png` and CLI output as `evidence/broker-console-p1/native-cli-<flow>.log`, and run the cleanup.
+Walk flows 1–5 and the carried checks C1–C5 exactly as written, fill the `Observed` and `Evidence` columns with what happened (a flow that does not hold is a defect to fix before this plan is done, never a row to soften), save screenshots as `evidence/broker-console-p1/native-<flow>-<n>.png` and CLI output as `evidence/broker-console-p1/native-cli-<flow>.log`, and run the cleanup.
 
 Run: `docker exec broker-pulsar-local bin/pulsar-admin namespaces list public | rtk proxy grep -c "penguin-p1-" || true`
 Expected: `0`.

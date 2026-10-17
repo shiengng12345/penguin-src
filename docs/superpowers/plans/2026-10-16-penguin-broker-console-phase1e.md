@@ -64,8 +64,10 @@ These apply to every task in every Phase 1 plan (1a–1f).
 | `src/lib/broker-console/partition-coverage.ts` | Create | Lower-bound marking (`≥`) and the one coverage sentence for a refresh that covers only some partitions (Invariant 6) |
 | `src/test/workspace-fixtures.ts` | Create | `BUSY` and `LOWER_BOUNDS` derived from the Rust workspace golden; workspace test helpers |
 | `src/components/broker/console/workspace/ConsoleChart.tsx` | Create | Axis chart with blank gaps and session-range label |
-| `src/components/broker/console/workspace/WorkspaceHeader.tsx`, `WorkspaceTabs.tsx`, `TopicTabStrip.tsx` | Create | Header, ⋯ menu, tab bar, open-topic strip |
-| `src/components/broker/console/workspace/OpenConfirmDialog.tsx`, `WorkspaceStates.tsx`, `MessagesTab.tsx` | Create | Confirm, restored/opening/not-found/failed/gone states, Phase 2 notice |
+| `src/components/broker/console/workspace/WorkspaceHeader.tsx`, `WorkspaceTabs.tsx` | Create | Header, ⋯ menu, section tab bar |
+| `src/components/broker/console/shell/ConsoleWorkspaceTabs.tsx` | Modify (1c) | Open-topic tabs gain `onShowList` (All topics), the restored-tab title and full-name accessible names; there is no second tab strip (final review M2) |
+| `src/components/broker/console/workspace/WorkspaceStates.tsx`, `MessagesTab.tsx` | Create | Restored/opening/not-found/failed/gone states, Phase 2 notice |
+| `src/components/broker/console/shell/OpenConfirmDialog.tsx` | Modify (1c) | The one open confirm gains the unknown-policy ⓘ; there is no second confirm (final review M1) |
 | `src/components/broker/console/workspace/OverviewTab.tsx`, `SubscriptionsTab.tsx`, `ProducersTab.tsx`, `ConfigTab.tsx`, `EvidenceDisclosure.tsx` | Create | Tab content |
 | `src/components/broker/console/workspace/TopicWorkspace.tsx` | Create | Container |
 | `src/components/broker/console/BrokerConsolePage.tsx` | Create | Whole console (cutover in Plan 1f) |
@@ -230,13 +232,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `src/hooks/useTopicWorkspace.ts`
-- Modify: `src/hooks/useConsoleWorkspace.ts` (add `markRestored`), `src/hooks/__tests__/useConsoleWorkspace.test.tsx`
+- Modify: `src/hooks/useConsoleWorkspace.ts` (add `markRestored`), `src/hooks/__tests__/useConsoleWorkspace.test.tsx`, `src/hooks/__tests__/useConsoleWorkspace.lifecycle.test.tsx` (stable-action count)
 - Create: `src/hooks/__tests__/useTopicWorkspace.test.tsx`
 
 **Interfaces:**
-- Consumes: `getTopicWorkspace` (1c Task 1); `withBrokerRead`, `brokerReadKey`, `BrokerReadSupersededError`; `pollingDirective`, `pollingDelayMs`; `usePageActivity`; `appendRatePoint`, `appendSeriesPoint`, `frequencyMsFor`, `storedStatsFrequencySecs` (Task 1); `goneSentence` (1c Task 2); `ConsoleTabView`, `UseConsoleWorkspaceResult` (1c Task 8).
+- Consumes: `getTopicWorkspace` (1c Task 1); `withBrokerRead`, `brokerReadKey`, `BrokerReadSupersededError`; `pollingDirective`, `pollingDelayMs`; `usePageActivity`; `appendRatePoint`, `appendSeriesPoint`, `frequencyMsFor`, `storedStatsFrequencySecs` (Task 1); `goneSentence` (1c Task 2); `ConsoleTabView`, `UseConsoleWorkspaceResult`, `topicSessionRefusal` (`@/lib/broker-console/topic-session-refusals`) (1c Task 8).
 - Produces:
-  - `useConsoleWorkspace(...).markRestored(key: string): void` — returns a tab to name-only after the backend refused its session.
+  - `useConsoleWorkspace(...).markRestored(key: string): void` — stable (`useCallback`); returns a tab to name-only after the backend refused its session and drops its pending confirm.
   - `WORKSPACE_CADENCE_MS: readonly [5_000, 10_000]`.
   - `type WorkspaceControls = Pick<UseConsoleWorkspaceResult, "connection" | "sessionId" | "markGone" | "markRestored">`.
   - `interface WorkspaceNeeds { ledger: boolean; config: boolean; partitions: boolean }`.
@@ -247,28 +249,40 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 - [ ] **Step 1: Add `markRestored` with a test**
 
-In `src/hooks/useConsoleWorkspace.ts`, add to the returned object (next to `markGone`):
+In `src/hooks/useConsoleWorkspace.ts` there is no `setStatuses`; status changes go through the stable `setStatus(key, status)`, and `RESTORED` is the module's `{ state: "restored" }` constant. Add directly after the `markGone` line (`const markGone = useCallback(…, [setStatus]);`):
 
 ```ts
-    markRestored: (key: string) => setStatuses((current) => ({ ...current, [key]: { state: "restored" } })),
+  /** Returns a tab to name-only after Rust refused its session (1e). */
+  const markRestored = useCallback((key: string) => {
+    setStatus(key, RESTORED);
+    setPendingConfirmKey((pending) => (pending === key ? null : pending));
+  }, [setStatus]);
 ```
 
-Append to `src/hooks/__tests__/useConsoleWorkspace.test.tsx`:
+and in the returned object change `closeTab, setTabSection, setScrollTop, markGone, reconnect,` to `closeTab, setTabSection, setScrollTop, markGone, markRestored, reconnect,`.
+
+Add to `src/hooks/__tests__/useConsoleWorkspace.test.tsx`, inside the existing `describe("useConsoleWorkspace", …)` block (its `confirmFor`, `openedFor`, `persisted`, `key` and `controller` helpers already exist):
 
 ```tsx
-  it("markRestored returns an opened tab to name-only", async () => {
+  it("markRestored returns a tab to name-only and drops its pending confirm", async () => {
+    ipc.handlers.broker_open_topic = (args) => (args.topic === "idle" ? confirmFor(args) : openedFor(args));
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
     await act(() => result.current.activateTab(key("orders")));
     act(() => result.current.markRestored(key("orders")));
     expect(result.current.tabs[0].status.state).toBe("restored");
+    await act(() => result.current.activateTab(key("idle")));
+    expect(result.current.pendingConfirm?.key).toBe(key("idle"));
+    act(() => result.current.markRestored(key("idle")));
+    expect(result.current.pendingConfirm).toBeNull();
+    expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["restored", "restored"]);
   });
 ```
 
-(Place it inside the existing `describe("useConsoleWorkspace", …)` block.)
+`markRestored` is one more stable action: in `src/hooks/__tests__/useConsoleWorkspace.lifecycle.test.tsx` ("returns stable actions across renders and state changes") change `expect(before).toHaveLength(15);` to `expect(before).toHaveLength(16);`.
 
-Run: `pnpm test:ui -- src/hooks/__tests__/useConsoleWorkspace.test.tsx`
-Expected: PASS (9 tests).
+Run: `rtk proxy npx vitest run src/hooks/__tests__/useConsoleWorkspace.test.tsx src/hooks/__tests__/useConsoleWorkspace.lifecycle.test.tsx`
+Expected: PASS (every test in both files; counts are advisory, Ruling C2).
 
 - [ ] **Step 2: Write the failing workspace-hook tests**
 
@@ -409,6 +423,7 @@ import { getTopicWorkspace } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
 import { pollingDelayMs, pollingDirective } from "@/lib/broker-polling";
 import { goneSentence } from "@/lib/broker-console/inactive-policy-copy";
+import { topicSessionRefusal } from "@/lib/broker-console/topic-session-refusals";
 import { appendRatePoint, appendSeriesPoint, frequencyMsFor, storedStatsFrequencySecs, type RatePoint } from "@/lib/broker-console/series";
 import type { BacklogSample } from "@/lib/broker-console/topics-view";
 import type { ConsoleTabView, UseConsoleWorkspaceResult } from "./useConsoleWorkspace";
@@ -441,8 +456,8 @@ export class WorkspaceRuntime {
   clear() { this.entries.clear(); }
 }
 
-// A refused session or a changed partition layout returns the tab to name-only; activating it re-runs the open rule.
-const REFUSED = /^(Not opened in this session|Stale topic session|Partition layout changed)/;
+// A refused session or a changed partition layout returns the tab to name-only; activating it re-runs the
+// open rule. The refusal prefixes live in one place (1c `topicSessionRefusal`, Ruling C18), never a local regex.
 
 export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabView | null, needs: WorkspaceNeeds, runtime: WorkspaceRuntime,
   options: { cadenceMs?: readonly [number, number]; random?: () => number; now?: () => number } = {}) {
@@ -491,7 +506,7 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
       if (generation.current !== gen) return;
       if (!result.data) {
         const message = result.error?.message ?? "The topic workspace could not be read.";
-        if (REFUSED.test(message)) { halted.current = true; controls.markRestored(tab.key); return; }
+        if (topicSessionRefusal(message) !== null) { halted.current = true; controls.markRestored(tab.key); return; }
         if (pollingDirective(result.error?.code) === "stop") halted.current = true; else attempt.current += 1;
         setError(message);
         return;
@@ -873,16 +888,19 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 5: Workspace header, ⋯ menu, tab bar and the open-topic strip
 
 **Files:**
-- Create: `src/components/broker/console/workspace/WorkspaceHeader.tsx`, `WorkspaceTabs.tsx`, `TopicTabStrip.tsx`
+- Create: `src/components/broker/console/workspace/WorkspaceHeader.tsx`, `WorkspaceTabs.tsx`
+- Modify: `src/components/broker/console/shell/ConsoleWorkspaceTabs.tsx` (1c Task 9 — the one open-topic tab strip; no `TopicTabStrip` is created, final review M2/I3)
+- Modify: `src/components/broker/console/__tests__/shell-wiring.test.tsx` (tabs are now named by full name)
 - Create: `src/components/broker/console/__tests__/workspace-chrome.test.tsx`
 - Modify: `src/components/broker/console/console.css` (append)
 
 **Interfaces:**
-- Consumes: `ConsoleTabView` (1c Task 8); `WorkspaceRuntimeEntry` (Task 2); `inactiveBadge` (1c Task 2); `StateBadge`; `WorkspaceTab`, `WORKSPACE_TABS` (1c Task 7).
+- Consumes: `ConsoleTabView` (1c Task 8); `ConsoleWorkspaceTabs`, `ConsoleWorkspacePanel`, `WORKSPACE_PANEL_ID` (1c Task 9, `shell/ConsoleWorkspaceTabs.tsx`); `WorkspaceRuntimeEntry` (Task 2); `inactiveBadge` (1c Task 2); `StateBadge`; `WorkspaceTab`, `WORKSPACE_TABS` (1c Task 7).
 - Produces:
   - `WorkspaceHeader({ tab: ConsoleTabView; entry: WorkspaceRuntimeEntry | null; favorite: boolean; paused: boolean; problems: number; onSend?(): void; onToggleFavorite(): void; onRefresh(): void; onTogglePause(): void; onOpenEvidence(): void })` — `h1` short name (monospace, full URI in `title`), badges (`N partitions`, `N problems`, amber `Deleted when inactive` with its consequence behind ⓘ, `paused`), primary `Send message` (only when `onSend` is provided), `Topic actions` menu with `Copy URI`, `Add favorite`/`Remove favorite`, `Refresh`, `Pause auto-refresh`/`Resume auto-refresh`, `Open evidence`.
   - `WorkspaceTabs({ value: WorkspaceTab; onChange(tab: WorkspaceTab): void; panelId: string })` — `tablist` labelled `Topic sections` with tabs `Overview`, `Messages`, `Subscriptions`, `Producers`, `Config`; ←/→/Home/End.
-  - `TopicTabStrip({ tabs: ConsoleTabView[]; activeKey: string | null; onActivate(key: string): void; onClose(key: string): void; onShowList(): void })` — `tablist` labelled `Open topics`; each tab `data-status` = its `TabStatus.state`; restored tabs are titled `Not opened in this session`.
+  - `ConsoleWorkspaceTabs({ tabs: ConsoleTabView[]; activeKey: string | null; onActivate(key: string): void; onClose(key: string): void; onShowList?(): void })` (1c Task 9, extended here) — keeps 1c's tabs pattern (`tablist` labelled `Open topics`, `role="none"` groups `.bc-tab` carrying `data-status` = the `TabStatus.state`, close buttons beside the tabs, roving tabindex with ←/→/Home/End, `aria-controls` = `WORKSPACE_PANEL_ID` on the selected tab). Added: each tab is named by its `fullName` and its close button `Close <fullName>` (two namespaces can share a short name; the visible text stays the short name — final review Minor 6); a restored tab is titled `Not opened in this session` (others: the full name); with `onShowList`, an `All topics` button precedes the tablist, outside it, in a `.bc-tab-strip` wrapper.
+  - `ConsoleWorkspacePanel({ activeKey; children })` (1c Task 9, unchanged) — wraps the visible topic workspace so the selected tab's `aria-controls` resolves.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -898,7 +916,7 @@ import { WorkspaceRuntime } from "@/hooks/useTopicWorkspace";
 import { OBSERVED_WORKSPACE, OPEN_CONFIRM, V6B_POLICY } from "@/test/console-fixtures";
 import { WorkspaceHeader } from "../workspace/WorkspaceHeader";
 import { WorkspaceTabs } from "../workspace/WorkspaceTabs";
-import { TopicTabStrip } from "../workspace/TopicTabStrip";
+import { ConsoleWorkspaceTabs } from "../shell/ConsoleWorkspaceTabs";
 
 const ref = (shortName: string): BrokerTopicRef => ({ connectionId: "c1", configVersion: 1, environmentFingerprint: "fp-1", fullName: `persistent://public/p1/${shortName}`, tenant: "public", namespace: "p1", shortName, persistent: true });
 const opened = (shortName: string, partitioned = false): ConsoleTabView => ({ key: shortName, target: ref(shortName), tab: "overview", scrollTop: 0, status: { state: "opened", result: { ...OPEN_CONFIRM, state: "opened", loadState: "loaded", partitioned, partitionsListed: partitioned ? 4 : 0 } as never } });
@@ -954,7 +972,7 @@ describe("WorkspaceHeader (spec §4.2)", () => {
   });
 });
 
-describe("WorkspaceTabs and TopicTabStrip", () => {
+describe("WorkspaceTabs and ConsoleWorkspaceTabs", () => {
   it("moves between the five sections with the keyboard", () => {
     const onChange = vi.fn();
     render(<WorkspaceTabs value="overview" onChange={onChange} panelId="panel" />);
@@ -965,25 +983,47 @@ describe("WorkspaceTabs and TopicTabStrip", () => {
     expect(onChange).toHaveBeenLastCalledWith("config");
   });
 
-  it("marks restored tabs and closes or activates tabs", () => {
+  it("marks restored tabs, names tabs by full name and closes or activates tabs", () => {
     const onActivate = vi.fn(), onClose = vi.fn(), onShowList = vi.fn();
     const restored: ConsoleTabView = { ...opened("idle"), status: { state: "restored" } };
-    render(<TopicTabStrip tabs={[opened("orders"), restored]} activeKey="orders" onActivate={onActivate} onClose={onClose} onShowList={onShowList} />);
-    const idleTab = screen.getByRole("tab", { name: "persistent://public/p1/idle" });
-    expect(idleTab).toHaveAttribute("data-status", "restored");
+    render(<ConsoleWorkspaceTabs tabs={[opened("orders"), restored]} activeKey="orders" onActivate={onActivate} onClose={onClose} onShowList={onShowList} />);
+    const list = screen.getByRole("tablist", { name: "Open topics" });
+    const idleTab = within(list).getByRole("tab", { name: "persistent://public/p1/idle" });
+    expect(idleTab).toHaveTextContent(/^idle$/);
+    expect(idleTab.closest(".bc-tab")).toHaveAttribute("data-status", "restored");
     expect(idleTab).toHaveAttribute("title", "Not opened in this session");
+    expect(within(list).getByRole("tab", { name: "persistent://public/p1/orders" })).toHaveAttribute("title", "persistent://public/p1/orders");
     fireEvent.click(idleTab);
     expect(onActivate).toHaveBeenCalledWith("idle");
     fireEvent.click(screen.getByRole("button", { name: "Close persistent://public/p1/orders" }));
     expect(onClose).toHaveBeenCalledWith("orders");
-    fireEvent.click(screen.getByRole("button", { name: "All topics" }));
+    const allTopics = screen.getByRole("button", { name: "All topics" });
+    expect(list.contains(allTopics)).toBe(false);
+    fireEvent.click(allTopics);
     expect(onShowList).toHaveBeenCalledOnce();
+  });
+
+  it("renders no All topics button without onShowList", () => {
+    render(<ConsoleWorkspaceTabs tabs={[opened("orders")]} activeKey="orders" onActivate={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "All topics" })).toBeNull();
   });
 });
 ```
 
-Run: `pnpm test:ui -- src/components/broker/console/__tests__/workspace-chrome.test.tsx`
-Expected: FAIL — modules not found.
+The tabs are now named by their full name, so update the existing 1c shell tests: in `src/components/broker/console/__tests__/shell-wiring.test.tsx` replace every `{ name: "idle" }` with `{ name: "persistent://public/p1/idle" }`, every `{ name: "orders" }` (the tab queries and the `tabpanel` query, which is labelled by the selected tab) with `{ name: "persistent://public/p1/orders" }`, and `"Close orders"` with `"Close persistent://public/p1/orders"`. The `textContent` assertions (`["orders", "idle"]`) stay: the visible text is still the short name.
+
+```bash
+python3 - <<'EOF'
+p = "src/components/broker/console/__tests__/shell-wiring.test.tsx"
+s = open(p).read()
+s = s.replace('{ name: "idle" }', '{ name: "persistent://public/p1/idle" }').replace('{ name: "orders" }', '{ name: "persistent://public/p1/orders" }')
+s = s.replace('"Close orders"', '"Close persistent://public/p1/orders"')
+open(p, "w").write(s)
+EOF
+```
+
+Run: `rtk proxy npx vitest run src/components/broker/console/__tests__/workspace-chrome.test.tsx src/components/broker/console/__tests__/shell-wiring.test.tsx`
+Expected: FAIL — `../workspace/WorkspaceHeader` and `../workspace/WorkspaceTabs` not found; the shell-wiring tab queries find no tab named by its full name.
 
 - [ ] **Step 2: Implement**
 
@@ -1082,31 +1122,70 @@ export function WorkspaceTabs({ value, onChange, panelId }: { value: WorkspaceTa
 }
 ```
 
-Create `src/components/broker/console/workspace/TopicTabStrip.tsx`:
+Replace `src/components/broker/console/shell/ConsoleWorkspaceTabs.tsx` (1c Task 9) with the version below. Everything 1c built stays — the `role="none"` groups, the close buttons beside the tabs, the roving tabindex, `aria-controls` on the selected tab and `ConsoleWorkspacePanel` — and it gains the full-name accessible names, the restored-tab title and the optional `All topics` button:
 
 ```tsx
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { List, X } from "lucide-react";
 import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
 
-export function TopicTabStrip({ tabs, activeKey, onActivate, onClose, onShowList }: {
-  tabs: ConsoleTabView[]; activeKey: string | null; onActivate(key: string): void; onClose(key: string): void; onShowList(): void;
+const tabId = (key: string) => `bc-tab-${encodeURIComponent(key)}`;
+export const WORKSPACE_PANEL_ID = "bc-workspace-panel";
+
+/** Open-topic tabs (WAI-ARIA tabs, manual activation). A restored tab shows
+ *  its name only; activating it (click, Enter or Space) is what opens it
+ *  (Invariant 9), so rendering and arrow-key focus never touch the broker.
+ *  The tablist's children are role="none" groups holding the tab and its
+ *  close button; the close button is a sibling of the tab, not a tab. Tabs
+ *  and close buttons are named by the full topic name (two namespaces can
+ *  share a short name); the short name is the visible text. With
+ *  `onShowList`, an "All topics" button sits before the tablist, outside it. */
+export function ConsoleWorkspaceTabs({ tabs, activeKey, onActivate, onClose, onShowList }: {
+  tabs: ConsoleTabView[]; activeKey: string | null; onActivate(key: string): void; onClose(key: string): void; onShowList?(): void;
 }) {
+  const [focusKey, setFocusKey] = useState<string | null>(null);
+  if (tabs.length === 0) return null;
+  const keys = tabs.map((tab) => tab.key);
+  const stop = [focusKey, activeKey].find((key) => key && keys.includes(key)) ?? keys[0];
+  const move = (event: KeyboardEvent, index: number) => {
+    const next = event.key === "ArrowRight" ? (index + 1) % keys.length
+      : event.key === "ArrowLeft" ? (index - 1 + keys.length) % keys.length
+      : event.key === "Home" ? 0 : event.key === "End" ? keys.length - 1 : null;
+    if (next === null) return;
+    event.preventDefault();
+    setFocusKey(keys[next]);
+    document.getElementById(tabId(keys[next]))?.focus();
+  };
+  const list = (
+    <div className="bc-tabs" role="tablist" aria-label="Open topics">
+      {tabs.map((tab, index) => {
+        const selected = tab.key === activeKey;
+        return (
+          <span key={tab.key} role="none" className="bc-tab" data-selected={selected} data-status={tab.status.state}>
+            <button type="button" role="tab" id={tabId(tab.key)} aria-selected={selected} aria-controls={selected ? WORKSPACE_PANEL_ID : undefined}
+              tabIndex={tab.key === stop ? 0 : -1} aria-label={tab.target.fullName}
+              title={tab.status.state === "restored" ? "Not opened in this session" : tab.target.fullName}
+              onClick={() => onActivate(tab.key)} onFocus={() => setFocusKey(tab.key)} onKeyDown={(event) => move(event, index)}>{tab.target.shortName}</button>
+            <button type="button" className="bc-tab-close" aria-label={`Close ${tab.target.fullName}`} onClick={() => onClose(tab.key)}><X size={12} aria-hidden="true" /></button>
+          </span>
+        );
+      })}
+    </div>
+  );
+  if (!onShowList) return list;
   return (
     <div className="bc-tab-strip">
       <button type="button" className="bc-button" data-variant="ghost" onClick={onShowList}><List size={14} aria-hidden="true" />All topics</button>
-      <div role="tablist" aria-label="Open topics" className="bc-tab-strip-tabs">
-        {tabs.map((tab) => (
-          <div key={tab.key} className="bc-topic-tab" data-active={tab.key === activeKey}>
-            <button type="button" role="tab" aria-selected={tab.key === activeKey} aria-label={tab.target.fullName} data-status={tab.status.state}
-              title={tab.status.state === "restored" ? "Not opened in this session" : tab.target.fullName} onClick={() => onActivate(tab.key)}>
-              <span className="bc-tab-dot" aria-hidden="true" /><span className="bc-mono">{tab.target.shortName}</span>
-            </button>
-            <button type="button" aria-label={`Close ${tab.target.fullName}`} onClick={() => onClose(tab.key)}><X size={12} aria-hidden="true" /></button>
-          </div>
-        ))}
-      </div>
+      {list}
     </div>
   );
+}
+
+/** The panel the selected tab controls; unlabelled and role-less with no active tab. */
+export function ConsoleWorkspacePanel({ activeKey, children }: { activeKey: string | null; children?: ReactNode }) {
+  return activeKey
+    ? <div id={WORKSPACE_PANEL_ID} role="tabpanel" aria-labelledby={tabId(activeKey)} className="bc-tabpanel">{children}</div>
+    : <div className="bc-tabpanel">{children}</div>;
 }
 ```
 
@@ -1114,14 +1193,10 @@ Append to `console.css`:
 
 ```css
 /* Topic workspace chrome (spec §4.2) */
-.bc-tab-strip { display: flex; align-items: center; gap: 6px; padding: 6px var(--bc-gutter); border-bottom: 1px solid var(--bc-line); background: var(--bc-panel); min-width: 0; }
-.bc-tab-strip-tabs { display: flex; gap: 2px; overflow-x: auto; min-width: 0; }
-.bc-topic-tab { display: flex; align-items: center; border-radius: 6px; border: 1px solid transparent; }
-.bc-topic-tab[data-active="true"] { border-color: var(--bc-line); background: var(--bc-raised); }
-.bc-topic-tab button { border: 0; background: transparent; height: 26px; padding: 0 6px; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
-.bc-tab-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid var(--bc-muted); }
-[data-status="opened"] .bc-tab-dot { background: var(--bc-green); border-color: var(--bc-green); }
-[data-status="gone"] .bc-tab-dot, [data-status="failed"] .bc-tab-dot { background: var(--bc-red); border-color: var(--bc-red); }
+/* The All topics button beside 1c's .bc-tabs; the strip takes over the tablist's gutter and rule. */
+.bc-tab-strip { display: flex; align-items: flex-end; gap: 6px; padding-left: var(--bc-gutter); border-bottom: 1px solid var(--bc-line); min-width: 0; }
+.bc-tab-strip > .bc-tabs { flex: 1; min-width: 0; padding-left: 0; border-bottom: 0; }
+.bc-tab-strip > .bc-button { margin-bottom: 4px; flex: none; }
 .bc-ws-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .bc-ws-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
 .bc-ws-title h1 { font-size: 19px; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
@@ -1137,16 +1212,16 @@ Append to `console.css`:
 
 - [ ] **Step 3: Run to verify pass**
 
-Run: `pnpm test:ui -- src/components/broker/console/__tests__/workspace-chrome.test.tsx`
-Expected: PASS (5 tests).
+Run: `rtk proxy npx vitest run src/components/broker/console/__tests__/workspace-chrome.test.tsx src/components/broker/console/__tests__/shell-wiring.test.tsx`
+Expected: PASS (workspace-chrome 6 tests, shell-wiring 13 tests; counts are advisory, Ruling C2).
 
 - [ ] **Step 4: Commit**
 
 ```bash
 git add src/components/broker/console/workspace/WorkspaceHeader.tsx src/components/broker/console/workspace/WorkspaceTabs.tsx \
-  src/components/broker/console/workspace/TopicTabStrip.tsx src/components/broker/console/__tests__/workspace-chrome.test.tsx \
-  src/components/broker/console/console.css
-git commit -m "feat(broker-ui): workspace header, section tabs and open-topic strip
+  src/components/broker/console/shell/ConsoleWorkspaceTabs.tsx src/components/broker/console/__tests__/shell-wiring.test.tsx \
+  src/components/broker/console/__tests__/workspace-chrome.test.tsx src/components/broker/console/console.css
+git commit -m "feat(broker-ui): workspace header, section tabs and the All topics button on the open-topic tabs
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
@@ -1156,13 +1231,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ### Task 6: Open confirm, tab states and the Messages tab notice
 
 **Files:**
-- Create: `src/components/broker/console/workspace/OpenConfirmDialog.tsx`, `WorkspaceStates.tsx`, `MessagesTab.tsx`
+- Create: `src/components/broker/console/workspace/WorkspaceStates.tsx`, `MessagesTab.tsx`
+- Modify: `src/components/broker/console/shell/OpenConfirmDialog.tsx` (1c Task 9 — the one open confirm; no `workspace/OpenConfirmDialog.tsx` is created and no `.bc-confirm*` CSS is appended, final review M1/I3)
 - Create: `src/components/broker/console/__tests__/workspace-states.test.tsx`
 
 **Interfaces:**
-- Consumes: `ConsoleTabView`, `ConfirmResult` (1c Task 8); `openConfirmSentence` (1c Task 2); `Dialog`, `DialogContent`, `DialogTitle`; `InfoTip`.
+- Consumes: `ConsoleTabView`, `ConfirmResult` (1c Task 8); `OpenConfirmDialog` (1c Task 9, `shell/OpenConfirmDialog.tsx`); `openConfirmSentence` (1c Task 2); `InfoTip`.
 - Produces:
-  - `OpenConfirmDialog({ tab: ConsoleTabView; onOpen(): void; onCancel(): void })` — renders only for `status.state === "confirm"`; `dialog` labelled `Open <shortName>`; one sentence from the policy; buttons `Cancel` (focused first) and `Open anyway`; issues no IPC itself.
+  - `OpenConfirmDialog({ pending: ConsoleTabView | null; onConfirm(key: string): void; onCancel(key: string): void })` (1c Task 9, extended here) — unchanged: renders only for `pending.status.state === "confirm"`; a non-modal `alertdialog` named `Open <shortName>?`, described by its one sentence (`aria-describedby="bc-confirm-text"`); `Cancel` focused first and `Open anyway`; Escape claimed in the capture phase unless an ⓘ, popover, select list or modal dialog is open; focus returns to the opener or the selected tab; issues no IPC itself. Added: when the policy is not `known`, an ⓘ `Policy: details` with the reason follows the sentence, outside the described paragraph.
   - `WorkspaceStates({ tab: ConsoleTabView; onOpen(): void; onClose(): void })` — one line per non-opened state: `restored` → `Not opened in this session.` + `Open`; `opening` → `Opening…` (`role="status"`); `notFound` → `This topic no longer exists.` + `Close tab`; `failed` → the message + `Retry`; `gone` → the gone sentence + `Close tab`.
   - `MessagesTab()` — exactly one sentence: `Message reading arrives in Phase 2.`
 
@@ -1171,40 +1247,43 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 Create `src/components/broker/console/__tests__/workspace-states.test.tsx`:
 
 ```tsx
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { BrokerTopicRef } from "@/lib/broker-workspace";
 import type { ConsoleTabView, TabStatus } from "@/hooks/useConsoleWorkspace";
 import { OPEN_CONFIRM } from "@/test/console-fixtures";
-import { OpenConfirmDialog } from "../workspace/OpenConfirmDialog";
+import { OpenConfirmDialog } from "../shell/OpenConfirmDialog";
 import { WorkspaceStates } from "../workspace/WorkspaceStates";
 import { MessagesTab } from "../workspace/MessagesTab";
 
 const target: BrokerTopicRef = { connectionId: "c1", configVersion: 1, environmentFingerprint: "fp-1", fullName: "persistent://public/p1/idle", tenant: "public", namespace: "p1", shortName: "idle", persistent: true };
 const tab = (status: TabStatus): ConsoleTabView => ({ key: "idle", target, tab: "overview", scrollTop: 0, status });
 
-describe("OpenConfirmDialog (spec §4.2)", () => {
+describe("OpenConfirmDialog (spec §4.2; 1c shell confirm)", () => {
   it("states the policy's consequence and opens only on Open anyway", () => {
-    const onOpen = vi.fn(), onCancel = vi.fn();
-    render(<OpenConfirmDialog tab={tab({ state: "confirm", result: OPEN_CONFIRM as never })} onOpen={onOpen} onCancel={onCancel} />);
-    const dialog = screen.getByRole("dialog", { name: "Open idle" });
+    const onConfirm = vi.fn(), onCancel = vi.fn();
+    render(<OpenConfirmDialog pending={tab({ state: "confirm", result: OPEN_CONFIRM as never })} onConfirm={onConfirm} onCancel={onCancel} />);
+    const dialog = screen.getByRole("alertdialog", { name: "Open idle?" });
     expect(dialog).toHaveTextContent("This topic is idle on the broker. Opening it loads it; if it has no subscriptions, the broker's inactive-topic policy then deletes it, with any messages it holds, at its next check (about 1–2 min).");
-    expect(document.activeElement).toHaveTextContent("Cancel");
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    expect(within(dialog).queryByRole("button", { name: "Policy: details" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open anyway" }));
-    expect(onOpen).toHaveBeenCalledOnce();
+    expect(onConfirm).toHaveBeenCalledWith("idle");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(onCancel).toHaveBeenCalledOnce();
+    expect(onCancel).toHaveBeenCalledWith("idle");
   });
 
-  it("focuses Cancel first even when an unknown policy adds an ⓘ before the buttons", () => {
+  it("puts an unknown policy's reason behind ⓘ, outside the sentence, and still focuses Cancel first", () => {
     const unknownPolicy = { ...OPEN_CONFIRM, policy: { status: "forbidden", reason: "Namespace inactive-topic policy unreadable (Forbidden: denied)" } };
-    render(<OpenConfirmDialog tab={tab({ state: "confirm", result: unknownPolicy as never })} onOpen={vi.fn()} onCancel={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Policy: details" })).toBeInTheDocument();
-    expect(document.activeElement).toHaveTextContent("Cancel");
+    render(<OpenConfirmDialog pending={tab({ state: "confirm", result: unknownPolicy as never })} onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    const dialog = screen.getByRole("alertdialog", { name: "Open idle?" });
+    expect(within(dialog).getByRole("button", { name: "Policy: details" })).toHaveAccessibleDescription("Namespace inactive-topic policy unreadable (Forbidden: denied)");
+    expect(dialog).toHaveAccessibleDescription(/\(policy unknown\)\.$/);
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
   it("renders nothing for a tab that is not waiting for a confirm", () => {
-    const { container } = render(<OpenConfirmDialog tab={tab({ state: "restored" })} onOpen={vi.fn()} onCancel={vi.fn()} />);
+    const { container } = render(<OpenConfirmDialog pending={tab({ state: "restored" })} onConfirm={vi.fn()} onCancel={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
   });
 });
@@ -1239,41 +1318,24 @@ describe("MessagesTab (spec §4.2: Phase 1 shows the notice and nothing else)", 
 ```
 
 Run: `pnpm test:ui -- src/components/broker/console/__tests__/workspace-states.test.tsx`
-Expected: FAIL — modules not found.
+Expected: FAIL — `../workspace/WorkspaceStates` and `../workspace/MessagesTab` not found; the unknown-policy confirm has no `Policy: details` ⓘ.
 
 - [ ] **Step 2: Implement**
 
-`src/components/broker/console/workspace/OpenConfirmDialog.tsx`:
+In `src/components/broker/console/shell/OpenConfirmDialog.tsx` (1c Task 9) add the import
 
 ```tsx
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
-import { openConfirmSentence } from "@/lib/broker-console/inactive-policy-copy";
 import { InfoTip } from "../primitives/InfoTip";
-
-/** Spec §4.2: shown before the first loading read; no topic read is issued
- *  before the choice. Cancel is focused first. */
-export function OpenConfirmDialog({ tab, onOpen, onCancel }: { tab: ConsoleTabView; onOpen(): void; onCancel(): void }) {
-  if (tab.status.state !== "confirm") return null;
-  const result = tab.status.result;
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
-      <DialogContent className="bc-confirm" aria-label={`Open ${tab.target.shortName}`} onClose={onCancel}>
-        <DialogTitle>Open <span className="bc-mono">{tab.target.shortName}</span>?</DialogTitle>
-        <p className="bc-confirm-sentence">
-          {openConfirmSentence({ loadState: result.loadState, policy: result.policy, partitioned: result.partitioned })}
-          {result.policy.status !== "known" && <InfoTip label="Policy">{result.policy.reason}</InfoTip>}
-        </p>
-        <div className="bc-confirm-actions">
-          {/* autoFocus: with an unknown policy the ⓘ precedes the buttons; Cancel must still take focus first (review 1e M7). */}
-          <button type="button" className="bc-button" autoFocus onClick={onCancel}>Cancel</button>
-          <button type="button" className="bc-button" data-variant="primary" onClick={onOpen}>Open anyway</button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
 ```
+
+and directly after the sentence paragraph `<p id="bc-confirm-text">{openConfirmSentence({ loadState: result.loadState, policy: result.policy, partitioned: result.partitioned })}</p>` add:
+
+```tsx
+      {/* An unreadable policy's reason sits behind ⓘ, outside the described sentence. */}
+      {result.policy.status !== "known" && <InfoTip label="Policy">{result.policy.reason}</InfoTip>}
+```
+
+Nothing else in the confirm changes: Cancel is focused by the confirm's effect (the ⓘ does not take focus), an open ⓘ already outranks the confirm for Escape (`.bc-infotip-trigger[aria-expanded="true"]` is in its `INNER_LAYERS`), and the 1c `.bc-confirm` CSS stays as is.
 
 `src/components/broker/console/workspace/WorkspaceStates.tsx`:
 
@@ -1312,9 +1374,6 @@ export function MessagesTab() {
 Append to `console.css`:
 
 ```css
-.bc-confirm { background: var(--bc-panel); color: var(--bc-text); border-color: var(--bc-line); max-width: 520px; }
-.bc-confirm-sentence { font-size: 13px; line-height: 1.5; display: flex; gap: 4px; align-items: flex-start; }
-.bc-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .bc-ws-state { display: flex; align-items: center; gap: 10px; padding: 24px var(--bc-gutter); }
 ```
 
@@ -1326,7 +1385,7 @@ Expected: PASS (9 tests).
 - [ ] **Step 4: Commit**
 
 ```bash
-git add src/components/broker/console/workspace/OpenConfirmDialog.tsx src/components/broker/console/workspace/WorkspaceStates.tsx \
+git add src/components/broker/console/shell/OpenConfirmDialog.tsx src/components/broker/console/workspace/WorkspaceStates.tsx \
   src/components/broker/console/workspace/MessagesTab.tsx src/components/broker/console/__tests__/workspace-states.test.tsx \
   src/components/broker/console/console.css
 git commit -m "feat(broker-ui): open confirm generated from the policy, tab states and the Phase 2 notice
@@ -1348,8 +1407,8 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: `WorkspaceRuntimeEntry`, `WorkspaceNeeds`, `WorkspaceRuntime` (Task 2); `ConsoleChart` (Task 3); `subscriptionViews`, `slowestBacklog`, `oldestBacklogAge`, `problemSubscriptions` (Task 4); value helpers and `BACKLOG_INFO`, `rateWindowLabel`; `MetricValue`, `StateBadge`, `InfoTip`.
 - Produces:
   - `src/test/workspace-fixtures.ts`: `observedWith(subscriptions: SubscriptionStats[], ages: ObservedTopicWorkspace["subscriptionAges"], patch?: Partial<ObservedTopicWorkspace>): ObservedTopicWorkspace`; `consumer(blocked: boolean | null, name?: string): ConsumerStats`; `runtimeEntry(data: ObservedTopicWorkspace, extra?: Partial<WorkspaceRuntimeEntry>): WorkspaceRuntimeEntry`; `BUSY` (the Rust golden's `billing` — backlog 14, no consumers, 2 min age — and `audit` — backlog 3, one unblocked consumer, clock skew — with the checks the backend derived for them and no producer); `LOWER_BOUNDS` (the golden `observedLowerBounds`: `events`, 2 of 3 partitions listed, `metricsAreLowerBounds: true`).
-  - `src/lib/broker-console/partition-coverage.ts`: `partitionCoverage(data: ObservedTopicWorkspace): string | null` (one sentence, `null` when the refresh covers the whole topic); `atLeast(value: DisplayValue, lowerBound: boolean): DisplayValue` (a measured value as `≥ …`, keeping the backlog's `≈`).
-  - `OverviewTab({ entry: WorkspaceRuntimeEntry; frequency: { ms: number; assumed: boolean }; nowMs: number; thresholdMs: number; partitioned: boolean; onShowSubscriptions(): void; onNeeds(next: Partial<WorkspaceNeeds>): void })` — cards `In / Out msg/s` and `Backlog`; charts `Rates` and `Backlog`; `Problem subscriptions`; collapsed `Producers`, `Partitions`, `Ledger` sections (opening Partitions or Ledger calls `onNeeds`). When `metricsAreLowerBounds`, every card and problem-table value renders `≥` and one sentence under the cards says `Covers N of M partitions.` (Invariant 6).
+  - `src/lib/broker-console/partition-coverage.ts`: `partitionCoverage(data: ObservedTopicWorkspace): string | null` (one sentence, `null` when the refresh covers the whole topic). There is no local lower-bound helper: values are marked with 1c's `lowerBoundValue` (`values.ts`, Ledger G2/C13), which yields `kind: "lowerBound"` (rendered `≥ 7`, never `≥ ≈ 7`, with `data-value-state="lowerBound"`; a lower bound of `<0.1` renders `<0.1`).
+  - `OverviewTab({ entry: WorkspaceRuntimeEntry; frequency: { ms: number; assumed: boolean }; nowMs: number; thresholdMs: number; partitioned: boolean; onShowSubscriptions(): void; onNeeds(next: Partial<WorkspaceNeeds>): void })` — cards `In / Out msg/s` and `Backlog`; charts `Rates` and `Backlog`; `Problem subscriptions`; collapsed `Producers`, `Partitions`, `Ledger` sections (opening Partitions or Ledger calls `onNeeds`). When `metricsAreLowerBounds`, every card and problem-table value goes through `lowerBoundValue` (renders `≥`, `data-value-state="lowerBound"`) and one sentence under the cards says `Covers N of M partitions.` (Invariant 6).
 
 - [ ] **Step 1: Write the fixtures and the failing test**
 
@@ -1462,7 +1521,11 @@ describe("OverviewTab (spec §4.2)", () => {
     render(<OverviewTab entry={runtimeEntry(LOWER_BOUNDS)} frequency={frequency} nowMs={100_000} thresholdMs={300_000} partitioned onShowSubscriptions={vi.fn()} onNeeds={vi.fn()} />);
     expect(screen.getByText("Covers 2 of 3 partitions.")).toBeInTheDocument();
     expect(screen.getByRole("article", { name: "In / Out msg/s" })).toHaveTextContent("≥ 2.5 / ≥ 1.5");
-    expect(screen.getByRole("article", { name: "Backlog" })).toHaveTextContent("≥ ≈ 7");
+    const backlogCard = screen.getByRole("article", { name: "Backlog" });
+    expect(backlogCard).toHaveTextContent("≥ 7");
+    expect(backlogCard).not.toHaveTextContent("≈");
+    expect(backlogCard.querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^≥ 7$/);
+    expect(screen.getByRole("article", { name: "In / Out msg/s" }).querySelectorAll('[data-value-state="lowerBound"]')).toHaveLength(2);
     expect(partitionCoverage({ ...LOWER_BOUNDS, partitionCount: null })).toBe("Covers 2 listed partitions; the partition count is unknown.");
     expect(partitionCoverage(BUSY)).toBeNull();
   });
@@ -1481,7 +1544,6 @@ Create `src/lib/broker-console/partition-coverage.ts`:
 // Plan 1b `metricsAreLowerBounds`, final review I4): an aggregate over only some partitions gives
 // lower bounds, shown with "≥" and one coverage sentence, never as complete.
 import type { ObservedTopicWorkspace } from "@penguin/broker-contracts";
-import type { DisplayValue } from "./values";
 
 export function partitionCoverage(data: ObservedTopicWorkspace): string | null {
   if (!data.metricsAreLowerBounds) return null;
@@ -1491,20 +1553,15 @@ export function partitionCoverage(data: ObservedTopicWorkspace): string | null {
     : `Covers ${listed} of ${data.partitionCount} partitions.`;
 }
 
-/** A measured value from a partial aggregate as a lower bound ("≥"), keeping the backlog's "≈". */
-export function atLeast(value: DisplayValue, lowerBound: boolean): DisplayValue {
-  if (!lowerBound || value.kind !== "measured") return value;
-  return { kind: "measured", text: `≥ ${value.approximate ? "≈ " : ""}${value.text}`, approximate: false };
-}
 ```
 
 Create `src/components/broker/console/workspace/OverviewTab.tsx`:
 
 ```tsx
 import type { WorkspaceNeeds, WorkspaceRuntimeEntry } from "@/hooks/useTopicWorkspace";
-import { atLeast, partitionCoverage } from "@/lib/broker-console/partition-coverage";
+import { partitionCoverage } from "@/lib/broker-console/partition-coverage";
 import { oldestBacklogAge, problemSubscriptions, slowestBacklog, subscriptionViews } from "@/lib/broker-console/workspace-view";
-import { BACKLOG_INFO, backlogAgeValue, backlogValue, formatDuration, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogAgeValue, backlogValue, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
 import { MetricValue } from "../primitives/MetricValue";
 import { StateBadge } from "../primitives/StateBadge";
@@ -1520,7 +1577,8 @@ export function OverviewTab({ entry, frequency, nowMs, thresholdMs, partitioned,
   const oldest = oldestBacklogAge(views);
   const problems = problemSubscriptions(views);
   const coverage = partitionCoverage(data);
-  const lower = (value: DisplayValue) => atLeast(value, data.metricsAreLowerBounds);
+  // Ledger G2/C13: a partial aggregate is a lower bound ("≥ 7", never "≥ ≈ 7").
+  const lower = (value: DisplayValue) => (data.metricsAreLowerBounds ? lowerBoundValue(value) : value);
   const window = rateWindowLabel({ seconds: frequency.ms / 1000, assumed: frequency.assumed });
   const lastChange = [...entry.ratePoints].reverse().find((point) => point.kind !== "gap");
   const backlog: DisplayValue = slowest === "noSubscriptions" ? { kind: "unavailable", reason: "No subscriptions" }
@@ -1647,9 +1705,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Modify: `src/components/broker/console/console.css` (append)
 
 **Interfaces:**
-- Consumes: `WorkspaceRuntimeEntry`; `subscriptionViews`, `blockedOf`; `partitionCoverage`, `atLeast` (Task 7); value helpers (`backlogValue`, `backlogAgeValue`, `rateValue`, `countValue`, `formatDuration`, `BACKLOG_INFO`, `CLOCK_SKEW_REASON`); `Sparkline`, `MetricValue`, `StateBadge`, `InfoTip`; test fixtures `BUSY`, `LOWER_BOUNDS`, `runtimeEntry`, `consumer`.
+- Consumes: `WorkspaceRuntimeEntry`; `subscriptionViews`, `blockedOf`; `partitionCoverage` (Task 7); `lowerBoundValue` (1c `values.ts`); value helpers (`backlogValue`, `backlogAgeValue`, `rateValue`, `countValue`, `formatDuration`, `BACKLOG_INFO`, `CLOCK_SKEW_REASON`); `Sparkline`, `MetricValue`, `StateBadge`, `InfoTip`; test fixtures `BUSY`, `LOWER_BOUNDS`, `runtimeEntry`, `consumer`.
 - Produces:
-  - `SubscriptionsTab({ entry: WorkspaceRuntimeEntry; thresholdMs: number; onViewBacklog(subscription: string): void })` — when `metricsAreLowerBounds`, one `Covers N of M partitions.` sentence above the table and `≥` on every numeric column (Invariant 6); `table` labelled `Subscriptions` with columns Subscription, Type, Backlog (ⓘ), Trend, Oldest unconsumed, Out msg/s, Delivered-not-acked, Consumers, Status; each row has `Consumers of <name>` (expand, `aria-expanded`) and `View backlog messages for <name>`; the expanded row is a `table` labelled `Consumers of <name>` with Name, Address, Permits, Unacked, Blocked.
+  - `SubscriptionsTab({ entry: WorkspaceRuntimeEntry; thresholdMs: number; onViewBacklog(subscription: string): void })` — when `metricsAreLowerBounds`, one `Covers N of M partitions.` sentence above the table and every numeric column through `lowerBoundValue` (`≥`, `data-value-state="lowerBound"`; Invariant 6); `table` labelled `Subscriptions` with columns Subscription, Type, Backlog (ⓘ), Trend, Oldest unconsumed, Out msg/s, Delivered-not-acked, Consumers, Status; each row has `Consumers of <name>` (expand, `aria-expanded`) and `View backlog messages for <name>`; the expanded row is a `table` labelled `Consumers of <name>` with Name, Address, Permits, Unacked, Blocked.
   - `ProducersTab({ entry: WorkspaceRuntimeEntry })` — `table` labelled `Producers`: Name, Address, Rate, Msg size, Connected since; one sentence when none or not returned.
   - `ConfigTab({ entry: WorkspaceRuntimeEntry; partitioned: boolean })` — sections `Schema`, `Namespace policies`, `Partitions`, `Inactive-topic policy` (deletes, condition, inactive for, checked every, source, partitioned metadata).
   - `EvidenceDisclosure({ entry: WorkspaceRuntimeEntry; open: boolean; onToggle(open: boolean): void })` — `details` whose summary is `Evidence`, containing request scope, elapsed time, ages and policy source as JSON.
@@ -1693,8 +1751,10 @@ describe("SubscriptionsTab (spec §4.2)", () => {
     render(<SubscriptionsTab entry={runtimeEntry(LOWER_BOUNDS)} thresholdMs={300_000} onViewBacklog={vi.fn()} />);
     expect(screen.getByText("Covers 2 of 3 partitions.")).toBeInTheDocument();
     const billing = within(screen.getByRole("table", { name: "Subscriptions" })).getAllByRole("row").find((row) => row.textContent?.includes("billing"))!;
-    expect(billing).toHaveTextContent("≥ ≈ 7");
+    expect(billing).toHaveTextContent("≥ 7");
+    expect(billing).not.toHaveTextContent("≈");
     expect(billing).toHaveTextContent("≥ 1.5");
+    expect(billing.querySelectorAll('[data-value-state="lowerBound"]').length).toBeGreaterThan(0);
   });
 });
 
@@ -1753,9 +1813,9 @@ Expected: FAIL — modules not found.
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type { WorkspaceRuntimeEntry } from "@/hooks/useTopicWorkspace";
-import { atLeast, partitionCoverage } from "@/lib/broker-console/partition-coverage";
+import { partitionCoverage } from "@/lib/broker-console/partition-coverage";
 import { subscriptionViews } from "@/lib/broker-console/workspace-view";
-import { BACKLOG_INFO, backlogAgeValue, backlogValue, countValue, rateValue, type DisplayValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogAgeValue, backlogValue, countValue, lowerBoundValue, rateValue, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
 import { MetricValue } from "../primitives/MetricValue";
 import { Sparkline } from "../primitives/Sparkline";
@@ -1768,7 +1828,7 @@ export function SubscriptionsTab({ entry, thresholdMs, onViewBacklog }: { entry:
   const views = subscriptionViews(entry.data!, entry.subscriptionSamples, thresholdMs);
   if (views.length === 0) return <p className="bc-sentence" data-tone="grey">No subscriptions.</p>;
   const coverage = partitionCoverage(entry.data!);
-  const lower = (value: DisplayValue) => atLeast(value, entry.data!.metricsAreLowerBounds);
+  const lower = (value: DisplayValue) => (entry.data!.metricsAreLowerBounds ? lowerBoundValue(value) : value);
   return (
     <>
     {coverage && <p className="bc-sentence" data-tone="amber">{coverage}</p>}
@@ -2042,13 +2102,13 @@ describe("BrokerConsolePage (spec §3, §4.2, §11)", () => {
     render(<BrokerConsolePage onClose={vi.fn()} />);
     await flush();
     await flush(30_000);
-    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" })).toHaveAttribute("data-status", "restored");
+    expect(screen.getByRole("tab", { name: "persistent://public/p1/idle" }).closest(".bc-tab")).toHaveAttribute("data-status", "restored");
     expect(ipc.calls.filter((call) => ipcLoadClass(call.command) === "loading")).toEqual([]);
     expect(ipc.calls.some((call) => call.command === "broker_open_topic")).toBe(false);
 
     fireEvent.click(screen.getByRole("tab", { name: "persistent://public/p1/idle" }));
     await flush();
-    expect(screen.getByRole("dialog", { name: "Open idle" })).toHaveTextContent("This topic is idle on the broker.");
+    expect(screen.getByRole("alertdialog", { name: "Open idle?" })).toHaveTextContent("This topic is idle on the broker.");
     expect(ipc.calls.filter((call) => ipcLoadClass(call.command) === "loading")).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Open anyway" }));
@@ -2123,7 +2183,6 @@ import { problemSubscriptions, subscriptionViews } from "@/lib/broker-console/wo
 import { ConfigTab } from "./ConfigTab";
 import { EvidenceDisclosure } from "./EvidenceDisclosure";
 import { MessagesTab } from "./MessagesTab";
-import { OpenConfirmDialog } from "./OpenConfirmDialog";
 import { OverviewTab } from "./OverviewTab";
 import { ProducersTab } from "./ProducersTab";
 import { SubscriptionsTab } from "./SubscriptionsTab";
@@ -2154,7 +2213,6 @@ export function TopicWorkspace({ workspace, runtime, nowMs, onSend }: { workspac
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => flushScroll, [tab?.key]);
   const live = useTopicWorkspace(workspace, workspace.workspaceVisible ? tab : null, { ledger, partitions, config: tab?.tab === "config" }, runtime);
-  const pending = workspace.pendingConfirm;
   if (!tab) return null;
   const opened = tab.status.state === "opened" ? tab.status.result : null;
   const entry = live.entry;
@@ -2190,7 +2248,6 @@ export function TopicWorkspace({ workspace, runtime, nowMs, onSend }: { workspac
           </div>
         </>
       )}
-      {pending && <OpenConfirmDialog tab={pending} onOpen={() => void workspace.confirmOpen(pending.key)} onCancel={() => workspace.cancelOpen(pending.key)} />}
     </div>
   );
 }
@@ -2215,7 +2272,8 @@ import { ConsoleShell } from "./shell/ConsoleShell";
 import { ConsoleTopBar } from "./shell/ConsoleTopBar";
 import { SubscriptionsPage } from "./subscriptions/SubscriptionsPage";
 import { TopicsPage } from "./topics/TopicsPage";
-import { TopicTabStrip } from "./workspace/TopicTabStrip";
+import { ConsoleWorkspacePanel, ConsoleWorkspaceTabs } from "./shell/ConsoleWorkspaceTabs";
+import { OpenConfirmDialog } from "./shell/OpenConfirmDialog";
 import { TopicWorkspace } from "./workspace/TopicWorkspace";
 
 type Guard = (continuation: () => void) => void;
@@ -2261,12 +2319,13 @@ export function BrokerConsolePage({ onClose, onRegisterExitGuard, renderSendDraw
         onSelectConnection={(id) => requestNavigation(() => connections.setActive(id))} onRetry={() => void workspace.reconnect()}
         onDiagnostics={() => navigate("connections")} onPalette={() => setPalette(true)} onHome={() => requestNavigation(onClose)} />}>
       {workspace.destination === "topics" && workspace.tabs.length > 0 && (
-        <TopicTabStrip tabs={workspace.tabs} activeKey={workspace.workspaceVisible ? workspace.activeTab?.key ?? null : null}
+        <ConsoleWorkspaceTabs tabs={workspace.tabs} activeKey={workspace.workspaceVisible ? workspace.activeTab?.key ?? null : null}
           onActivate={(key) => void workspace.activateTab(key)} onClose={workspace.closeTab} onShowList={workspace.showTopicList} />
       )}
       {workspace.destination === "topics" && (workspace.workspaceVisible && workspace.activeTab
-        ? <TopicWorkspace workspace={workspace} runtime={runtime} nowMs={nowMs} onSend={onSend} />
+        ? <ConsoleWorkspacePanel activeKey={workspace.activeTab.key}><TopicWorkspace workspace={workspace} runtime={runtime} nowMs={nowMs} onSend={onSend} /></ConsoleWorkspacePanel>
         : <TopicsPage workspace={workspace} summaries={summaries} nowMs={nowMs} onCreateTopic={onCreateTopic} />)}
+      {workspace.destination === "topics" && <OpenConfirmDialog pending={workspace.pendingConfirm} onConfirm={(key) => void workspace.confirmOpen(key)} onCancel={workspace.cancelOpen} />}
       {workspace.destination === "subscriptions" && <SubscriptionsPage workspace={workspace} summaries={summaries} nowMs={nowMs} />}
       {workspace.destination === "connections" && (renderConnections
         ? renderConnections({ connections, workspace, nowMs, onRegisterNavigationGuard: registerGuard })
@@ -2278,7 +2337,7 @@ export function BrokerConsolePage({ onClose, onRegisterExitGuard, renderSendDraw
 }
 ```
 
-The open confirm can be raised from the Topics list (a row click) while the workspace is not yet visible; `openTopic` sets `workspaceVisible`, so `TopicWorkspace` mounts and renders the dialog.
+The one open confirm is 1c's `shell/OpenConfirmDialog`, rendered by the page from `workspace.pendingConfirm` (final review M1), so a confirm raised from the Topics list (a row click) shows whether or not the workspace is visible; `TopicWorkspace` renders no confirm of its own. The visible workspace sits in 1c's `ConsoleWorkspacePanel`, so the selected tab's `aria-controls` resolves (M2).
 
 Append to `console.css`:
 

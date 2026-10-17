@@ -61,14 +61,18 @@ These apply to every task in every Phase 1 plan (1a–1f).
 | `src/lib/broker-console/ipc-classes.ts` | Create | Command → load class (non-loading / loading / explicit) for recording tests |
 | `src/test/console-fixtures.ts` | Create | Connection, capability, envelopes and default IPC handlers built from the Rust goldens |
 | `src/lib/broker-console/inactive-policy-copy.ts` | Create | Open-confirm, create, Send-drawer, badge and gone sentences |
-| `src/lib/broker-console/values.ts` | Create | Value states (`≈`, `—`+reason, measured 0), ages, rates, load-state freshness |
+| `src/lib/broker-console/values.ts` | Create | Value states (`≈`, `≥` lower bound, `—`+reason, measured 0), ages, rates, load-state freshness |
 | `src/lib/broker-console/status-indicators.ts` | Create | Admin / Binary / Produce indicator derivation |
 | `src/components/broker/console/console.css` | Create | §5 tokens (dark, light, mascot mapping), density, layout primitives |
 | `src/components/broker/console/primitives/*.tsx` | Create | `InfoTip`, `MetricValue`, `StateBadge`, `ConsoleSelect`, `ConsoleDrawer` |
-| `src/components/broker/console/shell/*.tsx` | Create | `ConsoleTopBar`, `StatusIndicators`, `ConsoleNav`, `ConsoleShell` |
-| `src/lib/broker-console/workspace-state.ts` | Create | Persisted metadata v2, v1 migration, whitelist parser |
+| `src/components/broker/console/shell/*.tsx` | Create | `ConsoleTopBar`, `StatusIndicators`, `ConsoleNav`, `ConsoleShell`, `ConsoleWorkspaceTabs` (+ `ConsoleWorkspacePanel`), `OpenConfirmDialog` (Task 9, Ruling C19) |
+| `src/lib/broker-validate.ts` | Create | Shared v1/v2 whitelist helpers (`object`, `text`, `boundedNumber`, `unique`) and the one tab cap `MAX_BROKER_TABS` (Ruling C7) |
+| `src/lib/broker-console/workspace-state.ts` | Create | Persisted metadata v2, v1 migration, whitelist parser, debounced writer, reconcile against the connection list |
+| `src/hooks/console-workspace-store.ts` | Create | `useConsoleWorkspaceStore`: read once, debounced writes, flush on pagehide / hidden / unmount (Ruling C17) |
+| `src/lib/broker-console/per-key-queue.ts` | Create | Per-topic ordering of open/close (Ruling C18e) |
+| `src/lib/broker-console/topic-session-refusals.ts` | Create | The one place Rust's topic-session refusal prefixes live (Ruling C18) |
 | `src/hooks/useConsoleWorkspace.ts` | Create | Navigation, tabs, session lifecycle, §4.2 open flow |
-| `src/components/broker/console/__tests__/*.test.tsx`, `src/lib/broker-console/__tests__/*.test.ts`, `src/hooks/__tests__/useConsoleWorkspace.test.tsx` | Create | Unit tests |
+| `src/components/broker/console/__tests__/*.test.tsx` (incl. `shell-wiring.test.tsx`, `escape-layering.test.tsx`), `src/lib/broker-console/__tests__/*.test.ts`, `src/hooks/__tests__/useConsoleWorkspace{,.lifecycle,.persistence}.test.tsx` | Create | Unit tests |
 
 ---
 ### Task 1: A parsing console client, IPC load classes and shared test fixtures
@@ -419,7 +423,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `gcWindow(policy: EffectiveInactivePolicy): string | null` — `maxInactiveSeconds … maxInactiveSeconds + checkFrequencySeconds`; `null` when either is unknown.
   - `openConfirmSentence(input: { loadState: TopicLoadState; policy: ObserveValue<EffectiveInactivePolicy>; partitioned: boolean }): string` — also covers the Ruling F5 confirm (a known non-deleting policy with `topicPolicyMayDiffer`): "…the namespace and broker policies do not delete it, but the topic's own policy may differ."
   - `type ConsequenceCopy = { sentence: string; tone: "amber" | "grey"; reason?: string } | null`; `createConsequence(policy: ObserveValue<EffectiveInactivePolicy> | null, partitions: number): ConsequenceCopy`.
-  - `sendConsequence(input: { loadState: TopicLoadState | null; policy: ObserveValue<EffectiveInactivePolicy> | null; partitioned: boolean }): string | null`.
+  - `sendConsequence(input: { loadState: TopicLoadState | null; policy: ObserveValue<EffectiveInactivePolicy> | null; partitioned: boolean }): string | null` — under an unreadable policy it uses the open confirm's neutral wording, "The broker may delete this topic, and the message you send, if its inactive-topic policy deletes inactive topics (policy unknown)." (Ruling H2); a known non-deleting policy with `topicPolicyMayDiffer` gets the "…but the topic's own policy may differ." sentence (C3/F8).
   - `inactiveBadge(policy: ObserveValue<EffectiveInactivePolicy>, subscriptionCount: number | null, partitioned: boolean): { label: "Deleted when inactive"; detail: string } | null`.
   - `goneSentence(state: "gone" | "partitionsDeleted", deletedByInactivePolicy: boolean | null): string`.
 
@@ -508,7 +512,7 @@ describe("Send drawer (spec §4.3)", () => {
     expect(sendConsequence({ loadState: "loaded", policy: known(), partitioned: false })).toBeNull();
     expect(sendConsequence({ loadState: "idle", policy: known({ deletes: false }), partitioned: false })).toBeNull();
     expect(sendConsequence({ loadState: "unknown", policy: unknown, partitioned: false })).toBe(
-      "The broker may delete this topic, and the message you send, after it has no subscriptions and no producers (policy unknown).",
+      "The broker may delete this topic, and the message you send, if its inactive-topic policy deletes inactive topics (policy unknown).",
     );
   });
 });
@@ -629,7 +633,8 @@ export function sendConsequence(input: { loadState: TopicLoadState | null; polic
   if (!idleLike) return null;
   const subject = input.partitioned ? "this topic's partitions, and the message you send," : "this topic, and the message you send,";
   const policy = knownPolicy(input.policy);
-  if (!policy) return `The broker may delete ${subject} after ${input.partitioned ? "they have" : "it has"} no subscriptions and no producers (policy unknown).`;
+  // Ruling H2: an unread policy names no condition, as the open confirm does.
+  if (!policy) return `The broker may delete ${subject} if its inactive-topic policy deletes inactive topics (policy unknown).`;
   if (!policy.deletes) return null;
   const window = gcWindow(policy);
   return `The broker deletes ${subject}${window ? ` ${window}` : ""} after ${afterCondition(policy.mode, input.partitioned)}.`;
@@ -675,7 +680,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `SnapshotStatus`, `StatsFrequency`, `SubscriptionBacklogAge`, `TopicLoadState`, `TopicSummaryRow` (contracts).
 - Produces:
-  - `type DisplayValue = { kind: "measured"; text: string; approximate: boolean } | { kind: "unavailable"; reason: string }`.
+  - `type DisplayValue = { kind: "measured"; text: string; approximate: boolean } | { kind: "lowerBound"; text: string; approximate: boolean } | { kind: "unavailable"; reason: string }` — `lowerBound` added by Ledger G2.
+  - `lowerBoundValue(value: DisplayValue): DisplayValue` — a measured value becomes `kind: "lowerBound"` with `approximate: false` (`≥` already says "at least", so never also `≈`; C13); an unavailable value stays unavailable. Every partial-coverage value in 1d/1e goes through it.
+  - `valuePrefix(value: DisplayValue): "" | "≈ " | "≥ "` — the marker `MetricValue` renders; a lower bound whose text is already a comparison (`<0.1`) gets none, so it renders `<0.1`, never `≥ <0.1` (Ruling H1).
   - `backlogValue(value: number | null | undefined, reason?: string): DisplayValue` — `0` → `"0"` exact; `> 0` → approximate (`≈`); `null` → unavailable.
   - `countValue`, `rateValue(value: number | null | undefined, reason?: string): DisplayValue`; `bytesValue(decimal: string | null | undefined, reason?: string): DisplayValue`.
   - `formatDuration(ms: number): string`; `backlogAgeValue(age: SubscriptionBacklogAge | undefined): DisplayValue`.
@@ -1083,10 +1090,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Consumes: `DisplayValue` (Task 3); `cn` from `@/lib/utils`; lucide icons.
 - Produces:
   - `InfoTip({ label: string; children: ReactNode })` — button `aria-label="<label>: details"`, panel `role="note"`; Escape closes it without reaching outer handlers.
-  - `MetricValue({ value: DisplayValue; label: string; className?: string })` — `data-value-state="measured" | "approximate" | "unavailable"`; approximate prefixes `≈ `; unavailable renders `—` + `InfoTip` with the reason.
+  - `MetricValue({ value: DisplayValue; label: string; className?: string })` — `data-value-state="measured" | "approximate" | "lowerBound" | "unavailable"`; the prefix comes from `valuePrefix` (`≈ `, `≥ `, or none for `<0.1`); unavailable renders `—` + `InfoTip` with the reason.
   - `type BadgeTone = "green" | "red" | "amber" | "grey" | "blue"`; `StateBadge({ tone: BadgeTone; children: ReactNode; info?: string; infoLabel?: string })`.
   - `interface ConsoleSelectOption { value: string; label: string; detail?: string }`; `ConsoleSelect({ label: string; value: string; options: ConsoleSelectOption[]; onChange(value: string): void; disabled?: boolean; placeholder?: string })` — trigger `role="combobox"`.
-  - `ConsoleDrawer({ open: boolean; title: string; subtitle?: string; expanded: boolean; onExpandedChange(next: boolean): void; onClose(): void; footer?: ReactNode; children: ReactNode })` — `role="complementary"`, `aria-label=title`, `data-expanded`; Escape calls `onClose`.
+  - `ConsoleDrawer({ open: boolean; title: string; subtitle?: string; expanded: boolean; onExpandedChange(next: boolean): void; onClose(): void; footer?: ReactNode; children: ReactNode })` — `role="complementary"`, `aria-label=title`, `data-expanded`; non-modal (Ruling C15): focus moves to its heading on open and back to the opener (or the workspace main region) on close; Escape calls `onClose` unless an inner layer claimed it (`defaultPrevented`) or a modal dialog (`[aria-modal="true"]`: ⌘K, Create topic, Switch connection, Export) is open (final review I2).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1430,9 +1437,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 - Create: `src/lib/broker-console/__tests__/status-indicators.test.ts`, `src/components/broker/console/__tests__/top-bar.test.tsx`
 
 **Interfaces:**
-- Consumes: `BrokerConnection`, `CapabilitySnapshot`, `EndpointProbe` (contracts); `CAPABILITY_EVIDENCE_TTL_MS` (`@/lib/broker-phase-d`); `UseBrokerConnectionsResult` (`@/hooks/useBrokerConnections`); `ConsoleSelect`, `formatDuration`.
+- Consumes: `BrokerConnection`, `CapabilitySnapshot`, `EndpointProbe` (contracts); `UseBrokerConnectionsResult` (`@/hooks/useBrokerConnections`); `ConsoleSelect`, `formatDuration`. (As shipped, Ruling C7: the TTL is a local `EVIDENCE_TTL_MS`, tied to `broker-phase-d`'s `CAPABILITY_EVIDENCE_TTL_MS` by a test; Plan 1f's cutover makes the old constant re-export it — final review M9.)
 - Produces:
-  - `type TransportState = "ok" | "failed" | "unknown"`; `interface TransportIndicator { state: TransportState; latencyMs: number | null; checkedAt: number | null; stale: boolean; reason: string | null }`; `interface ProduceIndicator { state: "allowed" | "locked" | "unknown"; reason: string }`; `interface ConnectionIndicators { admin: TransportIndicator; binary: TransportIndicator; produce: ProduceIndicator }`.
+  - `EVIDENCE_TTL_MS = 15 * 60 * 1000` (evidence older than this is stale).
+  - `type TransportState = "ok" | "failed" | "unknown"`; `interface TransportIndicator { state: TransportState; latencyMs: number | null; checkedAt: number | null; stale: boolean; reason: string | null; evidence?: string }`; `interface ProduceIndicator { state: "allowed" | "locked" | "unknown"; reason: string; evidence?: string; stale?: boolean }` — `reason` is one short sentence, `evidence` the raw broker text behind an "Evidence" disclosure; a stale Produce probe gives `unknown` with `stale: true`, never a current allowed/locked (Ruling C16); `interface ConnectionIndicators { admin: TransportIndicator; binary: TransportIndicator; produce: ProduceIndicator }`.
   - `deriveIndicators(connection: BrokerConnection | null, nowMs: number): ConnectionIndicators`.
   - `StatusIndicators({ indicators: ConnectionIndicators; nowMs: number; onRetry(): void; onDiagnostics(): void })` — three buttons named `Admin status`, `Binary status`, `Produce status`; one popover at a time (`role="dialog"`, `aria-label="<Name> status"`).
   - `ConsoleTopBar({ controller: UseBrokerConnectionsResult; connection: BrokerConnection | null; nowMs: number; onSelectConnection(id: string): void; onRetry(): void; onDiagnostics(): void; onPalette(): void; onHome(): void })`.
@@ -1709,7 +1717,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
   - `interface ConsoleTopicTab { target: BrokerTopicRef; tab: WorkspaceTab; scrollTop: number }`.
   - `interface ConsoleWorkspaceMetadata { version: 2; destination: ConsoleDestination; scopes: ConsoleScope[]; tabs: ConsoleTopicTab[]; activeTabKey: string | null; favorites: BrokerTopicRef[]; recents: BrokerRecentResource[]; density: "compact" | "comfortable"; ageThresholdMs: Record<string, number> }`.
   - `CONSOLE_WORKSPACE_KEY = "broker.console.v2"`, `MAX_CONSOLE_TABS = 12`, `DEFAULT_AGE_THRESHOLD_MS = 300_000`, `MIN_AGE_THRESHOLD_MS = 30_000`, `MAX_AGE_THRESHOLD_MS = 86_400_000`.
-  - `emptyConsoleWorkspace(): ConsoleWorkspaceMetadata`; `parseConsoleWorkspace(serialized: string | null | undefined, legacy?: string | null): ConsoleWorkspaceMetadata`; `serializeConsoleWorkspace(metadata: ConsoleWorkspaceMetadata): string`; `scopeFor(metadata, connection: { id: string; defaultTenant: string; defaultNamespace: string }): ConsoleScope`; `withScope(metadata, scope: ConsoleScope): ConsoleWorkspaceMetadata`; `ageThresholdFor(metadata, connectionId: string): number`.
+  - `emptyConsoleWorkspace(): ConsoleWorkspaceMetadata`; `parseConsoleWorkspace(serialized: string | null | undefined, legacy?: string | null): ConsoleWorkspaceMetadata` (a missing, corrupt, oversize or wrong-version v2 value falls back to the v1 migration, Ruling C17); `serializeConsoleWorkspace(metadata: ConsoleWorkspaceMetadata, maxLength?: number): string` (oversize output trims least-recently-saved scopes, then the oldest tabs, never the whole workspace); `scopeFor(metadata, connection: { id: string; defaultTenant: string; defaultNamespace: string }): ConsoleScope`; `withScope(metadata, scope: ConsoleScope): ConsoleWorkspaceMetadata` (the saved scope moves to the end; overflow beyond 32 evicts the least recently saved); `ageThresholdFor(metadata, connectionId: string): number` (own-property lookup).
+  - As shipped (Rulings C17, C18a, H1): `WORKSPACE_WRITE_DELAY_MS = 400`, `SCROLL_SETTLE_MS = 1000`, `WORKSPACE_MAX_WAIT_MS = 5000`; `interface WorkspaceWriter { save(metadata): void; saveScroll(metadata): void; flush(): void; cancel(): void }`; `createWorkspaceWriter(write: (key: string, value: string) => void | Promise<unknown>): WorkspaceWriter` (debounced, never postponed past the max wait, keeps the state pending after a failed write); `interface ConsoleConnectionRevision { id: string; configVersion: number; environmentFingerprint: string }`; `reconcileConsoleWorkspace(metadata, connections: readonly ConsoleConnectionRevision[]): ConsoleWorkspaceMetadata` — drops tabs of a deleted connection or another revision; keeps favourites and recents while their connection exists and, when its environment is unchanged, re-stamps them to its current `configVersion` and merges duplicates (I1); returns the same object when nothing changes; `topicIdentityKey(ref: BrokerTopicRef): string` — `[connectionId, environmentFingerprint, fullName]`, the identity favourites and recents match on (tabs stay on the revision-bound `brokerTargetKey`).
+  - Shared with v1 (`src/lib/broker-validate.ts`, Ruling C7): `MAX_BROKER_TABS = 12` (`MAX_CONSOLE_TABS` re-exports it), `object`, `text`, `boundedNumber`, `unique`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1941,11 +1951,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 **Interfaces:**
 - Consumes: `beginTopicSession`, `openTopic`, `closeTopic` (Task 1); workspace-state (Task 7); `getPersistedValue`/`setPersistedValue` (`@/lib/app-persistence`); `UseBrokerConnectionsResult`.
 - Produces:
-  - `type TabStatus = { state: "restored" } | { state: "opening" } | { state: "confirm"; result: ConfirmResult } | { state: "opened"; result: OpenedResult } | { state: "notFound" } | { state: "failed"; message: string } | { state: "gone"; sentence: string }` with `OpenedResult = Extract<OpenTopicResult, { state: "opened" }>`, `ConfirmResult = Extract<OpenTopicResult, { state: "confirmRequired" }>`.
+  - `type TabStatus = { state: "restored" } | { state: "opening" } | { state: "confirm"; result: ConfirmResult } | { state: "opened"; result: OpenedResult } | { state: "notFound" } | { state: "failed"; message: string } | { state: "gone"; sentence: string }` with, as shipped (Ruling C1: Rust's `OpenTopicResult` keeps `opened` and `confirmRequired` in one member, so `Extract` by `state` would be `never`), `OpenedResult = Extract<OpenTopicResult, { loadState: unknown }> & { state: "opened" }` and `ConfirmResult = Extract<OpenTopicResult, { loadState: unknown }> & { state: "confirmRequired" }`.
   - `interface ConsoleTabView { key: string; target: BrokerTopicRef; tab: WorkspaceTab; scrollTop: number; status: TabStatus }`.
   - `isUsableConnection(connection: BrokerConnection | null): boolean`.
-  - `useConsoleWorkspace(controller: UseBrokerConnectionsResult, options?: { persist?: boolean; initialMetadata?: ConsoleWorkspaceMetadata })` returning `{ connection, sessionId, metadata, destination, setDestination(d), scope: ConsoleScope | null, setScope(patch: Partial<Omit<ConsoleScope, "connectionId">>), tabs: ConsoleTabView[], activeTab: ConsoleTabView | null, workspaceVisible: boolean, showTopicList(), openTopic(ref: BrokerTopicRef, options?: { confirmed?: boolean; tab?: WorkspaceTab }): Promise<void>, activateTab(key: string): Promise<void>, confirmOpen(key: string): Promise<void>, cancelOpen(key: string): void, pendingConfirm: ConsoleTabView | null, closeTab(key: string): void, setTabSection(key: string, tab: WorkspaceTab): void, setScrollTop(key: string, scrollTop: number): void, markGone(key: string, sentence: string): void, reconnect(): Promise<void>, favorites: BrokerTopicRef[], toggleFavorite(ref: BrokerTopicRef): void, recents, density, setDensity(d), ageThresholdMs: number, setAgeThresholdMs(ms: number): void }`.
-  - Session rules: `broker_begin_topic_session` on every change of `[id, configVersion, environmentFingerprint]` and on `reconnect()`; every tab is `restored` afterwards; results that arrive for an older session are ignored.
+  - `useConsoleWorkspace(controller: UseBrokerConnectionsResult, options?: { persist?: boolean; initialMetadata?: ConsoleWorkspaceMetadata })` returning `{ connection, sessionId, metadata, destination, setDestination(d), scope: ConsoleScope | null, setScope(patch: Partial<Omit<ConsoleScope, "connectionId">>), tabs: ConsoleTabView[], activeTab: ConsoleTabView | null, workspaceVisible: boolean, showTopicList(), openTopic(ref: BrokerTopicRef, options?: { confirmed?: boolean; tab?: WorkspaceTab }): Promise<void>, activateTab(key: string): Promise<void>, confirmOpen(key: string): Promise<void>, cancelOpen(key: string): void, pendingConfirm: ConsoleTabView | null, closeTab(key: string): void, setTabSection(key: string, tab: WorkspaceTab): void, setScrollTop(key: string, scrollTop: number): void, markGone(key: string, sentence: string): void, reconnect(): Promise<void>, favorites: BrokerTopicRef[], toggleFavorite(ref: BrokerTopicRef): void, recents, density, setDensity(d), ageThresholdMs: number, setAgeThresholdMs(ms: number): void }`. `metadata` is the committed `ConsoleWorkspaceMetadata`; every returned function is stable (`useCallback`, Ruling C18d). `markRestored(key: string): void` is added by Plan 1e Task 2 (via `setStatus`, also dropping the tab's pending confirm).
+  - Session rules: `broker_begin_topic_session` on every change of `[id, configVersion, environmentFingerprint]` and on `reconnect()`; every tab is `restored` afterwards; results that arrive for an older session, or for an open the user superseded or abandoned, are ignored (an abandoned opened tab is closed in Rust); opens and closes of one topic run in call order; at the 12-tab cap the first non-active tab is evicted (closing it in Rust when opened); a stale-session answer starts a new session and re-issues that user open once, unconfirmed, only while its tab is still selected in Topics, keeping its "newly created" mark (final review must-fix minors); reconcile runs whenever the connection list is ready.
+  - Favourites and recents (I1, Ruling H1): matched on connection + environment + full name (`topicIdentityKey`), shown at the connection's current `configVersion`, so editing a connection never hides them; `toggleFavorite` and the recents update use the same identity.
+  - As shipped (Rulings C17, C18): `src/hooks/console-workspace-store.ts` — `type MetadataChange = "change" | "scroll"`; `interface ConsoleWorkspaceStore { metadata; metadataRef: MutableRefObject<ConsoleWorkspaceMetadata>; commit(update: (current) => ConsoleWorkspaceMetadata, kind?: MetadataChange): void }`; `useConsoleWorkspaceStore(persist: boolean, initial?: ConsoleWorkspaceMetadata): ConsoleWorkspaceStore` (reads `broker.console.v2`, falling back to the v1 value; flushes on pagehide, visibility hidden and unmount). `src/lib/broker-console/per-key-queue.ts` — `interface PerKeyQueue { run<T>(key: string, task: () => Promise<T>): Promise<T> }`; `createPerKeyQueue(): PerKeyQueue`. `src/lib/broker-console/topic-session-refusals.ts` — `TOPIC_SESSION_REFUSALS = { staleSession: "Stale topic session:", notOpened: "Not opened in this session:", layoutChanged: "Partition layout changed:" }`; `type TopicSessionRefusal`; `topicSessionRefusal(message: string): TopicSessionRefusal | null` (Plan 1e's workspace reads use it, never a local regex).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -2362,11 +2374,17 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 
 **Files:**
 - Create: `src/components/broker/console/shell/ConsoleNav.tsx`, `src/components/broker/console/shell/ConsoleShell.tsx`
-- Create: `src/components/broker/console/__tests__/shell.test.tsx`
+- Create (as shipped, Ruling C19 and final review I2): `src/components/broker/console/shell/ConsoleWorkspaceTabs.tsx`, `src/components/broker/console/shell/OpenConfirmDialog.tsx`
+- Create: `src/components/broker/console/__tests__/shell.test.tsx`, `src/components/broker/console/__tests__/shell-wiring.test.tsx`, `src/components/broker/console/__tests__/escape-layering.test.tsx`
 
 **Interfaces:**
-- Consumes: `ConsoleDestination` (Task 7); `console.css` (Task 4).
+- Consumes: `ConsoleDestination` (Task 7); `console.css` (Task 4); `ConsoleTabView`, `UseConsoleWorkspaceResult` (Task 8); `openConfirmSentence` (Task 2); `InfoTip` (Task 5).
 - Produces: `ConsoleNav({ destination: ConsoleDestination; onNavigate(destination: ConsoleDestination): void })` (`nav` named `Broker destinations`, buttons `Topics`, `Subscriptions`, `Connections`); `ConsoleShell({ topBar: ReactNode; destination: ConsoleDestination; onNavigate(destination: ConsoleDestination): void; density: "compact" | "comfortable"; drawer?: ReactNode; children: ReactNode })` (`section` named `Broker console`, `.bc-shell-main[data-destination]` hosting the page and the single drawer).
+- Produces, as shipped (Ruling C19; Plans 1e/1f reuse these and create no second tab strip or confirm, final review M1/M2):
+  - `WORKSPACE_PANEL_ID = "bc-workspace-panel"`; `ConsoleWorkspaceTabs({ tabs: ConsoleTabView[]; activeKey: string | null; onActivate(key: string): void; onClose(key: string): void })` — WAI-ARIA tabs with manual activation: `tablist` named `Open topics`; each child is a `role="none"` group `.bc-tab` (`data-selected`, `data-status`) holding the `tab` and its close button `.bc-tab-close` beside it; roving tabindex with ←/→/Home/End that only moves focus; activation (click, Enter, Space) calls `onActivate`, which is what opens a restored tab (Invariant 9); the selected tab has `aria-controls={WORKSPACE_PANEL_ID}`. (Plan 1e Task 5 adds `onShowList` with an `All topics` button, the restored-tab title and full-name accessible names.)
+  - `ConsoleWorkspacePanel({ activeKey: string | null; children?: ReactNode })` — `role="tabpanel"`, `id={WORKSPACE_PANEL_ID}`, labelled by the selected tab; role-less with no active tab.
+  - `OpenConfirmDialog({ pending: ConsoleTabView | null; onConfirm(key: string): void; onCancel(key: string): void })` — renders only for `pending.status.state === "confirm"`: a non-modal `alertdialog` `.bc-confirm` named `Open <shortName>?`, described (`aria-describedby="bc-confirm-text"`) by the one `openConfirmSentence`; `Cancel` focused first, then `Open anyway`; while mounted it claims Escape in the capture phase unless an inner layer is open (`.bc-popover`, `.bc-select-list`, an expanded ⓘ, or a modal dialog `[aria-modal="true"]` — final review I2), so it closes before the drawer and never under ⌘K; focus returns to the opener or the selected tab. (Plan 1e Task 6 adds the unknown-policy ⓘ.)
+  - CSS (appended to `console.css`): `.bc-tabs`, `.bc-tab`, `.bc-tab-close`, `.bc-tabpanel`, `.bc-confirm`, `.bc-confirm p`, `.bc-confirm-actions`; and from Task 6: `.bc-status`, `.bc-status-item`, `.bc-status-dot`, `.bc-ramp-cell`, `.bc-env-chip`, `.bc-lock`. `.bc-confirm` is the non-modal open confirm only: modal dialogs use their own class (Plan 1f `.bc-modal`, final review M12).
 
 - [ ] **Step 1: Write the failing test**
 
@@ -2495,3 +2513,4 @@ Expected: all console suites pass, the full UI suite still passes (the old UI is
 - **Spec coverage:** §3 navigation (three destinations, removed destinations absent), restored tabs and activation through the open rule, multiple tabs restore tab/scroll/filters (Tasks 7–9); §3.1 top bar: switcher with environment chip and amber lock, three status indicators with latency, last-check age, retry and diagnostics link (Task 6); §3.2 value states incl. `≈`, `—`+ⓘ, idle, unknown, stale (Tasks 3, 5); §4.2/§4.3/§4.6 sentences generated from the policy (Task 2); §5 tokens, density, type, controls, responsiveness (Tasks 4, 5, 9); §9 Invariant 9 webview side (Task 8). Pages are Plans 1d–1f.
 - **Placeholder scan:** none.
 - **Type consistency:** `TabStatus`, `ConsoleTabView`, `UseConsoleWorkspaceResult` are the names Plans 1d–1f consume; `DisplayValue` and `MetricValue` props match; client function names match Plan 1a/1b command names.
+- **As-shipped reconciliation (final review M13, 2026-10-17):** the Interfaces blocks of Tasks 2, 3, 5–9 and the File Structure now name what 1c shipped after its review rounds — `lowerBound`/`lowerBoundValue`/`valuePrefix` (G2, C13, H1), the indicator `evidence`/`stale` fields and `EVIDENCE_TTL_MS` (C16, C7), the store, per-key queue, refusal prefixes, writer and reconcile modules (C17, C18), `topicIdentityKey` and the favourites/recents identity rule (I1), the shell tabs, panel and open confirm with Escape yielding to modal dialogs (C19, I2), and the neutral unknown-policy Send sentence (H2). The step-by-step code blocks of the tasks are the original drafts; where they differ from these Interfaces, the shipped source and these Interfaces are authoritative.
