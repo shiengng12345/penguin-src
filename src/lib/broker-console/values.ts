@@ -1,0 +1,102 @@
+// Display rules for every number the console shows (spec §3.2, §6.1;
+// Invariant 6). A broker-reported 0 renders "0"; a non-zero backlog renders
+// with ≈ (the broker's msgBacklog is an estimate that counts entries); an
+// unknown renders "—" plus a reason behind an ⓘ. Nothing here returns 0 for
+// a missing value.
+import type { SnapshotStatus, StatsFrequency, SubscriptionBacklogAge, TopicLoadState, TopicSummaryRow } from "@penguin/broker-contracts";
+
+export type DisplayValue =
+  | { kind: "measured"; text: string; approximate: boolean }
+  // A value covering only the loaded partitions of a partial topic: render "≥".
+  | { kind: "lowerBound"; text: string; approximate: boolean }
+  | { kind: "unavailable"; reason: string };
+
+export const BACKLOG_INFO = "The broker's msgBacklog. It counts entries, not messages, for batched topics.";
+export const CLOCK_SKEW_REASON = "Clock skew: the oldest backlog message's publish time is later than this computer's clock";
+export const NOT_MEASURED_REASON = "Not measured";
+
+const integer = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const oneDecimal = new Intl.NumberFormat("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+
+const measured = (text: string, approximate = false): DisplayValue => ({ kind: "measured", text, approximate });
+const unavailable = (reason: string): DisplayValue => ({ kind: "unavailable", reason });
+
+/** Marks a measured value as a lower bound (a `partial` row's metrics, spec
+ *  §3.2); an unknown stays unknown. */
+export function lowerBoundValue(value: DisplayValue): DisplayValue {
+  return value.kind === "measured" ? { ...value, kind: "lowerBound" } : value;
+}
+
+export function backlogValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
+  if (value === null || value === undefined) return unavailable(reason);
+  return value === 0 ? measured("0") : measured(integer.format(value), true);
+}
+
+export function countValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
+  return value === null || value === undefined ? unavailable(reason) : measured(integer.format(value));
+}
+
+export function rateValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
+  return value === null || value === undefined ? unavailable(reason) : measured(value === 0 ? "0" : oneDecimal.format(value));
+}
+
+const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
+
+export function bytesValue(decimal: string | null | undefined, reason = "Unknown"): DisplayValue {
+  if (decimal === null || decimal === undefined || !/^\d+$/.test(decimal)) return unavailable(reason);
+  const bytes = BigInt(decimal);
+  let unit = 0;
+  let divisor = 1n;
+  while (unit < BYTE_UNITS.length - 1 && bytes >= divisor * 1024n) { divisor *= 1024n; unit += 1; }
+  if (unit === 0) return measured(`${bytes} B`);
+  const tenths = Number((bytes * 10n) / divisor) / 10;
+  return measured(`${tenths.toFixed(1)} ${BYTE_UNITS[unit]}`);
+}
+
+export function formatDuration(ms: number): string {
+  if (ms < 1000) return "<1 s";
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours} h ${minutes % 60} min` : `${hours} h`;
+  const days = Math.floor(hours / 24);
+  return hours % 24 ? `${days} d ${hours % 24} h` : `${days} d`;
+}
+
+export function backlogAgeValue(age: SubscriptionBacklogAge | undefined): DisplayValue {
+  if (!age) return unavailable(NOT_MEASURED_REASON);
+  switch (age.state) {
+    // A negative age is clock skew; it is never clamped to 0 (Invariant 6).
+    case "measured": return age.ageMs < 0 ? unavailable(CLOCK_SKEW_REASON) : measured(formatDuration(age.ageMs));
+    case "noBacklog": return unavailable("No backlog");
+    case "clockSkew": return unavailable(CLOCK_SKEW_REASON);
+    case "notMeasured": return unavailable(NOT_MEASURED_REASON);
+    default: return unavailable("Unknown");
+  }
+}
+
+export function rateWindowLabel(frequency: StatsFrequency): string {
+  return `${frequency.seconds} s avg${frequency.assumed ? " (assumed)" : ""}`;
+}
+
+export function snapshotAgeMs(snapshot: SnapshotStatus, nowMs: number): number | null {
+  if (snapshot.state !== "available") return null;
+  const at = Date.parse(snapshot.observedAt);
+  return Number.isFinite(at) ? Math.max(0, nowMs - at) : null;
+}
+
+/** Spec §4.1: loaded only within one `statsUpdateFrequencyInSecs` of the
+ *  snapshot; an older snapshot (or none) makes the state unknown, which
+ *  counts as idle for every Invariant 9 decision. */
+export function effectiveLoadState(row: TopicSummaryRow, snapshot: SnapshotStatus, frequency: StatsFrequency, nowMs: number): TopicLoadState {
+  if (row.loadState === "partitionsDeleted" || row.loadState === "unknown") return row.loadState;
+  const age = snapshotAgeMs(snapshot, nowMs);
+  if (age === null || age > frequency.seconds * 1000) return "unknown";
+  return row.loadState;
+}
+
+export function carriesMetrics(state: TopicLoadState): boolean {
+  return state === "loaded" || state === "partial";
+}
