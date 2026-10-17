@@ -8,7 +8,7 @@
 // by the broker ends its Rust session and stops refreshing. Each read carries a
 // token: one is in flight per tab, and a superseded result is discarded
 // without clearing the newer read's marker.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { WorkspaceRequest } from "@penguin/broker-contracts";
 import { getTopicWorkspace } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
@@ -17,14 +17,21 @@ import { goneSentence } from "@/lib/broker-console/inactive-policy-copy";
 import { frequencyMsFor, storedStatsFrequencySecs } from "@/lib/broker-console/series";
 import { topicSessionRefusal } from "@/lib/broker-console/topic-session-refusals";
 import type { ConsoleTabView, UseConsoleWorkspaceResult } from "./useConsoleWorkspace";
-import { usePageActivity } from "./usePageActivity";
+import { isPageActive, usePageActivity } from "./usePageActivity";
 import { WorkspaceRuntime, recordObservation, type WorkspaceRuntimeEntry } from "./workspace-runtime";
 
 export { WorkspaceRuntime, type WorkspaceRuntimeEntry } from "./workspace-runtime";
 export const WORKSPACE_CADENCE_MS: readonly [number, number] = [5_000, 10_000];
 export type WorkspaceControls = Pick<UseConsoleWorkspaceResult, "connection" | "sessionId" | "markGone" | "markRestored">;
 export interface WorkspaceNeeds { ledger: boolean; config: boolean; partitions: boolean }
-export interface TopicWorkspaceOptions { cadenceMs?: readonly [number, number]; random?: () => number; now?: () => number }
+export interface TopicWorkspaceOptions {
+  /** True only while the Topics destination is selected and its workspace (not the topic list) is shown.
+   *  When false the hook issues nothing and holds no timer (Invariant 9). */
+  visible: boolean;
+  cadenceMs?: readonly [number, number];
+  random?: () => number;
+  now?: () => number;
+}
 
 /** Ledger and partition detail belong to Overview, schema and policies to
  *  Config: a need raised in another section is not read (Ruling E12). */
@@ -35,7 +42,7 @@ function effectiveNeeds(tab: ConsoleTabView | null, needs: WorkspaceNeeds): Work
 
 interface Marker { token: number; needsKey: string }
 
-export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabView | null, needs: WorkspaceNeeds, runtime: WorkspaceRuntime, options: TopicWorkspaceOptions = {}) {
+export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabView | null, needs: WorkspaceNeeds, runtime: WorkspaceRuntime, options: TopicWorkspaceOptions) {
   const cadence = options.cadenceMs ?? WORKSPACE_CADENCE_MS;
   const random = options.random ?? Math.random;
   const now = options.now ?? Date.now;
@@ -46,7 +53,7 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
   const [pausedKeys, setPausedKeys] = useState<ReadonlySet<string>>(new Set());
   const { connection, sessionId } = controls;
   const frequency = useMemo(() => frequencyMsFor(storedStatsFrequencySecs(connection?.capabilities?.brokerSettings)), [connection?.capabilities?.brokerSettings]);
-  const enabled = !!tab && tab.status.state === "opened" && !!connection && !!sessionId;
+  const enabled = options.visible && !!tab && tab.status.state === "opened" && !!connection && !!sessionId;
   const paused = !!tab && pausedKeys.has(tab.key);
   const wanted = effectiveNeeds(tab, needs);
   const needsKey = `${wanted.ledger}|${wanted.config}|${wanted.partitions}`;
@@ -55,7 +62,10 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
 
   // The newest inputs, read by the stable async code below.
   const latest = useRef({ controls, tab, wanted, needsKey, enabled, active, paused, frequencyMs: frequency.ms, cadence, random, now });
-  latest.current = { controls, tab, wanted, needsKey, enabled, active, paused, frequencyMs: frequency.ms, cadence, random, now };
+  // Synced before any timer or effect of this commit can run.
+  useLayoutEffect(() => {
+    latest.current = { controls, tab, wanted, needsKey, enabled, active, paused, frequencyMs: frequency.ms, cadence, random, now };
+  });
   const inFlight = useRef(new Map<string, Marker>());
   const tokenSeq = useRef(0);
   const attempt = useRef(0);
@@ -66,7 +76,8 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
     const current = now0.tab;
     const { connection: conn, sessionId: session } = now0.controls;
     if (!current || current.status.state !== "opened" || !conn || !session) return;
-    if (!now0.active || halted.current || (now0.paused && !manual)) return;
+    // The page state is read live: a native visibility event can precede the re-render.
+    if (!now0.enabled || !isPageActive() || halted.current || (now0.paused && !manual)) return;
     const key = current.key;
     if (inFlight.current.has(key)) return;
     const token = ++tokenSeq.current;
@@ -93,7 +104,8 @@ export function useTopicWorkspace(controls: WorkspaceControls, tab: ConsoleTabVi
       const result = await withBrokerRead(
         brokerReadKey("broker_get_topic_workspace", { connectionId: conn.id, configVersion: conn.configVersion, environmentFingerprint: conn.environmentFingerprint }, { key, sessionId: session, request }),
         () => getTopicWorkspace(conn.id, session, { tenant: current.target.tenant, namespace: current.target.namespace, topic: current.target.shortName, persistent }, partitioned, request),
-        { eligible: isCurrent },
+        // Checked again when a queued read is granted its slot: hiding or pausing drops it.
+        { eligible: () => isCurrent() && isPageActive() && latest.current.enabled && (manual || !latest.current.paused) },
       );
       if (!isCurrent()) return;
       if (!result.data) {

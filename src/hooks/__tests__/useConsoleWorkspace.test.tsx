@@ -100,6 +100,30 @@ describe("useConsoleWorkspace", () => {
     expect(opens().map((call) => call.args.sessionId)).toEqual(["session-1", "session-2"]);
   });
 
+  it("a second stale refusal within a minute does not restart again and leaves the tab name-only with one sentence (E18)", async () => {
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+      await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+      await act(() => result.current.activateTab(key("orders")));
+      act(() => result.current.markRestored(key("orders"), "staleSession"));
+      await waitFor(() => expect(result.current.tabs[0].status.state).toBe("opened"));
+      expect(result.current.sessionId).toBe("session-2");
+      clock += 30_000;
+      act(() => result.current.markRestored(key("orders"), "staleSession"));
+      expect(result.current.tabs[0].status).toEqual({ state: "failed", message: "This topic's session keeps expiring; open it again to retry." });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(brokerCommands().filter((command) => command === "broker_begin_topic_session")).toHaveLength(2);
+      clock += 61_000;
+      await act(() => result.current.activateTab(key("orders")));
+      act(() => result.current.markRestored(key("orders"), "staleSession"));
+      await waitFor(() => expect(result.current.sessionId).toBe("session-3"));
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("markGone ends the topic's Rust session and shows the sentence (Ruling E5)", async () => {
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));

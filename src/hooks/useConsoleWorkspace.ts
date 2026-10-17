@@ -37,6 +37,8 @@ export function isUsableConnection(connection: BrokerConnection | null): boolean
   return connection?.lastStatus === "ok" || connection?.lastStatus === "unknown";
 }
 
+/** A tab whose session went stale is restarted at most once in this window. */
+const STALE_RESTART_WINDOW_MS = 60_000;
 const RESTORED: TabStatus = { state: "restored" };
 const isOpened = (result: OpenTopicResult): result is OpenedResult => result.state === "opened";
 const isConfirm = (result: OpenTopicResult): result is ConfirmResult => result.state === "confirmRequired";
@@ -83,6 +85,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const tokenSeq = useRef(0);
   /** The user's open that met a stale session, re-issued once in the next one. */
   const retryAfterRestart = useRef<PendingRetry | null>(null);
+  const restartedAt = useRef(new Map<string, number>());
   const landed = useRef(false);
 
   const controllerRef = useRef(controller);
@@ -333,6 +336,14 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     setStatus(key, RESTORED);
     setPendingConfirmKey((pending) => (pending === key ? null : pending));
     if (reason !== "staleSession" || !identityRef.current) return;
+    // At most one restart per tab per minute: a second stale refusal stops here.
+    const last = restartedAt.current.get(key);
+    const at = Date.now();
+    if (last !== undefined && at - last < STALE_RESTART_WINDOW_MS) {
+      setStatus(key, { state: "failed", message: "This topic's session keeps expiring; open it again to retry." });
+      return;
+    }
+    restartedAt.current.set(key, at);
     const tab = visibleTabs().find((row) => brokerTargetKey(row.target) === key);
     if (!tab) return;
     retryAfterRestart.current = { identity: identityRef.current, target: tab.target, created: false };

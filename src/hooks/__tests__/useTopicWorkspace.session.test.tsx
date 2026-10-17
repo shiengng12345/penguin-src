@@ -31,7 +31,7 @@ function mount() {
   const runtime = new WorkspaceRuntime();
   return renderHook(() => {
     const workspace = useConsoleWorkspace(controller, { persist: false, initialMetadata: persisted });
-    const live = useTopicWorkspace(workspace, workspace.workspaceVisible ? workspace.activeTab : null, noNeeds, runtime, { cadenceMs: [40, 40], random: () => 0 });
+    const live = useTopicWorkspace(workspace, workspace.activeTab, noNeeds, runtime, { visible: workspace.workspaceVisible && workspace.destination === "topics", cadenceMs: [40, 40], random: () => 0 });
     return { workspace, live };
   });
 }

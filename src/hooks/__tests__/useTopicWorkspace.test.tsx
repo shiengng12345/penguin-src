@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { parseTopicWorkspace, type ObservedTopicWorkspace } from "@penguin/broker-contracts";
-import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
+import { MAX_BROKER_POLLING_SLOTS, resetBrokerPollingBudgetForTests, withBrokerPollingSlot } from "@/lib/broker-polling";
 import type { BrokerTopicRef } from "@/lib/broker-workspace";
 import { TOPIC_SESSION_REFUSALS } from "@/lib/broker-console/topic-session-refusals";
 import workspaceGolden from "../../../src-tauri/tests/fixtures/broker/console-p1/topic-workspace.wire.json";
@@ -35,7 +35,8 @@ function setVisible(visible: boolean) {
 
 let controls: WorkspaceControls & { markGone: Mock<WorkspaceControls["markGone"]>; markRestored: Mock<WorkspaceControls["markRestored"]> };
 let runtime: InstanceType<typeof WorkspaceRuntime>;
-const hook = (tab: ConsoleTabView | null, needs = noNeeds) => useTopicWorkspace(controls, tab, needs, runtime, { random: () => 0 });
+let visible = true;
+const hook = (tab: ConsoleTabView | null, needs = noNeeds) => useTopicWorkspace(controls, tab, needs, runtime, { visible, random: () => 0 });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -45,6 +46,7 @@ beforeEach(() => {
   controls = { connection: CONNECTION, sessionId: "session-1", markGone: vi.fn<WorkspaceControls["markGone"]>(), markRestored: vi.fn<WorkspaceControls["markRestored"]>() };
   runtime = new WorkspaceRuntime();
   setVisible(true);
+  visible = true;
 });
 afterEach(() => { vi.useRealTimers(); setVisible(true); });
 
@@ -144,6 +146,95 @@ describe("useTopicWorkspace: which tab refreshes (Invariant 9)", () => {
   });
 });
 
+describe("useTopicWorkspace: visible input and queued reads (Ruling E18)", () => {
+  /** Occupies every shared polling slot so the next workspace read queues. */
+  function saturate() {
+    const releases: Array<() => void> = [];
+    for (let i = 0; i < MAX_BROKER_POLLING_SLOTS; i += 1) void withBrokerPollingSlot(() => new Promise<void>((resolve) => { releases.push(resolve); }));
+    return async () => { await act(async () => { releases.forEach((release) => release()); await vi.advanceTimersByTimeAsync(0); }); };
+  }
+
+  it("a_queued_read_is_dropped_when_the_page_is_hidden_before_its_slot_frees", async () => {
+    const free = saturate();
+    renderHook(() => hook(opened));
+    await flush();
+    expect(workspaceCalls()).toHaveLength(0);
+    setVisible(false);
+    await free();
+    await flush(30_000);
+    expect(workspaceCalls()).toHaveLength(0);
+  });
+
+  it("a_queued_read_is_dropped_when_the_tab_is_paused_before_its_slot_frees", async () => {
+    const free = saturate();
+    const { result } = renderHook(() => hook(opened));
+    await flush();
+    act(() => result.current.setPaused(true));
+    await free();
+    await flush(30_000);
+    expect(workspaceCalls()).toHaveLength(0);
+  });
+
+  it("issues_nothing_and_holds_no_timer_while_the_workspace_is_not_visible", async () => {
+    visible = false;
+    const { rerender } = renderHook(() => hook(opened));
+    await flush(60_000);
+    expect(ipc.calls).toHaveLength(0);
+    visible = true;
+    rerender();
+    await flush();
+    expect(requests()).toHaveLength(1);
+    visible = false;
+    rerender();
+    await flush(60_000);
+    expect(requests()).toHaveLength(1);
+    visible = true;
+    rerender();
+    await flush();
+    expect(requests()).toHaveLength(2);
+  });
+});
+
+describe("useTopicWorkspace: closed, switched and unmounted mid-read (Ruling E18)", () => {
+  let pending: Array<(value: unknown) => void>;
+  beforeEach(() => { pending = []; ipc.respond = () => new Promise((resolve) => { pending.push(resolve); }); });
+  const answer = async (index: number) => { await act(async () => { pending[index](observed()); await vi.advanceTimersByTimeAsync(0); }); };
+
+  it("closing_the_tab_mid_read_drops_the_answer_and_reads_no_more", async () => {
+    const { rerender } = renderHook(({ tab }) => hook(tab), { initialProps: { tab: opened as ConsoleTabView | null } });
+    await flush();
+    rerender({ tab: null });
+    await answer(0);
+    expect(runtime.get("k-orders")?.data).toBeNull();
+    await flush(60_000);
+    expect(workspaceCalls()).toHaveLength(1);
+  });
+
+  it("switching_connection_mid_read_drops_the_answer_and_reads_under_the_new_session_only", async () => {
+    const { rerender } = renderHook(() => hook(opened));
+    await flush();
+    controls = { ...controls, connection: { ...CONNECTION, id: "c2" }, sessionId: "session-9" };
+    rerender();
+    await flush();
+    expect(workspaceCalls().map((call) => [call.args.connectionId, call.args.sessionId])).toEqual([["c1", "session-1"], ["c2", "session-9"]]);
+    await answer(0);
+    expect(runtime.get("k-orders")?.data).toBeNull();
+    await answer(1);
+    expect(runtime.get("k-orders")?.data).not.toBeNull();
+  });
+
+  it("unmounting_mid_read_drops_the_answer_and_leaves_no_timer", async () => {
+    const { unmount } = renderHook(() => hook(opened));
+    await flush();
+    unmount();
+    await answer(0);
+    expect(runtime.get("k-orders")?.data).toBeNull();
+    await flush(60_000);
+    expect(workspaceCalls()).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 describe("useTopicWorkspace: one in-flight read per tab (Ruling E12)", () => {
   it("a_superseded_read_is_discarded_and_never_clears_the_newer_in_flight_marker", async () => {
     const pending: Array<(value: unknown) => void> = [];
@@ -240,7 +331,7 @@ describe("useTopicWorkspace: age scope, series and errors", () => {
     let rate = 10;
     ipc.respond = () => { const data = structuredClone(OBSERVED_WORKSPACE as ObservedTopicWorkspace); data.stats.msgRateIn = rate; return envelope(data); };
     let clock = 0;
-    const { result } = renderHook(() => useTopicWorkspace(controls, opened, noNeeds, runtime, { random: () => 0, now: () => clock }));
+    const { result } = renderHook(() => useTopicWorkspace(controls, opened, noNeeds, runtime, { visible: true, random: () => 0, now: () => clock }));
     await flush();
     clock = 5_000; rate = 11; await flush(5_000);
     clock = 10_000; rate = 12; await flush(5_000);
@@ -260,7 +351,7 @@ describe("useTopicWorkspace: age scope, series and errors", () => {
     let rate = 10;
     ipc.respond = () => { const data = structuredClone(OBSERVED_WORKSPACE as ObservedTopicWorkspace); data.stats.msgRateIn = rate; return envelope(data); };
     let clock = 1_000;
-    const { result } = renderHook(() => useTopicWorkspace(controls, opened, noNeeds, runtime, { random: () => 0, now: () => clock }));
+    const { result } = renderHook(() => useTopicWorkspace(controls, opened, noNeeds, runtime, { visible: true, random: () => 0, now: () => clock }));
     await flush();
     clock = 6_000; await flush(5_000);
     expect(result.current.entry?.rateChangedAtMs).toBeNull();
