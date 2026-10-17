@@ -10,7 +10,7 @@ export function openByFullName(
   connection: BrokerConnection | null,
   openTopic: (topic: BrokerTopicRef) => unknown,
   fullName: string,
-  onError: (message: string) => void = () => undefined,
+  onError: (message: string) => void,
 ): boolean {
   const target = connection ? parseBrokerFullTopicName(connection, fullName) : null;
   if (!target) return false;

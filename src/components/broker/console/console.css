@@ -149,7 +149,7 @@
 /* Console grid (spec §4.1 table behaviour) */
 .bc-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--bc-line); border-radius: 8px; background: var(--bc-panel); overflow: hidden; }
 .bc-grid-head { position: sticky; top: 0; z-index: 2; display: grid; align-items: center; height: 32px; border-bottom: 1px solid var(--bc-line); background: var(--bc-raised); }
-.bc-grid-body { flex: 1; min-height: 0; overflow: auto; }
+.bc-grid-body { flex: 1; min-height: 0; overflow: auto; scroll-padding-top: 32px; }
 .bc-grid-body > div { width: 100%; }
 .bc-grid-row { position: absolute; left: 0; right: 0; top: 0; display: grid; align-items: center; border-bottom: 1px solid var(--bc-line); cursor: pointer; }
 .broker-console .bc-grid-row:hover, .broker-console .bc-grid-row:focus-visible { background: var(--bc-selected); }

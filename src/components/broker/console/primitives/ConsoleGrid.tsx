@@ -13,6 +13,7 @@ const CONTROLS = "button, a, input, select, textarea";
 const INNER_CONTROL = `${CONTROLS}, [role="note"]`;
 
 const HEAD_HEIGHT = 32;
+const KEYBOARD_HINT = "Arrow keys move between rows; Right arrow reaches a row's controls";
 /** The smallest width a column can take ("84px", "minmax(240px, 2.4fr)"), so the table can scroll sideways as one piece. */
 const minWidthOf = (width: string) => Number(/(\d+(?:\.\d+)?)px/.exec(width)?.[1] ?? 0);
 
@@ -34,11 +35,13 @@ export function ConsoleGrid<T>({ label, columns, rows, rowKey, rowHeight, sort, 
   sort?: { key: string; direction: "asc" | "desc" }; onSort?(key: string): void; onActivate(row: T): void; empty?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
-  const [activeRaw, setActive] = useState(0);
-  const active = Math.min(activeRaw, Math.max(rows.length - 1, 0));
+  // The active row is tracked by key, so a sort or filter keeps focus and the tab stop on the same row.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const found = activeKey === null ? -1 : rows.findIndex((row) => rowKey(row) === activeKey);
+  const active = found >= 0 ? found : 0;
   const focusPending = useRef(false);
   const virtualizer = useVirtualizer({
-    count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollMargin: HEAD_HEIGHT,
+    count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => rowHeight, overscan: 12, scrollMargin: HEAD_HEIGHT, scrollPaddingStart: HEAD_HEIGHT,
     getItemKey: (index) => rowKey(rows[index]), observeElementRect: observeRect, initialRect: FALLBACK_RECT,
     rangeExtractor: (range) => {
       const indexes = defaultRangeExtractor(range);
@@ -61,7 +64,7 @@ export function ConsoleGrid<T>({ label, columns, rows, rowKey, rowHeight, sort, 
   const moveTo = (index: number) => {
     const next = Math.min(Math.max(index, 0), rows.length - 1);
     focusPending.current = true;
-    setActive(next);
+    setActiveKey(rowKey(rows[next]));
     virtualizer.scrollToIndex(next);
   };
   const onRowKeyDown = (event: KeyboardEvent<HTMLDivElement>, row: T, index: number) => {
@@ -84,13 +87,13 @@ export function ConsoleGrid<T>({ label, columns, rows, rowKey, rowHeight, sort, 
       case "Home": moveTo(0); break;
       case "End": moveTo(rows.length - 1); break;
       case "ArrowRight": event.currentTarget.querySelector<HTMLElement>(CONTROLS)?.focus(); break;
-      case "Enter": case " ": onActivate(row); break;
+      case "Enter": case " ": if (!event.repeat) onActivate(row); break;
       default: return;
     }
     event.preventDefault();
   };
   return (
-    <div className="bc-grid" role="table" aria-label={label} aria-rowcount={rows.length + 1}>
+    <div className="bc-grid" role="table" aria-label={label} aria-rowcount={rows.length + 1} title={KEYBOARD_HINT} aria-description={KEYBOARD_HINT}>
       <div className="bc-grid-body" ref={scroller}>
         <div style={{ minWidth, position: "relative" }}>
           <div className="bc-grid-head" role="row" aria-rowindex={1} style={{ gridTemplateColumns: template, height: HEAD_HEIGHT }}>
@@ -107,13 +110,13 @@ export function ConsoleGrid<T>({ label, columns, rows, rowKey, rowHeight, sort, 
             })}
           </div>
           {rows.length === 0 ? empty : (
-            <div style={{ height: virtualizer.getTotalSize() - HEAD_HEIGHT, position: "relative" }}>
+            <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
               {items.map((item) => {
                 const row = rows[item.index];
                 return (
                   <div key={item.key} role="row" aria-rowindex={item.index + 2} data-index={item.index} tabIndex={item.index === active ? 0 : -1} className="bc-grid-row" data-topic={rowKey(row)}
                     style={{ gridTemplateColumns: template, height: rowHeight, transform: `translateY(${item.start - HEAD_HEIGHT}px)` }}
-                    onFocus={(event) => { if (event.target === event.currentTarget) setActive(item.index); }}
+                    onFocus={(event) => { if (event.target === event.currentTarget) setActiveKey(rowKey(row)); }}
                     onClick={(event) => { if (!(event.target as HTMLElement).closest(INNER_CONTROL)) onActivate(row); }}
                     onKeyDown={(event) => onRowKeyDown(event, row, item.index)}>
                     {columns.map((column) => <div key={column.id} role="cell" className="bc-grid-cell" data-align={column.align ?? "left"}>{column.render(row)}</div>)}

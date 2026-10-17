@@ -1,5 +1,21 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+
+const virtualizerSpy = vi.hoisted(() => ({ options: null as null | Record<string, unknown>, scrollToIndex: vi.fn(), totalSize: 0 }));
+vi.mock("@tanstack/react-virtual", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-virtual")>();
+  return {
+    ...actual,
+    useVirtualizer: (options: Parameters<typeof actual.useVirtualizer>[0]) => {
+      const virtualizer = actual.useVirtualizer(options);
+      virtualizerSpy.options = options as unknown as Record<string, unknown>;
+      virtualizerSpy.totalSize = virtualizer.getTotalSize();
+      const original = virtualizer.scrollToIndex.bind(virtualizer);
+      virtualizer.scrollToIndex = (...args) => { virtualizerSpy.scrollToIndex(...args); original(...args); };
+      return virtualizer;
+    },
+  };
+});
 import { SUMMARIES, summariesWithPartialRow } from "@/test/console-fixtures";
 import { buildRowViews, type TopicRowView } from "@/lib/broker-console/topics-view";
 import { openByFullName } from "@/lib/broker-console/open-topic";
@@ -105,5 +121,47 @@ describe("partial rows and openByFullName errors", () => {
     const thrown = vi.fn();
     openByFullName(CONNECTION, () => { throw new Error("sync"); }, "persistent://public/p1/orders", thrown);
     expect(thrown).toHaveBeenCalledWith("sync");
+  });
+});
+
+describe("ConsoleGrid fix round 2", () => {
+  it("keeps a scrolled-to row below the sticky header (configuration; jsdom has no geometry)", () => {
+    show(many(50));
+    expect(virtualizerSpy.options).toMatchObject({ scrollMargin: 32, scrollPaddingStart: 32 });
+    expect((document.querySelector(".bc-grid-body") as HTMLElement)).toBeTruthy();
+    bodyRows()[3].focus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(virtualizerSpy.scrollToIndex).toHaveBeenCalledWith(2);
+  });
+
+  it("sizes the row box to the rows alone (the header is not subtracted twice)", () => {
+    show(many(50));
+    const box = bodyRows()[0].parentElement as HTMLElement;
+    expect(box.style.height).toBe(`${50 * 36}px`);
+  });
+
+  it("ignores key repeat for Enter and Space", () => {
+    const onOpen = show(many(3));
+    bodyRows()[1].focus();
+    fireEvent.keyDown(rowFor("t1"), { key: "Enter", repeat: true });
+    fireEvent.keyDown(rowFor("t1"), { key: " ", repeat: true });
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.keyDown(rowFor("t1"), { key: "Enter" });
+    expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the active row by key after a re-sort", () => {
+    const list = many(5);
+    const { rerender } = render(<TopicsTable views={list} sort={sort} onSort={vi.fn()} onOpen={vi.fn()} onToggleFavorite={vi.fn()} rowHeight={36} />);
+    act(() => { bodyRows()[2].focus(); });
+    expect(rowFor("t2").tabIndex).toBe(0);
+    rerender(<TopicsTable views={[...list.slice(3), ...list.slice(0, 3)]} sort={{ column: "name", direction: "desc" }} onSort={vi.fn()} onOpen={vi.fn()} onToggleFavorite={vi.fn()} rowHeight={36} />);
+    expect(document.activeElement).toBe(rowFor("t2"));
+    expect(bodyRows().filter((row) => row.tabIndex === 0).map((row) => row.getAttribute("data-topic"))).toEqual(["persistent://public/p1/t2"]);
+  });
+
+  it("describes the ArrowRight shortcut on the table", () => {
+    show(many(2));
+    expect(screen.getByRole("table")).toHaveAttribute("title", expect.stringContaining("Right arrow reaches a row's controls"));
   });
 });

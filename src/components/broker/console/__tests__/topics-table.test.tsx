@@ -126,10 +126,10 @@ describe("TopicsTable (spec §4.1)", () => {
 describe("openByFullName (§4.2 open rule helper)", () => {
   it("hands a parsed topic to the workspace open, and refuses names that are not topics", () => {
     const open = vi.fn();
-    expect(openByFullName(CONNECTION, open, "persistent://public/p1/orders")).toBe(true);
+    expect(openByFullName(CONNECTION, open, "persistent://public/p1/orders", vi.fn())).toBe(true);
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ connectionId: "c1", fullName: "persistent://public/p1/orders", tenant: "public", namespace: "p1" }));
-    expect(openByFullName(CONNECTION, open, "orders")).toBe(false);
-    expect(openByFullName(null, open, "persistent://public/p1/orders")).toBe(false);
+    expect(openByFullName(CONNECTION, open, "orders", vi.fn())).toBe(false);
+    expect(openByFullName(null, open, "persistent://public/p1/orders", vi.fn())).toBe(false);
     expect(open).toHaveBeenCalledOnce();
   });
 });
