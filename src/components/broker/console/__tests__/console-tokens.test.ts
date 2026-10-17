@@ -46,6 +46,9 @@ const TEXT_PAIRS: [string, string][] = [
 
 // Non-text glyphs (status dots, focus ring, badge borders) need >= 3:1.
 const GLYPH_PAIRS: [string, string][] = [
+  // control outlines (buttons, select trigger/list, inputs, env chip) and the selected-row cue
+  ...SURFACES.map((bg): [string, string] => ["--bc-control-border", bg]),
+  ["--bc-brand", "--bc-selected"], // 2px inset brand bar on selected rows/nav/options
   ...["--bc-brand", ...STATE_COLOURS].flatMap((fg) => [...SURFACES, "--bc-selected"].map((bg): [string, string] => [fg, bg])),
 ];
 
@@ -79,14 +82,21 @@ describe("console tokens (spec section 5)", () => {
     }
   });
 
+  it.each([["dark", dark], ["light", light]] as const)("keeps text readable on every ramp step and the ramp monotonic in the %s palette", (_name, palette) => {
+    const steps = [0, 1, 2, 3, 4].map((i) => palette[`--bc-ramp-${i}`]);
+    for (const step of steps) expect(contrast(palette["--bc-text"], step), `text on ${step}`).toBeGreaterThanOrEqual(4.5);
+    const distance = steps.map((s) => Math.abs(luminance(s) - luminance(steps[0])));
+    for (let i = 1; i < distance.length; i++) expect(distance[i], `ramp step ${i}`).toBeGreaterThan(distance[i - 1]);
+  });
+
   it("maps every light Penguin theme to the light roles with no unmeasured override", () => {
     const selector = css.slice(css.indexOf(':is([data-theme="light"]'), css.indexOf("{", css.indexOf(':is([data-theme="light"]')));
     for (const theme of ["light", "penguin", "duck", "cat", "black-cat", "hamster", "rabbit"]) expect(selector).toContain(`[data-theme="${theme}"]`);
     // Mascot themes must not override a measured role with an unmeasured mix,
     // and no other rule may redefine a colour token.
     expect(css).not.toMatch(/color-mix/);
-    const colourDefinitions = [...css.matchAll(/--bc-(?:bg|panel|raised|text|muted|brand|selected|green|red|amber):/g)];
-    expect(colourDefinitions).toHaveLength(Object.keys(dark).filter((k) => /^--bc-(bg|panel|raised|text|muted|brand|selected|green|red|amber)$/.test(k)).length * 2);
+    const colourDefinitions = [...css.matchAll(/--bc-[a-z0-9-]+:\s*#[0-9A-Fa-f]{6}/g)];
+    expect(colourDefinitions).toHaveLength(Object.keys(dark).length * 2);
   });
 
   it("sets the spec density and layout metrics", () => {
