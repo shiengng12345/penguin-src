@@ -91,10 +91,10 @@
 .bc-status { position: relative; display: flex; gap: 4px; }
 .bc-status-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; font-size: 12px; color: var(--bc-muted); }
 .bc-status-item:hover, .bc-status-item[aria-expanded="true"] { border-color: var(--bc-line); background: var(--bc-raised); }
-.bc-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bc-grey); }
-.bc-status-item[data-state="ok"] .bc-status-dot, .bc-status-item[data-state="allowed"] .bc-status-dot { background: var(--bc-green); }
-.bc-status-item[data-state="failed"] .bc-status-dot { background: var(--bc-red); }
-.bc-status-item[data-state="locked"] .bc-status-dot { background: var(--bc-amber); }
+.bc-status-dot { width: 12px; text-align: center; font-size: 12px; font-weight: 700; line-height: 1; color: var(--bc-grey); }
+.bc-status-item[data-state="ok"] .bc-status-dot, .bc-status-item[data-state="allowed"] .bc-status-dot { color: var(--bc-green); }
+.bc-status-item[data-state="failed"] .bc-status-dot { color: var(--bc-red); }
+.bc-status-item[data-state="locked"] .bc-status-dot, .bc-status-item[data-state="stale"] .bc-status-dot { color: var(--bc-amber); }
 .bc-topbar-actions { display: flex; gap: 4px; margin-left: auto; }
 
 .bc-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--bc-nav) minmax(0, 1fr); }
