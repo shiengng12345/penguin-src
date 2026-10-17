@@ -1,0 +1,96 @@
+/* Broker console visual system (spec §5). Dark is the base palette; every
+ * light Penguin theme maps into the same roles. One brand hue (#4C8DFF
+ * family) in both palettes; blue is only for actions and selection. */
+.broker-console {
+  --bc-bg: #15191F; --bc-panel: #1C222B; --bc-raised: #212833; --bc-line: #303946;
+  --bc-text: #E6EDF3; --bc-muted: #8B97A6; --bc-brand: #4C8DFF; --bc-on-brand: #0B1220; --bc-selected: #182640;
+  --bc-green: #3FB950; --bc-red: #FF6A63; --bc-amber: #D29922; --bc-grey: #8B97A6;
+  --bc-ramp-0: #1C222B; --bc-ramp-1: #1B2B45; --bc-ramp-2: #1E3A66; --bc-ramp-3: #255091; --bc-ramp-4: #3270D0;
+  --bc-row: 36px; --bc-topbar: 48px; --bc-nav: 176px; --bc-gutter: 20px; --bc-card-pad: 12px;
+  --bc-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --bc-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
+  background: var(--bc-bg); color: var(--bc-text); font: 13px/1.45 var(--bc-font);
+  border: 1px solid var(--bc-line); border-radius: 10px;
+}
+:is([data-theme="light"], [data-theme="penguin"], [data-theme="duck"], [data-theme="cat"], [data-theme="black-cat"], [data-theme="hamster"], [data-theme="rabbit"]) .broker-console {
+  --bc-bg: #F6F8FA; --bc-panel: #FFFFFF; --bc-raised: #F0F3F6; --bc-line: #D0D7DE;
+  --bc-text: #1F2328; --bc-muted: #59636E; --bc-brand: #255FD6; --bc-on-brand: #FFFFFF; --bc-selected: #E8F0FF;
+  --bc-green: #176F32; --bc-red: #CF222E; --bc-amber: #8A5A00; --bc-grey: #59636E;
+  --bc-ramp-0: #FFFFFF; --bc-ramp-1: #E3ECFD; --bc-ramp-2: #C3D6FA; --bc-ramp-3: #8EB2F4; --bc-ramp-4: #4C82E8;
+}
+/* Token adjustments not in spec section 5 (derived to meet contrast on --bc-raised/--bc-selected):
+ * dark --bc-selected #182640 (was #1D2F4D: brand 4.19:1), dark --bc-red #FF6A63 (was #F85149: 4.42:1 on raised),
+ * light --bc-selected #E8F0FF, light --bc-green #176F32. Mascot themes use exactly the measured light roles: no per-theme surface
+ * mix, so every inherited palette is covered by the 4.5:1 test below (review M7). */
+.broker-console[data-density="comfortable"] { --bc-row: 44px; }
+.broker-console *:focus-visible { outline: 2px solid var(--bc-brand); outline-offset: 2px; }
+.broker-console button { cursor: pointer; color: inherit; }
+.broker-console button:disabled { cursor: default; opacity: .55; }
+
+.bc-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bc-mono { font-family: var(--bc-mono); }
+.bc-section-label { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--bc-muted); }
+.bc-unavailable { color: var(--bc-muted); display: inline-flex; align-items: center; gap: 2px; }
+.bc-button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--bc-line); background: var(--bc-raised); font-size: 13px; }
+.bc-button[data-variant="primary"] { background: var(--bc-brand); border-color: var(--bc-brand); color: var(--bc-on-brand); font-weight: 600; }
+.bc-button[data-variant="ghost"] { background: transparent; border-color: transparent; }
+
+.bc-badge { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; border: 1px solid currentColor; white-space: nowrap; }
+.bc-badge[data-tone="green"] { color: var(--bc-green); }
+.bc-badge[data-tone="red"] { color: var(--bc-red); }
+.bc-badge[data-tone="amber"] { color: var(--bc-amber); }
+.bc-badge[data-tone="grey"] { color: var(--bc-grey); }
+.bc-badge[data-tone="blue"] { color: var(--bc-brand); }
+
+.bc-infotip { position: relative; display: inline-flex; }
+.bc-infotip-trigger { width: 16px; height: 16px; border-radius: 50%; font-size: 11px; line-height: 1; color: var(--bc-muted); background: transparent; border: 0; }
+.bc-infotip-panel, .bc-popover { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; min-width: 220px; max-width: 360px; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--bc-line); background: var(--bc-raised); color: var(--bc-text); font-size: 12px; font-weight: 400; text-transform: none; letter-spacing: 0; white-space: normal; overflow-wrap: anywhere; box-shadow: 0 8px 24px rgb(0 0 0 / .25); }
+
+.bc-select { position: relative; min-width: 0; }
+.bc-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 6px; height: 28px; min-width: 120px; max-width: 260px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--bc-line); background: var(--bc-raised); font-size: 13px; }
+.bc-select-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-select-list { position: absolute; z-index: 45; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 320px; overflow: auto; margin: 0; padding: 4px; list-style: none; border-radius: 6px; border: 1px solid var(--bc-line); background: var(--bc-raised); }
+.bc-select-list li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 4px; white-space: nowrap; }
+.bc-select-list li[data-active="true"] { background: var(--bc-selected); }
+.bc-select-list li small { color: var(--bc-muted); }
+
+.bc-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(640px, 100%); display: flex; flex-direction: column; background: var(--bc-panel); border-left: 1px solid var(--bc-line); box-shadow: -12px 0 32px rgb(0 0 0 / .25); }
+.bc-drawer[data-expanded="true"] { width: 100%; }
+.bc-drawer-header { display: flex; align-items: flex-start; gap: 8px; padding: 14px var(--bc-gutter); border-bottom: 1px solid var(--bc-line); }
+.bc-drawer-header > div { flex: 1; min-width: 0; }
+.bc-drawer-header h2 { font-size: 15px; font-weight: 600; margin: 0; }
+.bc-drawer-header p { margin: 2px 0 0; color: var(--bc-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-drawer-body { flex: 1; min-height: 0; overflow: auto; padding: 14px var(--bc-gutter); }
+.bc-drawer-footer { padding: 10px var(--bc-gutter); border-top: 1px solid var(--bc-line); display: flex; justify-content: flex-end; gap: 8px; }
+
+.bc-topbar { height: var(--bc-topbar); flex-shrink: 0; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--bc-line); background: var(--bc-panel); }
+.bc-product { font-size: 15px; font-weight: 600; padding-right: 12px; border-right: 1px solid var(--bc-line); }
+.bc-connection { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bc-env-chip { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bc-line); color: var(--bc-muted); text-transform: uppercase; letter-spacing: .05em; }
+.bc-env-chip[data-env="production"], .bc-env-chip[data-env="qat"], .bc-env-chip[data-env="staging"] { color: var(--bc-amber); border-color: currentColor; }
+.bc-lock { color: var(--bc-amber); display: inline-flex; }
+.bc-status { position: relative; display: flex; gap: 4px; }
+.bc-status-item { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 6px; border: 1px solid transparent; background: transparent; font-size: 12px; color: var(--bc-muted); }
+.bc-status-item:hover, .bc-status-item[aria-expanded="true"] { border-color: var(--bc-line); background: var(--bc-raised); }
+.bc-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--bc-grey); }
+.bc-status-item[data-state="ok"] .bc-status-dot, .bc-status-item[data-state="allowed"] .bc-status-dot { background: var(--bc-green); }
+.bc-status-item[data-state="failed"] .bc-status-dot { background: var(--bc-red); }
+.bc-status-item[data-state="locked"] .bc-status-dot { background: var(--bc-amber); }
+.bc-topbar-actions { display: flex; gap: 4px; margin-left: auto; }
+
+.bc-shell { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--bc-nav) minmax(0, 1fr); }
+.bc-nav { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; border-right: 1px solid var(--bc-line); background: var(--bc-panel); }
+.bc-nav button { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--bc-muted); text-align: left; font-size: 13px; }
+.bc-nav button:hover { background: var(--bc-raised); color: var(--bc-text); }
+.bc-nav button[aria-current="page"] { background: var(--bc-selected); color: var(--bc-text); font-weight: 600; }
+.bc-shell-main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+@media (max-width: 1100px) {
+  .broker-console { --bc-nav: 56px; --bc-gutter: 16px; }
+  .bc-nav-label { display: none; }
+  .bc-drawer { width: 100%; }
+  .bc-topbar { gap: 8px; padding: 0 12px; }
+  .bc-topbar-actions .bc-action-label { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .broker-console * { transition: none !important; animation: none !important; } }
