@@ -171,3 +171,9 @@
 .bc-caption { margin-left: auto; min-width: 0; color: var(--bc-muted); font-size: 12px; overflow-wrap: anywhere; }
 .bc-uri-open { display: flex; align-items: center; gap: 8px; }
 .bc-input:focus-visible, .bc-chip:focus-visible { outline: 2px solid var(--bc-brand); outline-offset: 1px; }
+
+/* Subscriptions page (spec §4.5) */
+.bc-page-title { font-size: 15px; font-weight: 600; margin: 0; display: flex; gap: 8px; align-items: baseline; }
+.bc-page-title .bc-mono { font-size: 12px; color: var(--bc-muted); font-weight: 400; }
+.bc-status-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.bc-reason { color: var(--bc-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
