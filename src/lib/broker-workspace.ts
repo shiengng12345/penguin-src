@@ -1,3 +1,5 @@
+import { MAX_BROKER_TABS, boundedNumber, object, text, unique } from "@/lib/broker-validate";
+
 export type BrokerDestination = "dashboard" | "explorer" | "playground" | "diagnostics" | "connections";
 export type TopicInspectorSection = "overview" | "messages" | "subscriptions" | "consumers" | "metrics" | "configuration";
 export interface BrokerTopicRef {
@@ -47,7 +49,7 @@ export interface BrokerWorkspaceMetadata {
   playgroundTarget: BrokerTopicRef | null;
 }
 export const BROKER_WORKSPACE_KEY = "broker.workspace.v1";
-export const BROKER_WORKSPACE_LIMITS = { tabs: 12, recents: 50, favorites: 100, branchPages: 64, metricSamples: 60 } as const;
+export const BROKER_WORKSPACE_LIMITS = { tabs: MAX_BROKER_TABS, recents: 50, favorites: 100, branchPages: 64, metricSamples: 60 } as const;
 export const BROKER_EXPLORER_WIDTH = { min: 200, max: 480, default: 280 } as const;
 export const BROKER_DESTINATIONS: readonly BrokerDestination[] = ["dashboard", "explorer", "playground", "diagnostics", "connections"];
 export const BROKER_INSPECTOR_SECTIONS: readonly TopicInspectorSection[] = ["overview", "messages", "subscriptions", "consumers", "metrics", "configuration"];
@@ -57,12 +59,6 @@ export function brokerTargetKey(ref: BrokerTopicRef): string {
 }
 export function emptyBrokerWorkspace(): BrokerWorkspaceMetadata {
   return { version: 1, destination: "dashboard", tabs: [], activeTabKey: null, favorites: [], recents: [], explorerWidth: 236, playgroundTarget: null, explorers: [] };
-}
-function object(value: unknown): Record<string, unknown> | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-}
-function text(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 /** Whitelist fields and preserve opaque topic segments (including slashes).
  * No URL normalization, payload, credentials, tokens or evidence are accepted. */
@@ -79,13 +75,6 @@ export function parseBrokerTopicRef(value: unknown): BrokerTopicRef | null {
 export function clampBrokerExplorerWidth(value: number): number {
   return Number.isFinite(value) ? Math.round(Math.max(200, Math.min(480, value))) : 280;
 }
-function boundedNumber(value: unknown, max: number, fallback = 0): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(value, max) : fallback;
-}
-function unique<T>(rows: T[], key: (row: T) => string, limit: number): T[] {
-  const seen = new Set<string>();
-  return rows.filter((row) => { const id = key(row); if (seen.has(id) || seen.size >= limit) return false; seen.add(id); return true; });
-}
 export function parseBrokerWorkspace(serialized: string | null | undefined): BrokerWorkspaceMetadata {
   const empty = emptyBrokerWorkspace();
   if (!serialized || serialized.length > 2_000_000) return empty;
@@ -96,7 +85,7 @@ export function parseBrokerWorkspace(serialized: string | null | undefined): Bro
   const tabs = unique((Array.isArray(row.tabs) ? row.tabs.slice(0, 200) : []).flatMap((value): BrokerTopicTab[] => {
     const tab = object(value); const target = parseBrokerTopicRef(tab?.target);
     return tab && target ? [{ target, section: BROKER_INSPECTOR_SECTIONS.includes(tab.section as TopicInspectorSection) ? tab.section as TopicInspectorSection : "overview", scrollTop: boundedNumber(tab.scrollTop, 10_000_000) }] : [];
-  }), (tab) => brokerTargetKey(tab.target), 12);
+  }), (tab) => brokerTargetKey(tab.target), MAX_BROKER_TABS);
   const recents = unique((Array.isArray(row.recents) ? row.recents.slice(0, 200) : []).flatMap((value): BrokerRecentResource[] => {
     const recent = object(value); const target = parseBrokerTopicRef(recent?.target);
     return recent && target ? [{ target, lastOpenedAt: boundedNumber(recent.lastOpenedAt, Number.MAX_SAFE_INTEGER) }] : [];
