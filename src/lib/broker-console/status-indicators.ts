@@ -6,7 +6,7 @@
 // The evidence-freshness rule (15 min TTL) deliberately duplicates the old
 // workspace's logic; it is replaced at the Plan 1f cutover (ruling C7), so
 // this module does not import the old broker-phase-d module.
-import type { BrokerConnection, EndpointProbe } from "@penguin/broker-contracts";
+import type { BrokerConnection, ConnectionStatus, EndpointProbe } from "@penguin/broker-contracts";
 
 export const EVIDENCE_TTL_MS = 15 * 60 * 1000;
 
@@ -19,6 +19,13 @@ export interface ProduceIndicator { state: "allowed" | "locked" | "unknown"; rea
 export interface ConnectionIndicators { admin: TransportIndicator; binary: TransportIndicator; produce: ProduceIndicator }
 
 const unknownTransport = (reason: string): TransportIndicator => ({ state: "unknown", latencyMs: null, checkedAt: null, stale: false, reason });
+
+const FAILED_CHECK_REASON: Record<Exclude<ConnectionStatus, "ok" | "unknown">, string> = {
+  unreachable: "The broker could not be reached.",
+  unauthorized: "The broker rejected the credentials.",
+  forbidden: "The broker denied access.",
+  tls_error: "The TLS handshake failed.",
+};
 
 function transport(probes: Array<EndpointProbe | undefined>, checkedAt: number, nowMs: number): TransportIndicator {
   const observed = probes.filter((probe): probe is EndpointProbe => Boolean(probe));
@@ -39,7 +46,7 @@ function transport(probes: Array<EndpointProbe | undefined>, checkedAt: number, 
   };
 }
 
-function produce(connection: BrokerConnection, measured: boolean, nowMs: number): ProduceIndicator {
+function produce(connection: BrokerConnection, measured: boolean, nowMs: number, unmeasuredReason = "Produce permission is not measured."): ProduceIndicator {
   if (connection.readOnly) return { state: "locked", reason: "This connection is read-only." };
   if (!["none", "jwt"].includes(connection.authType)) return { state: "locked", reason: "This authentication type cannot produce." };
   if (connection.authType === "jwt" && !connection.produceSecretHandleId) return { state: "locked", reason: "A separate Produce credential is required." };
@@ -47,7 +54,7 @@ function produce(connection: BrokerConnection, measured: boolean, nowMs: number)
     return { state: "locked", reason: "No Produce scope is configured for this connection." };
   }
   const probe = connection.capabilities;
-  if (!measured) return { state: "unknown", reason: "Produce permission is not measured." };
+  if (!measured) return { state: "unknown", reason: unmeasuredReason };
   if (probe?.canProduceProbed && nowMs - probe.probedAt > EVIDENCE_TTL_MS) {
     return { state: "unknown", reason: "Produce evidence is stale.", evidence: probe.canProduce ? "The last measurement allowed Produce." : "The last measurement denied Produce.", stale: true };
   }
@@ -58,6 +65,15 @@ function produce(connection: BrokerConnection, measured: boolean, nowMs: number)
 export function deriveIndicators(connection: BrokerConnection | null, nowMs: number): ConnectionIndicators {
   if (!connection) {
     return { admin: unknownTransport("No active connection."), binary: unknownTransport("No active connection."), produce: { state: "unknown", reason: "No active connection." } };
+  }
+  if (connection.lastStatus !== "ok" && connection.lastStatus !== "unknown") {
+    // The latest check failed: probes older than it say nothing about now.
+    const checkedAt = connection.lastCheckedAt;
+    return {
+      admin: { state: "failed", latencyMs: null, checkedAt, stale: checkedAt !== null && nowMs - checkedAt > EVIDENCE_TTL_MS, reason: FAILED_CHECK_REASON[connection.lastStatus] },
+      binary: unknownTransport("The latest check failed."),
+      produce: produce(connection, false, nowMs, "The latest check failed."),
+    };
   }
   const probe = connection.lastStatus !== "unknown" && connection.lastCheckedAt !== null ? connection.capabilities : null;
   if (!probe) return { admin: unknownTransport("No probe has run yet."), binary: unknownTransport("No probe has run yet."), produce: produce(connection, false, nowMs) };

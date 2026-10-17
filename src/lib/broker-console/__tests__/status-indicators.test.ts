@@ -78,4 +78,27 @@ describe("status indicators (spec §3.1): three states that never collapse", () 
   it("keeps the local evidence TTL equal to the old workspace's until the 1f cutover", () => {
     expect(EVIDENCE_TTL_MS).toBe(CAPABILITY_EVIDENCE_TTL_MS);
   });
+
+  it.each([
+    ["unreachable", "The broker could not be reached."],
+    ["unauthorized", "The broker rejected the credentials."],
+    ["forbidden", "The broker denied access."],
+    ["tls_error", "The TLS handshake failed."],
+  ] as const)("a failed latest check (%s) fails Admin and un-measures Binary and Produce", (lastStatus, reason) => {
+    const probed = { ...CAPABILITIES, canProduceProbed: true, canProduce: true };
+    const result = deriveIndicators({ ...CONNECTION, lastStatus, capabilities: probed }, NOW);
+    expect(result.admin).toMatchObject({ state: "failed", reason, latencyMs: null });
+    expect(result.binary).toMatchObject({ state: "unknown", reason: "The latest check failed." });
+    expect(result.produce).toMatchObject({ state: "unknown", reason: "The latest check failed." });
+  });
+
+  it("keeps ok and unknown last statuses on the probe-derived path", () => {
+    expect(deriveIndicators(CONNECTION, NOW).admin.state).toBe("ok");
+    expect(deriveIndicators({ ...CONNECTION, lastStatus: "unknown" }, NOW).admin.state).toBe("unknown");
+  });
+
+  it("a stale failed probe stays failed and is marked stale", () => {
+    const down = { ...CONNECTION, capabilities: { ...CAPABILITIES, endpoints: { ...CAPABILITIES.endpoints, binary_protocol: { ...CAPABILITIES.endpoints.binary_protocol, ok: false, reason: null } } } };
+    expect(deriveIndicators(down, NOW + 16 * 60_000).binary).toMatchObject({ state: "failed", stale: true });
+  });
 });

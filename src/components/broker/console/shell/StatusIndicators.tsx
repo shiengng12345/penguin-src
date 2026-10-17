@@ -10,6 +10,9 @@ const LABEL: Record<string, string> = { ok: "Reachable", failed: "Failed", unkno
 const WORD: Record<string, string> = { ok: "ok", failed: "failed", unknown: "not measured", allowed: "allowed", locked: "locked", stale: "stale" };
 const GLYPH: Record<string, string> = { ok: "✓", allowed: "✓", failed: "✕", unknown: "?", locked: "⊘", stale: "◔" };
 const isStale = (indicator: Indicator) => Boolean(indicator.stale);
+// Staleness never hides a failure: a stale failed probe keeps its failed state.
+const staleFailed = (indicator: Indicator) => indicator.state === "failed" && isStale(indicator);
+const stateKey = (indicator: Indicator) => (isStale(indicator) && indicator.state !== "failed" ? "stale" : indicator.state);
 
 /** One popover at a time. While open it is the topmost layer: Escape is
  *  claimed in the capture phase (preventDefault + stopPropagation) so the
@@ -45,9 +48,10 @@ export function StatusIndicators({ indicators, nowMs, onRetry, onDiagnostics }: 
     <div className="bc-status" ref={root}>
       {items.map(([name, indicator]) => (
         <button key={name} type="button" className="bc-status-item" ref={(node) => { triggers.current[name] = node; }}
-          data-state={isStale(indicator) ? "stale" : indicator.state} aria-label={`${name}: ${WORD[isStale(indicator) ? "stale" : indicator.state]}`}
+          data-state={stateKey(indicator)} data-stale={isStale(indicator) || undefined}
+          aria-label={`${name}: ${WORD[stateKey(indicator)]}${staleFailed(indicator) ? " (stale)" : ""}`}
           aria-haspopup="dialog" aria-expanded={open === name} onClick={() => setOpen(open === name ? null : name)}>
-          <span className="bc-status-dot" aria-hidden="true">{GLYPH[isStale(indicator) ? "stale" : indicator.state]}</span>{name}
+          <span className="bc-status-dot" aria-hidden="true">{GLYPH[stateKey(indicator)]}{staleFailed(indicator) && <span className="bc-status-stale-mark">{GLYPH.stale}</span>}</span>{name}
         </button>
       ))}
       {shown && <StatusPopover name={shown[0]} indicator={shown[1]} nowMs={nowMs}
@@ -61,7 +65,7 @@ function StatusPopover({ name, indicator, nowMs, onRetry, onDiagnostics }: { nam
   const evidence = indicator.evidence;
   return (
     <div className="bc-popover" role="dialog" aria-label={`${name} status`}>
-      <strong>{name}: {isStale(indicator) ? "Stale" : LABEL[indicator.state]}</strong>
+      <strong>{name}: {LABEL[stateKey(indicator)] ?? "Stale"}{staleFailed(indicator) && " (stale)"}</strong>
       {transport?.latencyMs != null && <div className="bc-num">{transport.latencyMs} ms</div>}
       {transport?.checkedAt != null && (
         <div>Checked {formatDuration(Math.max(0, nowMs - transport.checkedAt))} ago {isStale(indicator) && <StateBadge tone="amber">Stale</StateBadge>}</div>

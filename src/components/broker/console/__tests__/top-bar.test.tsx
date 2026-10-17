@@ -78,6 +78,21 @@ describe("ConsoleTopBar", () => {
     expect(screen.getByRole("button", { name: "Binary: stale" })).toBeInTheDocument();
   });
 
+  it("never lets staleness hide a failure on the trigger", () => {
+    const down = { ...CONNECTION, capabilities: { ...CAPABILITIES, endpoints: { ...CAPABILITIES.endpoints, binary_protocol: { ...CAPABILITIES.endpoints.binary_protocol, ok: false, reason: null } } } };
+    render(<ConsoleTopBar controller={controller} connection={down} nowMs={NOW + 16 * 60_000} {...handlers()} />);
+    const binary = screen.getByRole("button", { name: "Binary: failed (stale)" });
+    expect(binary).toHaveAttribute("data-state", "failed");
+    expect(binary).toHaveTextContent("✕◔");
+  });
+
+  it("shows a failed latest check as Admin failed with Binary and Produce not measured", () => {
+    render(<ConsoleTopBar controller={controller} connection={{ ...CONNECTION, lastStatus: "unreachable" }} nowMs={NOW} {...handlers()} />);
+    expect(screen.getByRole("button", { name: "Admin: failed" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Binary: not measured" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Produce: not measured" })).toBeInTheDocument();
+  });
+
   it("distinguishes ok, failed and not-measured by name and non-colour glyph", () => {
     const down = { ...CONNECTION, capabilities: { ...CAPABILITIES, endpoints: { ...CAPABILITIES.endpoints, binary_protocol: { ...CAPABILITIES.endpoints.binary_protocol, ok: false, reason: "connection refused" } } } };
     render(<ConsoleTopBar controller={controller} connection={down} nowMs={NOW} {...handlers()} />);

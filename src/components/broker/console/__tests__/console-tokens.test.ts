@@ -42,6 +42,8 @@ const TEXT_PAIRS: [string, string][] = [
   // status badges and lock/env chips draw their state colour as text
   ...STATE_COLOURS.flatMap((fg) => SURFACES.map((bg): [string, string] => [fg, bg])),
   ...STATE_COLOURS.map((fg): [string, string] => [fg, "--bc-selected"]),
+  // top-bar status glyphs are 12px text: ok/allowed green, failed red, locked/stale amber, unknown grey,
+  // on the panel (top bar) and raised (hover/expanded) surfaces; covered by the STATE_COLOURS x SURFACES pairs above.
 ];
 
 // Non-text glyphs (status dots, focus ring, badge borders) need >= 3:1.
