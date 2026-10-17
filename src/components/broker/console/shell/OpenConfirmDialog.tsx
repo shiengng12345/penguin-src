@@ -1,24 +1,47 @@
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useRef } from "react";
 import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
 import { openConfirmSentence } from "@/lib/broker-console/inactive-policy-copy";
 
+/** Layers that outrank the confirm for Escape (ⓘ tip, status popover, select list). */
+const INNER_LAYERS = ".bc-popover, .bc-select-list, .bc-infotip-trigger[aria-expanded=\"true\"]";
+
 /** The §4.2 open confirm: the one sentence is generated from Rust's answer.
- *  Focus starts on Cancel (the safe default). Escape is handled on the dialog,
- *  so an open ⓘ tip or status popover (capture phase) takes it first and the
- *  drawer (which skips defaultPrevented keys) only sees it afterwards. */
+ *  Non-modal, but while mounted it is the topmost layer after ⓘ/popover/select:
+ *  Escape is claimed in the capture phase wherever focus is, so it closes
+ *  before the drawer. Focus starts on Cancel and returns to the opener
+ *  (or the selected tab) when the confirm is dismissed. */
 export function OpenConfirmDialog({ pending, onConfirm, onCancel }: { pending: ConsoleTabView | null; onConfirm(key: string): void; onCancel(key: string): void }) {
   const cancel = useRef<HTMLButtonElement>(null);
-  const key = pending?.key ?? null;
-  useEffect(() => { if (key) cancel.current?.focus(); }, [key]);
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  const key = pending && pending.status.state === "confirm" ? pending.key : null;
+
+  useEffect(() => {
+    if (!key) return;
+    const active = document.activeElement;
+    const opener = active instanceof HTMLElement && active !== document.body ? active : null;
+    cancel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector(INNER_LAYERS)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      cancelRef.current(key);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      const current = document.activeElement;
+      if (current && current !== document.body && !current.closest(".bc-confirm")) return;
+      const target = opener?.isConnected ? opener : document.querySelector<HTMLElement>('.broker-console [role="tab"][aria-selected="true"]');
+      target?.focus();
+    };
+  }, [key]);
+
   if (!pending || pending.status.state !== "confirm") return null;
   const { result } = pending.status;
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    onCancel(pending.key);
-  };
   return (
-    <div className="bc-confirm" role="alertdialog" aria-label={`Open ${pending.target.shortName}?`} aria-describedby="bc-confirm-text" onKeyDown={onKeyDown}>
+    <div className="bc-confirm" role="alertdialog" aria-label={`Open ${pending.target.shortName}?`} aria-describedby="bc-confirm-text">
       <p id="bc-confirm-text">{openConfirmSentence({ loadState: result.loadState, policy: result.policy, partitioned: result.partitioned })}</p>
       <div className="bc-confirm-actions">
         <button type="button" className="bc-button" ref={cancel} onClick={() => onCancel(pending.key)}>Cancel</button>

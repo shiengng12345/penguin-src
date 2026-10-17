@@ -291,7 +291,13 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     try { await controllerRef.current.test(current.id); } catch { /* reported through lastStatus */ } finally { setSessionEpoch((value) => value + 1); }
   }, []);
 
-  const setDestination = useCallback((destination: ConsoleDestination) => commit((current) => ({ ...current, destination })), [commit]);
+  const pendingConfirmRef = useRef(pendingConfirmKey);
+  pendingConfirmRef.current = pendingConfirmKey;
+  // The confirm belongs to the Topics workspace: leaving Topics dismisses it.
+  const setDestination = useCallback((destination: ConsoleDestination) => {
+    if (destination !== "topics" && pendingConfirmRef.current) cancelOpen(pendingConfirmRef.current);
+    commit((current) => ({ ...current, destination }));
+  }, [commit, cancelOpen]);
   const showTopicList = useCallback(() => setWorkspaceVisible(false), []);
   const setTabSection = useCallback((key: string, tab: WorkspaceTab) => updateTab(key, { tab }, "change"), [updateTab]);
   const setScrollTop = useCallback((key: string, scrollTop: number) => updateTab(key, { scrollTop }, "scroll"), [updateTab]);
