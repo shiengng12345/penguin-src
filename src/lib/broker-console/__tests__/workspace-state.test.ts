@@ -3,7 +3,8 @@ import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
 import { brokerTargetKey, type BrokerTopicRef } from "@/lib/broker-workspace";
 import {
   CONSOLE_WORKSPACE_KEY, DEFAULT_AGE_THRESHOLD_MS, DEFAULT_TOPICS_FILTERS, MAX_CONSOLE_TABS, ageThresholdFor,
-  createWorkspaceWriter, emptyConsoleWorkspace, parseConsoleWorkspace, scopeFor, serializeConsoleWorkspace, withScope,
+  createWorkspaceWriter, emptyConsoleWorkspace, parseConsoleWorkspace, reconcileConsoleWorkspace, scopeFor, serializeConsoleWorkspace,
+  topicIdentityKey, withScope,
 } from "../workspace-state";
 
 const ref = (shortName: string, connectionId = "c1"): BrokerTopicRef => ({
@@ -209,5 +210,47 @@ describe("debounced workspace writer", () => {
     expect(write).toHaveBeenCalledTimes(4);
     writer.flush();
     expect(write).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe("reconcile keeps favorites and recents across connection edits (I1, Ruling H1)", () => {
+  const at = (shortName: string, configVersion: number, environmentFingerprint = "fp-1", connectionId = "c1"): BrokerTopicRef =>
+    ({ ...ref(shortName, connectionId), configVersion, environmentFingerprint });
+  const live = [{ id: "c1", configVersion: 3, environmentFingerprint: "fp-1" }];
+
+  it("re-stamps favorites and recents to the live revision when the environment is unchanged", () => {
+    const metadata = { ...emptyConsoleWorkspace(), favorites: [at("orders", 1)], recents: [{ target: at("orders", 2), lastOpenedAt: 5 }] };
+    const next = reconcileConsoleWorkspace(metadata, live);
+    expect(next.favorites).toEqual([at("orders", 3)]);
+    expect(next.recents).toEqual([{ target: at("orders", 3), lastOpenedAt: 5 }]);
+  });
+
+  it("merges entries that become the same topic after re-stamping, keeping the first", () => {
+    const metadata = {
+      ...emptyConsoleWorkspace(),
+      favorites: [at("orders", 1), at("orders", 3), at("idle", 2)],
+      recents: [{ target: at("orders", 3), lastOpenedAt: 9 }, { target: at("orders", 1), lastOpenedAt: 4 }],
+    };
+    const next = reconcileConsoleWorkspace(metadata, live);
+    expect(next.favorites).toEqual([at("orders", 3), at("idle", 3)]);
+    expect(next.recents).toEqual([{ target: at("orders", 3), lastOpenedAt: 9 }]);
+  });
+
+  it("leaves a changed environment's refs as they are and drops a deleted connection's", () => {
+    const otherEnvironment = at("orders", 1, "fp-9");
+    const metadata = { ...emptyConsoleWorkspace(), favorites: [otherEnvironment, at("gone", 1, "fp-1", "c9")], recents: [] };
+    expect(reconcileConsoleWorkspace(metadata, live).favorites).toEqual([otherEnvironment]);
+  });
+
+  it("returns the same object when every ref is already current", () => {
+    const metadata = { ...emptyConsoleWorkspace(), favorites: [at("orders", 3)], recents: [{ target: at("orders", 3), lastOpenedAt: 1 }] };
+    expect(reconcileConsoleWorkspace(metadata, live)).toBe(metadata);
+  });
+
+  it("identifies a topic by connection, environment and full name, not by revision", () => {
+    expect(topicIdentityKey(at("orders", 1))).toBe(topicIdentityKey(at("orders", 7)));
+    expect(topicIdentityKey(at("orders", 1))).not.toBe(topicIdentityKey(at("orders", 1, "fp-2")));
+    expect(topicIdentityKey(at("orders", 1))).not.toBe(topicIdentityKey(at("orders", 1, "fp-1", "c2")));
+    expect(topicIdentityKey(at("orders", 1))).not.toBe(topicIdentityKey(at("idle", 1)));
   });
 });

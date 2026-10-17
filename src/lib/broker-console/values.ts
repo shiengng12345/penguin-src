@@ -28,6 +28,14 @@ export function lowerBoundValue(value: DisplayValue): DisplayValue {
   return value.kind === "measured" ? { kind: "lowerBound", text: value.text, approximate: false } : value;
 }
 
+/** The marker a value renders with. A lower bound whose text is already a
+ *  comparison ("<0.1", a rate below one decimal) renders as that text alone,
+ *  never "≥ <0.1" (Ruling H1); its state stays lowerBound. */
+export function valuePrefix(value: DisplayValue): "" | "≈ " | "≥ " {
+  if (value.kind === "lowerBound") return value.text.startsWith("<") ? "" : "≥ ";
+  return value.kind === "measured" && value.approximate ? "≈ " : "";
+}
+
 const INVALID_REASON = "Invalid value from the broker";
 const isCount = (value: number): boolean => Number.isFinite(value) && value >= 0;
 

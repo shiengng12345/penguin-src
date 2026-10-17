@@ -2,11 +2,13 @@ import { useEffect, useRef } from "react";
 import type { ConsoleTabView } from "@/hooks/useConsoleWorkspace";
 import { openConfirmSentence } from "@/lib/broker-console/inactive-policy-copy";
 
-/** Layers that outrank the confirm for Escape (ⓘ tip, status popover, select list). */
-const INNER_LAYERS = ".bc-popover, .bc-select-list, .bc-infotip-trigger[aria-expanded=\"true\"]";
+/** Layers that outrank the confirm for Escape (ⓘ tip, status popover, select
+ *  list, and any modal dialog such as ⌘K or Create topic). */
+const INNER_LAYERS = ".bc-popover, .bc-select-list, .bc-infotip-trigger[aria-expanded=\"true\"], [aria-modal=\"true\"]";
 
 /** The §4.2 open confirm: the one sentence is generated from Rust's answer.
- *  Non-modal, but while mounted it is the topmost layer after ⓘ/popover/select:
+ *  Non-modal, but while mounted it is the topmost layer after ⓘ/popover/select
+ *  and modal dialogs:
  *  Escape is claimed in the capture phase wherever focus is, so it closes
  *  before the drawer. Focus starts on Cancel and returns to the opener
  *  (or the selected tab) when the confirm is dismissed. */

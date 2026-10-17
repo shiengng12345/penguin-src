@@ -3,7 +3,7 @@ import type { TopicLoadState } from "@penguin/broker-contracts";
 import { SUMMARIES } from "@/test/console-fixtures";
 import {
   BACKLOG_INFO, CLOCK_SKEW_REASON, backlogAgeValue, backlogValue, bytesValue, carriesMetrics, countValue,
-  effectiveLoadState, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, snapshotAgeMs,
+  effectiveLoadState, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, snapshotAgeMs, valuePrefix,
 } from "../values";
 
 describe("value states (spec §3.2, Invariant 6)", () => {
@@ -113,6 +113,14 @@ describe("lower bounds and defensive negatives (Invariant 6, parked G2)", () => 
     expect(lowerBoundValue(countValue(3))).toEqual({ kind: "lowerBound", text: "3", approximate: false });
     expect(lowerBoundValue(backlogValue(1400))).toEqual({ kind: "lowerBound", text: "1,400", approximate: false });
     expect(lowerBoundValue(backlogValue(null, "omitted"))).toEqual({ kind: "unavailable", reason: "omitted" });
+  });
+
+  it("keeps a lower bound of a rate below 0.1 as <0.1, never \"≥ <0.1\" (Ruling H1)", () => {
+    expect(lowerBoundValue(rateValue(0.04))).toEqual({ kind: "lowerBound", text: "<0.1", approximate: false });
+    expect(valuePrefix(lowerBoundValue(rateValue(0.04)))).toBe("");
+    expect(valuePrefix(lowerBoundValue(rateValue(2.5)))).toBe("≥ ");
+    expect(valuePrefix(backlogValue(1400))).toBe("≈ ");
+    expect(valuePrefix(countValue(3))).toBe("");
   });
 
   it("never clamps a negative measured age to 0", () => {

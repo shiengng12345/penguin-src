@@ -81,7 +81,8 @@ export function sendConsequence(input: { loadState: TopicLoadState | null; polic
   if (input.loadState === "loaded") return null;
   const subject = input.partitioned ? "this topic's partitions, and the message you send," : "this topic, and the message you send,";
   const policy = knownPolicy(input.policy);
-  if (!policy) return `The broker may delete ${subject} after ${input.partitioned ? "they have" : "it has"} no subscriptions and no producers (policy unknown).`;
+  // Ruling H2: an unread policy names no condition, as the open confirm does.
+  if (!policy) return `The broker may delete ${subject} if its inactive-topic policy deletes inactive topics (policy unknown).`;
   if (!policy.deletes) {
     // Ruling C3/F8: a topic-level policy the app has not read may still delete.
     if (!policy.topicPolicyMayDiffer) return null;

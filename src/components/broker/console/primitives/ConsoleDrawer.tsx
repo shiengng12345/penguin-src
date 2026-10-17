@@ -10,7 +10,8 @@ import { Maximize2, Minimize2, X } from "lucide-react";
  *  heading; on close, it returns to the element that opened the drawer, or
  *  to the workspace main region if that element is gone, unless the user has
  *  already moved focus elsewhere. Escape closes it only when no inner layer
- *  (ⓘ tip, select list) claimed the key first via preventDefault. */
+ *  (ⓘ tip, select list) claimed the key first via preventDefault and no modal
+ *  dialog (`[aria-modal="true"]`) is open. */
 export function ConsoleDrawer({ open, title, subtitle, expanded, onExpandedChange, onClose, footer, children }: {
   open: boolean; title: string; subtitle?: string; expanded: boolean; onExpandedChange(next: boolean): void;
   onClose(): void; footer?: ReactNode; children: ReactNode;
@@ -22,6 +23,8 @@ export function ConsoleDrawer({ open, title, subtitle, expanded, onExpandedChang
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      // A modal dialog (⌘K, Create topic, Switch connection…) owns Escape while it is open.
+      if (document.querySelector('[aria-modal="true"]')) return;
       event.preventDefault();
       onClose();
     };

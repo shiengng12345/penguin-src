@@ -202,18 +202,33 @@ export function createWorkspaceWriter(write: (key: string, value: string) => voi
 
 export interface ConsoleConnectionRevision { id: string; configVersion: number; environmentFingerprint: string }
 
+/** A favourite or recent names a topic of a connection in one environment;
+ *  editing the connection (a new configVersion) does not change which topic
+ *  it is (I1, Ruling H1). Tabs stay revision-bound (`brokerTargetKey`). */
+export function topicIdentityKey(ref: BrokerTopicRef): string {
+  return JSON.stringify([ref.connectionId, ref.environmentFingerprint, ref.fullName]);
+}
+
 /** Drops tabs whose connection no longer exists or whose revision changed
- * (they can never be activated again); favorites and recents stay as identity
- * references while their connection exists, as v1's reconcile did. Returns the
- * same object when nothing changes. */
+ * (they can never be activated again). Favorites and recents stay while their
+ * connection exists, as v1's reconcile did; when its environment is unchanged
+ * they are re-stamped to its current configVersion, and entries that then
+ * name the same topic are merged (the first wins). Returns the same object
+ * when nothing changes. */
 export function reconcileConsoleWorkspace(metadata: ConsoleWorkspaceMetadata, connections: readonly ConsoleConnectionRevision[]): ConsoleWorkspaceMetadata {
   const live = (ref: BrokerTopicRef) => connections.some((row) =>
     row.id === ref.connectionId && row.configVersion === ref.configVersion && row.environmentFingerprint === ref.environmentFingerprint);
-  const exists = (ref: BrokerTopicRef) => connections.some((row) => row.id === ref.connectionId);
+  const restamp = (ref: BrokerTopicRef): BrokerTopicRef[] => {
+    const row = connections.find((connection) => connection.id === ref.connectionId);
+    if (!row) return [];
+    return row.environmentFingerprint === ref.environmentFingerprint && row.configVersion !== ref.configVersion ? [{ ...ref, configVersion: row.configVersion }] : [ref];
+  };
   const tabs = metadata.tabs.filter((tab) => live(tab.target));
-  const favorites = metadata.favorites.filter(exists);
-  const recents = metadata.recents.filter((recent) => exists(recent.target));
-  if (tabs.length === metadata.tabs.length && favorites.length === metadata.favorites.length && recents.length === metadata.recents.length) return metadata;
+  const favorites = unique(metadata.favorites.flatMap(restamp), topicIdentityKey, 100);
+  const recents = unique(metadata.recents.flatMap((recent) => restamp(recent.target).map((target) => (target === recent.target ? recent : { ...recent, target }))),
+    (recent) => topicIdentityKey(recent.target), 50);
+  const same = <T>(next: readonly T[], previous: readonly T[]) => next.length === previous.length && next.every((row, index) => row === previous[index]);
+  if (tabs.length === metadata.tabs.length && same(favorites, metadata.favorites) && same(recents, metadata.recents)) return metadata;
   const activeTabKey = tabs.some((tab) => brokerTargetKey(tab.target) === metadata.activeTabKey) ? metadata.activeTabKey : null;
   return { ...metadata, tabs, favorites, recents, activeTabKey };
 }

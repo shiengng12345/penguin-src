@@ -87,6 +87,12 @@ describe("MetricValue", () => {
     expect(container).toHaveTextContent(/^≥ 1,400$/);
   });
 
+  it("renders a lower bound of a rate below 0.1 as <0.1, never \"≥ <0.1\"", () => {
+    const { container } = render(<MetricValue label="Rate in" value={{ kind: "lowerBound", text: "<0.1", approximate: false }} />);
+    expect(container.firstChild).toHaveAttribute("data-value-state", "lowerBound");
+    expect(container).toHaveTextContent(/^<0\.1$/);
+  });
+
   it("renders unavailable as — with the reason behind a reachable ⓘ, never as 0", () => {
     const { container } = render(<MetricValue label="Backlog" value={{ kind: "unavailable", reason: "Not loaded on the broker" }} />);
     expect(container.firstChild).toHaveAttribute("data-value-state", "unavailable");

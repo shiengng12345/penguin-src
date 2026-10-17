@@ -16,7 +16,7 @@ import { createPerKeyQueue } from "@/lib/broker-console/per-key-queue";
 import { brokerTargetKey, parseBrokerTopicRef, type BrokerTopicRef } from "@/lib/broker-workspace";
 import {
   DEFAULT_AGE_THRESHOLD_MS, MAX_AGE_THRESHOLD_MS, MAX_CONSOLE_TABS, MIN_AGE_THRESHOLD_MS,
-  ageThresholdFor, reconcileConsoleWorkspace, scopeFor, withScope,
+  ageThresholdFor, reconcileConsoleWorkspace, scopeFor, topicIdentityKey, withScope,
   type ConsoleDestination, type ConsoleScope, type ConsoleWorkspaceMetadata, type WorkspaceTab,
 } from "@/lib/broker-console/workspace-state";
 import { useConsoleWorkspaceStore } from "./console-workspace-store";
@@ -43,6 +43,12 @@ const isConfirm = (result: OpenTopicResult): result is ConfirmResult => result.s
 
 const matchesConnection = (ref: BrokerTopicRef, connection: BrokerConnection | null) =>
   !!connection && ref.connectionId === connection.id && ref.configVersion === connection.configVersion && ref.environmentFingerprint === connection.environmentFingerprint;
+/** Favourites and recents survive edits of their connection (I1): they match
+ *  on connection and environment, and are shown at the current revision. */
+const sameEnvironment = (ref: BrokerTopicRef, connection: BrokerConnection | null) =>
+  !!connection && ref.connectionId === connection.id && ref.environmentFingerprint === connection.environmentFingerprint;
+const atRevision = (ref: BrokerTopicRef, connection: BrokerConnection): BrokerTopicRef =>
+  (ref.configVersion === connection.configVersion ? ref : { ...ref, configVersion: connection.configVersion });
 
 function statusOf(envelope: ResultEnvelope<OpenTopicResult>): TabStatus {
   const data = envelope.data;
@@ -56,6 +62,9 @@ interface SessionSlot { started: Promise<string> | null; value: string | null }
 const NO_SESSION: SessionSlot = { started: null, value: null };
 /** An open the user asked for; a `retry` is the one re-issue after a stale session. */
 type OpenAttempt = "user" | "retry";
+/** The user's open that met a stale session; `created` keeps the "added by
+ *  this open" mark across the session restart, so Cancel still removes it. */
+interface PendingRetry { identity: string; target: BrokerTopicRef; created: boolean }
 
 export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, options: { persist?: boolean; initialMetadata?: ConsoleWorkspaceMetadata } = {}) {
   const { metadata, metadataRef, commit } = useConsoleWorkspaceStore(options.persist !== false, options.initialMetadata);
@@ -73,7 +82,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const openTokens = useRef(new Map<string, number>());
   const tokenSeq = useRef(0);
   /** The user's open that met a stale session, re-issued once in the next one. */
-  const retryAfterRestart = useRef<{ identity: string; target: BrokerTopicRef } | null>(null);
+  const retryAfterRestart = useRef<PendingRetry | null>(null);
   const landed = useRef(false);
 
   const controllerRef = useRef(controller);
@@ -138,7 +147,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     if (status.state === "failed" && topicSessionRefusal(status.message) === "staleSession") {
       // Rust ended this session (e.g. a newer one began): start a new one and
       // re-issue this user open once there, unconfirmed (the §4.2 confirm applies again).
-      retryAfterRestart.current = attempt === "user" && identityRef.current ? { identity: identityRef.current, target } : null;
+      retryAfterRestart.current = attempt === "user" && identityRef.current ? { identity: identityRef.current, target, created: created.current.has(key) } : null;
       setSessionEpoch((value) => value + 1);
       return;
     }
@@ -165,14 +174,24 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
       slot.value = id;
       setSessionId(id);
       const retryKey = retry && retry.identity === identity ? brokerTargetKey(retry.target) : null;
-      if (retry && retryKey && visibleTabs().some((tab) => brokerTargetKey(tab.target) === retryKey)) {
+      // Re-issue only while the user still looks at that tab in Topics;
+      // otherwise it stays restored (name-only) until activated again.
+      const { activeTabKey, destination } = metadataRef.current;
+      if (retry && retryKey && activeTabKey === retryKey && destination === "topics" && visibleTabs().some((tab) => brokerTargetKey(tab.target) === retryKey)) {
+        if (retry.created) created.current.add(retryKey);
         setWorkspaceVisible(true);
         void runOpen(retry.target, false, "retry");
       }
     }, () => undefined);
     return () => { if (session.current === slot) session.current = NO_SESSION; };
-  }, [identity, connectionId, sessionEpoch, patchStatuses, runOpen, visibleTabs]);
+  }, [identity, connectionId, sessionEpoch, metadataRef, patchStatuses, runOpen, visibleTabs]);
 
+  const favorites = useMemo(() => (connectionRef.current ? metadata.favorites.filter((row) => sameEnvironment(row, connectionRef.current)).map((row) => atRevision(row, connectionRef.current!)) : []),
+    // As for tabs below: the connection's identity is what matters.
+    [metadata.favorites, identity]);
+  const recents = useMemo(() => (connectionRef.current ? metadata.recents.filter((row) => sameEnvironment(row.target, connectionRef.current))
+    .map((row) => { const target = atRevision(row.target, connectionRef.current!); return target === row.target ? row : { ...row, target }; }) : []),
+  [metadata.recents, identity]);
   const tabs = useMemo<ConsoleTabView[]>(() => metadata.tabs
     .filter((tab) => matchesConnection(tab.target, connectionRef.current))
     .map((tab) => { const key = brokerTargetKey(tab.target); return { key, target: tab.target, tab: tab.tab, scrollTop: tab.scrollTop, status: statuses[key] ?? RESTORED }; }),
@@ -223,7 +242,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
       else if (opts.tab) nextTabs = nextTabs.map((tab) => (brokerTargetKey(tab.target) === key ? { ...tab, tab: opts.tab! } : tab));
       return {
         ...current, destination: "topics", tabs: nextTabs, activeTabKey: key,
-        recents: [{ target, lastOpenedAt: Date.now() }, ...current.recents.filter((row) => brokerTargetKey(row.target) !== key)].slice(0, 50),
+        recents: [{ target, lastOpenedAt: Date.now() }, ...current.recents.filter((row) => topicIdentityKey(row.target) !== topicIdentityKey(target))].slice(0, 50),
       };
     });
     if (evicted) dropTab(evicted);
@@ -279,9 +298,9 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const toggleFavorite = useCallback((topic: BrokerTopicRef) => {
     const target = parseBrokerTopicRef(topic);
     if (!target) return;
-    const key = brokerTargetKey(target);
-    commit((current) => ({ ...current, favorites: current.favorites.some((row) => brokerTargetKey(row) === key)
-      ? current.favorites.filter((row) => brokerTargetKey(row) !== key) : [...current.favorites, target].slice(-100) }));
+    const key = topicIdentityKey(target);
+    commit((current) => ({ ...current, favorites: current.favorites.some((row) => topicIdentityKey(row) === key)
+      ? current.favorites.filter((row) => topicIdentityKey(row) !== key) : [...current.favorites, target].slice(-100) }));
   }, [commit]);
 
   const reconnect = useCallback(async () => {
@@ -318,9 +337,9 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     openTopic, activateTab, confirmOpen, cancelOpen,
     pendingConfirm: tabs.find((tab) => tab.key === pendingConfirmKey && tab.status.state === "confirm") ?? null,
     closeTab, setTabSection, setScrollTop, markGone, reconnect,
-    favorites: metadata.favorites.filter((row) => matchesConnection(row, connection)),
+    favorites,
     toggleFavorite,
-    recents: metadata.recents.filter((row) => matchesConnection(row.target, connection)),
+    recents,
     density: metadata.density, setDensity,
     ageThresholdMs: connection ? ageThresholdFor(metadata, connection.id) : DEFAULT_AGE_THRESHOLD_MS,
     setAgeThresholdMs,

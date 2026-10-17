@@ -60,6 +60,40 @@ describe("useConsoleWorkspace lifecycle", () => {
     expect(result.current.metadata.recents.map((row) => row.target.shortName)).toEqual(["old"]);
   });
 
+  it("favorites and recents survive an edit of their connection (configVersion bump, I1)", async () => {
+    const edited = { ...CONNECTION, configVersion: 2 };
+    const before = ref("orders");
+    const after = ref("orders", "c1", 2);
+    const initial: ConsoleWorkspaceMetadata = { ...emptyConsoleWorkspace(), favorites: [before], recents: [{ target: before, lastOpenedAt: 1 }] };
+    // Still loading: reconcile has not re-stamped anything, so this pins the hook's own matching.
+    const { result, rerender } = renderHook(({ state }) => useConsoleWorkspace(controller(state, [edited, READ_ONLY_CONNECTION]), { persist: false, initialMetadata: initial }),
+      { initialProps: { state: "loading" as UseBrokerConnectionsResult["state"] } });
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    expect(result.current.metadata.favorites).toEqual([before]);
+    expect(result.current.favorites).toEqual([after]);
+    expect(result.current.recents.map((row) => row.target)).toEqual([after]);
+    await act(() => result.current.openTopic(after));
+    expect(result.current.metadata.recents.map((row) => row.target)).toEqual([after]);
+    // The same topic under the new revision is the same favourite: toggling removes it.
+    act(() => result.current.toggleFavorite(after));
+    expect(result.current.metadata.favorites).toEqual([]);
+    act(() => result.current.toggleFavorite(after));
+    rerender({ state: "ready" });
+    act(() => result.current.toggleFavorite(before));
+    expect(result.current.metadata.favorites).toEqual([]);
+  });
+
+  it("a favourite added before an edit is still shown and removable after it", async () => {
+    const { result, rerender } = renderHook(({ version }) => useConsoleWorkspace(controller("ready", [{ ...CONNECTION, configVersion: version }, READ_ONLY_CONNECTION]), { persist: false }), { initialProps: { version: 1 } });
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    act(() => result.current.toggleFavorite(ref("orders")));
+    rerender({ version: 2 });
+    await waitFor(() => expect(result.current.sessionId).toBe("session-2"));
+    expect(result.current.favorites).toEqual([ref("orders", "c1", 2)]);
+    act(() => result.current.toggleFavorite(ref("orders", "c1", 2)));
+    expect(result.current.metadata.favorites).toEqual([]);
+  });
+
   it("at the tab cap evicts the oldest non-active tab, ending Rust reads when it was opened", async () => {
     const names = Array.from({ length: MAX_CONSOLE_TABS }, (_, index) => `t${index}`);
     const initial: ConsoleWorkspaceMetadata = { ...emptyConsoleWorkspace(), tabs: tabsOf(...names.map((name) => ref(name))), activeTabKey: key("t1") };

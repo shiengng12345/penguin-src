@@ -81,7 +81,7 @@ describe("Send drawer (spec §4.3)", () => {
       "The broker deletes this topic's partitions, and the message you send, about 1–2 min after they have no subscriptions and no producers.",
     );
     expect(sendConsequence({ loadState: "unknown", policy: unknown, partitioned: false })).toBe(
-      "The broker may delete this topic, and the message you send, after it has no subscriptions and no producers (policy unknown).",
+      "The broker may delete this topic, and the message you send, if its inactive-topic policy deletes inactive topics (policy unknown).",
     );
   });
 });
@@ -172,7 +172,7 @@ describe("fix round 1 (Ruling C12)", () => {
       "This topic is idle on the broker. Opening it loads it; the broker may then delete its partitions, with any messages they hold, if its inactive-topic policy deletes inactive topics (policy unknown).",
     );
     expect(sendConsequence({ loadState: "idle", policy: unknown, partitioned: true })).toBe(
-      "The broker may delete this topic's partitions, and the message you send, after they have no subscriptions and no producers (policy unknown).",
+      "The broker may delete this topic's partitions, and the message you send, if its inactive-topic policy deletes inactive topics (policy unknown).",
     );
     expect(openConfirmSentence({ loadState: "idle", policy: known({ deletes: false, topicPolicyMayDiffer: false }), partitioned: true })).toBe(
       "This topic is idle on the broker. Opening it loads it; the broker's inactive-topic policy does not delete its partitions.",

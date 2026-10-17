@@ -168,6 +168,57 @@ describe("useConsoleWorkspace", () => {
     expect(result.current.workspaceVisible).toBe(true);
   });
 
+  it("a stale retry keeps the newly-created mark, so Cancel on its confirm still removes the tab", async () => {
+    let answers = 0;
+    ipc.handlers.broker_open_topic = (args) => (++answers === 1 ? staleAnswer() : confirmFor(args));
+    const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    await act(() => result.current.openTopic(ref("fresh")));
+    await waitFor(() => expect(result.current.pendingConfirm?.key).toBe(key("fresh")));
+    expect(result.current.sessionId).toBe("session-2");
+    act(() => result.current.cancelOpen(key("fresh")));
+    expect(result.current.tabs.map((tab) => tab.target.shortName)).toEqual(["orders", "idle"]);
+    expect(result.current.workspaceVisible).toBe(false);
+  });
+
+  describe("the stale retry runs only while its tab is still selected in Topics", () => {
+    let releaseSession: () => void = () => undefined;
+    beforeEach(() => {
+      let begins = 0;
+      ipc.handlers.broker_begin_topic_session = () => (++begins === 1 ? "session-1"
+        : new Promise<string>((resolve) => { releaseSession = () => resolve(`session-${begins}`); }));
+      let answers = 0;
+      ipc.handlers.broker_open_topic = (args) => (++answers === 1 ? staleAnswer() : confirmFor(args));
+    });
+    const begins = () => ipc.calls.filter((call) => call.command === "broker_begin_topic_session");
+
+    it("is dropped when the user selected another tab before the new session began", async () => {
+      const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+      await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+      await act(() => result.current.activateTab(key("orders")));
+      await waitFor(() => expect(begins()).toHaveLength(2));
+      act(() => { void result.current.activateTab(key("idle")); });
+      await act(async () => { releaseSession(); });
+      await waitFor(() => expect(result.current.pendingConfirm?.key).toBe(key("idle")));
+      await act(async () => { await Promise.resolve(); });
+      expect(opens().map((call) => [call.args.topic, call.args.sessionId])).toEqual([["orders", "session-1"], ["idle", "session-2"]]);
+      expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["restored", "confirm"]);
+    });
+
+    it("is dropped when the user left Topics before the new session began", async () => {
+      const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+      await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+      await act(() => result.current.activateTab(key("orders")));
+      await waitFor(() => expect(begins()).toHaveLength(2));
+      act(() => result.current.setDestination("subscriptions"));
+      await act(async () => { releaseSession(); });
+      await waitFor(() => expect(result.current.sessionId).toBe("session-2"));
+      await act(async () => { await Promise.resolve(); });
+      expect(opens().map((call) => call.args.topic)).toEqual(["orders"]);
+      expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["restored", "restored"]);
+    });
+  });
+
   it("re-issues after a stale session only once, so a session that stays stale cannot loop", async () => {
     ipc.handlers.broker_open_topic = staleAnswer;
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
