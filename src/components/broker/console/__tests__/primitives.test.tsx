@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import fs from "node:fs";
+import path from "node:path";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { InfoTip } from "../primitives/InfoTip";
@@ -47,6 +49,15 @@ describe("InfoTip", () => {
     fireEvent.click(screen.getByRole("note"));
     expect(rowClick).not.toHaveBeenCalled();
     expect(rowKey).not.toHaveBeenCalled();
+  });
+
+  it("console.css itself hides a closed panel (no reliance on Tailwind preflight)", () => {
+    // jsdom forces display:none for [hidden] regardless of author CSS, so this is a source check:
+    // a scoped [hidden] rule at higher specificity than .bc-infotip-panel, which a display rule could otherwise override.
+    const css = fs.readFileSync(path.resolve(__dirname, "../console.css"), "utf8");
+    expect(css).toMatch(/\.broker-console \[hidden\]\s*\{\s*display:\s*none;?\s*\}/);
+    const { container } = render(<InfoTip label="Backlog">Counts entries.</InfoTip>);
+    expect(container.querySelector(".bc-infotip-panel")).toHaveAttribute("hidden");
   });
 
   it("closes when the pointer goes down outside it", () => {
@@ -210,6 +221,35 @@ describe("ConsoleSelect", () => {
     expect(activeLabel(trigger)).toBe("billing");
   });
 
+  it("references its list only while the list exists", () => {
+    render(<Harness onChange={vi.fn()} />);
+    const trigger = screen.getByRole("combobox", { name: "Namespace" });
+    expect(trigger).not.toHaveAttribute("aria-controls");
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    expect(trigger.getAttribute("aria-controls")).toBe(screen.getByRole("listbox").id);
+  });
+
+  it("ignores modified keys for type-ahead", () => {
+    render(<Harness onChange={vi.fn()} />);
+    const trigger = screen.getByRole("combobox", { name: "Namespace" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "b", metaKey: true });
+    fireEvent.keyDown(trigger, { key: "b", ctrlKey: true });
+    expect(activeLabel(trigger)).toBe("p 1");
+  });
+
+  it("keeps the active option in range when the options shrink while open", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ConsoleSelect label="Namespace" value="public/p 1" options={OPTIONS} onChange={onChange} />);
+    const trigger = screen.getByRole("combobox", { name: "Namespace" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(trigger, { key: "End" });
+    rerender(<ConsoleSelect label="Namespace" value="public/p 1" options={OPTIONS.slice(0, 2)} onChange={onChange} />);
+    expect(activeLabel(trigger)).toBe("a%2Fb");
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("public/a%2Fb");
+  });
+
   it("shows the placeholder for a value with no option and stays shut when disabled", () => {
     render(<ConsoleSelect label="Namespace" value="" options={OPTIONS} onChange={vi.fn()} placeholder="Choose" disabled />);
     const trigger = screen.getByRole("combobox", { name: "Namespace" });
@@ -249,6 +289,60 @@ describe("ConsoleDrawer", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  function Opener({ removeOpener = false }: { removeOpener?: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <main className="bc-shell-main">
+        {!(removeOpener && open) && <button type="button" onClick={() => setOpen(true)}>Send</button>}
+        <ConsoleDrawer open={open} title="Send to orders" expanded={false} onExpandedChange={vi.fn()} onClose={() => setOpen(false)}>
+          <input aria-label="Key" />
+        </ConsoleDrawer>
+      </main>
+    );
+  }
+
+  it("moves focus into the drawer on open and back to the opener on close", () => {
+    render(<Opener />);
+    const opener = screen.getByRole("button", { name: "Send" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getByRole("heading", { name: "Send to orders" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+
+  it("does not trap focus: Tab order runs on past the drawer", () => {
+    render(<Opener />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const drawer = screen.getByRole("complementary", { name: "Send to orders" });
+    expect(drawer).not.toHaveAttribute("aria-modal");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Key" }), { key: "Tab" });
+    expect(drawer).toBeInTheDocument();
+  });
+
+  it("returns focus to the workspace main region when the opener is gone", () => {
+    render(<Opener removeOpener />);
+    const opener = screen.getByRole("button", { name: "Send" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(opener.isConnected).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Close drawer" }));
+    expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("leaves focus alone on close when the user has moved it elsewhere", () => {
+    render(<div><Opener /><input aria-label="Search" /></div>);
+    const opener = screen.getByRole("button", { name: "Send" });
+    opener.focus();
+    fireEvent.click(opener);
+    const search = screen.getByRole("textbox", { name: "Search" });
+    search.focus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(search).toHaveFocus();
+  });
+
   it("ignores Escape while an input method is composing", () => {
     const onClose = vi.fn();
     render(<ConsoleDrawer open title="Send" expanded={false} onExpandedChange={vi.fn()} onClose={onClose}>Body</ConsoleDrawer>);
@@ -277,5 +371,21 @@ describe("ConsoleDrawer", () => {
 
     fireEvent.keyDown(trigger, { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("a mouse-opened select list takes Escape before the drawer", () => {
+    const onClose = vi.fn();
+    render(
+      <ConsoleDrawer open title="Send to orders" expanded={false} onExpandedChange={vi.fn()} onClose={onClose}>
+        <Harness onChange={vi.fn()} />
+      </ConsoleDrawer>,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Namespace" });
+    expect(trigger).not.toHaveFocus();
+    fireEvent.click(trigger);
+    expect(trigger).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

@@ -38,6 +38,9 @@
 .broker-console button { cursor: pointer; color: inherit; }
 .broker-console button:disabled { cursor: default; opacity: .55; }
 
+/* Closed ⓘ panels and other [hidden] parts stay hidden even where a class sets display. */
+.broker-console [hidden] { display: none; }
+
 .bc-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bc-mono { font-family: var(--bc-mono); }
 .bc-section-label { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--bc-muted); }

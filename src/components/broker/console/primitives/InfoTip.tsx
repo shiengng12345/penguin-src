@@ -9,7 +9,8 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
   const root = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     if (!open) return;
-    // Capture phase: the tip is the topmost layer, so Escape stops here.
+    // Capture phase: an open tip is the topmost layer, so it takes Escape
+    // before a select list or the drawer (which skip defaultPrevented keys).
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
