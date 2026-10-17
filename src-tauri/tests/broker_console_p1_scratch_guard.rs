@@ -4,6 +4,8 @@
 //! `public/penguin-p1-rs-<tag>-<pid>-<ms>`.
 mod support;
 
+use support::console_fixture::console_route;
+use support::recording_broker::RecordingBroker;
 use support::scratch::{assert_writes_stay_in, is_scratch_namespace, scratch_guard, ADMIN};
 
 const NS: &str = "public/penguin-p1-rs-idle-123-1792161788815";
@@ -122,4 +124,70 @@ fn the_write_audit_accepts_reads_anywhere_and_writes_only_in_scratch() {
         not_scratch.is_err(),
         "the audit namespace must be a scratch one"
     );
+}
+
+/// Review m6 (Ruling G1): the live suites' proxy refuses a product write
+/// outside the scratch namespace before it reaches the broker; reads and
+/// scratch writes pass through. Offline: the upstream is a canned broker.
+#[tokio::test]
+async fn the_live_proxy_never_forwards_a_write_outside_scratch() {
+    let upstream = RecordingBroker::canned(console_route(vec![])).await;
+    let proxy = RecordingBroker::scratch_proxy(&upstream.url, NS).await;
+    let client = reqwest::Client::new();
+    let send = |method: reqwest::Method, path: String| {
+        let request = client.request(method, format!("{}{path}", proxy.url));
+        async move {
+            request
+                .send()
+                .await
+                .expect("proxy answers")
+                .status()
+                .as_u16()
+        }
+    };
+    let outside = [
+        (
+            reqwest::Method::PUT,
+            "/admin/v2/persistent/public/default/made".to_string(),
+        ),
+        (
+            reqwest::Method::DELETE,
+            "/admin/v2/persistent/public/default/orders".to_string(),
+        ),
+        (reqwest::Method::PUT, format!("/admin/v2/namespaces/{NS}")),
+        (
+            reqwest::Method::POST,
+            format!("/admin/v2/persistent/{NS}/../default/x"),
+        ),
+    ];
+    for (method, path) in outside {
+        assert_eq!(
+            send(method.clone(), path.clone()).await,
+            403,
+            "{method} {path}"
+        );
+    }
+    assert!(
+        upstream.requests().is_empty(),
+        "refused writes must not be forwarded: {:?}",
+        upstream.requests()
+    );
+    send(
+        reqwest::Method::GET,
+        "/admin/v2/persistent/public/p1".into(),
+    )
+    .await;
+    send(
+        reqwest::Method::PUT,
+        format!("/admin/v2/persistent/{NS}/made"),
+    )
+    .await;
+    assert_eq!(
+        upstream.requests(),
+        vec![
+            "GET /admin/v2/persistent/public/p1".to_string(),
+            format!("PUT /admin/v2/persistent/{NS}/made"),
+        ]
+    );
+    assert_eq!(proxy.requests().len(), 6, "every attempt is still logged");
 }

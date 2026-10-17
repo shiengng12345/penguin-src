@@ -182,8 +182,12 @@ async function deleteScratchTopics(adminFn, ctx) {
   }
 }
 
-export async function runWithScratchWith(adminFn, runId, evidenceDir, fn) {
-  const ns = scratchNamespace(runId);
+// A run-scoped scratch namespace this harness may clean up: Phase 0's own, or a Phase 1 Rust
+// live suite's (the orphan sweep passes it explicitly; review m6).
+export const SCRATCH_NS_RE = /^public\/penguin-(p0-(rs-[a-z0-9]+-)?\d+-\d+|p1-rs-[A-Za-z0-9]+-\d+-\d+)$/;
+
+export async function runWithScratchWith(adminFn, runId, evidenceDir, fn, { ns = scratchNamespace(runId) } = {}) {
+  if (!SCRATCH_NS_RE.test(ns)) throw new Error(`scratch guard: ${ns} is not a scratch namespace`);
   const ctx = { runId, ns, evidenceDir, container: null, log: [] };
   let primary = null;
   let value;

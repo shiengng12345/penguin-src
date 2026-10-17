@@ -434,3 +434,42 @@ test("orphan sweep deletion stays inside the orphan namespace (guarded cleanup p
   }
   assert.ok(calls.includes(`DELETE /admin/v2/namespaces/${ns}?force=true`));
 });
+
+// ---- Plan 1b final fix wave (review m6, Ruling G1) ----
+import { P1_ORPHAN_RE } from "../scripts/broker-console-p0/sweep-orphans.mjs";
+
+test("orphan sweep also matches Phase 1 Rust scratch namespaces whose pid is not alive", () => {
+  const listed = [
+    "public/default",
+    "public/penguin-p1-rs-idle-47819-1792161788815",
+    "public/penguin-p1-rs-Create2-111-1792161788815",
+    "public/penguin-p1-rs-age-222-1792161788815",
+    "public/penguin-p1-idle-47819-1792161788815",
+    "public/penguin-p1-rs-idle-47819-1792161788815-7",
+    "public/penguin-p1-rs-id_le-47819-1792161788815",
+    "public/penguin-p1-rs--47819-1792161788815",
+    "pulsar/penguin-p1-rs-idle-47819-1792161788815",
+    "public/penguin-p1-rs-idle-47819-1792161788815/x",
+  ];
+  const got = orphanCandidates(listed, (pid) => pid === 111);
+  assert.deepEqual(got.map((c) => c.ns), [
+    "public/penguin-p1-rs-idle-47819-1792161788815",
+    "public/penguin-p1-rs-age-222-1792161788815",
+  ]);
+  assert.deepEqual(got.map((c) => c.pid), [47819, 222]);
+  assert.equal(P1_ORPHAN_RE.test("public/penguin-p0-rs-idle-1-1792161788815"), false);
+  assert.equal(ORPHAN_RE.test("public/penguin-p1-rs-idle-1-1792161788815"), false);
+});
+
+test("orphan sweep deletion of a Phase 1 namespace stays inside that namespace", async () => {
+  const { fn, calls } = makeAdmin({ del: 204, list: { status: 200, json: [] } });
+  const [c] = orphanCandidates(["public/penguin-p1-rs-idle-47819-1792161788815"], () => false);
+  const skipCreate = (ctx, m, p, o) => (m === "PUT" && p === `/admin/v2/namespaces/${ctx.ns}`) ? Promise.resolve({ status: 204, text: "", json: null }) : fn(ctx, m, p, o);
+  await runWithScratchWith(skipCreate, c.runId, undefined, async () => null, { ns: c.ns });
+  for (const call of calls.filter((x) => !x.startsWith("GET /admin/v2/namespaces/public"))) {
+    assert.ok(call.includes(`/${c.ns}`), `call outside ${c.ns}: ${call}`);
+    assertScratchWrite(call.split(" ")[0], call.split(" ")[1], c.ns);
+  }
+  assert.ok(calls.includes(`DELETE /admin/v2/namespaces/${c.ns}?force=true`));
+  await assert.rejects(runWithScratchWith(skipCreate, c.runId, undefined, async () => null, { ns: "public/default" }), /scratch/);
+});

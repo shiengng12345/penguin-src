@@ -59,7 +59,7 @@ async fn live_create_topic_reads_the_policy_and_gc_deletes_an_unsubscribed_topic
 }
 
 async fn create_body(s: &Scratch) -> Result<(), String> {
-    let (proxy, admin) = proxy_admin().await;
+    let (proxy, admin) = proxy_admin(&s.ns).await;
     let namespace = s.namespace();
     let settings = settings_observation(admin.get_broker_runtime_settings().await);
     let policy = create_topic_policy_with(&admin, "public", &namespace, Some(&settings)).await;

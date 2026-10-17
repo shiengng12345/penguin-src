@@ -70,7 +70,7 @@ async fn age_body(s: &Scratch) -> Result<(), String> {
         204,
         "subscription caughtup",
     )?;
-    let (proxy, admin) = proxy_admin().await;
+    let (proxy, admin) = proxy_admin(&s.ns).await;
     let live = LiveSession::begin();
     match live.open(&admin, s, "aged", None).await? {
         OpenTopicResultDto::Opened { .. } => {}

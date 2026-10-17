@@ -1,6 +1,7 @@
 //! Loopback HTTP broker for Invariant 9 tests (spec §11): records every
 //! request line as "METHOD target" and either answers from canned routes or
-//! forwards to a real Admin URL (proxy mode, used by the Plan 1b live tests).
+//! forwards to a real Admin URL (proxy mode, used by the Plan 1b live tests;
+//! scoped to one scratch namespace).
 //! Test-only; never linked into the app.
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -63,9 +64,11 @@ pub type Route = Arc<dyn Fn(&str, &str, &[u8]) -> Reply + Send + Sync>;
 
 enum Mode {
     Canned(Route),
+    /// Forwards to `upstream`; only for the scratch namespace `scratch_ns`.
     Proxy {
         upstream: String,
         client: reqwest::Client,
+        scratch_ns: String,
     },
 }
 
@@ -86,7 +89,14 @@ impl RecordingBroker {
         Self::start(Mode::Canned(route)).await
     }
 
-    pub async fn proxy(upstream: &str) -> Self {
+    /// A forwarding proxy for the live suites. Reads pass through; a write
+    /// outside the scratch namespace `scratch_ns` is never forwarded (review
+    /// m6): it is logged and answered 403 locally.
+    pub async fn scratch_proxy(upstream: &str, scratch_ns: &str) -> Self {
+        assert!(
+            super::scratch::is_scratch_namespace(scratch_ns),
+            "{scratch_ns} is not a scratch namespace"
+        );
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
@@ -95,6 +105,7 @@ impl RecordingBroker {
         Self::start(Mode::Proxy {
             upstream: upstream.trim_end_matches('/').to_string(),
             client,
+            scratch_ns: scratch_ns.to_string(),
         })
         .await
     }
@@ -167,7 +178,17 @@ async fn handle(mut stream: TcpStream, log: &Mutex<Vec<String>>, mode: &Mode) {
     log.lock().expect("log").push(format!("{method} {target}"));
     let reply = match mode {
         Mode::Canned(route) => route(&method, &target, &body),
-        Mode::Proxy { upstream, client } => forward(client, upstream, &method, &target, body).await,
+        Mode::Proxy { scratch_ns, .. }
+            if !super::scratch::request_stays_in(scratch_ns, &method, &target) =>
+        {
+            Reply::json(
+                403,
+                r#"{"reason":"recording proxy: write outside the scratch namespace refused"}"#,
+            )
+        }
+        Mode::Proxy {
+            upstream, client, ..
+        } => forward(client, upstream, &method, &target, body).await,
     };
     if !reply.delay.is_zero() {
         tokio::time::sleep(reply.delay).await;

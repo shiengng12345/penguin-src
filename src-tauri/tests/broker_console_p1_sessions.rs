@@ -131,7 +131,13 @@ async fn with_one_topic_opened_every_other_topic_still_gets_only_non_loading_rea
     open(&broker, &registry, &session, "orders", false).await;
     broker.clear();
     for _ in 0..3 {
-        build_topic_summaries(&admin, "public", "p1", true, Some(&v6b_settings())).await;
+        // Review m7: a failing summary call must fail the test, not pass it
+        // vacuously with no table read at all.
+        let summaries = build_topic_summaries(&admin, "public", "p1", true, Some(&v6b_settings()))
+            .await
+            .data
+            .expect("summaries");
+        assert!(summaries.rows.iter().any(|row| row.short_name == "idle"));
         refresh(&broker, &registry, &session, "orders")
             .await
             .expect("orders refresh");

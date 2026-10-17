@@ -171,6 +171,10 @@ impl Scratch {
         self.record(method.as_str(), &url, status);
         Ok(status)
     }
+    /// A guarded GET the test sends itself (never through the product proxy).
+    pub async fn get(&self, url: String) -> Result<u16, String> {
+        self.send(reqwest::Method::GET, url, None).await
+    }
     pub async fn put(&self, url: String) -> Result<u16, String> {
         self.send(reqwest::Method::PUT, url, None).await
     }
@@ -305,20 +309,34 @@ where
     }
 }
 
+/// Whether a product request may reach the broker: any GET, or a write to a
+/// topic inside the scratch namespace `ns` (which must itself be scratch).
+pub fn request_stays_in(ns: &str, method: &str, target: &str) -> bool {
+    if !is_scratch_namespace(ns) {
+        return false;
+    }
+    if method == "GET" {
+        return true;
+    }
+    let path = target.split('?').next().unwrap_or("");
+    !path.contains('%')
+        && !path.split('/').any(|s| s == "." || s == "..")
+        && ["persistent", "non-persistent"]
+            .iter()
+            .any(|kind| path.starts_with(&format!("/admin/v2/{kind}/{ns}/")))
+}
+
 /// Business-safety audit over a recording proxy log: every non-GET request
-/// the product code sent must target a topic in the scratch namespace.
+/// the product code sent must target a topic in the scratch namespace. The
+/// proxy already refuses any other write before forwarding (review m6); the
+/// audit stays as the after-the-fact check.
 pub fn assert_writes_stay_in(ns: &str, requests: &[String]) {
     assert!(is_scratch_namespace(ns), "{ns} is not a scratch namespace");
     for request in requests {
         let (method, target) = request.split_once(' ').expect("METHOD target");
-        if method != "GET" {
-            let path = target.split('?').next().unwrap_or("");
-            let inside = !path.contains('%')
-                && !path.split('/').any(|s| s == "." || s == "..")
-                && ["persistent", "non-persistent"]
-                    .iter()
-                    .any(|kind| path.starts_with(&format!("/admin/v2/{kind}/{ns}/")));
-            assert!(inside, "write outside the scratch namespace: {request}");
-        }
+        assert!(
+            request_stays_in(ns, method, target),
+            "write outside the scratch namespace: {request}"
+        );
     }
 }

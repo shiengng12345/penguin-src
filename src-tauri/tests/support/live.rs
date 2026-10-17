@@ -32,9 +32,10 @@ pub fn topic(s: &Scratch, name: &str) -> TopicRef {
 }
 
 /// The product adapter, pointed at a recording proxy in front of the local
-/// Admin endpoint, so every request it sends is logged and classified.
-pub async fn proxy_admin() -> (RecordingBroker, PulsarAdminRest) {
-    let proxy = RecordingBroker::proxy(ADMIN).await;
+/// Admin endpoint, so every request it sends is logged and classified; a
+/// write outside the scratch namespace `ns` is refused, never forwarded.
+pub async fn proxy_admin(ns: &str) -> (RecordingBroker, PulsarAdminRest) {
+    let proxy = RecordingBroker::scratch_proxy(ADMIN, ns).await;
     let admin = PulsarAdminRest::new(proxy.url.clone(), 10_000, true, None).expect("adapter");
     (proxy, admin)
 }
