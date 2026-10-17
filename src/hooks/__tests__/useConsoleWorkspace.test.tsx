@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { BrokerConnection, ConnectionStatus, OpenTopicResult } from "@penguin/broker-contracts";
 import type { UseBrokerConnectionsResult } from "@/hooks/useBrokerConnections";
 import { brokerTargetKey, type BrokerTopicRef } from "@/lib/broker-workspace";
+import { TOPIC_SESSION_REFUSALS } from "@/lib/broker-console/topic-session-refusals";
 import { emptyConsoleWorkspace, type ConsoleWorkspaceMetadata } from "@/lib/broker-console/workspace-state";
 import { CONNECTION, OPEN_CONFIRM, READ_ONLY_CONNECTION, defaultHandlers, envelope } from "@/test/console-fixtures";
 
@@ -27,6 +28,7 @@ const confirmBody = (args: Record<string, unknown>, extra: Partial<OpenTopicResu
 const confirmFor = (args: Record<string, unknown>) => envelope(confirmBody(args));
 const openedFor = (args: Record<string, unknown>) => envelope(confirmBody(args, { state: "opened", loadState: "loaded" }));
 const brokerCommands = () => ipc.calls.map((call) => call.command).filter((command) => command.startsWith("broker_"));
+const staleAnswer = () => ({ ...envelope(null), data: undefined, error: { code: "READ_ONLY_BLOCKED", message: `${TOPIC_SESSION_REFUSALS.staleSession} open the topic again.`, retryable: false } });
 const opens = () => ipc.calls.filter((call) => call.command === "broker_open_topic");
 
 beforeEach(() => {
@@ -152,14 +154,29 @@ describe("useConsoleWorkspace", () => {
     expect(result.current.tabs.map((tab) => tab.status)).toEqual([{ state: "notFound" }, { state: "failed", message: "Access denied." }]);
   });
 
-  it("a stale session answer starts a new session and leaves every tab name-only", async () => {
-    ipc.handlers.broker_open_topic = () => ({ ...envelope(null), data: undefined, error: { code: "READ_ONLY_BLOCKED", message: "Stale topic session: open the topic again.", retryable: false } });
+  it("a stale session answer starts a new session and re-issues that activation once, unconfirmed", async () => {
+    let answers = 0;
+    ipc.handlers.broker_open_topic = (args) => (++answers === 1 ? staleAnswer() : confirmFor(args));
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
     await act(() => result.current.activateTab(key("orders")));
-    await waitFor(() => expect(result.current.sessionId).toBe("session-2"));
+    await waitFor(() => expect(result.current.pendingConfirm?.key).toBe(key("orders")));
+    expect(result.current.sessionId).toBe("session-2");
+    expect(brokerCommands()).toEqual(["broker_begin_topic_session", "broker_open_topic", "broker_begin_topic_session", "broker_open_topic"]);
+    expect(opens().map((call) => [call.args.sessionId, call.args.confirmed])).toEqual([["session-1", false], ["session-2", false]]);
+    expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["confirm", "restored"]);
+    expect(result.current.workspaceVisible).toBe(true);
+  });
+
+  it("re-issues after a stale session only once, so a session that stays stale cannot loop", async () => {
+    ipc.handlers.broker_open_topic = staleAnswer;
+    const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    await act(() => result.current.activateTab(key("orders")));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-3"));
+    await act(async () => { await Promise.resolve(); });
+    expect(brokerCommands()).toEqual(["broker_begin_topic_session", "broker_open_topic", "broker_begin_topic_session", "broker_open_topic", "broker_begin_topic_session"]);
     expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["restored", "restored"]);
-    expect(brokerCommands()).toEqual(["broker_begin_topic_session", "broker_open_topic", "broker_begin_topic_session"]);
   });
 
   it("starts a new session on every connection switch and restores the tabs without topic IPC", async () => {

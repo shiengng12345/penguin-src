@@ -199,3 +199,21 @@ export function createWorkspaceWriter(write: (key: string, value: string) => voi
     cancel: () => { clear(); pending = null; },
   };
 }
+
+export interface ConsoleConnectionRevision { id: string; configVersion: number; environmentFingerprint: string }
+
+/** Drops tabs whose connection no longer exists or whose revision changed
+ * (they can never be activated again); favorites and recents stay as identity
+ * references while their connection exists, as v1's reconcile did. Returns the
+ * same object when nothing changes. */
+export function reconcileConsoleWorkspace(metadata: ConsoleWorkspaceMetadata, connections: readonly ConsoleConnectionRevision[]): ConsoleWorkspaceMetadata {
+  const live = (ref: BrokerTopicRef) => connections.some((row) =>
+    row.id === ref.connectionId && row.configVersion === ref.configVersion && row.environmentFingerprint === ref.environmentFingerprint);
+  const exists = (ref: BrokerTopicRef) => connections.some((row) => row.id === ref.connectionId);
+  const tabs = metadata.tabs.filter((tab) => live(tab.target));
+  const favorites = metadata.favorites.filter(exists);
+  const recents = metadata.recents.filter((recent) => exists(recent.target));
+  if (tabs.length === metadata.tabs.length && favorites.length === metadata.favorites.length && recents.length === metadata.recents.length) return metadata;
+  const activeTabKey = tabs.some((tab) => brokerTargetKey(tab.target) === metadata.activeTabKey) ? metadata.activeTabKey : null;
+  return { ...metadata, tabs, favorites, recents, activeTabKey };
+}

@@ -6,13 +6,17 @@
 // one). Rust decides the confirm, including for an unknown load state; this
 // hook never confirms on the user's behalf. Results that arrive for an older
 // session, or for an open the user superseded or abandoned, are ignored.
+// Opens and closes of one topic run in call order (per-topic queue), so a
+// close never lands after a later open. Returned functions are stable.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { BrokerConnection, OpenTopicResult, ResultEnvelope } from "@penguin/broker-contracts";
 import { beginTopicSession, closeTopic, openTopic as openTopicIpc } from "@/lib/broker-console-client";
+import { topicSessionRefusal } from "@/lib/broker-console/topic-session-refusals";
+import { createPerKeyQueue } from "@/lib/broker-console/per-key-queue";
 import { brokerTargetKey, parseBrokerTopicRef, type BrokerTopicRef } from "@/lib/broker-workspace";
 import {
   DEFAULT_AGE_THRESHOLD_MS, MAX_AGE_THRESHOLD_MS, MAX_CONSOLE_TABS, MIN_AGE_THRESHOLD_MS,
-  ageThresholdFor, scopeFor, withScope,
+  ageThresholdFor, reconcileConsoleWorkspace, scopeFor, withScope,
   type ConsoleDestination, type ConsoleScope, type ConsoleWorkspaceMetadata, type WorkspaceTab,
 } from "@/lib/broker-console/workspace-state";
 import { useConsoleWorkspaceStore } from "./console-workspace-store";
@@ -33,7 +37,6 @@ export function isUsableConnection(connection: BrokerConnection | null): boolean
   return connection?.lastStatus === "ok" || connection?.lastStatus === "unknown";
 }
 
-const STALE_SESSION_PREFIX = "Stale topic session:";
 const RESTORED: TabStatus = { state: "restored" };
 const isOpened = (result: OpenTopicResult): result is OpenedResult => result.state === "opened";
 const isConfirm = (result: OpenTopicResult): result is ConfirmResult => result.state === "confirmRequired";
@@ -51,6 +54,8 @@ function statusOf(envelope: ResultEnvelope<OpenTopicResult>): TabStatus {
 
 interface SessionSlot { started: Promise<string> | null; value: string | null }
 const NO_SESSION: SessionSlot = { started: null, value: null };
+/** An open the user asked for; a `retry` is the one re-issue after a stale session. */
+type OpenAttempt = "user" | "retry";
 
 export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, options: { persist?: boolean; initialMetadata?: ConsoleWorkspaceMetadata } = {}) {
   const { metadata, metadataRef, commit } = useConsoleWorkspaceStore(options.persist !== false, options.initialMetadata);
@@ -60,18 +65,25 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const [workspaceVisible, setWorkspaceVisible] = useState(false);
   const [pendingConfirmKey, setPendingConfirmKey] = useState<string | null>(null);
+  const [topicQueue] = useState(createPerKeyQueue);
   const session = useRef<SessionSlot>(NO_SESSION);
   /** Tabs added by an open that has not succeeded yet: Cancel removes them. */
   const created = useRef(new Set<string>());
   /** The latest open per tab; an answer to any other open is dropped. */
   const openTokens = useRef(new Map<string, number>());
   const tokenSeq = useRef(0);
+  /** The user's open that met a stale session, re-issued once in the next one. */
+  const retryAfterRestart = useRef<{ identity: string; target: BrokerTopicRef } | null>(null);
   const landed = useRef(false);
 
+  const controllerRef = useRef(controller);
+  controllerRef.current = controller;
   const connection = controller.connections.find((row) => row.id === controller.activeId) ?? null;
   const connectionRef = useRef(connection);
   connectionRef.current = connection;
   const identity = connection ? JSON.stringify([connection.id, connection.configVersion, connection.environmentFingerprint]) : null;
+  const identityRef = useRef(identity);
+  identityRef.current = identity;
 
   const patchStatuses = useCallback((update: (current: Record<string, TabStatus>) => Record<string, TabStatus>) => {
     statusRef.current = update(statusRef.current);
@@ -79,42 +91,26 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   }, []);
   const setStatus = useCallback((key: string, status: TabStatus) => patchStatuses((current) => ({ ...current, [key]: status })), [patchStatuses]);
 
+  // Tabs of a deleted connection or an older revision can never be activated
+  // again: drop them whenever the connection list is known (as v1 did).
+  const revisions = controller.state === "ready" || controller.state === "empty"
+    ? JSON.stringify(controller.connections.map((row) => [row.id, row.configVersion, row.environmentFingerprint])) : null;
   useEffect(() => {
-    if (landed.current || (controller.state !== "ready" && controller.state !== "empty")) return;
+    if (revisions === null) return;
+    commit((current) => reconcileConsoleWorkspace(current, controllerRef.current.connections));
+    if (landed.current) return;
     landed.current = true;
-    if (!isUsableConnection(connection) && metadataRef.current.destination !== "connections") {
+    if (!isUsableConnection(connectionRef.current) && metadataRef.current.destination !== "connections") {
       commit((current) => ({ ...current, destination: "connections" }));
     }
-  }, [controller.state, connection, commit, metadataRef]);
-
-  const connectionId = connection?.id ?? null;
-  useEffect(() => {
-    patchStatuses(() => ({}));
-    setPendingConfirmKey(null);
-    setWorkspaceVisible(false);
-    setSessionId(null);
-    created.current.clear();
-    openTokens.current.clear();
-    if (!connectionId || !identity) { session.current = NO_SESSION; return; }
-    const slot: SessionSlot = { started: beginTopicSession(connectionId), value: null };
-    session.current = slot;
-    slot.started!.then((id) => {
-      if (session.current !== slot) return;
-      slot.value = id;
-      setSessionId(id);
-    }, () => undefined);
-    return () => { if (session.current === slot) session.current = NO_SESSION; };
-  }, [identity, connectionId, sessionEpoch, patchStatuses]);
+  }, [revisions, commit, metadataRef]);
 
   const visibleTabs = useCallback(() => metadataRef.current.tabs.filter((tab) => matchesConnection(tab.target, connectionRef.current)), [metadataRef]);
-  const tabs = useMemo<ConsoleTabView[]>(() => metadata.tabs
-    .filter((tab) => matchesConnection(tab.target, connection))
-    .map((tab) => { const key = brokerTargetKey(tab.target); return { key, target: tab.target, tab: tab.tab, scrollTop: tab.scrollTop, status: statuses[key] ?? RESTORED }; }),
-  // `connection` is a new object on every list refresh; its identity is what matters.
-  [metadata.tabs, statuses, identity]);
-  const activeTab = tabs.find((tab) => tab.key === metadata.activeTabKey) ?? null;
+  const closeInRust = useCallback((key: string, sessionValue: string, fullName: string) => {
+    void topicQueue.run(key, () => closeTopic(sessionValue, fullName)).catch(() => undefined);
+  }, [topicQueue]);
 
-  const runOpen = useCallback(async (target: BrokerTopicRef, confirmed: boolean) => {
+  const runOpen = useCallback(async (target: BrokerTopicRef, confirmed: boolean, attempt: OpenAttempt = "user") => {
     const key = brokerTargetKey(target);
     const slot = session.current;
     const current = connectionRef.current;
@@ -125,7 +121,8 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     let status: TabStatus;
     try {
       const id = slot.value ?? await slot.started;
-      status = statusOf(await openTopicIpc(current.id, id, { tenant: target.tenant, namespace: target.namespace, topic: target.shortName, persistent: target.persistent }, confirmed));
+      const ref = { tenant: target.tenant, namespace: target.namespace, topic: target.shortName, persistent: target.persistent };
+      status = statusOf(await topicQueue.run(key, () => openTopicIpc(current.id, id, ref, confirmed)));
     } catch (error) {
       status = { state: "failed", message: error instanceof Error ? error.message : String(error) };
     }
@@ -134,30 +131,64 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
       // The tab was closed while Rust opened it in this session: end its reads.
       const abandoned = session.current === slot && !openTokens.current.has(key)
         && !metadataRef.current.tabs.some((tab) => brokerTargetKey(tab.target) === key);
-      if (abandoned && status.state === "opened" && slot.value) void closeTopic(slot.value, status.result.fullName).catch(() => undefined);
+      if (abandoned && status.state === "opened" && slot.value) closeInRust(key, slot.value, status.result.fullName);
       return;
     }
     openTokens.current.delete(key);
-    if (status.state === "failed" && status.message.startsWith(STALE_SESSION_PREFIX)) {
-      // Rust ended this session (e.g. a newer one began): start over, all tabs name-only.
+    if (status.state === "failed" && topicSessionRefusal(status.message) === "staleSession") {
+      // Rust ended this session (e.g. a newer one began): start a new one and
+      // re-issue this user open once there, unconfirmed (the §4.2 confirm applies again).
+      retryAfterRestart.current = attempt === "user" && identityRef.current ? { identity: identityRef.current, target } : null;
       setSessionEpoch((value) => value + 1);
       return;
     }
     setStatus(key, status);
     setPendingConfirmKey((pending) => (status.state === "confirm" ? key : pending === key ? null : pending));
     if (status.state === "opened") created.current.delete(key);
-  }, [metadataRef, setStatus]);
+  }, [closeInRust, metadataRef, setStatus, topicQueue]);
+
+  const connectionId = connection?.id ?? null;
+  useEffect(() => {
+    patchStatuses(() => ({}));
+    setPendingConfirmKey(null);
+    setWorkspaceVisible(false);
+    setSessionId(null);
+    created.current.clear();
+    openTokens.current.clear();
+    const retry = retryAfterRestart.current;
+    retryAfterRestart.current = null;
+    if (!connectionId || !identity) { session.current = NO_SESSION; return; }
+    const slot: SessionSlot = { started: beginTopicSession(connectionId), value: null };
+    session.current = slot;
+    slot.started!.then((id) => {
+      if (session.current !== slot) return;
+      slot.value = id;
+      setSessionId(id);
+      const retryKey = retry && retry.identity === identity ? brokerTargetKey(retry.target) : null;
+      if (retry && retryKey && visibleTabs().some((tab) => brokerTargetKey(tab.target) === retryKey)) {
+        setWorkspaceVisible(true);
+        void runOpen(retry.target, false, "retry");
+      }
+    }, () => undefined);
+    return () => { if (session.current === slot) session.current = NO_SESSION; };
+  }, [identity, connectionId, sessionEpoch, patchStatuses, runOpen, visibleTabs]);
+
+  const tabs = useMemo<ConsoleTabView[]>(() => metadata.tabs
+    .filter((tab) => matchesConnection(tab.target, connectionRef.current))
+    .map((tab) => { const key = brokerTargetKey(tab.target); return { key, target: tab.target, tab: tab.tab, scrollTop: tab.scrollTop, status: statuses[key] ?? RESTORED }; }),
+  // `connection` is a new object on every list refresh; its identity is what matters.
+  [metadata.tabs, statuses, identity]);
+  const activeTab = tabs.find((tab) => tab.key === metadata.activeTabKey) ?? null;
 
   /** Forgets a tab: its status, any open in flight, and Rust's read permission. */
   const dropTab = useCallback((key: string) => {
     const status = statusRef.current[key];
-    if (status?.state === "opened" && session.current.value) void closeTopic(session.current.value, status.result.fullName).catch(() => undefined);
+    if (status?.state === "opened" && session.current.value) closeInRust(key, session.current.value, status.result.fullName);
     openTokens.current.delete(key);
     created.current.delete(key);
     patchStatuses((current) => { const next = { ...current }; delete next[key]; return next; });
     setPendingConfirmKey((pending) => (pending === key ? null : pending));
-  }, [patchStatuses]);
-
+  }, [closeInRust, patchStatuses]);
   const removeTab = useCallback((key: string) => {
     const visible = visibleTabs().map((tab) => brokerTargetKey(tab.target));
     const index = visible.indexOf(key);
@@ -257,35 +288,36 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     const current = connectionRef.current;
     if (!current) return;
     // A failed test is shown by the connection's own status; the session still restarts.
-    try { await controller.test(current.id); } catch { /* reported through lastStatus */ } finally { setSessionEpoch((value) => value + 1); }
-  }, [controller]);
+    try { await controllerRef.current.test(current.id); } catch { /* reported through lastStatus */ } finally { setSessionEpoch((value) => value + 1); }
+  }, []);
+
+  const setDestination = useCallback((destination: ConsoleDestination) => commit((current) => ({ ...current, destination })), [commit]);
+  const showTopicList = useCallback(() => setWorkspaceVisible(false), []);
+  const setTabSection = useCallback((key: string, tab: WorkspaceTab) => updateTab(key, { tab }, "change"), [updateTab]);
+  const setScrollTop = useCallback((key: string, scrollTop: number) => updateTab(key, { scrollTop }, "scroll"), [updateTab]);
+  const markGone = useCallback((key: string, sentence: string) => setStatus(key, { state: "gone", sentence }), [setStatus]);
+  const setDensity = useCallback((density: "compact" | "comfortable") => commit((current) => ({ ...current, density })), [commit]);
+  const setAgeThresholdMs = useCallback((ms: number) => {
+    const current = connectionRef.current;
+    if (!current || !Number.isFinite(ms) || ms < MIN_AGE_THRESHOLD_MS || ms > MAX_AGE_THRESHOLD_MS) return;
+    commit((metadataNow) => ({ ...metadataNow, ageThresholdMs: { ...metadataNow.ageThresholdMs, [current.id]: ms } }));
+  }, [commit]);
 
   return {
     connection, sessionId, metadata,
-    destination: metadata.destination,
-    setDestination: (destination: ConsoleDestination) => commit((current) => ({ ...current, destination })),
+    destination: metadata.destination, setDestination,
     scope: connection ? scopeFor(metadata, connection) : null,
     setScope,
-    tabs, activeTab, workspaceVisible,
-    showTopicList: () => setWorkspaceVisible(false),
+    tabs, activeTab, workspaceVisible, showTopicList,
     openTopic, activateTab, confirmOpen, cancelOpen,
     pendingConfirm: tabs.find((tab) => tab.key === pendingConfirmKey && tab.status.state === "confirm") ?? null,
-    closeTab,
-    setTabSection: (key: string, tab: WorkspaceTab) => updateTab(key, { tab }, "change"),
-    setScrollTop: (key: string, scrollTop: number) => updateTab(key, { scrollTop }, "scroll"),
-    markGone: (key: string, sentence: string) => setStatus(key, { state: "gone", sentence }),
-    reconnect,
+    closeTab, setTabSection, setScrollTop, markGone, reconnect,
     favorites: metadata.favorites.filter((row) => matchesConnection(row, connection)),
     toggleFavorite,
     recents: metadata.recents.filter((row) => matchesConnection(row.target, connection)),
-    density: metadata.density,
-    setDensity: (density: "compact" | "comfortable") => commit((current) => ({ ...current, density })),
+    density: metadata.density, setDensity,
     ageThresholdMs: connection ? ageThresholdFor(metadata, connection.id) : DEFAULT_AGE_THRESHOLD_MS,
-    setAgeThresholdMs: (ms: number) => {
-      const current = connectionRef.current;
-      if (!current || !Number.isFinite(ms) || ms < MIN_AGE_THRESHOLD_MS || ms > MAX_AGE_THRESHOLD_MS) return;
-      commit((metadataNow) => ({ ...metadataNow, ageThresholdMs: { ...metadataNow.ageThresholdMs, [current.id]: ms } }));
-    },
+    setAgeThresholdMs,
   };
 }
 export type UseConsoleWorkspaceResult = ReturnType<typeof useConsoleWorkspace>;
