@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect, useMemo, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TopicSummaries } from "@penguin/broker-contracts";
@@ -91,6 +91,9 @@ describe("TopicsPage", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open persistent://public/default/remote" }));
     await flush();
+    const beforeOpen = brokerCalls().slice(0, brokerCalls().findIndex((call) => call.command === "broker_open_topic"));
+    expect(beforeOpen.every((call) => ["local", "nonLoading"].includes(ipcLoadClass(call.command)))).toBe(true);
+    expect(ipcLoadClass("broker_find_topic")).toBe("nonLoading");
     const find = ipc.calls.filter((call) => call.command === "broker_find_topic").at(-1)!;
     expect(find.args).toMatchObject({ tenant: "public", namespace: "default", topic: "remote", persistent: true });
     expect(ipc.calls.at(-1)).toMatchObject({ command: "broker_open_topic", args: { tenant: "public", namespace: "default", topic: "remote", confirmed: false } });
@@ -147,6 +150,58 @@ describe("TopicsPage", () => {
     expect(screen.getAllByText(/^Refresh failed; showing data from .+ ago\.$/)).toHaveLength(1);
     expect(screen.getByText(/503/)).not.toBeVisible();
     expect(document.querySelector('[data-topic="persistent://public/p1/orders"]')).toHaveTextContent("unknown");
+  });
+});
+
+describe("TopicsPage stale outcomes (Ruling D19)", () => {
+  function slowFind() {
+    const gate: { release: () => void } = { release: () => undefined };
+    const wait = new Promise<void>((resolve) => { gate.release = resolve; });
+    ipc.handlers.broker_find_topic = async (args) => {
+      await wait;
+      return envelope({ fullName: `persistent://${args.tenant}/${args.namespace}/${args.topic}`, exists: true, partitioned: false, partitionsListed: 0 });
+    };
+    return gate;
+  }
+  const startVerify = async () => {
+    render(<Harness />);
+    await flush();
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter topics" }), { target: { value: "persistent://public/default/remote" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open persistent://public/default/remote" }));
+    await flush();
+  };
+
+  it("a_namespace_change_drops_an_in_flight_verify", async () => {
+    const gate = slowFind();
+    await startVerify();
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Namespace" }), { key: "ArrowDown" });
+    fireEvent.click(within(screen.getByRole("listbox", { name: "Namespace" })).getByText("default"));
+    gate.release();
+    await flush();
+    expect(ipc.calls.some((call) => call.command === "broker_open_topic")).toBe(false);
+  });
+
+  it("a_filter_change_drops_an_in_flight_verify", async () => {
+    const gate = slowFind();
+    await startVerify();
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter topics" }), { target: { value: "ord" } });
+    gate.release();
+    await flush();
+    expect(ipc.calls.some((call) => call.command === "broker_open_topic")).toBe(false);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a_late_open_failure_after_a_filter_change_shows_no_notice", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    ipc.handlers.broker_open_topic = () => new Promise((_, reject) => { fail = reject; });
+    render(<Harness />);
+    await flush();
+    fireEvent.click(document.querySelector('[data-topic="persistent://public/p1/orders"]')!);
+    await flush();
+    fireEvent.change(screen.getByRole("textbox", { name: "Filter topics" }), { target: { value: "ord" } });
+    fail(new Error("late failure"));
+    await flush();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

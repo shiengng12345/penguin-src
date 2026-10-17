@@ -40,14 +40,21 @@ export function TopicsPage({ workspace, summaries, nowMs, onCreateTopic }: {
 
   const query = applyTopicsFilters(views, scope.filters);
   const kpis = computeKpis(views);
-  const open = (fullName: string) => {
-    const started = openByFullName(connection, workspace.openTopic, fullName, (message) => setNotice({ tone: "red", text: `Could not open ${fullName}.`, info: message }));
-    if (!started) setNotice({ tone: "red", text: NOT_THIS_CONNECTION_SENTENCE });
-  };
-  const setFilters = (filters: TopicsFilters) => {
+  // Anything the user moves on from (filter, tenant, namespace) invalidates an in-flight check or open.
+  const resetOutcome = () => {
     verifyToken.current += 1;
     setVerifying(false);
     setNotice(null);
+  };
+  const open = (fullName: string) => {
+    const epoch = verifyToken.current;
+    const started = openByFullName(connection, workspace.openTopic, fullName, (message) => {
+      if (verifyToken.current === epoch) setNotice({ tone: "red", text: `Could not open ${fullName}.`, info: message });
+    });
+    if (!started) setNotice({ tone: "red", text: NOT_THIS_CONNECTION_SENTENCE });
+  };
+  const setFilters = (filters: TopicsFilters) => {
+    resetOutcome();
     workspace.setScope({ filters });
   };
   const onSort = (column: TopicsSortColumn) => {
@@ -85,11 +92,11 @@ export function TopicsPage({ workspace, summaries, nowMs, onCreateTopic }: {
   return (
     <div className="bc-page" aria-label="Topics">
       <TopicsHeader connection={connection} tenant={scope.tenant} namespace={scope.namespace}
-        onScope={(tenant, namespace) => workspace.setScope({ tenant, namespace })} observedAtMs={summaries.observedAtMs}
+        onScope={(tenant, namespace) => { resetOutcome(); workspace.setScope({ tenant, namespace }); }} observedAtMs={summaries.observedAtMs}
         nowMs={nowMs} refreshing={summaries.refreshing} onRefresh={summaries.refresh} onCreateTopic={onCreateTopic} />
       {data && <KpiRow kpis={kpis} frequency={data.statsUpdateFrequency} rateChangedAtMs={summaries.rateChangedAtMs} nowMs={nowMs} />}
       <TopicsFilterBar filters={scope.filters} onChange={setFilters} caption={query.caption} />
-      {lines.map((line) => <SentenceLine key={line.text} line={line} label="Details" />)}
+      {lines.map((line, index) => <SentenceLine key={index} line={line} label="Details" />)}
       {malformed && <p className="bc-sentence" data-tone="grey">{INVALID_TOPIC_URI_SENTENCE}</p>}
       {query.uri && query.views.length === 0 && (
         <div className="bc-uri-open">

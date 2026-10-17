@@ -170,3 +170,4 @@
 .bc-chip[aria-pressed="true"] { background: var(--bc-selected); border-color: var(--bc-brand); }
 .bc-caption { margin-left: auto; min-width: 0; color: var(--bc-muted); font-size: 12px; overflow-wrap: anywhere; }
 .bc-uri-open { display: flex; align-items: center; gap: 8px; }
+.bc-input:focus-visible, .bc-chip:focus-visible { outline: 2px solid var(--bc-brand); outline-offset: 1px; }
