@@ -2059,7 +2059,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 Create `src/components/broker/console/__tests__/broker-console-page.test.tsx`:
 
 ```tsx
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetBrokerPollingBudgetForTests } from "@/lib/broker-polling";
 import { ipcLoadClass } from "@/lib/broker-console/ipc-classes";
@@ -2137,6 +2137,30 @@ describe("BrokerConsolePage (spec §3, §4.2, §11)", () => {
     await flush();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(screen.getByRole("dialog", { name: "Broker command palette" })).toBeInTheDocument();
+  });
+
+  it("⌘K Go to Topics with a dirty connection form asks before leaving", async () => {
+    render(<BrokerConsolePage onClose={vi.fn()} />);
+    await flush();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Broker destinations" })).getByRole("button", { name: "Connections", exact: true }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Synthetic new draft" } });
+    await flush();
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.click(screen.getByRole("option", { name: /Go to Topics/ }));
+    await flush();
+    // The palette's destination change went through the page's navigation guard.
+    expect(screen.getByRole("dialog", { name: "Discard connection changes?" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("Synthetic new draft");
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.click(screen.getByRole("option", { name: /Go to Topics/ }));
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    await flush();
+    expect(screen.queryByLabelText("Name")).toBeNull();
+    expect(document.querySelector("[aria-label='Topics'].bc-page")).not.toBeNull();
   });
 });
 ```
@@ -2330,7 +2354,7 @@ export function BrokerConsolePage({ onClose, onRegisterExitGuard, renderSendDraw
       {workspace.destination === "connections" && (renderConnections
         ? renderConnections({ connections, workspace, nowMs, onRegisterNavigationGuard: registerGuard })
         : <BrokerConnections {...connections} onRegisterNavigationGuard={registerGuard} />)}
-      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} />}
+      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} onNavigate={navigate} />}
       {creating && renderCreateTopic?.({ workspace, onClose: () => setCreating(false) })}
     </ConsoleShell>
   );

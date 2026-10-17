@@ -728,7 +728,7 @@ export function SendTargetChooser({ connection, target, disabled, onChoose }: {
           {uri && !visible.some((row) => row.fullName === uri.fullName) && (
             <button type="button" className="bc-button" disabled={verifying} onClick={() => void verify()}>Use {uri.fullName}</button>
           )}
-          <ul className="bc-send-chooser-list" aria-label="Topics">
+          <ul className="bc-send-chooser-list" aria-label="Topic choices">
             {visible.map((row) => (
               <li key={row.fullName}>
                 <button type="button" className="bc-mono" aria-current={row.fullName === target.fullName ? "true" : undefined} title={row.fullName}
@@ -1425,7 +1425,7 @@ export function BrokerConsolePage({ onClose, onRegisterExitGuard }: { onClose():
       {workspace.destination === "topics" && <OpenConfirmDialog pending={workspace.pendingConfirm} onConfirm={(key) => void workspace.confirmOpen(key)} onCancel={workspace.cancelOpen} />}
       {workspace.destination === "subscriptions" && <SubscriptionsPage workspace={workspace} summaries={summaries} nowMs={nowMs} />}
       {workspace.destination === "connections" && <BrokerConnections {...connections} setActive={selectConnection} onRegisterNavigationGuard={registerGuard} />}
-      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} />}
+      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} onNavigate={navigate} />}
       {pendingSwitch && connection && (
         <SwitchConnectionDialog from={connection.name} to={switchTarget?.name ?? pendingSwitch} count={playground.unsentTargets.length}
           onStay={() => setPendingSwitch(null)} onSwitch={() => { const id = pendingSwitch; setPendingSwitch(null); connections.setActive(id); }} />
@@ -1904,13 +1904,13 @@ with
 Replace
 
 ```tsx
-      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} />}
+      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} onNavigate={navigate} />}
 ```
 
 with
 
 ```tsx
-      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} />}
+      {palette && <ConsolePalette workspace={workspace} summaries={summaries} onClose={() => setPalette(false)} onRefresh={summaries.refresh} onNavigate={navigate} />}
       {creating && connection && (
         <CreateTopicDialog connection={connection} defaultTenant={workspace.scope?.tenant || connection.defaultTenant} defaultNamespace={workspace.scope?.namespace || connection.defaultNamespace}
           onCreated={summaries.refresh} onClose={() => setCreating(false)}
@@ -3402,7 +3402,7 @@ Append to `src/components/broker/console/__tests__/topics-page.test.tsx`, inside
   it("exposes the completed view for browser and native measurement", async () => {
     render(<Harness />);
     await flush();
-    const read = () => JSON.parse(screen.getByLabelText("Topics").getAttribute("data-console-topics-result")!);
+    const read = () => JSON.parse(document.querySelector("[data-console-topics-result]")!.getAttribute("data-console-topics-result")!);
     const first = read();
     expect(first.state).toBe("ready");
     expect(first.completed).toEqual(first.requested);
@@ -4234,7 +4234,7 @@ function Harness() {
   return <TopicsPage workspace={workspace} summaries={live} nowMs={Date.now()} />;
 }
 async function flush(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
-const result = () => JSON.parse(screen.getByLabelText("Topics").getAttribute("data-console-topics-result")!);
+const result = () => JSON.parse(document.querySelector("[data-console-topics-result]")!.getAttribute("data-console-topics-result")!);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -4768,6 +4768,7 @@ Checks that jsdom cannot prove; each is done in the bundled app (WKWebView).
 | C4 | The select trigger takes focus on click | Click the Tenant select's trigger, then press ↓ and Enter | The trigger shows focus on click and the keyboard moves through and picks options | | `native-c4-*.png` |
 | C5 | Escape order | With the Send drawer open, activate an idle tab so the open confirm appears, press ⌘K; press Escape three times | 1st Escape closes only ⌘K; 2nd closes only the confirm (the tab stays name-only); 3rd closes the drawer | | `native-c5-*.png` |
 | C6 | Sticky grid header never hides the focused row | In the Topics table with more rows than fit, focus a row and press ArrowUp/Home/PageUp repeatedly, then Shift+Tab/Tab back into the table | The focused row is always fully visible below the sticky header (the virtualizer's `scrollPaddingStart` and `scroll-padding-top` are 32px); jsdom cannot check geometry | | `native-c6-*.png` |
+| C7 | Keyed reorder keeps the focused row | In the Topics table focus a row with the keyboard, then let an auto-refresh reorder the rows (or change the sort with the focus still in the table) | Focus stays on the same topic's row (it follows the row, not the index) and the sticky header never hides it; jsdom cannot see the reorder | | `native-c7-*.png` |
 
 ## Browser screenshots inspected (Task 9)
 
