@@ -177,3 +177,11 @@
 .bc-page-title .bc-mono { font-size: 12px; color: var(--bc-muted); font-weight: 400; }
 .bc-status-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .bc-reason { color: var(--bc-muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ⌘K (spec §3) */
+.bc-palette { width: min(640px, calc(100% - 32px)); background: var(--bc-panel); color: var(--bc-text); border-color: var(--bc-line); display: flex; flex-direction: column; gap: 8px; }
+.bc-palette .bc-input { max-width: none; flex: none; }
+.bc-palette-results { max-height: 360px; overflow: auto; display: flex; flex-direction: column; }
+.bc-palette-results [role="option"] { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.bc-palette-results [role="option"][aria-selected="true"] { background: var(--bc-selected); }
+.bc-palette-results small { color: var(--bc-muted); white-space: nowrap; }
