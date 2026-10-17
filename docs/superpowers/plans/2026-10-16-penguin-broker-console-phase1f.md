@@ -4767,6 +4767,7 @@ Checks that jsdom cannot prove; each is done in the bundled app (WKWebView).
 | C3 | Focus returns in WKWebView | Keyboard only: open the Send drawer from **Send message** and close it with Escape; activate an idle tab so the open confirm appears and press Cancel; open the Admin status popover and close it with Escape | Focus lands back on **Send message**, on the activated tab, and on the Admin indicator respectively (a visible focus ring each time), never on the page body | | `native-c3-*.png` |
 | C4 | The select trigger takes focus on click | Click the Tenant select's trigger, then press ↓ and Enter | The trigger shows focus on click and the keyboard moves through and picks options | | `native-c4-*.png` |
 | C5 | Escape order | With the Send drawer open, activate an idle tab so the open confirm appears, press ⌘K; press Escape three times | 1st Escape closes only ⌘K; 2nd closes only the confirm (the tab stays name-only); 3rd closes the drawer | | `native-c5-*.png` |
+| C6 | Sticky grid header never hides the focused row | In the Topics table with more rows than fit, focus a row and press ArrowUp/Home/PageUp repeatedly, then Shift+Tab/Tab back into the table | The focused row is always fully visible below the sticky header (the virtualizer's `scrollPaddingStart` and `scroll-padding-top` are 32px); jsdom cannot check geometry | | `native-c6-*.png` |
 
 ## Browser screenshots inspected (Task 9)
 
