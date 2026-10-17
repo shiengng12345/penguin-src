@@ -79,6 +79,34 @@ describe("TopicsHeader (spec §4.1)", () => {
     expect(screen.getByText("Not loaded yet")).toBeInTheDocument();
   });
 
+  it("does not show the previous connection's tenants while the new connection's list loads", async () => {
+    ipc.handlers = defaultHandlers({
+      broker_list_tenants: (args) => (args.connectionId === "c1" ? envelope([{ name: "public" }, { name: "from-c1" }]) : new Promise(() => {})),
+    });
+    const p = props();
+    const { rerender } = render(<TopicsHeader {...p} />);
+    await settle();
+    rerender(<TopicsHeader {...p} connection={READ_ONLY_CONNECTION} />);
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "Tenant" }), { key: "ArrowDown" });
+    expect(within(screen.getByRole("listbox", { name: "Tenant" })).queryByText("from-c1")).toBeNull();
+  });
+
+  it("retries failed scope lists when Refresh is pressed", async () => {
+    let fail = true;
+    ipc.handlers = defaultHandlers({
+      broker_list_namespaces: () => { if (fail) throw new Error("socket closed"); return envelope([{ tenant: "public", name: "p1", full: "public/p1" }]); },
+    });
+    const p = props();
+    render(<TopicsHeader {...p} />);
+    await settle();
+    expect(screen.getByText("Scope lists are unavailable.")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh topics" }));
+    await settle();
+    expect(p.onRefresh).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Scope lists are unavailable.")).toBeNull();
+  });
+
   it("disables Refresh while refreshing", async () => {
     render(<TopicsHeader {...props({ refreshing: true })} />);
     await settle();
@@ -126,7 +154,7 @@ describe("KpiRow", () => {
       expect(card(name).querySelector('[data-value-state="measured"]')).toBeNull();
     }
     expect(within(card("In msg/s")).getByText("60 s avg (assumed) · changed —")).toBeInTheDocument();
-    expect(within(card("Problems")).getByText("None in loaded 0/3")).toBeInTheDocument();
+    expect(within(card("Problems")).getByText("None found in loaded 0/3")).toBeInTheDocument();
     expect(within(card("Problems")).getByText("3 not assessed")).toBeInTheDocument();
   });
 
@@ -148,6 +176,27 @@ describe("KpiRow", () => {
   it("keeps a lower-bound rate under one decimal as '<0.1', not '≥ <0.1'", () => {
     render(<KpiRow nowMs={0} rateChangedAtMs={null} frequency={FREQ} kpis={{ ...KPIS, rateIn: 0.01, rateInLowerBound: true }} />);
     expect(card("In msg/s").querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^<0\.1$/);
+  });
+
+  it("renders the Problems count as a lower bound while topics are unassessed, and as exact once none are", () => {
+    const { rerender } = render(<KpiRow nowMs={0} rateChangedAtMs={null} frequency={FREQ} kpis={{ ...KPIS, problems: { noConsumer: 0, backlogGrowing: 0, topics: 0, unknown: 3 } }} />);
+    expect(card("Problems").querySelector('[data-value-state="lowerBound"]')).toHaveTextContent(/^≥ 0$/);
+    expect(within(card("Problems")).getByText("None found in loaded 4/7")).toBeInTheDocument();
+    rerender(<KpiRow nowMs={0} rateChangedAtMs={null} frequency={FREQ} kpis={{ ...KPIS, problems: { noConsumer: 0, backlogGrowing: 0, topics: 0, unknown: 0 } }} />);
+    expect(card("Problems").querySelector('[data-value-state="lowerBound"]')).toBeNull();
+    expect(card("Problems").querySelector('[data-value-state="measured"]')).toHaveTextContent(/^0$/);
+  });
+
+  it("gives every caption its full text as a title so truncation never hides it", () => {
+    render(<KpiRow nowMs={61_000} rateChangedAtMs={1_000} frequency={FREQ} kpis={KPIS} />);
+    expect(within(card("Backlog")).getByTitle("orders / billing")).toBeInTheDocument();
+    expect(within(card("In msg/s")).getByTitle("60 s avg · changed 1 min ago")).toBeInTheDocument();
+  });
+
+  it("shows an unknown rate as — without a lower-bound caption", () => {
+    render(<KpiRow nowMs={0} rateChangedAtMs={null} frequency={FREQ} kpis={{ ...KPIS, rateIn: null, rateInLowerBound: true }} />);
+    expect(card("In msg/s").querySelector('[data-value-state="unavailable"]')).not.toBeNull();
+    expect(within(card("In msg/s")).queryByText("lower bound")).toBeNull();
   });
 
   it("says how many topics were not assessed next to the problem count", () => {

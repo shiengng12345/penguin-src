@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { StatsFrequency } from "@penguin/broker-contracts";
 import type { TopicsKpis } from "@/lib/broker-console/topics-view";
-import { BACKLOG_INFO, backlogValue, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, backlogValue, countValue, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, type DisplayValue } from "@/lib/broker-console/values";
 import { InfoTip } from "../primitives/InfoTip";
 import { MetricValue } from "../primitives/MetricValue";
 
@@ -14,7 +14,8 @@ function Card({ name, info, children }: { name: string; info?: ReactNode; childr
   );
 }
 
-const Detail = ({ children }: { children: ReactNode }) => <span className="bc-kpi-detail">{children}</span>;
+// Captions truncate on a narrow card; the title carries the full text.
+const Detail = ({ text, children }: { text: string; children?: ReactNode }) => <span className="bc-kpi-detail" title={text}>{children ?? text}</span>;
 
 // A sum or maximum that omits something (a partial row, a null field) is a lower bound (Ruling D5): "≥", per card.
 const bound = (value: DisplayValue, lowerBound: boolean) => (lowerBound ? lowerBoundValue(value) : value);
@@ -32,26 +33,29 @@ export function KpiRow({ kpis, frequency, rateChangedAtMs, nowMs }: { kpis: Topi
   const rate = (label: string, value: number | null, lowerBound: boolean) => (
     <Card name={label}>
       <strong className="bc-kpi-value"><MetricValue label={label} value={bound(rateValue(value, "No loaded topics"), lowerBound)} /></strong>
-      <Detail>{window}</Detail>
-      {lowerBound && <Detail>lower bound</Detail>}
-      <Detail>{coverage}</Detail>
+      <Detail text={window} />
+      {lowerBound && value !== null && <Detail text="lower bound" />}
+      <Detail text={coverage} />
     </Card>
   );
   return (
     <div className="bc-kpi-row">
-      <Card name="Topics"><strong className="bc-kpi-value bc-num">{kpis.total}</strong><Detail>{coverage}</Detail></Card>
+      <Card name="Topics"><strong className="bc-kpi-value bc-num">{kpis.total}</strong><Detail text={coverage} /></Card>
       {rate("In msg/s", kpis.rateIn, kpis.rateInLowerBound)}
       {rate("Out msg/s", kpis.rateOut, kpis.rateOutLowerBound)}
       <Card name="Backlog" info={<InfoTip label="Backlog">{BACKLOG_INFO}</InfoTip>}>
         <strong className="bc-kpi-value"><MetricValue label="Largest backlog" value={bound(backlogValue(kpis.largest?.backlog, "No loaded subscription"), kpis.largestLowerBound)} /></strong>
-        {kpis.largest && <Detail><span className="bc-mono">{`${shortTopic} / ${kpis.largest.subscription}`}</span></Detail>}
-        {kpis.largestLowerBound && <Detail>lower bound</Detail>}
-        <Detail>{coverage}</Detail>
+        {kpis.largest && <Detail text={`${shortTopic} / ${kpis.largest.subscription}`}><span className="bc-mono">{`${shortTopic} / ${kpis.largest.subscription}`}</span></Detail>}
+        {kpis.largestLowerBound && kpis.largest && <Detail text="lower bound" />}
+        <Detail text={coverage} />
       </Card>
       <Card name="Problems">
-        <strong className="bc-kpi-value bc-num">{kpis.problems.topics}</strong>
-        {breakdown ? <><Detail>{breakdown}</Detail><Detail>{coverage}</Detail></> : <Detail>{`None in ${coverage}`}</Detail>}
-        {kpis.problems.unknown > 0 && <Detail>{`${kpis.problems.unknown} not assessed`}</Detail>}
+        <strong className="bc-kpi-value">
+          {/* Unassessed topics may hold problems, so the count is a lower bound (Ruling D17). */}
+          <MetricValue label="Problems" value={kpis.problems.unknown > 0 ? lowerBoundValue(countValue(kpis.problems.topics)) : countValue(kpis.problems.topics)} />
+        </strong>
+        {breakdown ? <><Detail text={breakdown} /><Detail text={coverage} /></> : <Detail text={`None found in ${coverage}`} />}
+        {kpis.problems.unknown > 0 && <Detail text={`${kpis.problems.unknown} not assessed`} />}
       </Card>
     </div>
   );

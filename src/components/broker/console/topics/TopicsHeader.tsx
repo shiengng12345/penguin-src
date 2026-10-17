@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Plus, RefreshCw } from "lucide-react";
 import type { BrokerConnection } from "@penguin/broker-contracts";
 import { useTopologyOptions } from "@/hooks/useTopologyOptions";
@@ -13,7 +13,9 @@ export function TopicsHeader({ connection, tenant, namespace, onScope, observedA
   connection: BrokerConnection; tenant: string; namespace: string; onScope(tenant: string, namespace: string): void;
   observedAtMs: number | null; nowMs: number; refreshing: boolean; onRefresh(): void; onCreateTopic(): void;
 }) {
-  const options = useTopologyOptions(connection, tenant);
+  // Refresh also re-lists the scope lists, so a failed list can be retried.
+  const [reload, setReload] = useState(0);
+  const options = useTopologyOptions(connection, tenant, reload);
   const firstNamespace = options.namespaces[0];
   // A tenant change clears the namespace; pick the tenant's first namespace once it is listed.
   useEffect(() => {
@@ -32,7 +34,7 @@ export function TopicsHeader({ connection, tenant, namespace, onScope, observedA
         <InfoTip label="Data sources">Topic lists and the stats snapshot (broker-stats/topics) of the connection's broker; topics owned by another broker appear idle. Reading them never loads a topic.</InfoTip>
       </span>
       <div className="bc-page-actions">
-        <button type="button" className="bc-button" aria-label="Refresh topics" disabled={refreshing} onClick={onRefresh}><RefreshCw size={14} aria-hidden="true" /></button>
+        <button type="button" className="bc-button" aria-label="Refresh topics" disabled={refreshing} onClick={() => { setReload((count) => count + 1); onRefresh(); }}><RefreshCw size={14} aria-hidden="true" /></button>
         <button type="button" className="bc-button" data-variant="primary" disabled={connection.readOnly} onClick={onCreateTopic}><Plus size={14} aria-hidden="true" />New topic</button>
         {connection.readOnly && <InfoTip label="New topic locked">This connection is read-only.</InfoTip>}
       </div>
