@@ -148,10 +148,11 @@
 
 /* Console grid (spec §4.1 table behaviour) */
 .bc-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--bc-line); border-radius: 8px; background: var(--bc-panel); overflow: hidden; }
-.bc-grid-head { display: grid; align-items: center; height: 32px; border-bottom: 1px solid var(--bc-line); background: var(--bc-raised); }
+.bc-grid-head { position: sticky; top: 0; z-index: 2; display: grid; align-items: center; height: 32px; border-bottom: 1px solid var(--bc-line); background: var(--bc-raised); }
 .bc-grid-body { flex: 1; min-height: 0; overflow: auto; }
+.bc-grid-body > div { width: 100%; }
 .bc-grid-row { position: absolute; left: 0; right: 0; top: 0; display: grid; align-items: center; border-bottom: 1px solid var(--bc-line); cursor: pointer; }
-.broker-console .bc-grid-row:hover, .broker-console .bc-grid-row:focus-visible, .broker-console .bc-grid-row[aria-selected="true"] { background: var(--bc-selected); }
+.broker-console .bc-grid-row:hover, .broker-console .bc-grid-row:focus-visible { background: var(--bc-selected); }
 .bc-grid-cell { display: flex; align-items: center; gap: 4px; padding: 0 10px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .bc-grid-cell[data-align="right"] { justify-content: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
 .bc-grid-head .bc-grid-cell { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--bc-muted); }
