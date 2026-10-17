@@ -105,6 +105,16 @@
 .bc-nav button[aria-current="page"] { background: var(--bc-selected); color: var(--bc-text); font-weight: 600; box-shadow: inset 2px 0 0 var(--bc-brand); }
 .bc-shell-main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
+.bc-tabs { display: flex; gap: 2px; padding: 6px var(--bc-gutter) 0; border-bottom: 1px solid var(--bc-line); overflow-x: auto; }
+.bc-tab { display: inline-flex; align-items: center; height: 32px; border-radius: 6px 6px 0 0; color: var(--bc-muted); }
+.bc-tab[data-status="restored"] [role="tab"] { font-style: italic; }
+.bc-tab [role="tab"] { height: 100%; padding: 0 4px 0 10px; border: 0; background: transparent; color: inherit; font-size: 13px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-tab[data-selected="true"] { color: var(--bc-text); font-weight: 600; }
+.bc-tab-close { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-right: 4px; border: 0; border-radius: 4px; background: transparent; color: inherit; }
+.bc-confirm { position: absolute; z-index: 40; top: 56px; left: 50%; transform: translateX(-50%); width: min(520px, calc(100% - 32px)); padding: var(--bc-card-pad, 16px); border-radius: 8px; border: 1px solid var(--bc-amber); background: var(--bc-panel); box-shadow: 0 12px 32px rgb(0 0 0 / .3); }
+.bc-confirm p { margin: 0 0 12px; }
+.bc-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 @media (max-width: 1100px) {
   .broker-console { --bc-nav: 56px; --bc-gutter: 16px; }
   .bc-nav-label { display: none; }
