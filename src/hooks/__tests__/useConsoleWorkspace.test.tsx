@@ -75,6 +75,41 @@ describe("useConsoleWorkspace", () => {
     expect(opens()).toHaveLength(1);
   });
 
+  it("markRestored returns a tab to name-only and drops its pending confirm", async () => {
+    ipc.handlers.broker_open_topic = (args) => (args.topic === "idle" ? confirmFor(args) : openedFor(args));
+    const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    await act(() => result.current.activateTab(key("orders")));
+    act(() => result.current.markRestored(key("orders")));
+    expect(result.current.tabs[0].status.state).toBe("restored");
+    await act(() => result.current.activateTab(key("idle")));
+    expect(result.current.pendingConfirm?.key).toBe(key("idle"));
+    act(() => result.current.markRestored(key("idle")));
+    expect(result.current.pendingConfirm).toBeNull();
+    expect(result.current.tabs.map((tab) => tab.status.state)).toEqual(["restored", "restored"]);
+  });
+
+  it("markRestored for a stale session starts a new session and re-opens the tab in view", async () => {
+    const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    await act(() => result.current.activateTab(key("orders")));
+    act(() => result.current.markRestored(key("orders"), "staleSession"));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-2"));
+    await waitFor(() => expect(result.current.tabs[0].status.state).toBe("opened"));
+    expect(brokerCommands().filter((command) => command === "broker_begin_topic_session")).toHaveLength(2);
+    expect(opens().map((call) => call.args.sessionId)).toEqual(["session-1", "session-2"]);
+  });
+
+  it("markGone ends the topic's Rust session and shows the sentence (Ruling E5)", async () => {
+    const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false, initialMetadata: persisted }));
+    await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
+    await act(() => result.current.activateTab(key("orders")));
+    await act(async () => { result.current.markGone(key("orders"), "Deleted by the broker's inactive-topic policy."); });
+    expect(result.current.tabs[0].status).toEqual({ state: "gone", sentence: "Deleted by the broker's inactive-topic policy." });
+    await waitFor(() => expect(ipc.calls.filter((call) => call.command === "broker_close_topic")).toHaveLength(1));
+    expect(ipc.calls.find((call) => call.command === "broker_close_topic")?.args).toEqual({ sessionId: "session-1", fullName: "persistent://public/p1/orders" });
+  });
+
   it("asks for a confirm before the first read and opens only on Open anyway", async () => {
     ipc.handlers.broker_open_topic = (args) => (args.confirmed ? openedFor(args) : confirmFor(args));
     const { result } = renderHook(() => useConsoleWorkspace(controller("c1"), { persist: false }));

@@ -320,7 +320,24 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
   const showTopicList = useCallback(() => setWorkspaceVisible(false), []);
   const setTabSection = useCallback((key: string, tab: WorkspaceTab) => updateTab(key, { tab }, "change"), [updateTab]);
   const setScrollTop = useCallback((key: string, scrollTop: number) => updateTab(key, { scrollTop }, "scroll"), [updateTab]);
-  const markGone = useCallback((key: string, sentence: string) => setStatus(key, { state: "gone", sentence }), [setStatus]);
+  /** A topic the broker deleted: its Rust session is ended too (Ruling E5), so
+   *  no read permission outlives the topic. */
+  const markGone = useCallback((key: string, sentence: string) => {
+    const status = statusRef.current[key];
+    if (status?.state === "opened" && session.current.value) closeInRust(key, session.current.value, status.result.fullName);
+    setStatus(key, { state: "gone", sentence });
+  }, [closeInRust, setStatus]);
+  /** Returns a tab to name-only after Rust refused its session (1e). A stale
+   *  session restarts the session and re-opens the tab the user is looking at. */
+  const markRestored = useCallback((key: string, reason?: "staleSession") => {
+    setStatus(key, RESTORED);
+    setPendingConfirmKey((pending) => (pending === key ? null : pending));
+    if (reason !== "staleSession" || !identityRef.current) return;
+    const tab = visibleTabs().find((row) => brokerTargetKey(row.target) === key);
+    if (!tab) return;
+    retryAfterRestart.current = { identity: identityRef.current, target: tab.target, created: false };
+    setSessionEpoch((value) => value + 1);
+  }, [setStatus, visibleTabs]);
   const setDensity = useCallback((density: "compact" | "comfortable") => commit((current) => ({ ...current, density })), [commit]);
   const setAgeThresholdMs = useCallback((ms: number) => {
     const current = connectionRef.current;
@@ -336,7 +353,7 @@ export function useConsoleWorkspace(controller: UseBrokerConnectionsResult, opti
     tabs, activeTab, workspaceVisible, showTopicList,
     openTopic, activateTab, confirmOpen, cancelOpen,
     pendingConfirm: tabs.find((tab) => tab.key === pendingConfirmKey && tab.status.state === "confirm") ?? null,
-    closeTab, setTabSection, setScrollTop, markGone, reconnect,
+    closeTab, setTabSection, setScrollTop, markGone, markRestored, reconnect,
     favorites,
     toggleFavorite,
     recents,

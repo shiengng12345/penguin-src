@@ -144,7 +144,7 @@ describe("useConsoleWorkspace lifecycle", () => {
     await waitFor(() => expect(result.current.sessionId).toBe("session-1"));
     const actions = () => Object.entries(result.current).filter(([, value]) => typeof value === "function");
     const before = actions();
-    expect(before).toHaveLength(15);
+    expect(before).toHaveLength(16);
     act(() => result.current.setDensity("comfortable"));
     await act(() => result.current.activateTab(key("orders")));
     rerender();
