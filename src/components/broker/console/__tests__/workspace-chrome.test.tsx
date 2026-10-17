@@ -26,14 +26,14 @@ function entryWithNoSubscriptions() {
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
-const headerProps = { favorite: false, paused: false, problems: 0, onToggleFavorite: vi.fn(), onRefresh: vi.fn(), onTogglePause: vi.fn(), onOpenEvidence: vi.fn() };
+const headerProps = { favorite: false, paused: false, problems: { problems: 0, unknown: 0 }, onToggleFavorite: vi.fn(), onRefresh: vi.fn(), onTogglePause: vi.fn(), onOpenEvidence: vi.fn() };
 
 describe("WorkspaceHeader (spec §4.2)", () => {
   it("shows the badges, the inactive-topic consequence and every ⋯ action", async () => {
     const handlers = { onSend: vi.fn(), onToggleFavorite: vi.fn(), onRefresh: vi.fn(), onTogglePause: vi.fn(), onOpenEvidence: vi.fn() };
     const writeText = vi.fn(async () => undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    render(<WorkspaceHeader tab={opened("orders", true)} entry={entryWithNoSubscriptions()} favorite={false} paused={false} problems={2} {...handlers} />);
+    render(<WorkspaceHeader tab={opened("orders", true)} entry={entryWithNoSubscriptions()} favorite={false} paused={false} problems={{ problems: 2, unknown: 0 }} {...handlers} />);
     expect(screen.getByRole("heading", { level: 1 })).toHaveAttribute("title", "persistent://public/p1/orders");
     expect(screen.getByText("4 partitions")).toBeInTheDocument();
     expect(screen.getByText("2 problems")).toBeInTheDocument();
@@ -55,7 +55,7 @@ describe("WorkspaceHeader (spec §4.2)", () => {
     const entry = entryWithNoSubscriptions();
     entry.data!.stats.subscriptions = structuredClone((OBSERVED_WORKSPACE as ObservedTopicWorkspace).stats.subscriptions);
     entry.data!.stats.subscriptions.push({ name: "s", msgBacklog: 0, unackedMessages: 0, msgRateOut: 0, subType: { state: "unset" }, consumers: [] });
-    render(<WorkspaceHeader tab={opened("orders")} entry={entry} favorite paused problems={0} onToggleFavorite={vi.fn()} onRefresh={vi.fn()} onTogglePause={vi.fn()} onOpenEvidence={vi.fn()} />);
+    render(<WorkspaceHeader tab={opened("orders")} entry={entry} favorite paused problems={{ problems: 0, unknown: 0 }} onToggleFavorite={vi.fn()} onRefresh={vi.fn()} onTogglePause={vi.fn()} onOpenEvidence={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Send message" })).toBeNull();
     expect(screen.queryByText("Deleted when inactive")).toBeNull();
     expect(screen.getByText("paused")).toBeInTheDocument();
@@ -64,7 +64,7 @@ describe("WorkspaceHeader (spec §4.2)", () => {
   it("marks the partition count as a lower bound when the refresh covers only listed partitions (Invariant 6)", () => {
     const entry = entryWithNoSubscriptions();
     entry.data = { ...entry.data!, partitioned: true, partitionCount: null, partitionsListed: 2, metricsAreLowerBounds: true };
-    render(<WorkspaceHeader tab={opened("orders", true)} entry={entry} favorite={false} paused={false} problems={0} onToggleFavorite={vi.fn()} onRefresh={vi.fn()} onTogglePause={vi.fn()} onOpenEvidence={vi.fn()} />);
+    render(<WorkspaceHeader tab={opened("orders", true)} entry={entry} favorite={false} paused={false} problems={{ problems: 0, unknown: 0 }} onToggleFavorite={vi.fn()} onRefresh={vi.fn()} onTogglePause={vi.fn()} onOpenEvidence={vi.fn()} />);
     expect(screen.getByText("≥ 2 partitions")).toBeInTheDocument();
   });
 });
@@ -153,5 +153,49 @@ describe("WorkspaceHeader menu, age and partition count (Rulings E10, E15, E16)"
     render(<WorkspaceHeader tab={opened("orders", true)} entry={null} {...headerProps} nowMs={1} />);
     expect(screen.getByText("— partitions")).toBeInTheDocument();
     expect(screen.queryByText(/as of/)).toBeNull();
+  });
+});
+
+describe("WorkspaceHeader partial coverage, skew and copy failure (Ruling E23)", () => {
+  const badge = (problems: number, unknown: number, metricsAreLowerBounds = false) => {
+    const view = render(<WorkspaceHeader tab={opened("orders")} entry={null} {...headerProps} problems={{ problems, unknown }} metricsAreLowerBounds={metricsAreLowerBounds} />);
+    return view;
+  };
+
+  it.each([
+    [2, 0, false, "2 problems"], [1, 0, false, "1 problem"], [2, 1, false, "≥ 2 problems"], [2, 0, true, "≥ 2 problems"],
+    [0, 3, false, "3 not assessed"], [0, 0, true, "Partial data"],
+  ])("%i problems, %i unassessed, lower bounds %s reads %s", (problems, unknown, bounds, text) => {
+    badge(problems, unknown, bounds);
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it("shows no problem badge when everything was assessed and none was found", () => {
+    badge(0, 0);
+    expect(screen.queryByText(/problem|assessed|Partial/)).toBeNull();
+  });
+
+  it("renders a future-dated observation as unknown age with the reason behind the info button", () => {
+    const entry = { ...entryWithNoSubscriptions(), observedAtMs: 200_000 };
+    render(<WorkspaceHeader tab={opened("orders")} entry={entry} {...headerProps} nowMs={100_000} statsIntervalMs={30_000} />);
+    expect(screen.getByText(/as of — \(clock skew\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/just now/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Clock skew: details" })).toBeInTheDocument();
+  });
+
+  it("says so when the clipboard refuses", async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => { throw new Error("denied"); }) } });
+    render(<WorkspaceHeader tab={opened("orders")} entry={null} {...headerProps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Topic actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy URI" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByRole("status")).toHaveTextContent("Copy failed.");
+  });
+
+  it("closes the menu on Tab", () => {
+    render(<WorkspaceHeader tab={opened("orders")} entry={null} {...headerProps} />);
+    fireEvent.click(screen.getByRole("button", { name: "Topic actions" }));
+    fireEvent.keyDown(screen.getAllByRole("menuitem")[0], { key: "Tab" });
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

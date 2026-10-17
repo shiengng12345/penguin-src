@@ -117,6 +117,15 @@ export function snapshotIsStale(snapshot: SnapshotStatus, frequency: StatsFreque
   return age === null || age > frequencyMsFor(frequency.seconds).ms;
 }
 
+/** The age of an observation made at `observedAtMs`. `skewed` when it is dated
+ *  after `nowMs` (no age, never clamped to 0); stale beyond one stats interval (Ruling E16). */
+export function observationAge(observedAtMs: number, nowMs: number, statsIntervalMs: number | undefined): { skewed: true } | { skewed: false; ms: number; stale: boolean } {
+  const seconds = statsIntervalMs === undefined ? null : statsIntervalMs / 1000;
+  const snapshot: SnapshotStatus = { state: "available", observedAt: new Date(observedAtMs).toISOString(), scope: "connectionBroker" };
+  const ms = snapshotAgeMs(snapshot, nowMs);
+  return ms === null ? { skewed: true } : { skewed: false, ms, stale: snapshotIsStale(snapshot, { seconds: frequencyMsFor(seconds).ms / 1000, assumed: false }, nowMs) };
+}
+
 /** Spec §4.1: loaded only within one `statsUpdateFrequencyInSecs` of the
  *  snapshot; an older snapshot (or none) makes the state unknown, which
  *  counts as idle for every Invariant 9 decision. */
