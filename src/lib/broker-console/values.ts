@@ -24,20 +24,30 @@ const unavailable = (reason: string): DisplayValue => ({ kind: "unavailable", re
 /** Marks a measured value as a lower bound (a `partial` row's metrics, spec
  *  §3.2); an unknown stays unknown. */
 export function lowerBoundValue(value: DisplayValue): DisplayValue {
-  return value.kind === "measured" ? { ...value, kind: "lowerBound" } : value;
+  // "≥" already says "at least", so a lower bound never also carries "≈".
+  return value.kind === "measured" ? { kind: "lowerBound", text: value.text, approximate: false } : value;
 }
+
+const INVALID_REASON = "Invalid value from the broker";
+const isCount = (value: number): boolean => Number.isFinite(value) && value >= 0;
 
 export function backlogValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
   if (value === null || value === undefined) return unavailable(reason);
+  if (!isCount(value)) return unavailable(INVALID_REASON);
   return value === 0 ? measured("0") : measured(integer.format(value), true);
 }
 
 export function countValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
-  return value === null || value === undefined ? unavailable(reason) : measured(integer.format(value));
+  if (value === null || value === undefined) return unavailable(reason);
+  return isCount(value) ? measured(integer.format(value)) : unavailable(INVALID_REASON);
 }
 
+/** A non-zero rate that rounds to 0.0 renders "<0.1", never a bare "0". */
 export function rateValue(value: number | null | undefined, reason = "Unknown"): DisplayValue {
-  return value === null || value === undefined ? unavailable(reason) : measured(value === 0 ? "0" : oneDecimal.format(value));
+  if (value === null || value === undefined) return unavailable(reason);
+  if (!isCount(value)) return unavailable(INVALID_REASON);
+  if (value === 0) return measured("0");
+  return measured(value < 0.05 ? "<0.1" : oneDecimal.format(value));
 }
 
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
@@ -53,7 +63,9 @@ export function bytesValue(decimal: string | null | undefined, reason = "Unknown
   return measured(`${tenths.toFixed(1)} ${BYTE_UNITS[unit]}`);
 }
 
+/** Takes a non-negative finite duration; anything else is "—", never "<1 s". */
 export function formatDuration(ms: number): string {
+  if (!isCount(ms)) return "—";
   if (ms < 1000) return "<1 s";
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${seconds} s`;
@@ -69,7 +81,7 @@ export function backlogAgeValue(age: SubscriptionBacklogAge | undefined): Displa
   if (!age) return unavailable(NOT_MEASURED_REASON);
   switch (age.state) {
     // A negative age is clock skew; it is never clamped to 0 (Invariant 6).
-    case "measured": return age.ageMs < 0 ? unavailable(CLOCK_SKEW_REASON) : measured(formatDuration(age.ageMs));
+    case "measured": return !Number.isFinite(age.ageMs) || age.ageMs < 0 ? unavailable(CLOCK_SKEW_REASON) : measured(formatDuration(age.ageMs));
     case "noBacklog": return unavailable("No backlog");
     case "clockSkew": return unavailable(CLOCK_SKEW_REASON);
     case "notMeasured": return unavailable(NOT_MEASURED_REASON);
@@ -81,10 +93,13 @@ export function rateWindowLabel(frequency: StatsFrequency): string {
   return `${frequency.seconds} s avg${frequency.assumed ? " (assumed)" : ""}`;
 }
 
+/** Null when there is no available snapshot, its time is unparsable, or it is
+ *  dated after `nowMs`. */
 export function snapshotAgeMs(snapshot: SnapshotStatus, nowMs: number): number | null {
   if (snapshot.state !== "available") return null;
   const at = Date.parse(snapshot.observedAt);
-  return Number.isFinite(at) ? Math.max(0, nowMs - at) : null;
+  // A future-dated snapshot (clock skew) has no age: null, never clamped to 0.
+  return Number.isFinite(at) && nowMs - at >= 0 ? nowMs - at : null;
 }
 
 /** Spec §4.1: loaded only within one `statsUpdateFrequencyInSecs` of the
