@@ -4,6 +4,7 @@
 // unknown renders "—" plus a reason behind an ⓘ. Nothing here returns 0 for
 // a missing value.
 import type { SnapshotStatus, StatsFrequency, SubscriptionBacklogAge, TopicLoadState, TopicSummaryRow } from "@penguin/broker-contracts";
+import { frequencyMsFor } from "./series";
 
 export type DisplayValue =
   | { kind: "measured"; text: string; approximate: boolean }
@@ -113,7 +114,7 @@ export function snapshotAgeMs(snapshot: SnapshotStatus, nowMs: number): number |
 /** No usable age, or older than one stats interval: the one staleness rule. */
 export function snapshotIsStale(snapshot: SnapshotStatus, frequency: StatsFrequency, nowMs: number): boolean {
   const age = snapshotAgeMs(snapshot, nowMs);
-  return age === null || age > frequency.seconds * 1000;
+  return age === null || age > frequencyMsFor(frequency.seconds).ms;
 }
 
 /** Spec §4.1: loaded only within one `statsUpdateFrequencyInSecs` of the

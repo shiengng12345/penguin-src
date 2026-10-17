@@ -6,6 +6,10 @@
 import { parseBrokerRuntimeSettings, type BrokerRuntimeSettings, type ObserveValue } from "@penguin/broker-contracts";
 import type { BacklogSample } from "./topics-view";
 
+//
+// `RatePoint.at` is when this series saw the average change, under its own
+// tolerance. The "updated" age is owned by the consumer's change detector
+// (the Topics hook's rateBaseline); never derive it from `RatePoint.at`.
 export type RatePointKind = "initial" | "change" | "gap";
 export interface RatePoint { at: number; rateIn: number | null; rateOut: number | null; kind: RatePointKind }
 export const MAX_WORKSPACE_POINTS = 120;
@@ -32,8 +36,10 @@ export function appendSeriesPoint(points: BacklogSample[], sample: BacklogSample
   return cap([...points, sample], maxPoints);
 }
 
+/** The one stats-interval rule (E13/E17): non-finite or non-positive seconds
+ *  are unreadable and fall back to the assumed 60 s. */
 export function frequencyMsFor(seconds: number | null | undefined): { ms: number; assumed: boolean } {
-  return seconds && seconds > 0 ? { ms: seconds * 1000, assumed: false } : { ms: ASSUMED_FREQUENCY_MS, assumed: true };
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? { ms: seconds * 1000, assumed: false } : { ms: ASSUMED_FREQUENCY_MS, assumed: true };
 }
 
 /** `capabilities.brokerSettings` is not parsed where connections load, so it

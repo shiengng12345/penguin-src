@@ -12,6 +12,7 @@ import { getTopicSummaries } from "@/lib/broker-console-client";
 import { brokerReadKey, BrokerReadSupersededError, withBrokerRead } from "@/lib/broker-read-coordinator";
 import { pollingDelayMs, pollingDirective } from "@/lib/broker-polling";
 import { subscriptionSampleKey, type BacklogSample } from "@/lib/broker-console/topics-view";
+import { frequencyMsFor } from "@/lib/broker-console/series";
 import { usePageActivity } from "./usePageActivity";
 
 export { subscriptionSampleKey };
@@ -130,7 +131,7 @@ export function useTopicSummaries(
       // Ruling D14: at most one sample per statsUpdateFrequency (the broker's numbers do not move
       // faster), measured on this hook's clock; names-only or failed reads observe nothing.
       if (data.snapshot.state === "available") {
-        const intervalMs = (data.statsUpdateFrequency.seconds || 60) * 1000;
+        const intervalMs = frequencyMsFor(data.statsUpdateFrequency.seconds).ms;
         const rates = rateMap(data);
         if (lastSampleAt.current === null || at - lastSampleAt.current >= intervalMs) {
           lastSampleAt.current = at;

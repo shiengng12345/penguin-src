@@ -26,6 +26,23 @@ describe("rate step series (spec §4.2, §6.1; Phase 0 V1b)", () => {
     expect(frequencyMsFor(null)).toEqual({ ms: 60_000, assumed: true });
   });
 
+  it.each([undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY])("treats %s as the assumed 60 s (E17)", (seconds) => {
+    expect(frequencyMsFor(seconds)).toEqual({ ms: 60_000, assumed: true });
+  });
+
+  it("keeps a change at exactly frequency minus tolerance and drops one a millisecond earlier", () => {
+    const edge = 60_000 - RATE_DETECTION_TOLERANCE_MS;
+    expect(feed([[0, 1], [1_000, 2], [1_000 + edge - 1, 3]]).map((p) => p.at)).toEqual([0, 1_000]);
+    expect(feed([[0, 1], [1_000, 2], [1_000 + edge, 3]]).map((p) => p.at)).toEqual([0, 1_000, 1_000 + edge]);
+    // The first change after an initial point has no floor.
+    expect(feed([[0, 1], [1, 2]]).map((p) => p.kind)).toEqual(["initial", "change"]);
+  });
+
+  it("treats a half-known sample as known, never turning the unknown side into 0", () => {
+    const points = appendRatePoint(appendRatePoint([], { at: 0, rateIn: 5, rateOut: null }, 60_000), { at: 5, rateIn: 5, rateOut: 3 }, 60_000);
+    expect(points).toEqual([{ at: 0, rateIn: 5, rateOut: null, kind: "initial" }, { at: 5, rateIn: 5, rateOut: 3, kind: "change" }]);
+  });
+
   it("reads the stored stats frequency only through the strict settings parser (Ruling F4)", () => {
     const value = {
       statsUpdateFrequencySecs: 30, deleteInactiveTopicsEnabled: true, deleteInactiveTopicsMode: "delete_when_no_subscriptions" as const,

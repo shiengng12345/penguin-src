@@ -3,7 +3,7 @@ import type { TopicLoadState } from "@penguin/broker-contracts";
 import { SUMMARIES } from "@/test/console-fixtures";
 import {
   BACKLOG_INFO, CLOCK_SKEW_REASON, backlogAgeValue, backlogValue, bytesValue, carriesMetrics, countValue,
-  effectiveLoadState, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, snapshotAgeMs, valuePrefix,
+  effectiveLoadState, formatDuration, lowerBoundValue, rateValue, rateWindowLabel, snapshotAgeMs, snapshotIsStale, valuePrefix,
 } from "../values";
 
 describe("value states (spec §3.2, Invariant 6)", () => {
@@ -70,6 +70,12 @@ describe("a_snapshot_older_than_one_stats_interval_makes_rows_unknown", () => {
       expect(effectiveLoadState(stale(state), SUMMARIES.snapshot, frequency, at(61_000))).toBe("unknown");
       expect(effectiveLoadState(stale(state), SUMMARIES.snapshot, frequency, at(1_000))).toBe(state);
     }
+  });
+
+  it.each([0, -5, Number.NaN, Number.POSITIVE_INFINITY])("treats an unusable interval (%s) as the assumed 60 s window (E17)", (seconds) => {
+    const unusable = { seconds, assumed: false };
+    expect(snapshotIsStale(SUMMARIES.snapshot, unusable, at(60_000))).toBe(false);
+    expect(snapshotIsStale(SUMMARIES.snapshot, unusable, at(60_001))).toBe(true);
   });
 
   it("uses an assumed frequency's seconds as the window", () => {
