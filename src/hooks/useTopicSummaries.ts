@@ -47,9 +47,23 @@ function append(map: Map<string, BacklogSample[]>, key: string, sample: BacklogS
   map.set(key, [...(map.get(key) ?? []), sample].slice(-MAX_SESSION_SAMPLES));
 }
 
-/** Per-row rates, so two rows changing in opposite directions still register. */
-function rateSignature(data: TopicSummaries): string {
-  return JSON.stringify(data.rows.map((row) => [row.fullName, row.metrics?.msgRateIn ?? null, row.metrics?.msgRateOut ?? null]));
+type RateMap = Map<string, readonly [number | null, number | null]>;
+
+/** Rates by topic, only for rows that carry metrics. */
+function rateMap(data: TopicSummaries): RateMap {
+  const rates: RateMap = new Map();
+  for (const row of data.rows) if (row.metrics) rates.set(row.fullName, [row.metrics.msgRateIn, row.metrics.msgRateOut]);
+  return rates;
+}
+
+/** A change only counts for a topic measured in both baselines: a topic appearing,
+ *  disappearing, or flipping loaded/unknown is not a rate change. */
+function ratesChanged(before: RateMap, after: RateMap): boolean {
+  for (const [name, rate] of after) {
+    const old = before.get(name);
+    if (old && (old[0] !== rate[0] || old[1] !== rate[1])) return true;
+  }
+  return false;
 }
 
 export function useTopicSummaries(
@@ -68,8 +82,8 @@ export function useTopicSummaries(
   const authStopped = useRef(false);
   const snapshotStopped = useRef<UnavailableSnapshot | null>(null);
   const samples = useRef({ topics: new Map<string, BacklogSample[]>(), subs: new Map<string, BacklogSample[]>() });
-  const lastSnapshotAt = useRef<string | null>(null);
-  const rateBaseline = useRef<{ signature: string; at: number } | null>(null);
+  const lastSampleAt = useRef<number | null>(null);
+  const rateBaseline = useRef<{ rates: RateMap; at: number } | null>(null);
   const identity = connection && scope && scope.tenant && scope.namespace
     ? JSON.stringify([connection.id, connection.configVersion, connection.environmentFingerprint, scope.tenant, scope.namespace]) : null;
 
@@ -113,22 +127,25 @@ export function useTopicSummaries(
       const at = now();
       let sampled = false;
       let rateChangedAt: number | null = null;
-      // Ruling D3: one sample per distinct snapshot; names-only or failed reads observe nothing.
-      if (data.snapshot.state === "available" && data.snapshot.observedAt !== lastSnapshotAt.current) {
-        lastSnapshotAt.current = data.snapshot.observedAt;
-        sampled = true;
-        for (const row of data.rows) {
-          append(samples.current.topics, row.fullName, { at, value: row.metrics?.maxBacklog?.msgBacklog ?? null });
-          for (const sub of row.metrics?.subscriptions ?? []) append(samples.current.subs, subscriptionSampleKey(row.fullName, sub.name), { at, value: sub.msgBacklog });
+      // Ruling D14: at most one sample per statsUpdateFrequency (the broker's numbers do not move
+      // faster), measured on this hook's clock; names-only or failed reads observe nothing.
+      if (data.snapshot.state === "available") {
+        const intervalMs = (data.statsUpdateFrequency.seconds || 60) * 1000;
+        const rates = rateMap(data);
+        if (lastSampleAt.current === null || at - lastSampleAt.current >= intervalMs) {
+          lastSampleAt.current = at;
+          sampled = true;
+          for (const row of data.rows) {
+            append(samples.current.topics, row.fullName, { at, value: row.metrics?.maxBacklog?.msgBacklog ?? null });
+            for (const sub of row.metrics?.subscriptions ?? []) append(samples.current.subs, subscriptionSampleKey(row.fullName, sub.name), { at, value: sub.msgBacklog });
+          }
         }
-        // Ruling D6: the broker's rate is an average over statsUpdateFrequencySecs, so compare no
-        // faster than that, and only a change between two snapshots sets the age.
-        const signature = rateSignature(data);
+        // Ruling D6: only a change between two snapshots sets the age.
         const baseline = rateBaseline.current;
-        if (!baseline) rateBaseline.current = { signature, at };
-        else if (at - baseline.at >= data.statsUpdateFrequency.seconds * 1000) {
-          if (baseline.signature !== signature) rateChangedAt = at;
-          rateBaseline.current = { signature, at };
+        if (!baseline) rateBaseline.current = { rates, at };
+        else if (at - baseline.at >= intervalMs) {
+          if (ratesChanged(baseline.rates, rates)) rateChangedAt = at;
+          rateBaseline.current = { rates, at };
         }
       }
       setState((current) => ({
@@ -154,7 +171,7 @@ export function useTopicSummaries(
     authStopped.current = false;
     snapshotStopped.current = null;
     samples.current = { topics: new Map(), subs: new Map() };
-    lastSnapshotAt.current = null;
+    lastSampleAt.current = null;
     rateBaseline.current = null;
     setState(EMPTY);
     setTick(0);

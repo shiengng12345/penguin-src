@@ -216,7 +216,30 @@ describe("useTopicSummaries (spec §6.1 cadence)", () => {
     expect(result.current.rateChangedAtMs).toBe(61_000);
   });
 
+  it("a topic appearing, disappearing or flipping loaded/unknown is not a rate change (D14)", async () => {
+    ipc.respond = () => envelope(observed(withRates(2.5, 15)));
+    const { result } = start();
+    await flush();
+    const unmeasured = observed(withRates(2.5, 15));
+    unmeasured.rows = unmeasured.rows.filter((row) => row.shortName !== "events").map((row) => (
+      row.shortName === "orders" ? { ...row, loadState: "unknown" as const, metrics: null } : row));
+    // Keep the coverage counts consistent so the response still parses.
+    unmeasured.coverage = { total: 6, loaded: 2, partial: 0, idle: 2, unknown: 1, partitionsDeleted: 1 };
+    ipc.respond = () => envelope(unmeasured);
+    clock = 16_000;
+    await flush(15_000);
+    ipc.respond = () => envelope(observed(withRates(2.5, 15)));
+    clock = 31_000;
+    await flush(15_000);
+    expect(result.current.rateChangedAtMs).toBeNull();
+    ipc.respond = () => envelope(observed(withRates(9, 15)));
+    clock = 46_000;
+    await flush(15_000);
+    expect(result.current.rateChangedAtMs).toBe(46_000);
+  });
+
   it("keeps per-session backlog samples per topic and per subscription, with gaps for idle rows", async () => {
+    ipc.respond = () => envelope(observed(withRates(2.5, 15)));
     const { result } = start();
     await flush();
     clock = 16_000;
@@ -226,18 +249,16 @@ describe("useTopicSummaries (spec §6.1 cadence)", () => {
     expect(result.current.subscriptionSamples.get(subscriptionSampleKey("persistent://public/p1/events", "s"))?.map((s) => s.value)).toEqual([7, 7]);
   });
 
-  it("appends a sample only when the snapshot is a new observation (D3)", async () => {
-    ipc.respond = () => envelope(structuredClone(SUMMARIES));
+  it("appends at most one sample per stats interval, on the hook's clock (D14)", async () => {
+    const orders = () => result.current.topicSamples.get("persistent://public/p1/orders");
     const { result } = start();
     await flush();
-    clock = 16_000;
+    for (const at of [16_000, 31_000, 46_000]) { clock = at; await flush(15_000); }
+    expect(summaryCalls()).toBe(4);
+    expect(orders()).toEqual([{ at: 1_000, value: 14 }]);
+    clock = 61_000;
     await flush(15_000);
-    expect(summaryCalls()).toBe(2);
-    expect(result.current.topicSamples.get("persistent://public/p1/orders")).toEqual([{ at: 1_000, value: 14 }]);
-    ipc.respond = () => envelope(observed(SUMMARIES));
-    clock = 31_000;
-    await flush(15_000);
-    expect(result.current.topicSamples.get("persistent://public/p1/orders")).toHaveLength(2);
+    expect(orders()).toEqual([{ at: 1_000, value: 14 }, { at: 61_000, value: 14 }]);
   });
 
   it("adds no sample for a names-only refresh", async () => {
