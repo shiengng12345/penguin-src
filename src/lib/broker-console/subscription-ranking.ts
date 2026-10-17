@@ -11,6 +11,14 @@ import { carriesMetrics, effectiveLoadState, formatDuration } from "./values";
 
 export type SubscriptionStatus = "red" | "amber" | "green";
 
+/** The one status -> badge mapping, shared by the Subscriptions page and an
+ *  opened topic's workspace (Ruling E13). */
+export const STATUS_BADGE: Record<SubscriptionStatus, { tone: SubscriptionStatus; text: string }> = {
+  red: { tone: "red", text: "blocked" },
+  amber: { tone: "amber", text: "warning" },
+  green: { tone: "green", text: "ok" },
+};
+
 export function subscriptionStatus(input: { subscription: SummarySubscription; growing: boolean; ageMs: number | null; thresholdMs: number; blocked: boolean | null }): { status: SubscriptionStatus; reasons: string[] } {
   if (input.blocked === true) return { status: "red", reasons: ["Blocked: the broker stopped delivering to a consumer"] };
   const reasons: string[] = [];

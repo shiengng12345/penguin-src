@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type { UseConsoleWorkspaceResult } from "@/hooks/useConsoleWorkspace";
 import type { UseTopicSummariesResult } from "@/hooks/useTopicSummaries";
 import { openByFullName } from "@/lib/broker-console/open-topic";
-import { rankSubscriptions, subscriptionsCaption, type RankedSubscription } from "@/lib/broker-console/subscription-ranking";
+import { STATUS_BADGE, rankSubscriptions, subscriptionsCaption, type RankedSubscription } from "@/lib/broker-console/subscription-ranking";
 import { namesOnlySentence, refreshFailedSentence, type Sentence } from "@/lib/broker-console/topics-sentences";
 import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, lowerBoundValue, rateValue, snapshotAgeMs, snapshotIsStale, type DisplayValue } from "@/lib/broker-console/values";
 import type { WorkspaceTab } from "@/lib/broker-console/workspace-state";
@@ -13,8 +13,6 @@ import { MetricValue } from "../primitives/MetricValue";
 import { Sparkline } from "../primitives/Sparkline";
 import { StateBadge } from "../primitives/StateBadge";
 
-const TONE = { red: "red", amber: "amber", green: "green" } as const;
-const BADGE = { red: "blocked", amber: "warning", green: "ok" } as const;
 const NOT_MEASURED: DisplayValue = { kind: "unavailable", reason: NOT_MEASURED_REASON };
 const PARTIAL_REASON = "This topic is only partly loaded on the broker, so its figures are lower bounds and no status is asserted.";
 const subTypeLabel = (row: RankedSubscription) => (row.subscription.subType.state === "named" ? row.subscription.subType.name : row.subscription.subType.state === "unset" ? "None" : "—");
@@ -75,7 +73,7 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
     { id: "status", label: "Status", width: "minmax(160px, 1.2fr)", render: (row) => (
       <span className="bc-status-cell">
         {row.assessed
-          ? <StateBadge tone={TONE[row.status]}>{BADGE[row.status]}</StateBadge>
+          ? <StateBadge tone={STATUS_BADGE[row.status].tone}>{STATUS_BADGE[row.status].text}</StateBadge>
           : <StateBadge tone="grey" info={row.topic.unknownReasons.partitions ?? PARTIAL_REASON} infoLabel="not assessed">not assessed</StateBadge>}
         {row.reasons[0] && <span className="bc-reason">{row.reasons[0]}</span>}
         <button type="button" className="bc-button" data-variant="ghost" aria-label={`View backlog messages for ${row.topic.shortName}/${row.subscription.name}`}
