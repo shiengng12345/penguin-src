@@ -4,7 +4,7 @@ import type { UseTopicSummariesResult } from "@/hooks/useTopicSummaries";
 import { openByFullName } from "@/lib/broker-console/open-topic";
 import { rankSubscriptions, subscriptionsCaption, type RankedSubscription } from "@/lib/broker-console/subscription-ranking";
 import { namesOnlySentence, refreshFailedSentence } from "@/lib/broker-console/topics-sentences";
-import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, lowerBoundValue, rateValue, snapshotAgeMs, type DisplayValue } from "@/lib/broker-console/values";
+import { BACKLOG_INFO, NOT_MEASURED_REASON, backlogValue, countValue, lowerBoundValue, rateValue, snapshotAgeMs, snapshotIsStale, type DisplayValue } from "@/lib/broker-console/values";
 import type { WorkspaceTab } from "@/lib/broker-console/workspace-state";
 import { ConsoleGrid, type GridColumn } from "../primitives/ConsoleGrid";
 import { InfoTip } from "../primitives/InfoTip";
@@ -28,7 +28,7 @@ function emptySentence(data: NonNullable<UseTopicSummariesResult["data"]>, loade
   }
   if (stale) return "Nothing to rank: the stats snapshot is older than one stats interval.";
   if (loadedTopics === 0) return "Nothing to rank: no topic is loaded on the broker right now.";
-  return problemsOnly ? "No problem subscriptions in loaded topics." : "No subscriptions in loaded topics.";
+  return problemsOnly ? "No problems found in loaded topics." : "No subscriptions in loaded topics.";
 }
 
 export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: UseConsoleWorkspaceResult; summaries: UseTopicSummariesResult; nowMs: number }) {
@@ -37,7 +37,7 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
   const ranking = useMemo(() => (summaries.data ? rankSubscriptions(summaries.data, summaries.subscriptionSamples, nowMs, workspace.ageThresholdMs) : null), [summaries.data, summaries.subscriptionSamples, nowMs, workspace.ageThresholdMs]);
   if (!connection || !scope) return <div className="bc-page" aria-label="Subscriptions"><p className="bc-sentence" data-tone="grey">Choose a connection to rank its subscriptions.</p></div>;
   const problemsOnly = scope.subscriptionsProblemsOnly;
-  const rows = (ranking?.rows ?? []).filter((row) => !problemsOnly || row.status !== "green");
+  const rows = (ranking?.rows ?? []).filter((row) => !problemsOnly || row.status !== "green" || !row.assessed);
   const open = (row: RankedSubscription, tab: WorkspaceTab) => {
     setOpenError(null);
     // The open rule, the confirm and every IPC belong to the workspace (spec §4.2).
@@ -46,7 +46,7 @@ export function SubscriptionsPage({ workspace, summaries, nowMs }: { workspace: 
   const data = summaries.data;
   const snapshotAge = data ? snapshotAgeMs(data.snapshot, nowMs) : null;
   const names = data && !summaries.error ? namesOnlySentence(data.snapshot, data.statsUpdateFrequency, nowMs) : null;
-  const stale = data?.snapshot.state === "available" && (snapshotAge === null || snapshotAge > data.statsUpdateFrequency.seconds * 1000);
+  const stale = data?.snapshot.state === "available" && snapshotIsStale(data.snapshot, data.statsUpdateFrequency, nowMs);
   // Ledger G2: a partly loaded topic's subscription figures cover only its loaded partitions.
   const bound = (row: RankedSubscription, value: DisplayValue) => (row.assessed ? value : lowerBoundValue(value));
   const columns: GridColumn<RankedSubscription>[] = [

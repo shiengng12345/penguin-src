@@ -56,7 +56,7 @@ export function rankSubscriptions(summaries: TopicSummaries, subscriptionSamples
   return { rows, loadedTopics, totalTopics: summaries.rows.length, ageMeasured: 0, partialTopics };
 }
 
-export function subscriptionsCaption(result: { rows: RankedSubscription[]; loadedTopics: number; totalTopics: number; ageMeasured: number; partialTopics?: number }, snapshotAge: number | null): string {
+export function subscriptionsCaption(result: SubscriptionRanking, snapshotAge: number | null): string {
   const parts = [`Loaded ${result.loadedTopics}/${result.totalTopics} topics`];
   if (snapshotAge !== null) parts.push(`snapshot ${formatDuration(snapshotAge)} old`);
   if (result.ageMeasured < result.rows.length) parts.push(`age measured ${result.ageMeasured}/${result.rows.length}`);

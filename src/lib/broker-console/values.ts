@@ -110,14 +110,18 @@ export function snapshotAgeMs(snapshot: SnapshotStatus, nowMs: number): number |
   return Number.isFinite(at) && nowMs - at >= 0 ? nowMs - at : null;
 }
 
+/** No usable age, or older than one stats interval: the one staleness rule. */
+export function snapshotIsStale(snapshot: SnapshotStatus, frequency: StatsFrequency, nowMs: number): boolean {
+  const age = snapshotAgeMs(snapshot, nowMs);
+  return age === null || age > frequency.seconds * 1000;
+}
+
 /** Spec §4.1: loaded only within one `statsUpdateFrequencyInSecs` of the
  *  snapshot; an older snapshot (or none) makes the state unknown, which
  *  counts as idle for every Invariant 9 decision. */
 export function effectiveLoadState(row: TopicSummaryRow, snapshot: SnapshotStatus, frequency: StatsFrequency, nowMs: number): TopicLoadState {
   if (row.loadState === "partitionsDeleted" || row.loadState === "unknown") return row.loadState;
-  const age = snapshotAgeMs(snapshot, nowMs);
-  if (age === null || age > frequency.seconds * 1000) return "unknown";
-  return row.loadState;
+  return snapshotIsStale(snapshot, frequency, nowMs) ? "unknown" : row.loadState;
 }
 
 export function carriesMetrics(state: TopicLoadState): boolean {
