@@ -204,6 +204,89 @@ describe("ConsolePalette (spec §3)", () => {
     expect(screen.queryByText("Some namespaces were not indexed.")).toBeNull();
   });
 
+  it("ranks the short name first (exact > prefix > substring > fuzzy) and says how many more match (Ruling D21)", async () => {
+    const fuzzy = Array.from({ length: 60 }, (_, i) => ({ fullName: `persistent://public/aaa/p${i}a-y-m`, shortName: `p${i}a-y-m`, persistent: true, partitioned: false }));
+    ipc.handlers.broker_list_namespaces = () => envelope([{ tenant: "public", name: "aaa", full: "public/aaa" }, { tenant: "public", name: "zzz", full: "public/zzz" }]);
+    ipc.handlers.broker_list_topic_names = (args) => envelope(args.namespace === "aaa" ? fuzzy : [{ fullName: "persistent://public/zzz/paym", shortName: "paym", persistent: true, partitioned: false }]);
+    render(<Harness />);
+    await flush();
+    await flush();
+    const input = screen.getByRole("combobox", SEARCH);
+    fireEvent.change(input, { target: { value: "paym" } });
+    expect(screen.getAllByRole("option")[0]).toHaveAccessibleName(/persistent:\/\/public\/zzz\/paym/);
+    expect(screen.getAllByRole("option")).toHaveLength(50);
+    expect(screen.getByText(/^\d+ more \u2014 refine the search$/).textContent).toBe("11 more \u2014 refine the search");
+    fireEvent.change(input, { target: { value: "paym" } });
+    fireEvent.change(input, { target: { value: "pay" } });
+    expect(screen.getAllByRole("option")[0]).toHaveAccessibleName(/zzz\/paym/);
+  });
+
+  it("a second Enter while the open is in flight does nothing (busy until the open settles)", async () => {
+    let release: () => void = () => {};
+    const openTopic = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
+    render(<Harness openTopic={openTopic} />);
+    await flush();
+    await flush();
+    const input = screen.getByRole("combobox", SEARCH);
+    fireEvent.change(input, { target: { value: "paym" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.click(screen.getAllByRole("option")[0]);
+    await flush();
+    expect(openTopic).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
+    release();
+    await flush();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolls the active option into view on arrow navigation", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    render(<Harness />);
+    await flush();
+    await flush();
+    scroll.mockClear();
+    fireEvent.keyDown(screen.getByRole("combobox", SEARCH), { key: "ArrowDown" });
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+    expect(scroll.mock.contexts.at(-1)).toBe(screen.getAllByRole("option")[1]);
+  });
+
+  it("a list call that throws is a partial-build warning, uncached, and the scan continues", async () => {
+    let throwing = true;
+    ipc.handlers.broker_list_topic_names = (args) => {
+      if (throwing && args.namespace === "p1") throw new Error("socket closed");
+      return envelope(args.namespace === "default" ? [PAYMENTS] : []);
+    };
+    const first = render(<Harness />);
+    await flush();
+    await flush();
+    expect(screen.getByText("Some namespaces were not indexed.")).toBeInTheDocument();
+    expect(screen.getByRole("note", { hidden: true })).toHaveTextContent("socket closed");
+    fireEvent.change(screen.getByRole("combobox", SEARCH), { target: { value: "paym" } });
+    expect(screen.getByRole("option", { name: /default\/payments/ })).toBeInTheDocument();
+    first.unmount();
+    throwing = false;
+    const before = nameListCalls().length;
+    render(<Harness />);
+    await flush();
+    await flush();
+    expect(nameListCalls().length).toBeGreaterThan(before);
+  });
+
+  it("picking an index entry hands it to the open rule even if the topic was deleted since", async () => {
+    ipc.handlers.broker_open_topic = () => envelope({ ...OPEN_CONFIRM, state: "notFound", fullName: "persistent://public/default/payments" });
+    render(<Harness />);
+    await flush();
+    await flush();
+    const input = screen.getByRole("combobox", SEARCH);
+    fireEvent.change(input, { target: { value: "paym" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(ipc.calls.filter((call) => call.command === "broker_open_topic")).toHaveLength(1);
+  });
+
   it("is a labelled modal dialog with listbox/option keyboard navigation, trapped focus, and restores focus on close", async () => {
     function Opener() {
       const [open, setOpen] = useState(false);

@@ -35,6 +35,11 @@ const fresh = (entry: (NameIndexState & { builtAt: number }) | undefined) =>
 const listeners = new Map<string, Set<(state: NameIndexState) => void>>();
 const emit = (identity: string, next: NameIndexState) => listeners.get(identity)?.forEach((listener) => listener(next));
 
+/** A call that throws is a partial-build warning like an envelope error, not the end of the scan. */
+async function guarded<T>(gaps: string[], call: () => Promise<T>): Promise<T | null> {
+  try { return await call(); } catch (error) { gaps.push(error instanceof Error ? error.message : String(error)); return null; }
+}
+
 async function build(connectionId: string, publish: (state: NameIndexState, keep: boolean) => void) {
   const names: TopicName[] = [];
   const gaps: string[] = [];
@@ -42,19 +47,19 @@ async function build(connectionId: string, publish: (state: NameIndexState, keep
   let capped = false;
   const snapshot = (warming: boolean): NameIndexState => ({ ...EMPTY, names: [...names], warming, namespacesIndexed: indexed, capped });
   try {
-    const tenants = await listTenants(connectionId);
-    if (!tenants.data) gaps.push(tenants.error?.message ?? "Tenants are unavailable.");
-    gaps.push(...tenants.warnings);
-    scan: for (const tenant of tenants.data ?? []) {
-      const namespaces = await listNamespaces(connectionId, tenant.name);
-      if (!namespaces.data) gaps.push(namespaces.error?.message ?? `Namespaces of ${tenant.name} are unavailable.`);
-      gaps.push(...namespaces.warnings);
-      for (const namespace of namespaces.data ?? []) {
+    const tenants = await guarded(gaps, () => listTenants(connectionId));
+    if (tenants && !tenants.data) gaps.push(tenants.error?.message ?? "Tenants are unavailable.");
+    gaps.push(...(tenants?.warnings ?? []));
+    scan: for (const tenant of tenants?.data ?? []) {
+      const namespaces = await guarded(gaps, () => listNamespaces(connectionId, tenant.name));
+      if (namespaces && !namespaces.data) gaps.push(namespaces.error?.message ?? `Namespaces of ${tenant.name} are unavailable.`);
+      gaps.push(...(namespaces?.warnings ?? []));
+      for (const namespace of namespaces?.data ?? []) {
         if (indexed >= MAX_INDEXED_NAMESPACES) { capped = true; break scan; }
-        const result = await listTopicNames(connectionId, namespace.tenant, namespace.name, true);
-        if (!result.data) gaps.push(result.error?.message ?? `${namespace.full} could not be listed.`);
-        gaps.push(...result.warnings);
-        names.push(...(result.data ?? []));
+        const result = await guarded(gaps, () => listTopicNames(connectionId, namespace.tenant, namespace.name, true));
+        if (result && !result.data) gaps.push(result.error?.message ?? `${namespace.full} could not be listed.`);
+        gaps.push(...(result?.warnings ?? []));
+        names.push(...(result?.data ?? []));
         indexed += 1;
         publish(snapshot(true), true);
       }

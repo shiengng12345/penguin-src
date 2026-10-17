@@ -19,6 +19,21 @@ interface Notice { text: string; info?: string }
 
 const MAX_RESULTS = 50;
 
+/** Lower is better: the short name exact, prefix, substring, fuzzy; then fuzzy over the whole label. */
+function rank(label: string, shortName: string, query: string): number | null {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return 0;
+  const short = shortName.toLowerCase();
+  if (short === needle) return 0;
+  if (short.startsWith(needle)) return 1;
+  if (short.includes(needle)) return 2;
+  if (fuzzy(shortName, needle)) return 3;
+  if (label.toLowerCase().includes(needle)) return 4;
+  return fuzzy(label, needle) ? 5 : null;
+}
+const shortNameOf = (fullName: string) => fullName.replace(/^[a-z-]+:\/\/[^/]+\/[^/]+\//, "");
+const namespaceOf = (fullName: string) => fullName.replace(/^[a-z-]+:\/\//, "").split("/").slice(0, 2).join("/");
+
 function fuzzy(text: string, query: string): boolean {
   let position = 0;
   const haystack = text.toLowerCase();
@@ -46,27 +61,33 @@ export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
 
   // Closes only once the open rule has run, so a rejected open is reported here
   // rather than lost with an unmounted palette.
+  // The promise settles with the open, so the busy guard holds for its whole length.
   const openFullName = (fullName: string): Promise<void> => new Promise((resolve) => {
-    const started = openByFullName(connection, (target) => Promise.resolve(openTopic(target)).then(() => { if (mounted.current) onClose(); }), fullName, (message) => {
+    const started = openByFullName(connection, async (target) => {
+      try { await openTopic(target); if (mounted.current) onClose(); } finally { resolve(); }
+    }, fullName, (message) => {
       if (mounted.current) setNotice({ text: `Could not open ${fullName}.`, info: message });
     });
-    if (!started && mounted.current) setNotice({ text: NOT_THIS_CONNECTION_SENTENCE });
-    resolve();
+    if (!started) {
+      if (mounted.current) setNotice({ text: NOT_THIS_CONNECTION_SENTENCE });
+      resolve();
+    }
   });
 
   const uri = parseTopicUri(query);
   const malformed = isMalformedTopicUri(query, uri);
-  const entries = useMemo<Entry[]>(() => {
+  const { entries, total } = useMemo<{ entries: Entry[]; total: number }>(() => {
     if (uri) {
-      return [{ id: `uri:${uri.fullName}`, label: `Open ${uri.fullName}`, detail: "Checked against the topic lists", run: async () => {
+      const only: Entry[] = [{ id: `uri:${uri.fullName}`, label: `Open ${uri.fullName}`, detail: "Checked against the topic lists", run: async () => {
         if (!connection || !parseBrokerFullTopicName(connection, uri.fullName)) { setNotice({ text: NOT_THIS_CONNECTION_SENTENCE }); return; }
         const verdict = await verifyTopicUri(connection.id, uri);
         if (!mounted.current) return;
         if (verdict.ok) await openFullName(uri.fullName);
         else setNotice({ text: verdict.sentence, info: verdict.info });
       } }];
+      return { entries: only, total: 1 };
     }
-    if (malformed) return [];
+    if (malformed) return { entries: [], total: 0 };
     const commands: Entry[] = [
       { id: "go:topics", label: "Go to Topics", detail: "Command", run: () => { onClose(); setDestination("topics"); showTopicList(); } },
       { id: "go:subscriptions", label: "Go to Subscriptions", detail: "Command", run: () => { onClose(); setDestination("subscriptions"); } },
@@ -80,13 +101,21 @@ export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
       ...workspace.favorites.flatMap((ref) => topic(ref.fullName, "Favorite")),
       ...workspace.recents.flatMap((recent) => topic(recent.target.fullName, "Recent")),
       ...(summaries.data?.rows ?? []).flatMap((row) => topic(row.fullName, `${row.tenant}/${row.namespace}`)),
-      ...index.names.flatMap((name) => topic(name.fullName, name.fullName.replace(/^[a-z-]+:\/\//, "").split("/").slice(0, 2).join("/"))),
+      ...index.names.flatMap((name) => topic(name.fullName, namespaceOf(name.fullName))),
     ];
-    return [...commands, ...topics].filter((entry) => !query.trim() || fuzzy(entry.label, query)).slice(0, MAX_RESULTS);
+    const scored = [...commands, ...topics].flatMap((entry, order) => {
+      const score = rank(entry.label, entry.id.startsWith("topic:") ? shortNameOf(entry.label) : entry.label, query);
+      return score === null ? [] : [{ entry, score, order }];
+    });
+    // Best match first; ties by namespace, then full name. With no query the source order (commands, favourites, recents) stands.
+    if (query.trim()) scored.sort((a, b) => a.score - b.score || namespaceOf(a.entry.label).localeCompare(namespaceOf(b.entry.label)) || a.entry.label.localeCompare(b.entry.label));
+    return { entries: scored.slice(0, MAX_RESULTS).map((row) => row.entry), total: scored.length };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, connection, workspace.favorites, workspace.recents, summaries.data, index.names, openTopic, setDestination, showTopicList, onClose, onRefresh]);
 
   const current = Math.min(active, Math.max(0, entries.length - 1));
+  // Keyboard navigation keeps the active option visible in the scrolling list.
+  useEffect(() => { document.getElementById(`${id}-${current}`)?.scrollIntoView?.({ block: "nearest" }); }, [id, current, entries]);
   const choose = async (position: number) => {
     if (malformed) { setNotice({ text: INVALID_TOPIC_URI_SENTENCE }); return; }
     const entry = entries[position];
@@ -124,6 +153,7 @@ export function ConsolePalette({ workspace, summaries, onClose, onRefresh }: {
             </div>
           ))}
         </div>
+        {total > entries.length && <p className="bc-sentence" data-tone="grey">{total - entries.length} more — refine the search</p>}
         {index.warming && <p className="bc-sentence" data-tone="grey">Indexing namespaces ({index.namespacesIndexed})…</p>}
         {!index.warming && index.error && <p className="bc-sentence" data-tone="amber">{index.error}{index.detail && <InfoTip label="Index details">{index.detail}</InfoTip>}</p>}
         {!index.warming && index.capped && <p className="bc-sentence" data-tone="grey">{NAME_INDEX_CAPPED_SENTENCE}</p>}
