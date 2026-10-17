@@ -162,3 +162,11 @@
 .bc-star { border: 0; background: transparent; color: var(--bc-muted); padding: 0; display: inline-flex; cursor: pointer; }
 .bc-star[aria-pressed="true"] { color: var(--bc-amber); }
 .bc-pair { display: inline-flex; gap: 4px; align-items: center; }
+
+/* Filter bar and URI open (spec §4.1) */
+.bc-filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bc-input { height: 28px; min-width: 220px; flex: 1 1 260px; max-width: 420px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--bc-line); background: var(--bc-raised); color: var(--bc-text); font-size: 13px; }
+.bc-chip { height: 28px; padding: 0 10px; border-radius: 14px; border: 1px solid var(--bc-line); background: transparent; color: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.bc-chip[aria-pressed="true"] { background: var(--bc-selected); border-color: var(--bc-brand); }
+.bc-caption { margin-left: auto; min-width: 0; color: var(--bc-muted); font-size: 12px; overflow-wrap: anywhere; }
+.bc-uri-open { display: flex; align-items: center; gap: 8px; }
