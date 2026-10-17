@@ -185,3 +185,25 @@
 .bc-palette-results [role="option"] { display: flex; justify-content: space-between; gap: 12px; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
 .bc-palette-results [role="option"][aria-selected="true"] { background: var(--bc-selected); }
 .bc-palette-results small { color: var(--bc-muted); white-space: nowrap; }
+
+/* Workspace charts (spec §4.2): colours are the measured state/brand roles on --bc-panel. */
+.bc-chart { margin: 0; padding: var(--bc-card-pad); border: 1px solid var(--bc-line); border-radius: 8px; background: var(--bc-panel); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.bc-chart-svg { width: 100%; height: auto; }
+.bc-chart-axis { stroke: var(--bc-line); }
+.bc-chart-label { font-size: 10px; fill: var(--bc-muted); }
+.bc-chart-line { stroke-width: 1.6; }
+.bc-chart-line[data-tone="brand"] { stroke: var(--bc-brand); }
+.bc-chart-line[data-tone="green"] { stroke: var(--bc-green); }
+.bc-chart-line[data-tone="amber"] { stroke: var(--bc-amber); }
+.bc-chart-mark[data-tone="brand"] { fill: var(--bc-brand); }
+.bc-chart-mark[data-tone="green"] { fill: var(--bc-green); }
+.bc-chart-mark[data-tone="amber"] { fill: var(--bc-amber); }
+.bc-chart-legend { display: flex; gap: 12px; margin: 0; padding: 0; list-style: none; font-size: 11px; color: var(--bc-muted); }
+.bc-chart-legend li::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 4px; vertical-align: middle; background: currentColor; }
+.bc-chart-legend li[data-tone="brand"]::before { background: var(--bc-brand); }
+.bc-chart-legend li[data-tone="green"]::before { background: var(--bc-green); }
+.bc-chart-legend li[data-tone="amber"]::before { background: var(--bc-amber); }
+.bc-chart-caption { color: var(--bc-muted); font-size: 11px; }
+.bc-chart-data summary { cursor: pointer; font-size: 11px; color: var(--bc-muted); }
+.bc-chart-data table { border-collapse: collapse; font-size: 11px; margin-top: 4px; }
+.bc-chart-data th, .bc-chart-data td { padding: 2px 8px; text-align: left; font-weight: 400; color: var(--bc-text); }

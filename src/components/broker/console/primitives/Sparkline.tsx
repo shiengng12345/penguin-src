@@ -1,6 +1,5 @@
+import { isMeasured, measuredRuns } from "@/lib/broker-console/chart-runs";
 import type { BacklogSample } from "@/lib/broker-console/topics-view";
-
-const isMeasured = (value: number | null | undefined): value is number => typeof value === "number" && Number.isFinite(value);
 
 /** Session trend of the broker's msgBacklog (spec §4.1, §5). No axes; an
  *  unknown sample (null / NaN / missing) breaks the line instead of being drawn as zero. */
@@ -10,19 +9,9 @@ export function Sparkline({ samples, label, width = 72, height = 18 }: { samples
   const min = Math.min(...values);
   const range = Math.max(...values) - min;
   const step = width / (samples.length - 1);
-  const segments: string[][] = [];
-  let current: string[] = [];
-  samples.forEach((sample, index) => {
-    if (!isMeasured(sample.value)) {
-      if (current.length) segments.push(current);
-      current = [];
-      return;
-    }
-    // Constant series: centre a nonzero level so it differs from a measured 0 (baseline).
-    const y = range === 0 ? (min === 0 ? height - 1 : (height - 1) / 2) : height - 1 - ((sample.value - min) / range) * (height - 2);
-    current.push(`${(index * step).toFixed(1)},${y.toFixed(1)}`);
-  });
-  if (current.length) segments.push(current);
+  // Constant series: centre a nonzero level so it differs from a measured 0 (baseline).
+  const yFor = (value: number) => range === 0 ? (min === 0 ? height - 1 : (height - 1) / 2) : height - 1 - ((value - min) / range) * (height - 2);
+  const segments = measuredRuns(samples).map((run) => run.map(({ point, index }) => `${(index * step).toFixed(1)},${yFor(point.value as number).toFixed(1)}`));
   return (
     <svg className="bc-sparkline" role="img" aria-label={`${label}: ${values.length} samples, ${isMeasured(samples[samples.length - 1].value) ? "latest" : "latest unknown, last measured"} ${values[values.length - 1]}`} viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
       {segments.map((points, index) => (
