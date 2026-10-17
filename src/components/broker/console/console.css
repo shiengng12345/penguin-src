@@ -124,3 +124,7 @@
   .bc-topbar-actions .bc-action-label { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .broker-console * { transition: none !important; animation: none !important; } }
+
+/* Sparklines (spec §4.1, §5) */
+.bc-sparkline { color: var(--bc-brand); display: block; }
+.bc-sparkline-empty { display: inline-block; width: 72px; height: 18px; }
