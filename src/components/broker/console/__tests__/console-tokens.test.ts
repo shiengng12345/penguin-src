@@ -48,6 +48,9 @@ const TEXT_PAIRS: [string, string][] = [
 const GLYPH_PAIRS: [string, string][] = [
   // control outlines (buttons, select trigger/list, inputs, env chip) and the selected-row cue
   ...SURFACES.map((bg): [string, string] => ["--bc-control-border", bg]),
+  // focus ring colour on each filled background it can appear on
+  ["--bc-on-brand", "--bc-brand"], // primary button ring
+  ...[0, 1, 2, 3, 4].map((i): [string, string] => ["--bc-text", `--bc-ramp-${i}`]), // ramp cell ring
   ["--bc-brand", "--bc-selected"], // 2px inset brand bar on selected rows/nav/options
   ...["--bc-brand", ...STATE_COLOURS].flatMap((fg) => [...SURFACES, "--bc-selected"].map((bg): [string, string] => [fg, bg])),
 ];
@@ -97,6 +100,11 @@ describe("console tokens (spec section 5)", () => {
     expect(css).not.toMatch(/color-mix/);
     const colourDefinitions = [...css.matchAll(/--bc-[a-z0-9-]+:\s*#[0-9A-Fa-f]{6}/g)];
     expect(colourDefinitions).toHaveLength(Object.keys(dark).length * 2);
+  });
+
+  it("switches the focus ring colour on filled controls", () => {
+    expect(css).toMatch(/\.bc-button\[data-variant="primary"\]:focus-visible\s*\{\s*outline-color:\s*var\(--bc-on-brand\)/);
+    expect(css).toMatch(/\.bc-ramp-cell:focus-visible\s*\{\s*outline-color:\s*var\(--bc-text\)/);
   });
 
   it("sets the spec density and layout metrics", () => {

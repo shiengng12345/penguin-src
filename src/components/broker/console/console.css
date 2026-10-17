@@ -19,14 +19,22 @@
   --bc-green: #176F32; --bc-red: #CF222E; --bc-amber: #8A5A00; --bc-grey: #59636E;
   --bc-ramp-0: #FFFFFF; --bc-ramp-1: #E3ECFD; --bc-ramp-2: #C3D6FA; --bc-ramp-3: #8EB2F4; --bc-ramp-4: #6A9BEF;
 }
-/* Token adjustments not in spec section 5 (also: --bc-control-border for control outlines, >= 3:1 on bg/panel/raised; --bc-line stays divider-only; ramp-4 darkened so --bc-text on it is >= 4.5:1) (derived to meet contrast on --bc-raised/--bc-selected):
- * dark --bc-selected #182640 (was #1D2F4D: brand 4.19:1), dark --bc-red #FF6A63 (was #F85149: 4.42:1 on raised),
- * light --bc-selected #E8F0FF, light --bc-green #176F32. Mascot themes use exactly the measured light roles: no per-theme surface
- * mix, so every inherited palette is covered by the 4.5:1 test below (review M7). */
+/* Tokens not in spec section 5 (derived for measured contrast):
+ *  - --bc-control-border: control outlines, >= 3:1 on bg/panel/raised.
+ *    --bc-line stays the spec value and is for dividers only.
+ *  - dark --bc-selected #182640 (plan #1D2F4D gave brand 4.19:1).
+ *  - dark --bc-red #FF6A63 (#F85149 was 4.42:1 on raised).
+ *  - light --bc-selected #E8F0FF, light --bc-green #176F32.
+ *  - ramp-4 darkened so --bc-text on it is >= 4.5:1.
+ * Mascot themes use exactly the measured light roles: no per-theme surface
+ * mix, so every inherited palette is covered by the contrast tests. */
 .broker-console[data-density="comfortable"] { --bc-row: 44px; }
 /* Focus ring: inset (negative offset) so overflow:hidden ancestors (.broker-console, .bc-shell-main,
  * table cells/rows) never clip it; brand on every surface is >= 3:1 (tested). */
 .broker-console *:focus-visible { outline: 2px solid var(--bc-brand); outline-offset: -2px; }
+/* Brand-filled and ramp-filled surfaces: a brand ring would vanish, so use the text colour on them. */
+.broker-console .bc-button[data-variant="primary"]:focus-visible { outline-color: var(--bc-on-brand); }
+.broker-console .bc-ramp-cell:focus-visible { outline-color: var(--bc-text); }
 .broker-console button { cursor: pointer; color: inherit; }
 .broker-console button:disabled { cursor: default; opacity: .55; }
 
@@ -55,10 +63,12 @@
 .bc-select-list { position: absolute; z-index: 45; top: calc(100% + 4px); left: 0; min-width: 100%; max-height: 320px; overflow: auto; margin: 0; padding: 4px; list-style: none; border-radius: 6px; border: 1px solid var(--bc-control-border); background: var(--bc-raised); }
 .bc-select-list li { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; border-radius: 4px; white-space: nowrap; }
 .bc-select-list li[data-active="true"] { background: var(--bc-selected); box-shadow: inset 2px 0 0 var(--bc-brand); }
-/* Selected rows/cards (later plans) must use the same non-colour cue: [aria-selected="true"], [data-selected="true"] { background: var(--bc-selected); box-shadow: inset 2px 0 0 var(--bc-brand); }
- * Ramp cells render their number in --bc-text; every step is tested >= 4.5:1. */
-.bc-row[aria-selected="true"], [data-selected="true"] { background: var(--bc-selected); box-shadow: inset 2px 0 0 var(--bc-brand); }
 .bc-select-list li small { color: var(--bc-muted); }
+
+/* Selected rows/cards/options carry a non-colour cue (2px brand bar) as well as the fill. */
+.broker-console .bc-row[aria-selected="true"], .broker-console [data-selected="true"] { background: var(--bc-selected); box-shadow: inset 2px 0 0 var(--bc-brand); }
+/* Ramp cells render their number in --bc-text (every step tested >= 4.5:1). */
+.broker-console .bc-ramp-cell { color: var(--bc-text); }
 
 .bc-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(640px, 100%); display: flex; flex-direction: column; background: var(--bc-panel); border-left: 1px solid var(--bc-line); box-shadow: -12px 0 32px rgb(0 0 0 / .25); }
 .bc-drawer[data-expanded="true"] { width: 100%; }
