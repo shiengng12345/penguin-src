@@ -12,12 +12,17 @@ import { ProducersList } from "./ProducersList";
 export function Disclosure({ title, onOpenChange, children }: { title: string; onOpenChange?(open: boolean): void; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const notify = useRef(onOpenChange);
-  notify.current = onOpenChange;
   const openRef = useRef(false);
   openRef.current = open;
-  // Leaving the tab withdraws what the open section asked for.
-  useEffect(() => () => { if (openRef.current) notify.current?.(false); }, []);
+  // An open section's need is withdrawn whenever this section stops owning it:
+  // on unmount (leaving the tab) and when `onOpenChange` appears or disappears
+  // (e.g. the topic turns out to be partitioned). Never asks for anything new.
+  const owns = onOpenChange !== undefined;
+  useEffect(() => {
+    if (!onOpenChange) return undefined;
+    return () => { if (openRef.current) onOpenChange(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owns]);
   const toggle = () => { setOpen(!open); onOpenChange?.(!open); };
   return (
     <section className="bc-ws-details">

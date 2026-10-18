@@ -158,12 +158,10 @@ describe("OverviewTab on-demand sections (Invariant 9)", () => {
   });
 
   it("withdraws an open section's need when the tab is left", () => {
-    const ledgerNeeds = vi.fn();
-    show(entry(), { onNeeds: ledgerNeeds }).unmount();
-    expect(ledgerNeeds).not.toHaveBeenCalled();
     const open = vi.fn();
     const { unmount } = show(entry(), { onNeeds: open });
     fireEvent.click(sectionButton("Ledger"));
+    expect(open).toHaveBeenLastCalledWith({ ledger: true });
     open.mockClear();
     unmount();
     expect(open).toHaveBeenCalledWith({ ledger: false });
@@ -173,6 +171,18 @@ describe("OverviewTab on-demand sections (Invariant 9)", () => {
     partitions.mockClear();
     second.unmount();
     expect(partitions).toHaveBeenCalledWith({ partitions: false });
+  });
+
+  it("withdraws an open section's need when the topic turns out to be partitioned", () => {
+    const onNeeds = vi.fn();
+    const props = { entry: entry(), frequency, nowMs: 100_000, thresholdMs: 300_000, onShowSubscriptions: vi.fn(), onNeeds };
+    const { rerender } = render(<OverviewTab {...props} partitioned={false} />);
+    fireEvent.click(sectionButton("Ledger"));
+    expect(onNeeds).toHaveBeenLastCalledWith({ ledger: true });
+    onNeeds.mockClear();
+    rerender(<OverviewTab {...props} partitioned />);
+    expect(onNeeds).toHaveBeenCalledWith({ ledger: false });
+    expect(onNeeds).not.toHaveBeenCalledWith(expect.objectContaining({ ledger: true }));
   });
 
   it("shows ledger counts, and a ledger failure as an alert", () => {
