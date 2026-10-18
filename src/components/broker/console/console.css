@@ -235,3 +235,21 @@
 .bc-ws-header .bc-caption { margin-left: 0; }
 .bc-ws-header .bc-caption[data-stale="true"] { color: var(--bc-amber, var(--bc-text)); }
 .bc-ws-state { display: flex; align-items: center; gap: 10px; padding: 24px var(--bc-gutter); }
+
+/* Overview (spec §4.2) */
+.bc-overview { display: flex; flex-direction: column; gap: 12px; }
+.bc-ws-kpis, .bc-ws-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.bc-ws-section, .bc-ws-details { border: 1px solid var(--bc-line); border-radius: 8px; background: var(--bc-panel); padding: var(--bc-card-pad); }
+.bc-ws-section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.bc-ws-section-header h2, .bc-ws-details-title { margin: 0; font-size: inherit; }
+.bc-disclosure { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; font-size: 13px; cursor: pointer; color: inherit; }
+.bc-disclosure::before { content: "▸ "; }
+.bc-disclosure[aria-expanded="true"]::before { content: "▾ "; }
+.bc-plain-list { margin: 8px 0 0; padding-left: 16px; }
+.bc-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+.bc-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--bc-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--bc-line); }
+.bc-table td { padding: 6px 8px; border-bottom: 1px solid var(--bc-line); }
+.bc-table .bc-num { text-align: right; }
+.bc-dl { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 4px 12px; margin: 8px 0 0; }
+.bc-dl dt { color: var(--bc-muted); }
+@media (max-width: 1100px) { .bc-ws-kpis, .bc-ws-charts { grid-template-columns: minmax(0, 1fr); } }
