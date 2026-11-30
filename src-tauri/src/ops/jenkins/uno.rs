@@ -332,7 +332,12 @@ fn empty_line(field: &mut Field) -> Option<String> {
 }
 
 fn apply(p: &mut ParamDef, mut field: Field, hidden: bool) {
-    p.empty_text = if field.control == Some("checklist") || field.control == Some("select") { empty_line(&mut field) } else { None };
+    let list = field.control == Some("checklist") || field.control == Some("select");
+    p.empty_text = if list { empty_line(&mut field) } else { None };
+    // An empty answer is said, so the AI stops there instead of guessing from old builds.
+    if list && p.empty_text.is_none() && field.choices.is_empty() {
+        p.empty_text = Some("Jenkins 按现在的选择没有列出任何选项".to_owned());
+    }
     p.control = if hidden && field.control.is_some() { "hidden" } else { field.control.unwrap_or("hidden") };
     p.multiple = Some(p.control == "checklist");
     p.choices = field.choices;
@@ -388,6 +393,15 @@ async fn attempt(t: &Target, page_now: &Result<Arc<Page>, String>, p: &ParamDef,
     }
 }
 
+/// A parameter's value as the build form hands it to the lists referencing it: an unticked box sends nothing, not
+/// "false" (a script reading any non-empty value as ticked would list nothing).
+/// shortcut: a ticked box still sends "true", not the box's own value attribute; read that if a script compares it.
+fn sent(p: &ParamDef, value: String) -> String {
+    // A reference parameter given before it is read is not known as a toggle yet; Penguin's "false" is only a toggle's.
+    let toggle = p.control == "toggle" || p.kind == "DynamicReferenceParameter";
+    if toggle && value == "false" { String::new() } else { value }
+}
+
 /// Reads the Active Choices parameters' choices and defaults as the build form shows them, with the referenced
 /// parameters at `values` (else at their defaults, as the form starts). One that cannot be read says why.
 /// A list is asked once the Active Choices lists before it that it references are read (the values the form would
@@ -400,8 +414,11 @@ pub async fn read(t: &Target, job: &str, params: &mut [ParamDef], values: &Map<S
     let mut page_now = page(t, job, false).await;
     let mut refreshed = false;
     // What each parameter holds now, for the ones referring to it.
-    let mut current: HashMap<String, String> = params.iter().map(|p| (p.name.clone(), p.default.clone().unwrap_or_default())).collect();
-    current.extend(values.iter().filter_map(|(k, v)| value_text(v).map(|v| (k.clone(), v))));
+    let mut current: HashMap<String, String> = params.iter().map(|p| (p.name.clone(), sent(p, p.default.clone().unwrap_or_default()))).collect();
+    current.extend(values.iter().filter_map(|(k, v)| {
+        let v = value_text(v)?;
+        Some((k.clone(), params.iter().find(|p| &p.name == k).map_or(v.clone(), |p| sent(p, v))))
+    }));
     let mut left: Vec<usize> = (0..params.len()).filter(|&i| is_active_choice(&params[i].kind)).collect();
     while !left.is_empty() {
         // Ready: every list it references that comes before it (and was not given a value) is read. The first one
@@ -433,7 +450,7 @@ pub async fn read(t: &Target, job: &str, params: &mut [ParamDef], values: &Map<S
                 Ok((field, hidden)) => {
                     apply(p, field, hidden);
                     if !values.contains_key(&p.name) {
-                        current.insert(p.name.clone(), p.default.clone().unwrap_or_default());
+                        current.insert(p.name.clone(), sent(p, p.default.clone().unwrap_or_default()));
                     }
                 }
                 Err((why, _)) => p.choices_why = Some(why),

@@ -44,6 +44,8 @@ fn page() -> String {
         part("SERVICES_FPMS_NT", r#"<div id="ecp_x" class="dynamic_checkbox ac-container__wrapper"><div class="ac-container"></div></div><input class='uno_choice_filter' type='text' name='test'/>"#, Some(("cascade-choice", 2, "NAMESPACE")), false),
         part("SERVICES_FPMS", r#"<div id="ecp_y" class="dynamic_checkbox ac-container__wrapper"></div>"#, Some(("cascade-choice", 3, "NAMESPACE")), false),
         reference(4, "Update_All_Services", false),
+        // Lists services only while Update_All_Services is unticked, as the real job's script does.
+        part("Services", r#"<div id="ecp_z" class="dynamic_checkbox ac-container__wrapper"></div>"#, Some(("cascade-choice", 8, "Update_All_Services,ENV_TYPE")), false),
         reference(5, "Build image mode", false),
         reference(6, "Branch", false),
         reference(7, "TRIGGERED_BY", true),
@@ -63,6 +65,7 @@ fn definitions() -> Value {
         d("SERVICES_FPMS_NT", "CascadeChoiceParameter", "fpms-nt services. Leave empty to skip NT update."),
         d("SERVICES_FPMS", "CascadeChoiceParameter", "fpms services. Leave empty to skip FPMS update."),
         d("Update_All_Services", "DynamicReferenceParameter", "(Optional) Please select this if you want to update all services"),
+        d("Services", "CascadeChoiceParameter", "Please select service(s) to update"),
         d("Build image mode", "DynamicReferenceParameter", "\"with cache\" speeds up the build"),
         d("Branch", "DynamicReferenceParameter", "Please fill in branch"),
         d("TRIGGERED_BY", "DynamicReferenceParameter", ""),
@@ -134,6 +137,9 @@ fn handle(fake: &Fake, req: &Req) -> Resp {
         (4, "getChoicesAsStringForUI", _) => html(r#"<input type="checkbox" name="value" class="setting-input">"#),
         (5, "getChoicesAsStringForUI", _) => html(r#"<input type="radio" name="value" value="with_cache" checked>with cache (accelerate build)<br><input type="radio" name="value" value="without_cache">without cache (clean build)"#),
         (6, "getChoicesAsStringForUI", _) => html(r#"<input name="value" value="" class="setting-input">"#),
+        // The browser sends an unticked box as nothing; any value reads as "update all", which lists nothing.
+        (8, "getChoicesForUI", "Update_All_Services=__LESEP__ENV_TYPE=qat") => Resp::json(200, choices(&["admin-private-rollout", "player-private-rollout"])),
+        (8, "getChoicesForUI", _) => Resp::json(200, choices(&[])),
         (7, "getChoicesAsStringForUI", _) => html(r#"<input type="hidden" name="value" value="hidden-v4lue">"#),
         _ => Resp::text(500, "unexpected"),
     }
@@ -373,7 +379,7 @@ async fn independent_lists_are_read_at_once() {
     eprintln!("slow Jenkins: {calls} bound calls, all choices known in {took:?}");
     assert!(detail.parameters.iter().all(|p| p.choices_why.is_none()), "{:?}", detail.parameters);
     assert_eq!(param(&detail, "SERVICES_FPMS_NT").choices.len(), 3, "read after NAMESPACE");
-    assert_eq!(calls, 14);
+    assert_eq!(calls, 16);
     // api/json + the page + two rounds of (doUpdate, getChoices): 6 × 300 ms, never 16 × 300 ms one after another.
     assert!(took < std::time::Duration::from_millis(2600), "{took:?}");
     // The form opened again within a minute: the kept page (and its session) is a hit, only the two rounds are asked.
@@ -384,4 +390,20 @@ async fn independent_lists_are_read_at_once() {
     assert_eq!(param(&again, "SERVICES_FPMS_NT").choices.len(), 3);
     assert_eq!(mock.requests().iter().filter(|r| r.method == "GET" && r.path.starts_with(&format!("{JOB}/build"))).count(), 1);
     assert!(took < std::time::Duration::from_millis(2000), "{took:?}");
+}
+
+/// 11-30: an unticked Update_All_Services went to Jenkins as "false", the job's script read it as ticked, and every
+/// environment's Services list came back empty.
+#[tokio::test]
+async fn an_unticked_box_is_sent_to_the_lists_as_nothing() {
+    let (mock, _) = fake(None).await;
+    let detail = builds(&target(&mock), "A/UPDATE", Some(1), true, &Map::new()).await.unwrap();
+    assert_eq!(param(&detail, "Services").choices, vec!["admin-private-rollout".to_owned(), "player-private-rollout".to_owned()]);
+    let given = Map::from_iter([("Update_All_Services".to_owned(), json!("false"))]);
+    let detail = builds(&target(&mock), "A/UPDATE", Some(1), true, &given).await.unwrap();
+    assert_eq!(param(&detail, "Services").choices.len(), 2, "a false the AI passes is sent as nothing too");
+    let ticked = Map::from_iter([("Update_All_Services".to_owned(), json!("true"))]);
+    let detail = builds(&target(&mock), "A/UPDATE", Some(1), true, &ticked).await.unwrap();
+    let services = param(&detail, "Services");
+    assert!(services.choices.is_empty() && services.empty_text.is_some(), "an empty list is said, never silent: {services:?}");
 }
