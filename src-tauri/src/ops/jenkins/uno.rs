@@ -410,6 +410,15 @@ pub async fn read(t: &Target, job: &str, params: &mut [ParamDef], values: &Map<S
     if !params.iter().any(|p| is_active_choice(&p.kind)) {
         return;
     }
+    // Jenkins keeps one set of referenced values per parameter for every session (and a page render clears it), so
+    // two reads of one job at once (the open form and an AI, each with its own page) answer each other's lists: one
+    // read of a job at a time. Its lists still go at once.
+    let whole = {
+        static READS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+        let key = format!("{}\u{0}{job}", t.key());
+        Arc::clone(READS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner()).entry(key).or_default())
+    };
+    let _one_read_of_this_job = whole.lock().await;
     let started = Instant::now();
     let mut page_now = page(t, job, false).await;
     let mut refreshed = false;

@@ -102,6 +102,8 @@ fn handle(fake: &Fake, req: &Req) -> Resp {
         }));
     }
     if req.method == "GET" && path == format!("{JOB}/build") {
+        // As the plugin does: every render of the form clears the values its parameters were last updated with.
+        fake.state.lock().unwrap().clear();
         // As Jenkins 2.504 answers it: the parameters form, with 405.
         return Resp::text(405, &page()).with("Set-Cookie", &format!("{SESSION}; Path=/; HttpOnly"));
     }
@@ -406,4 +408,21 @@ async fn an_unticked_box_is_sent_to_the_lists_as_nothing() {
     let detail = builds(&target(&mock), "A/UPDATE", Some(1), true, &ticked).await.unwrap();
     let services = param(&detail, "Services");
     assert!(services.choices.is_empty() && services.empty_text.is_some(), "an empty list is said, never silent: {services:?}");
+}
+
+/// 11-30: right after start, the open form (its defaults) and an AI (another environment) each read a page of their
+/// own; Jenkins keeps one set of values per parameter for every session, and the AI got the form's list.
+#[tokio::test]
+async fn two_first_reads_at_once_never_get_each_others_list() {
+    for _ in 0..3 {
+        let fake = Arc::new(Fake { state: Mutex::default(), refuse: None });
+        let state = Arc::clone(&fake);
+        let mock = crate::ops::http::mock::serve_slow(std::time::Duration::from_millis(50), move |req| handle(&state, req)).await;
+        let t = target(&mock);
+        let swim = Map::from_iter([("NAMESPACE".to_owned(), json!("fpms-swim"))]);
+        let nt = Map::from_iter([("NAMESPACE".to_owned(), json!("fpms-nt-swim"))]);
+        let (a, b) = tokio::join!(builds(&t, "A/UPDATE", Some(1), true, &swim), builds(&t, "A/UPDATE", Some(1), true, &nt));
+        assert_eq!(param(&a.unwrap(), "SERVICES_FPMS_NT").choices, vec!["billing".to_owned()]);
+        assert_eq!(param(&b.unwrap(), "SERVICES_FPMS_NT").choices.len(), 3);
+    }
 }
