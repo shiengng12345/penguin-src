@@ -1,7 +1,7 @@
 {
   "identifier": "default",
-  "description": "Default capability — main window + auth-popover popup",
-  "windows": ["main", "auth-popover"],
+  "description": "Default capability — the main window",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "dialog:allow-open",
@@ -11,6 +11,7 @@
     "store:default",
     "updater:default",
     "process:allow-restart",
+    "process:allow-exit",
     "clipboard-manager:allow-write-text",
     "clipboard-manager:allow-read-text",
     {
@@ -29,112 +30,13 @@
           ]
         },
         {
-          "name": "node-eval",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-c",
-            {
-              "validator": "^exec \\\"/[^\\\"]+\\\" -e \\\"\\$\\(printf %s '[A-Za-z0-9+/=]+' \\| base64 -d\\)\\\"$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "node-eval-login",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; exec node -e \\\"\\$\\(printf %s '[A-Za-z0-9+/=]+' \\| base64 -d\\)\\\"$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "npm-package",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; cd \"[^\"\\n]+\" && npm (install --save --no-audit --no-fund --fetch-timeout=30000 --fetch-retries=1 --cache \"[^\"\\n]+/\\.npm-cache\" (--prefer-(offline|online) )?\"@snsoft/[^\"\\n]+\"|uninstall --no-audit --no-fund \"@snsoft/[^\"\\n]+\")$",
-              "raw": true
-            }
-          ]
-        },
-        {
           "name": "grpc-deps",
           "cmd": "/bin/zsh",
           "args": [
             "-l",
             "-c",
             {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; cd \"[^\"\\n]+\" && npm (ls @grpc/grpc-js @grpc/proto-loader --json|install --save --prefer-offline --no-audit --no-fund @grpc/grpc-js @grpc/proto-loader)$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "lark-fetch",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; lark-cli docs \\+fetch --doc \"https://[a-z0-9.-]+\\.(larksuite\\.com|feishu\\.cn)/[^\"\\n]*\" --format pretty$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "lark-update",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; lark-cli docs \\+update --doc \"https://[a-z0-9.-]+\\.(larksuite\\.com|feishu\\.cn)/[^\"\\n]*\" --mode overwrite --markdown - <<'PENGUIN_VAULT_[A-Z0-9]+_EOF'[\\s\\S]*PENGUIN_VAULT_[A-Z0-9]+_EOF$",
-              "raw": true
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "identifier": "shell:allow-spawn",
-      "allow": [
-        {
-          "name": "node-eval",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-c",
-            {
-              "validator": "^exec \\\"/[^\\\"]+\\\" -e \\\"\\$\\(printf %s '[A-Za-z0-9+/=]+' \\| base64 -d\\)\\\"$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "node-eval-login",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; exec node -e \\\"\\$\\(printf %s '[A-Za-z0-9+/=]+' \\| base64 -d\\)\\\"$",
-              "raw": true
-            }
-          ]
-        },
-        {
-          "name": "npm-package",
-          "cmd": "/bin/zsh",
-          "args": [
-            "-l",
-            "-c",
-            {
-              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; cd \"[^\"\\n]+\" && npm (install --save --no-audit --no-fund --fetch-timeout=30000 --fetch-retries=1 --cache \"[^\"\\n]+/\\.npm-cache\" (--prefer-(offline|online) )?\"@snsoft/[^\"\\n]+\"|uninstall --no-audit --no-fund \"@snsoft/[^\"\\n]+\")$",
+              "validator": "^export NVM_DIR=\"\\$HOME/\\.nvm\"; \\[ -s \"\\$NVM_DIR/nvm\\.sh\" \\] && \\. \"\\$NVM_DIR/nvm\\.sh\"; command -v nvm >/dev/null 2>&1 && \\(nvm use default >/dev/null 2>&1 \\|\\| nvm use node >/dev/null 2>&1\\) \\|\\| true; export VOLTA_HOME=\"\\$HOME/\\.volta\"; export PATH=\"\\$VOLTA_HOME/bin:\\$HOME/\\.fnm:/opt/homebrew/bin:/usr/local/bin:\\$PATH\"; command -v fnm >/dev/null 2>&1 && eval \"\\$\\(fnm env 2>/dev/null\\)\"; command -v npm >/dev/null 2>&1 && export PATH=\"\\$\\(npm prefix -g\\)/bin:\\$PATH\" \\|\\| true; cd \"[A-Za-z0-9/._ -]+\" && npm (ls @grpc/grpc-js @grpc/proto-loader --json|install --save --prefer-offline --no-audit --no-fund @grpc/grpc-js @grpc/proto-loader)$",
               "raw": true
             }
           ]

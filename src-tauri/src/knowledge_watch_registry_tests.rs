@@ -151,7 +151,7 @@ printf '%s\n' "$*" >> "$PENGUIN_STARTUP_WATCH_SWEEP_MARKER_ROOT/kill.calls"
         fs::remove_file(completed).unwrap();
     }
 
-    #[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
+    #[cfg(not(feature = "owned-fixture-db"))]
     fn run_product_probe(&self, test: &str, operation: &str) -> PathBuf {
         let task_home = self.path.join("product-home");
         fs::DirBuilder::new()
@@ -295,7 +295,7 @@ fn watch_registry_constructor_has_no_global_process_side_effects() {
 }
 
 #[test]
-#[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
+#[cfg(not(feature = "owned-fixture-db"))]
 fn product_mode_watch_registry_constructor_has_no_global_process_side_effects() {
     if run_requested_probe("product-constructor") {
         return;
@@ -310,7 +310,7 @@ fn product_mode_watch_registry_constructor_has_no_global_process_side_effects() 
 }
 
 #[test]
-#[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
+#[cfg(not(feature = "owned-fixture-db"))]
 fn normal_product_legacy_cleanup_still_runs_once() {
     if run_requested_probe("product-cleanup") {
         return;
@@ -384,7 +384,7 @@ fn direct_legacy_cleanup_fails_closed_for_invalid_owned_roots() {
 }
 
 #[test]
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db"))]
+#[cfg(feature = "owned-fixture-db")]
 fn direct_legacy_cleanup_fails_closed_without_compile_fixture_root() {
     if run_requested_probe("cleanup") {
         return;

@@ -48,22 +48,30 @@
 //!
 //! ## Sentinel sweep of the other mapped fields
 //!
-//! `entriesAddedCounter`, `numberOfEntries`, and each cursor's
-//! `messagesConsumedCounter` are plain non-negative counters, observed as
-//! `0` on the live topic (which currently has no traffic). Counters were
-//! swept for the same negative-sentinel convention `stats.rs` checked for
-//! its own counters and none is documented for these either — a real `0`
-//! here is a real zero, so they are `Option<u64>` only to tolerate a future
+//! `entriesAddedCounter` and `numberOfEntries` are plain non-negative
+//! counters, observed as `0` on the live topic (which had no traffic then).
+//! They were swept for the negative-sentinel convention `stats.rs` checked
+//! for its own counters and none is documented for these — a real `0` here
+//! is a real zero, so they are `Option<u64>` only to tolerate a future
 //! Pulsar version dropping or renaming the key, not to hide a magic value.
+//!
+//! Each cursor's `messagesConsumedCounter` is NOT one of those: Pulsar keeps
+//! it as a signed Java `long` and starts it at **minus the cursor's backlog**
+//! whenever the cursor is recovered (a broker restart, a topic loaded
+//! again), so that `entriesAddedCounter - messagesConsumedCounter` is the
+//! backlog. A negative value is therefore normal (measured on Pulsar 4.2.4,
+//! 2026-11-27: `-83` on a subscription with 83 messages waiting) and is kept
+//! as it is, as an `Option<i64>`. Reading it as `u64` failed the whole
+//! parse — every cursor of the topic — on any topic loaded with a backlog.
 //! No `"None"`-style string sentinel or 0-epoch timestamp sentinel exists
 //! among the fields this module maps (no subscription-type or timestamp
 //! field is mapped here at all).
 //!
 //! ## Unknown fields never fail the parse
 //!
-//! The real payload carries 15 top-level keys; this module maps 4
+//! The real payload carries 15 top-level keys; this module maps 5
 //! (`entriesAddedCounter`, `numberOfEntries`, `lastConfirmedEntry`,
-//! `cursors`). There is deliberately no `#[serde(deny_unknown_fields)]`
+//! `cursors`, and `ledgers` off the wire). There is deliberately no `#[serde(deny_unknown_fields)]`
 //! anywhere below, at the top level or inside each cursor object.
 
 use crate::broker::envelope::{BrokerError, BrokerErrorCode};
@@ -132,6 +140,20 @@ pub struct InternalStats {
     pub number_of_entries: Option<u64>,
     pub last_confirmed_entry: Option<Position>,
     pub cursors: Vec<CursorPosition>,
+    /// The topic's ledgers (`ledgers[]`), oldest first; `None` when the key was absent. Off the wire: the topic
+    /// workspace's key set is pinned, and only the queue view uses it (to check a message id belongs here).
+    #[serde(skip_serializing)]
+    pub ledgers: Option<Vec<LedgerSpan>>,
+}
+
+/// One entry of `ledgers[]`. `entries` is the closed ledger's entry count; the open ledger reports 0 (its last
+/// entry is `lastConfirmedEntry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerSpan {
+    pub ledger_id: i64,
+    #[serde(default)]
+    pub entries: Option<u64>,
 }
 
 /// The parsed subset of one entry in the `cursors` map of an
@@ -143,10 +165,11 @@ pub struct CursorPosition {
     pub subscription: String,
     pub mark_delete_position: Position,
     pub read_position: Position,
-    /// See `InternalStats::entries_added_counter`'s doc above; same
-    /// treatment, same reason.
-    #[serde(serialize_with = "crate::broker::wire_u64::serialize")]
-    pub messages_consumed_counter: Option<u64>,
+    /// A signed Java `long`, negative in normal use (see the module doc).
+    /// On the wire a decimal string like `entries_added_counter`, for the
+    /// same reason (`broker::wire_u64`).
+    #[serde(serialize_with = "crate::broker::wire_u64::serialize_i64")]
+    pub messages_consumed_counter: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +183,8 @@ struct RawInternalStats {
     last_confirmed_entry: Option<Position>,
     #[serde(default)]
     cursors: BTreeMap<String, RawCursor>,
+    #[serde(default)]
+    ledgers: Option<Vec<LedgerSpan>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,7 +193,7 @@ struct RawCursor {
     mark_delete_position: Position,
     read_position: Position,
     #[serde(default)]
-    messages_consumed_counter: Option<u64>,
+    messages_consumed_counter: Option<i64>,
 }
 
 /// Parses the subset of a Pulsar topic `internalStats` response this module
@@ -210,6 +235,7 @@ pub fn parse_internal_stats(raw: &serde_json::Value) -> Result<InternalStats, Br
         number_of_entries: parsed.number_of_entries,
         last_confirmed_entry: parsed.last_confirmed_entry,
         cursors,
+        ledgers: parsed.ledgers,
     })
 }
 
@@ -360,6 +386,36 @@ mod tests {
         );
     }
 
+    /// Pulsar starts a recovered cursor's `messagesConsumedCounter` at minus its backlog, so a negative value is
+    /// normal. Measured on Pulsar 4.2.4 (2026-11-27): `-83` for a subscription with 83 messages waiting. Read as
+    /// `u64` it failed the whole parse, and with it every cursor of the topic (the queue view could then never
+    /// say a message was read).
+    #[test]
+    fn a_negative_messages_consumed_counter_is_normal_and_parses() {
+        let mut raw = real_fixture();
+        raw["cursors"]["rg_deposit_accumulate_LOCAL"]["messagesConsumedCounter"] = serde_json::json!(-83);
+        let internal = parse_internal_stats(&raw).expect("a negative cursor counter is not malformed");
+        let cursor = internal.cursors.iter().find(|c| c.subscription == "rg_deposit_accumulate_LOCAL").expect("cursor present");
+        assert_eq!(cursor.messages_consumed_counter, Some(-83));
+        // The other cursor of the same topic is read too: one cursor's counter no longer costs the rest.
+        assert!(internal.cursors.iter().any(|c| c.subscription == "anti_addiction_deposit_limit_fpmsnt"));
+        let json = serde_json::to_string(&internal).expect("serializes");
+        assert!(json.contains("\"messagesConsumedCounter\":\"-83\""), "kept as it is, as a decimal string: {json}");
+    }
+
+    /// The queue view checks a message id against the partition's own ledgers; the topic workspace's wire keys stay
+    /// as they are (its golden pins them).
+    #[test]
+    fn the_ledger_list_is_read_but_kept_off_the_wire() {
+        let internal = parse_internal_stats(&real_fixture()).expect("parses");
+        assert_eq!(internal.ledgers, Some(vec![LedgerSpan { ledger_id: 251, entries: Some(0) }]));
+        let json = serde_json::to_value(&internal).expect("serializes");
+        assert!(json.get("ledgers").is_none(), "{json}");
+        let mut raw = real_fixture();
+        raw.as_object_mut().unwrap().remove("ledgers");
+        assert_eq!(parse_internal_stats(&raw).expect("still parses").ledgers, None, "absent stays unknown, never empty");
+    }
+
     /// Task 3: `entriesAddedCounter` and `messagesConsumedCounter` are `u64`
     /// counters on a long-lived, high-traffic topic — the realistic
     /// candidates to cross JS's 2^53 - 1 safe-integer ceiling. A bare JSON
@@ -372,8 +428,9 @@ mod tests {
     fn counters_above_2_pow_53_survive_the_wire_as_quoted_decimal_strings() {
         let mut raw = real_fixture();
         raw["entriesAddedCounter"] = serde_json::json!(u64::MAX);
+        // A cursor's counter is a signed Java long: its ceiling is i64::MAX (still far above 2^53).
         raw["cursors"]["rg_deposit_accumulate_LOCAL"]["messagesConsumedCounter"] =
-            serde_json::json!(u64::MAX);
+            serde_json::json!(i64::MAX);
         let internal = parse_internal_stats(&raw).expect("parses");
 
         // Sanity check only — not the property under test (see doc comment).
@@ -383,7 +440,7 @@ mod tests {
             .iter()
             .find(|c| c.subscription == "rg_deposit_accumulate_LOCAL")
             .expect("cursor present");
-        assert_eq!(cursor.messages_consumed_counter, Some(u64::MAX));
+        assert_eq!(cursor.messages_consumed_counter, Some(i64::MAX));
 
         let json = serde_json::to_string(&internal).expect("serializes");
         assert!(
@@ -391,13 +448,13 @@ mod tests {
             "entriesAddedCounter must serialise as a quoted decimal string, got: {json}"
         );
         assert!(
-            json.contains("\"messagesConsumedCounter\":\"18446744073709551615\""),
+            json.contains("\"messagesConsumedCounter\":\"9223372036854775807\""),
             "messagesConsumedCounter must serialise as a quoted decimal string, got: {json}"
         );
         // Never as a bare number under the same key — the specific failure
         // this test exists to catch.
         assert!(!json.contains("\"entriesAddedCounter\":18446744073709551615"));
-        assert!(!json.contains("\"messagesConsumedCounter\":18446744073709551615"));
+        assert!(!json.contains("\"messagesConsumedCounter\":9223372036854775807"));
     }
 
     /// A withheld counter must stay distinguishable from a present one:

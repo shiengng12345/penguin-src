@@ -1,0 +1,177 @@
+/* The cascade layers in their one order, named here too: CSS ranks layers by where they are first named. The app's
+   entry stylesheet names them first; repeating the same order here keeps this file safe on its own. Without it the
+   components layer below would rank under the base reset, which zeroes every border (no column lines). */
+@layer properties, legacy, theme, base, components, utilities;
+
+.pg-card { border: 1px solid var(--color-border); background: var(--color-card); box-shadow: var(--pg-shadow-card); }
+/* Under a page's title: the dotted band across the frame. */
+.pg-band { flex-shrink: 0; height: 9px; margin-inline: -1rem; border-block: 1px solid var(--color-border); background-image: radial-gradient(circle, color-mix(in srgb, var(--color-foreground) 45%, transparent) 1px, transparent 1.5px); background-size: 16px 8px; background-position: 4px 0; }
+
+/* The dark sidebar, in both themes and every module. */
+.pg-sidebar { background: var(--sidebar-bg); color: var(--sidebar-text); }
+.pg-workbench .pg-sidebar, .pg-workbench .pg-sidebar * { border-color: var(--sidebar-line); }
+.pg-sidebar a:focus-visible, .pg-sidebar button:focus-visible { outline: 2px solid var(--pg-accent); outline-offset: 1px; }
+/* The current page: a solid block. */
+.pg-nav-current { background: var(--pg-accent); color: var(--pg-on-accent) !important; }
+
+/* Tables: one hairline between rows; the sticky header keeps its rule while scrolling. */
+/* Every table is square-cornered, in its own card or inside another. */
+/* A line under every row and the header, none between columns. It sits on the cell, so a sticky cell keeps it. */
+.pg-table tbody td { border-bottom: 1px solid color-mix(in oklab, var(--color-foreground) 13%, var(--color-card)); }
+.pg-table tbody tr:last-child td { border-bottom: 0; }
+.pg-table thead th { box-shadow: inset 0 -1px 0 var(--color-border); }
+/* A few rows never shrink; many may, down to a usable height, then the page scrolls. */
+[data-testid="data-table"]:has(> .pg-table--few), .pg-card:has(.pg-table--few) { flex-shrink: 0; }
+.pg-table--many.pg-card, .pg-card:has(.pg-table--many) { min-height: 340px; }
+[data-testid="data-table"]:has(> .pg-table--many) { min-height: 356px; }
+/* The sticky header and the scroll edge never hide what has keyboard focus. */
+.pg-table tbody :focus-visible { scroll-margin-top: 52px; scroll-margin-bottom: 8px; }
+.pg-table .pg-table__actions { position: sticky; right: 0; background: var(--color-card); }
+.pg-table tbody tr:hover > .pg-table__actions { background: color-mix(in oklab, var(--color-accent) 70%, var(--color-card)); }
+.pg-page-current { border-color: var(--color-primary) !important; }
+
+/* Statuses read in sentence case; the text stays the source's value. */
+.pg-status__text { display: inline-block; text-transform: lowercase; }
+.pg-status__text::first-letter { text-transform: uppercase; }
+
+/* Tinted avatars: the hue comes from the user id. */
+.pg-tint-0 { background: #e3eefc; color: #1458b8; } .pg-tint-1 { background: #ece8fb; color: #5b3fb5; } .pg-tint-2 { background: #fdeee2; color: #b4571a; }
+.pg-tint-3 { background: #e0f4ec; color: #15803d; } .pg-tint-4 { background: #fce7ef; color: #b52a60; } .pg-tint-5 { background: #eaeef3; color: #4a5a6c; }
+[data-theme="dark"] .pg-tint-0 { background: #17304f; color: #8ec0ff; } [data-theme="dark"] .pg-tint-1 { background: #2a2650; color: #bdaeef; } [data-theme="dark"] .pg-tint-2 { background: #40291a; color: #f0b98f; }
+[data-theme="dark"] .pg-tint-3 { background: #173a2c; color: #7fdcb0; } [data-theme="dark"] .pg-tint-4 { background: #43202f; color: #f1a3c0; } [data-theme="dark"] .pg-tint-5 { background: #233245; color: #b4c2d0; }
+
+/* The one tooltip (tooltip.ts): any [data-tip] or [title]. Above the element, inside the window; it keeps its line breaks. */
+.pg-tooltip { white-space: pre-line; position: fixed; left: calc(var(--pg-tip-x) * 1px); top: calc(var(--pg-tip-y) * 1px); z-index: 200; max-width: 320px; padding: 6px 10px; border-radius: var(--radius-tip); background: var(--pg-tip); color: #fff; font-size: 12px; font-weight: 500; line-height: 16px; pointer-events: none; box-shadow: var(--pg-shadow-pop); }
+
+
+/* The language switch: inherits its colours, so it works on any surface. */
+.pg-language { display: inline-flex; flex-shrink: 0; height: 32px; overflow: clip; border-radius: var(--radius-control); border: 1px solid color-mix(in srgb, currentColor 22%, transparent); font-size: 12px; font-weight: 500; }
+.pg-language button { border-radius: 0; min-width: 36px; padding: 0 8px; background: transparent; color: inherit; cursor: pointer; opacity: 0.65; }
+.pg-language button:hover { opacity: 1; }
+.pg-language button[aria-pressed='true'] { background: var(--color-primary, #1463ff); color: var(--color-primary-foreground, #fff); opacity: 1; }
+
+/* Every workbench table, the kit's and any other: headers and cells centred, a line between columns. The one place
+   for it, in the components layer: a table opts out only with a utility, and layoutGuards.test.ts refuses that.
+   A legacy module's tables keep their own look. */
+@layer components {
+  /* A line between the columns of every table. */
+  .pg-workbench table :is(th, td):not(:last-child):not(.penguin-legacy *) {
+    border-right: 1px solid var(--color-border, var(--border));
+  }
+
+  /* Every table's headers and cells are centred. */
+  .pg-workbench table :is(th, td):not(.penguin-legacy *) {
+    text-align: center;
+  }
+  .pg-workbench table :is(th, td) :is(.flex, .inline-flex):not(.penguin-legacy *) {
+    justify-content: center;
+  }
+  .pg-workbench table :is(th, td) :is(.flex-col):not(.penguin-legacy *) {
+    align-items: center;
+  }
+  .pg-workbench table :is(th, td) :is(button, .block, .text-left):not(.penguin-legacy *) {
+    margin-inline: auto;
+    text-align: center;
+  }
+  /* A control that is a box of its own width in a cell (a dropdown, a fixed-width field) sits in the middle too:
+     text-align centres only inline content. */
+  .pg-workbench table :is(th, td) > :not(.penguin-legacy *) {
+    margin-inline: auto;
+  }
+  /* Inside a column the rows start level, though the column itself is centred. */
+  .pg-workbench table td [data-pg-fit] .flex:not(.penguin-legacy *) {
+    justify-content: flex-start;
+  }
+  .pg-workbench table td [data-pg-fit] .flex-col:not(.penguin-legacy *) {
+    align-items: flex-start;
+  }
+  /* Not stretched, so held to the column's width by hand: a long value truncates (title = full value), never spills. */
+  .pg-workbench table td [data-pg-fit] .flex-col > :not(.penguin-legacy *) {
+    max-width: 100%;
+  }
+  .pg-workbench table td [data-pg-fit] :is(button, .block, .text-left):not(.penguin-legacy *) {
+    margin-inline: 0;
+    text-align: left;
+  }
+}
+
+/* A table nested in a card: its footer keeps the card's padding. */
+.pg-card .pg-table-footer { padding-inline: 1rem; padding-bottom: 0.75rem; }
+
+/* A phone: the row scrolls, actions with it, so names are not covered. */
+@media (max-width: 767px) { .pg-table .pg-table__actions { position: static; } }
+
+/* A table wider than its box: a shadow on the edge that has more; the covers move with the content and hide it at the ends. */
+@media (max-width: 1279px) {
+  .pg-table-scroll {
+    background:
+      linear-gradient(to right, var(--color-card) 40%, transparent) left / 32px 100% no-repeat local,
+      linear-gradient(to left, var(--color-card) 40%, transparent) right / 32px 100% no-repeat local,
+      linear-gradient(to right, color-mix(in srgb, var(--color-foreground) 22%, transparent), transparent) left / 12px 100% no-repeat scroll,
+      linear-gradient(to left, color-mix(in srgb, var(--color-foreground) 22%, transparent), transparent) right / 12px 100% no-repeat scroll,
+      var(--color-card);
+  }
+}
+
+/* Under 768 px: every dialog is the whole screen, 44 px touch targets, and 16 px fields so iOS does not zoom. Unlayered:
+   these outrank the utilities. Workbench only (the desktop window never gets this narrow; a legacy module is untouched). */
+@media (max-width: 767px) {
+  .pg-workbench { padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+  /* !important: some panels carry an inline width. */
+  .pg-workbench [role="dialog"]:not([data-pg-drawer]):not(.penguin-legacy *) {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    height: 100dvh;
+    min-height: 0;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  /* A finder marked popup (SLS ⌘K) stays a centred popup, as the bots' popups do (owner, 2026-11-28). */
+  .pg-workbench [role="dialog"][data-pg-popup]:not([data-pg-drawer]):not(.penguin-legacy *) {
+    position: relative;
+    inset: auto;
+    width: min(640px, calc(100vw - 24px)) !important;
+    height: auto;
+    max-height: calc(100dvh - 32px);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    padding: 0;
+  }
+  .pg-workbench :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea, .cm-editor .cm-scroller):not(.penguin-legacy *) { font-size: 16px; }
+  .pg-workbench :is(button, select, textarea, summary, [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):not([role="switch"]):not(.penguin-legacy *) { min-height: 44px; }
+  .pg-workbench button:not([role="switch"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]):not(.penguin-legacy *) { min-width: 44px; }
+  /* A dropdown's box grows with its trigger. */
+  .pg-workbench [data-pg-field]:not(.penguin-legacy *) { height: auto; min-height: 44px; }
+  /* A link drawn as a button; a link in a sentence stays inline. */
+  .pg-workbench a:is(.flex, .inline-flex):not(.penguin-legacy *) { min-height: 44px; min-width: 44px; }
+  .pg-workbench label:has(> input:is([type="checkbox"], [type="radio"])):not(.penguin-legacy *) { min-height: 44px; min-width: 44px; }
+  .pg-workbench [role="switch"]:not(.penguin-legacy *) { position: relative; }
+  .pg-workbench [role="switch"]:not(.penguin-legacy *)::after { content: ""; position: absolute; inset: -12px -4px; }
+  /* A header row: enable, key, secret, remove; the value on its own line. */
+  .pg-header-row { display: grid; height: auto; grid-template-columns: 44px minmax(0, 1fr) auto 44px; padding-block: 4px; }
+  .pg-header-row > :nth-child(3) { display: none; }
+  .pg-header-row > :nth-child(4) { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* Very wide windows: a form's long controls stop growing. */
+section.pg-card :is(input:not([type="checkbox"], [type="radio"]), textarea, [data-pg-field]) { max-width: 42rem; }
+
+/* Find match boxes (findBoxes.tsx: FindBar, SLS's ⌘F), drawn over the text without touching it: a see-through fill in
+   both themes, so the text under it still shows (a multiply blend painted solid over the text in the real window).
+   The current one orange and outlined. */
+.pg-find-mark { position: absolute; pointer-events: none; border-radius: var(--radius-tiny); background: oklch(0.88 0.17 95 / 0.38); box-shadow: 0 0 0 1px oklch(0.8 0.15 90 / 0.7); }
+.pg-find-mark[data-current] { background: oklch(0.78 0.17 60 / 0.4); box-shadow: 0 0 0 1.5px oklch(0.64 0.19 45); }
+[data-theme=dark] .pg-find-mark { background: oklch(0.88 0.17 95 / 0.42); box-shadow: 0 0 0 1px oklch(0.9 0.16 95 / 0.85); } /* an edge: a box reads over coloured log text */
+[data-theme=dark] .pg-find-mark[data-current] { background: oklch(0.74 0.19 50 / 0.62); box-shadow: 0 0 0 2px oklch(0.82 0.17 65); }
+
+/* Untrusted text (untrusted.tsx): a hidden character shows its code point and is isolated, so it cannot reorder
+   its neighbours; a look-alike letter is underlined; an outbound link names its real host. The text itself is kept. */
+.pg-hidden-char { unicode-bidi: isolate; background: color-mix(in oklab, var(--color-destructive) 14%, transparent); color: var(--color-destructive); border-radius: var(--radius-tiny); }
+.pg-hidden-char::before { content: '\2039' attr(data-code) '\203A'; font-family: ui-monospace, monospace; font-size: 0.85em; }
+.pg-lookalike { background: transparent; color: inherit; text-decoration: underline wavy var(--color-warning); text-decoration-skip-ink: none; }
+.pg-outbound { display: inline; padding: 0; border: 0; background: none; font: inherit; text-align: inherit; cursor: pointer; color: var(--color-primary); text-decoration: underline; }
+.pg-outbound::after { content: ' \2197\00A0' attr(data-host); font-size: 0.85em; color: var(--color-muted-foreground); text-decoration: none; display: inline-block; }

@@ -1,0 +1,238 @@
+{
+  "blocked": {
+    "check": {
+      "ackDigest": "93eaf58ad6ffd1a5bec811df4560a390786b859450ad4f8576555054c37352d9",
+      "blocking": [
+        {
+          "at": {
+            "in": "body",
+            "pointer": "/id"
+          },
+          "found": "<新 UUID>",
+          "rule": "placeholder.wholeAngle"
+        }
+      ],
+      "notes": [
+        "noContract"
+      ],
+      "warnings": [
+        {
+          "at": {
+            "in": "body",
+            "pointer": "/at"
+          },
+          "found": "<HH:mm>",
+          "rule": "placeholder.angleWord"
+        }
+      ]
+    },
+    "confirmationToken": null,
+    "error": {
+      "code": "SEND_CHECK_BLOCKED",
+      "mayHavePublished": false,
+      "message": "Nothing was sent: 1 value looks like an unfilled placeholder (see check).",
+      "retryable": false
+    },
+    "expiresAt": null,
+    "preview": null,
+    "requestId": "019a0000-0000-7000-8000-000000000003",
+    "status": "rejected"
+  },
+  "executed": {
+    "closeConfirmed": true,
+    "endedAt": 12,
+    "error": null,
+    "messageId": "ledger=18446744073709551615;entry=7;partition=-1;batchIndex=-1;batchSize=-1;ackSet=;firstChunk=",
+    "partition": null,
+    "producerName": "penguin-panel-<session>-019a0000-0000-7000-8000-000000000001",
+    "requestId": "019a0000-0000-7000-8000-000000000001",
+    "sequenceId": "41",
+    "startedAt": 11,
+    "status": "accepted"
+  },
+  "page": {
+    "items": [
+      {
+        "check": {
+          "asIs": false,
+          "rules": [
+            {
+              "count": 1,
+              "kind": "body",
+              "rule": "placeholder.angleWord"
+            }
+          ],
+          "warningsAcked": true
+        },
+        "configVersion": 1,
+        "connectionId": "c1",
+        "createdAt": 5,
+        "errorCode": null,
+        "errorMessage": null,
+        "identity": {
+          "id": "penguin-first",
+          "source": "auto"
+        },
+        "messageId": "ledger=118;entry=7;partition=-1",
+        "partition": null,
+        "partitionRecorded": true,
+        "payloadLength": 8,
+        "payloadSha256": "a3c90e3b7448d23d9eacebd0ebf15cae100e21f9b2c688f3f9d238edcd26d67f",
+        "producerName": "penguin-panel-<session>",
+        "requestId": "019a0000-0000-7000-8000-000000000001",
+        "resolution": null,
+        "sequenceId": "41",
+        "state": "ACKED",
+        "tokenVersion": 1,
+        "topic": "persistent://public/default/orders",
+        "traceparent": null,
+        "updatedAt": 5
+      },
+      {
+        "configVersion": 1,
+        "connectionId": "c1",
+        "createdAt": 4,
+        "errorCode": "unknownSendOutcome",
+        "errorMessage": "The broker receipt was not confirmed.",
+        "identity": {
+          "id": "penguin-019a0000-0000-7000-8000-00000000000a",
+          "source": "auto"
+        },
+        "messageId": null,
+        "partition": null,
+        "partitionRecorded": false,
+        "payloadLength": 8,
+        "payloadSha256": "a3c90e3b7448d23d9eacebd0ebf15cae100e21f9b2c688f3f9d238edcd26d67f",
+        "producerName": "penguin-panel-<session>",
+        "requestId": "019a0000-0000-7000-8000-000000000002",
+        "resolution": null,
+        "sequenceId": null,
+        "state": "UNKNOWN",
+        "tokenVersion": 1,
+        "topic": "persistent://public/default/orders",
+        "traceparent": null,
+        "updatedAt": 4
+      }
+    ],
+    "nextAfter": null
+  },
+  "prepared": {
+    "check": {
+      "notes": [
+        "noContract"
+      ]
+    },
+    "confirmationToken": "one-time-token",
+    "error": null,
+    "expiresAt": 300010,
+    "identity": {
+      "id": "penguin-019a0000-0000-7000-8000-00000000000a",
+      "source": "auto"
+    },
+    "preview": null,
+    "requestId": "019a0000-0000-7000-8000-000000000001",
+    "status": "awaitingConfirmation"
+  },
+  "refused": {
+    "confirmationToken": null,
+    "error": {
+      "code": "KEY_CONTENT_CONFLICT",
+      "mayHavePublished": false,
+      "message": "this idempotency key was already used for a different message",
+      "retryable": false
+    },
+    "expiresAt": null,
+    "preview": null,
+    "requestId": "019a0000-0000-7000-8000-000000000001",
+    "status": "rejected"
+  },
+  "replayed": {
+    "confirmationToken": null,
+    "error": null,
+    "expiresAt": null,
+    "identity": {
+      "id": "penguin-019a0000-0000-7000-8000-00000000000a",
+      "source": "auto"
+    },
+    "preview": null,
+    "replay": {
+      "check": {
+        "asIs": false,
+        "rules": [
+          {
+            "count": 1,
+            "kind": "body",
+            "rule": "placeholder.angleWord"
+          }
+        ],
+        "warningsAcked": true
+      },
+      "configVersion": 1,
+      "connectionId": "c1",
+      "createdAt": 5,
+      "errorCode": null,
+      "errorMessage": null,
+      "identity": {
+        "id": "penguin-first",
+        "source": "auto"
+      },
+      "messageId": "ledger=118;entry=7;partition=-1",
+      "partition": null,
+      "partitionRecorded": true,
+      "payloadLength": 8,
+      "payloadSha256": "a3c90e3b7448d23d9eacebd0ebf15cae100e21f9b2c688f3f9d238edcd26d67f",
+      "producerName": "penguin-panel-<session>-019a0000-0000-7000-8000-000000000001",
+      "requestId": "019a0000-0000-7000-8000-000000000001",
+      "resolution": null,
+      "sequenceId": "41",
+      "state": "ACKED",
+      "tokenVersion": 1,
+      "topic": "persistent://public/default/orders",
+      "traceparent": null,
+      "updatedAt": 5
+    },
+    "requestId": "019a0000-0000-7000-8000-000000000001",
+    "status": "accepted"
+  },
+  "resolved": {
+    "configVersion": 1,
+    "connectionId": "c1",
+    "createdAt": 4,
+    "errorCode": "unknownSendOutcome",
+    "errorMessage": "The broker receipt was not confirmed.",
+    "identity": {
+      "id": "penguin-019a0000-0000-7000-8000-00000000000a",
+      "source": "auto"
+    },
+    "messageId": null,
+    "partition": null,
+    "partitionRecorded": false,
+    "payloadLength": 8,
+    "payloadSha256": "a3c90e3b7448d23d9eacebd0ebf15cae100e21f9b2c688f3f9d238edcd26d67f",
+    "producerName": "penguin-panel-<session>",
+    "requestId": "019a0000-0000-7000-8000-000000000002",
+    "resolution": "ABANDONED",
+    "sequenceId": null,
+    "state": "UNKNOWN",
+    "tokenVersion": 1,
+    "topic": "persistent://public/default/orders",
+    "traceparent": null,
+    "updatedAt": 20
+  },
+  "unknown": {
+    "closeConfirmed": null,
+    "endedAt": 12,
+    "error": {
+      "code": "unknownSendOutcome",
+      "mayHavePublished": true,
+      "message": "The broker receipt was not confirmed. The message may have been published; do not retry automatically.",
+      "retryable": false
+    },
+    "messageId": null,
+    "partition": null,
+    "producerName": null,
+    "requestId": "019a0000-0000-7000-8000-000000000001",
+    "startedAt": null,
+    "status": "unknownOutcome"
+  }
+}

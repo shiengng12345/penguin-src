@@ -7,12 +7,21 @@ import {
   createRunScopedPrefix,
   isOwnedCreateStatus,
   isAcceptedDeleteStatus,
+  liveNamespace,
   probe,
   probeAuth,
 } from "../scripts/broker-capability-probe.mjs";
 
 const ADMIN = process.env.BROKER_ADMIN_URL ?? "http://localhost:8080";
 const SECURE = process.env.BROKER_SECURE_URL ?? "http://localhost:8081";
+
+test("the live namespace guard refuses anything but a penguin-final- scratch namespace", () => {
+  for (const bad of [null, "", "public/default", "public/payments", "public/penguin-final-",
+    "penguin-final-x", "/penguin-final-x", "public/penguin-final-x/extra", "public/penguin-final-x?force=true"]) {
+    assert.throws(() => liveNamespace(bad), `${bad} must be refused`);
+  }
+  assert.equal(liveNamespace("public/penguin-final-overnight"), "public/penguin-final-overnight");
+});
 
 test("each capability probe uses a unique broker-probe prefix", () => {
   const first = createRunScopedPrefix();
@@ -76,7 +85,7 @@ test("probe leaves no scratch resources behind", async () => {
   const runPrefix = createRunScopedPrefix();
   await probe(ADMIN, { runPrefix });
 
-  const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/public/default`);
+  const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/${liveNamespace()}`);
   const topics = await topicsRes.json();
   assert.equal(topics.filter((t) => t.includes(runPrefix)).length, 0,
     "this probe's scratch topics survived normal cleanup");
@@ -112,7 +121,7 @@ test("cleanup runs even when the probe throws mid-run (forced non-JSON response)
     globalThis.fetch = originalFetch;
   }
 
-  const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/public/default`);
+  const topicsRes = await fetch(`${ADMIN}/admin/v2/persistent/${liveNamespace()}`);
   const topics = await topicsRes.json();
   assert.equal(topics.filter((t) => t.includes(runPrefix)).length, 0,
     "this probe's scratch topic survived a mid-probe failure");

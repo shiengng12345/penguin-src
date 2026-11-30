@@ -226,7 +226,11 @@ const policy: NamespacePolicyDto = {
   scope: 'namespace',
   kind: 'backlogQuotaMap',
   raw: {},
+  set: true,
 };
+// An empty Pulsar answer: not set on the namespace (Rust adds the plain-words zh / en).
+const unsetPolicy: NamespacePolicyDto = { scope: 'namespace', kind: 'retention', raw: null, set: false, zh: '命名空间没有单独设置，用的是 broker 的默认值', en: "Not set on the namespace: the broker's default applies" };
+void unsetPolicy;
 
 const observe: TopicObserveDto = {
   nonPersistentTopics: known(['non-persistent://public/default/ephemeral']),

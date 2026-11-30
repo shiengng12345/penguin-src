@@ -23,7 +23,7 @@
 //! infrastructure task's (see task-6-brief.md's scope boundary).
 
 use pulsar::{Authentication, Pulsar, TokioExecutor};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 // Deliberately the IP literal, not "localhost": on this machine "localhost"
@@ -80,12 +80,12 @@ fn logs_contain(pattern: &str) -> bool {
         .any(|entry| entry.contains(pattern))
 }
 
-fn acquire_test_lock() -> MutexGuard<'static, ()> {
-    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-    TEST_LOCK
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+/// One test at a time (they share the broker and the captured logs). An async lock: each test runs on its
+/// own runtime and holds it across awaits.
+static TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn acquire_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    TEST_LOCK.lock().await
 }
 
 fn admin_token() -> String {
@@ -181,7 +181,7 @@ fn install_logger() {
 fn collector_persists_only_allowlisted_classification_markers() {
     const SENSITIVE_SENTINEL: &str = "sensitive-material-must-not-be-stored";
 
-    let _test_guard = acquire_test_lock();
+    let _test_guard = TEST_LOCK.blocking_lock();
     install_logger();
     clear_logs();
 
@@ -202,7 +202,7 @@ fn collector_persists_only_allowlisted_classification_markers() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_succeeds_with_correct_ca_and_valid_token() {
-    let _test_guard = acquire_test_lock();
+    let _test_guard = acquire_test_lock().await;
     wait_for_secure_fixture().await;
     install_logger();
     clear_logs();
@@ -240,7 +240,7 @@ async fn tls_handshake_succeeds_with_correct_ca_and_valid_token() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_wrong_ca() {
-    let _test_guard = acquire_test_lock();
+    let _test_guard = acquire_test_lock().await;
     wait_for_secure_fixture().await;
     install_logger();
     clear_logs();
@@ -279,7 +279,7 @@ async fn tls_handshake_fails_with_wrong_ca() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_no_ca_configured() {
-    let _test_guard = acquire_test_lock();
+    let _test_guard = acquire_test_lock().await;
     wait_for_secure_fixture().await;
     install_logger();
     clear_logs();
@@ -317,7 +317,7 @@ async fn tls_handshake_fails_with_no_ca_configured() {
 #[tokio::test]
 #[ignore = "requires broker-pulsar-secure up on 6651; see module docs"]
 async fn tls_handshake_fails_with_invalid_token() {
-    let _test_guard = acquire_test_lock();
+    let _test_guard = acquire_test_lock().await;
     wait_for_secure_fixture().await;
     install_logger();
     clear_logs();

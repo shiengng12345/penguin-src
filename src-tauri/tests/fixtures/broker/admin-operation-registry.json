@@ -9,6 +9,7 @@
   {"id":"listNonPersistentPartitionedTopics","method":"GET","pathTemplate":"/admin/v2/non-persistent/{tenant}/{namespace}/partitioned","loadClass":"nonLoading"},
   {"id":"topicStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats","loadClass":"loading"},
   {"id":"topicInternalStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats","loadClass":"loading"},
+  {"id":"topicPartitionedInternalStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-internalStats","loadClass":"loading"},
   {"id":"topicPartitions","method":"GET","pathTemplate":"/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions","loadClass":"loading"},
   {"id":"topicPartitionedStats","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats","loadClass":"loading"},
   {"id":"latestSchema","method":"GET","pathTemplate":"/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema","loadClass":"loading"},
@@ -17,9 +18,15 @@
   {"id":"namespaceMessageTtl","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/messageTTL","loadClass":"nonLoading"},
   {"id":"namespaceBacklogQuotaMap","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/backlogQuotaMap","loadClass":"nonLoading"},
   {"id":"brokerStatsTopics","method":"GET","pathTemplate":"/admin/v2/broker-stats/topics","loadClass":"nonLoading"},
+  {"id":"activeBrokers","method":"GET","pathTemplate":"/admin/v2/brokers/{cluster}","loadClass":"nonLoading"},
   {"id":"brokerRuntimeConfiguration","method":"GET","pathTemplate":"/admin/v2/brokers/configuration/runtime","loadClass":"nonLoading"},
   {"id":"namespaceInactiveTopicPolicies","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies","loadClass":"nonLoading"},
+  {"id":"namespacePermissions","method":"GET","pathTemplate":"/admin/v2/namespaces/{tenant}/{namespace}/permissions","loadClass":"nonLoading"},
   {"id":"topicInactiveTopicPoliciesApplied","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies","loadClass":"loading"},
+  {"id":"topicExamineMessage","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/examinemessage","loadClass":"loading"},
+  {"id":"topicLedgerEntry","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/ledger/{ledger}/entry/{entry}","loadClass":"loading"},
+  {"id":"topicLastMessageId","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/lastMessageId","loadClass":"loading"},
+  {"id":"topicMessageIdByTimestamp","method":"GET","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/messageid/{timestamp}","loadClass":"loading"},
   {"id":"createNonPartitionedTopic","method":"PUT","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}","loadClass":"write"},
   {"id":"createPartitionedTopic","method":"PUT","pathTemplate":"/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitions","loadClass":"write"}
 ]

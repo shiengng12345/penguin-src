@@ -128,18 +128,42 @@ function list(value: unknown): string[] {
   return [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim() !== "").map((item) => item.trim()))].sort();
 }
 
+/** A caller mistake: typed INVALID_ARGS, so the AI corrects the request instead of seeing INTERNAL. */
+function invalid(message: string): Error {
+  return Object.assign(new Error(message), { code: "INVALID_ARGS", remediation: "correct the named field and retry" });
+}
+
+/** ISO-8601 as given; unix seconds (up to 11 digits) or milliseconds become ISO; anything else NaN. */
+function instant(value: unknown): { ms: number; iso: string } {
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (/^\d{1,13}$/.test(text)) {
+    const ms = text.length <= 11 ? Number(text) * 1000 : Number(text);
+    return { ms, iso: new Date(ms).toISOString() };
+  }
+  return { ms: Date.parse(text), iso: text };
+}
+
 export function validateInvestigationRequest(input: InvestigationRequest): ValidatedInvestigationRequest {
+  try {
+    return validateFields(input);
+  } catch (error) {
+    throw (error as { code?: unknown }).code ? error : invalid((error as Error).message);
+  }
+}
+
+function validateFields(input: InvestigationRequest): ValidatedInvestigationRequest {
   if (!input || typeof input.question !== "string" || input.question.trim() === "") throw new Error("question must be non-empty");
-  const from = Date.parse(input.timeRange?.from ?? "");
-  const to = Date.parse(input.timeRange?.to ?? "");
-  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to) throw new Error("timeRange must contain ordered ISO times");
+  const from = instant(input.timeRange?.from);
+  const to = instant(input.timeRange?.to);
+  if (!Number.isFinite(from.ms) || !Number.isFinite(to.ms)) throw new Error("time_range.from and time_range.to must be ISO-8601 times (e.g. 2026-11-29T10:00:00+08:00) or unix seconds");
+  if (from.ms >= to.ms) throw new Error("time_range.from must be before time_range.to");
   try { new Intl.DateTimeFormat("en-US", { timeZone: input.timeRange.timezone }).format(); } catch { throw new Error("timeRange timezone is unknown"); }
   const clues = Object.fromEntries(clueKeys.map((key) => [key, list(input.clues?.[key])])) as ValidatedInvestigationRequest["clues"];
   if (!clueKeys.some((key) => (clues[key] ?? []).length > 0)) throw new Error("at least one clue is required");
   const scope = input.scope ?? "auto";
   if (!["auto", "all", "targets"].includes(scope)) throw new Error("scope must be auto, all, or targets");
   const targetIds = list(input.targetIds);
-  if (scope === "targets" && targetIds.length === 0) throw new Error("targets scope requires targetIds");
+  if (scope === "targets" && targetIds.length === 0 && list(input.slsUrls).length === 0) throw new Error("targets scope requires target_ids or sls_urls");
   const budgets = { ...DEFAULT_INVESTIGATION_BUDGETS, ...(input.budgets ?? {}) };
   for (const [key, value] of Object.entries(budgets)) {
     if (!Number.isInteger(value) || value <= 0) throw new Error(`budget ${key} must be a positive integer`);
@@ -147,21 +171,22 @@ export function validateInvestigationRequest(input: InvestigationRequest): Valid
   if (budgets.maxTargets > 100 || budgets.maxRowsPerTarget > 10_000 || budgets.maxDurationMs > 3_600_000 || budgets.concurrency > 32) throw new Error("investigation budget exceeds safe bounds");
   return {
     question: input.question.trim(), scope, targetIds, slsUrls: [...new Set(input.slsUrls ?? [])].sort(),
-    timeRange: { ...input.timeRange }, clues, budgets,
+    timeRange: { ...input.timeRange, from: from.iso, to: to.iso }, clues, budgets,
   };
 }
 
 export function selectInvestigationTargets(request: ValidatedInvestigationRequest, registry: SlsTarget[]): SlsTarget[] {
   const enabled = registry.filter((target) => target.enabled);
   const byId = (id: string) => enabled.find((target) => target.targetId === id || target.aliases.includes(id));
-  if (request.scope === "targets") {
-    const selected = request.targetIds.map(byId);
-    if (selected.some((target) => !target)) throw new Error("unknown investigation target");
-    return selected.filter((target): target is SlsTarget => !!target);
-  }
   const urlTargets = (request.slsUrls ?? []).map((url) => parseSlsConsoleUrl(url, enabled));
   const resolvedUrls = urlTargets.filter((target): target is Extract<typeof target, { status: "resolved" }> => target.status === "resolved");
-  if (urlTargets.length !== resolvedUrls.length) throw new Error("one or more SLS URLs cannot be resolved");
+  if (urlTargets.length !== resolvedUrls.length) throw invalid("one or more SLS URLs cannot be resolved");
+  if (request.scope === "targets") {
+    const selected = request.targetIds.map(byId);
+    if (selected.some((target) => !target)) throw invalid("unknown investigation target");
+    // sls_urls name targets too (the schema says so).
+    return [...new Map([...selected as SlsTarget[], ...resolvedUrls].map((target) => [slsTargetKey(target), target])).values()];
+  }
   let selected = request.scope === "all" ? enabled : [...resolvedUrls, ...enabled];
   selected = [...new Map(selected.map((target) => [slsTargetKey(target), target])).values()];
   if (selected.length > request.budgets.maxTargets) {

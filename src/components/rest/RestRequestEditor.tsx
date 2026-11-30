@@ -1,13 +1,13 @@
-// Simplified layout — matching gRPC client module RequestPanel: Headers + Body sections.
-// No tab strip. Just stacked sections like the client.
+// An open request: its name, collection, 收藏 and cURL copy on top; the URL bar ({{variables}} tinted); then the request
+// (params, headers, authorization, body) and the response side by side on a wide window, one above the other on a narrow one.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { rs } from "./rest.strings";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronUp, Copy, Plus, RotateCcw, Save, Search, Send, Square, X, Braces } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, Plus, RotateCcw, Save, Send, Square, Star, X, Braces } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { ICON_BUTTON, PRIMARY_BUTTON, ROW_BUTTON, TEXT_BUTTON, Tag, type LayerTone } from "@/workbench/components/page";
 import {
   REST_FOCUS_URL_EVENT,
   REST_SAVE_REQUEST_EVENT,
@@ -17,20 +17,18 @@ import { authToSecretRefs } from "./rest-keychain";
 import { RestAuthorizationPanel } from "./RestAuthorizationPanel";
 import { buildCurl } from "./rest-curl-builder";
 import { applyCurlToRequest } from "./rest-curl-apply";
-import { appendHistory } from "./rest-history";
+import { appendHistory, type RestHistoryEntry } from "./rest-history";
+import { METHOD_TONE, isUnnamed, pathOf } from "./rest-home";
+import { UrlText } from "./RestBits";
+import { RestResponsePanel } from "./RestResponsePanel";
 import { generatePenguinRequestId, PENGUIN_REQUEST_ID_HEADER } from "@/lib/penguin-request-id";
-import { parseJsonBody } from "@/lib/jsonpath-mini";
-import { computeResponseMatches } from "@/lib/response-search";
 import { useAppStore } from "@/lib/store";
 import type { RestResponseSlot } from "@/lib/store-types";
 import { JsonEditor } from "@/components/ui/json-editor";
 import { RestKeyValueBody } from "./RestKeyValueBody";
 import { fieldsToJson, jsonToFields, newBodyField } from "@/lib/rest-body-fields";
-import type { RestMethod, RestRequestRecord, RestResponse } from "./rest-types";
-import { GrpcWebResponseView, isProtoLensResponse } from "./GrpcWebResponseView";
+import type { RestHeader, RestMethod, RestRequestRecord, RestResponse } from "./rest-types";
 import { writeClipboard } from "@/lib/clipboard";
-import { EditorView } from "@codemirror/view";
-import { openSearchPanel } from "@codemirror/search";
 
 const METHOD_OPTIONS: { value: RestMethod; label: string }[] = [
   { value: "GET", label: "GET" },
@@ -46,6 +44,20 @@ export interface RestRequestEditorProps {
   request: RestRequestRecord;
   onChange: (next: RestRequestRecord) => void;
   envVars?: Record<string, string>;
+  envId?: string | null;
+  envName?: string;
+  collectionName?: string;
+  /** A request opened from a pasted curl or URL: kept as a draft (未保存) until 保存 or 放弃. */
+  unsaved?: boolean;
+  onSaveDraft?: () => void;
+  /** 放弃 an unsaved request (the page asks first). */
+  onDiscardDraft?: () => void;
+  /** This request's last sends, newest first. */
+  runs?: RestHistoryEntry[];
+  /** After a send is written to history. */
+  onSent?: () => void;
+  /** Changes to ask for a send (「再发一次」 from the home page), through the normal send. */
+  sendSignal?: number;
 }
 
 const DEFAULT_REST_SLOT: RestResponseSlot = {
@@ -53,7 +65,7 @@ const DEFAULT_REST_SLOT: RestResponseSlot = {
   sendVersion: 0, subTab: "body", showFullBody: false,
 };
 
-export function RestRequestEditor({ request, onChange, envVars = {} }: RestRequestEditorProps) {
+export function RestRequestEditor({ request, onChange, envVars = {}, envId = null, envName = "", collectionName = "", unsaved = false, onSaveDraft, onDiscardDraft, runs = [], onSent, sendSignal = 0 }: RestRequestEditorProps) {
   const interpolate = (text: string): string =>
     text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key: string) => envVars[key] ?? "");
 
@@ -69,6 +81,7 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
   const [clipboardError, setClipboardError] = useState<string | null>(null);
   const [curlPasteFlash, setCurlPasteFlash] = useState<string | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
+  const urlMirrorRef = useRef<HTMLDivElement | null>(null);
 
   const patch = (p: Partial<RestRequestRecord>) => onChange({ ...request, ...p });
 
@@ -140,7 +153,8 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
         appendHistory({
           status: failure ? 0 : resp?.status ?? 0,
           elapsedMs: resp?.elapsedMs ?? 0, bodyBytes: resp?.bodyBytes ?? 0,
-          requestName: req.name, collectionId: req.collectionId,
+          requestName: isUnnamed(req.name) ? pathOf(req.url) || req.name : req.name, collectionId: req.collectionId,
+          requestId: req.id, envId, envName,
           snapshot: {
             method: req.method, url: req.url,
             headers: req.headers, queryParams: req.queryParams,
@@ -148,6 +162,7 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
             followRedirects: req.followRedirects, timeoutMs: req.timeoutMs,
           },
         });
+        onSentRef.current?.();
       }
     }
   };
@@ -162,6 +177,19 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
   // render's envVars. Latest-ref keeps keyboard sends on current env values.
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
+  const onSentRef = useRef(onSent);
+  onSentRef.current = onSent;
+  // 「再发一次」: the home page opens the request and asks for one normal send.
+  useEffect(() => { if (sendSignal > 0) void handleSendRef.current(); }, [sendSignal]);
+
+  // ---- Query params (same rows as headers) ----
+  const handleAddParam = () => patch({ queryParams: [...request.queryParams, { key: "", value: "", enabled: true }] });
+  const handleUpdateParam = (i: number, p: Partial<RestHeader>) =>
+    onChange({ ...request, queryParams: request.queryParams.map((q, j) => j === i ? { ...q, ...p } : q) });
+  const handleRemoveParam = (i: number) => onChange({ ...request, queryParams: request.queryParams.filter((_, j) => j !== i) });
+  const save = () => { if (unsaved) { onSaveDraft?.(); return; } setSavedFlash(true); window.setTimeout(() => setSavedFlash(false), 1200); };
+  const saveRef = useRef(save);
+  saveRef.current = save;
 
   // ---- Headers (matching client module style) ----
   const handleAddHeader = () => patch({ headers: [...request.headers, { key: "", value: "", enabled: true }] });
@@ -245,7 +273,7 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
       await writeClipboard(await buildCurl(requestRef.current));
       setCurlCopiedFlash(true); window.setTimeout(() => setCurlCopiedFlash(false), 1200);
     } catch (e) {
-      setClipboardError(`Clipboard write failed${e instanceof Error ? `: ${e.message}` : ""}`);
+      setClipboardError(`${rs("editor.clipboard_failed")}${e instanceof Error ? `: ${e.message}` : ""}`);
       window.setTimeout(() => setClipboardError(null), 3500);
     }
   };
@@ -253,7 +281,7 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
   // ---- Event listeners ----
   useEffect(() => {
     const onSend = () => { void handleSendRef.current(); };
-    const onSave = () => { setSavedFlash(true); window.setTimeout(() => setSavedFlash(false), 1200); };
+    const onSave = () => saveRef.current();
     const onFocusUrl = () => { const el = urlInputRef.current; if (el) { el.focus(); el.select(); } };
     const onEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && sendingRef.current) { e.stopPropagation(); handleCancel(); }
@@ -271,123 +299,103 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
   }, []);
 
   // ---- Render ----
+  const sectionHead = "flex items-center justify-between bg-muted/20 px-3 py-1.5";
+  const sectionLabel = "text-[11px] font-semibold text-muted-foreground";
   return (
-    <div className="flex flex-1 min-h-0 min-w-0 flex-col">
-      {/* Name + Save / Copy curl — h-9 aligns with sidebar search bar */}
-      <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
-        <Input value={request.name} onChange={(e) => patch({ name: e.target.value })}
-          placeholder="Request name"
-          className="h-7 max-w-md flex-1 border-transparent bg-transparent text-sm shadow-none hover:border-border focus:border-primary" />
-        <Button size="sm" variant="ghost" className={cn("ml-auto h-7 text-xs", savedFlash && "text-emerald-500")}
-          onClick={() => { setSavedFlash(true); window.setTimeout(() => setSavedFlash(false), 1200); }}
-          title="Save (⌘S)">
-          <Save className="mr-1 h-3 w-3" />{savedFlash ? "Saved" : "Save"}
-          <ChevronDown className="ml-1 h-3 w-3 opacity-60" />
-        </Button>
-        <Button size="sm" variant="ghost" className={cn("h-7 text-xs", curlCopiedFlash && "text-emerald-500")}
-          onClick={() => { void handleCopyCurl(); }} title="Copy as curl">
-          <Copy className="mr-1 h-3 w-3" />{curlCopiedFlash ? "Copied" : "Copy curl"}
-        </Button>
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3 max-md:p-2" data-testid="rest-open-request">
+      {/* Name, collection, 收藏, cURL, save */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <input value={request.name} onChange={(e) => patch({ name: e.target.value })} aria-label={rs("editor.request_name")} spellCheck={false}
+          style={{ width: `${nameWidthEm(request.name)}em` }}
+          className="h-8 min-w-[120px] max-w-[min(420px,100%)] rounded-control border border-transparent bg-transparent px-1.5 text-[16px] font-bold outline-none hover:border-border focus:border-ring" />
+        {isUnnamed(request.name) && <Tag className="h-[18px] px-1 text-[10.5px]">{rs("page.untitled")}</Tag>}
+        {isUnnamed(request.name) && pathOf(request.url) && (
+          <button type="button" className={ROW_BUTTON} onClick={() => patch({ name: pathOf(request.url) })} data-testid="rest-name-by-path">{rs("editor.name_by_path", { path: pathOf(request.url) })}</button>
+        )}
+        <span className="text-[12px] text-muted-foreground">{collectionName}</span>
+        {unsaved && <Tag tone="info">{rs("list.unsaved")}</Tag>}
+        <span className="flex-1" />
+        {!unsaved && (
+          <button type="button" className={cn(ICON_BUTTON, "h-8 w-8")} aria-pressed={!!request.favorite} aria-label={request.favorite ? rs("editor.unfavorite") : rs("editor.favorite")} title={request.favorite ? rs("editor.unfavorite") : rs("editor.favorite")}
+            onClick={() => patch({ favorite: request.favorite ? undefined : true })} data-testid="rest-favorite">
+            <Star className={cn("h-4 w-4", request.favorite && "fill-[var(--pg-ly-gold)] text-[var(--pg-ly-gold)]")} />
+          </button>
+        )}
+        <button type="button" className={cn(TEXT_BUTTON, "h-8", curlCopiedFlash && "text-emerald-500")} onClick={() => { void handleCopyCurl(); }} title={rs("editor.copy_as_curl")}>
+          <Copy />{curlCopiedFlash ? rs("editor.copied") : rs("auth.copy_curl")}
+        </button>
         {clipboardError && <span className="text-[10px] text-red-500" title={clipboardError}>⚠ {clipboardError}</span>}
       </div>
 
-      {/* URL bar — h-10 row matching sidebar rhythm */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
-        <Select value={request.method} onChange={(e) => patch({ method: e.target.value as RestMethod })}
-          options={METHOD_OPTIONS} className="h-8 w-24 shrink-0 font-mono text-xs font-semibold" />
-        <Input ref={urlInputRef} value={request.url} onChange={(e) => patch({ url: e.target.value })}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); } }}
-          onPaste={(e) => {
-            const text = e.clipboardData.getData("text") ?? "";
-            if (!text.trim().toLowerCase().startsWith("curl")) return;
-            e.preventDefault();
-            void (async () => {
-              const result = await applyCurlToRequest(text, request.collectionId);
-              if (!result) {
-                setCurlPasteFlash("Couldn't parse curl — pasted as URL.");
-                window.setTimeout(() => setCurlPasteFlash(null), 2500);
-                patch({ url: text }); return;
-              }
-              onChange({ ...request, ...result.patch });
-              const parts = ["Imported curl"];
-              if (result.parsedHeaderCount > 0) parts.push(`${result.parsedHeaderCount} header${result.parsedHeaderCount === 1 ? "" : "s"}`);
-              if (result.hasBody) parts.push("body");
-              if (result.promotedAuth) parts.push("auth (saved to keychain)");
-              setCurlPasteFlash(parts.join(" · ")); window.setTimeout(() => setCurlPasteFlash(null), 2500);
-            })();
-          }}
-          placeholder="Enter URL or paste curl" className="h-8 min-w-0 flex-1 font-mono text-sm" />
+      {/* URL bar: method in its colour, the URL with {{variables}} tinted behind a clear input */}
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex h-[38px] min-w-0 flex-1 items-center rounded-control border border-input bg-card focus-within:border-ring">
+          <Select value={request.method} onChange={(e) => patch({ method: e.target.value as RestMethod })} options={METHOD_OPTIONS}
+            className={cn("h-full w-[96px] shrink-0 border-r border-[var(--pg-ly-line-soft)] font-mono font-bold [&>button]:rounded-none [&>button]:border-0 [&>button]:text-[12.5px]", SELECT_TONE[METHOD_TONE[request.method]])} />
+          <div className="relative h-full min-w-0 flex-1">
+            <div ref={urlMirrorRef} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre px-2.5 font-mono text-[13px] leading-[36px]"><UrlText url={request.url} /></div>
+            <input ref={urlInputRef} value={request.url} onChange={(e) => patch({ url: e.target.value })} aria-label="URL" /* i18n-ignore: the same word in every language */
+              onScroll={(e) => { if (urlMirrorRef.current) urlMirrorRef.current.scrollLeft = e.currentTarget.scrollLeft; }}
+              onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void handleSend(); } }}
+              onPaste={(e) => {
+                const text = e.clipboardData.getData("text") ?? "";
+                if (!text.trim().toLowerCase().startsWith("curl")) return;
+                e.preventDefault();
+                void (async () => {
+                  const result = await applyCurlToRequest(text, request.collectionId);
+                  if (!result) {
+                    setCurlPasteFlash(rs("editor.curl_not_read"));
+                    window.setTimeout(() => setCurlPasteFlash(null), 2500);
+                    patch({ url: text }); return;
+                  }
+                  onChange({ ...request, ...result.patch });
+                  const parts = [rs("editor.curl_imported")];
+                  if (result.parsedHeaderCount > 0) parts.push(rs("editor.curl_headers", { count: result.parsedHeaderCount }));
+                  if (result.hasBody) parts.push(rs("editor.curl_body"));
+                  if (result.promotedAuth) parts.push(rs("editor.curl_auth"));
+                  setCurlPasteFlash(parts.join(" · ")); window.setTimeout(() => setCurlPasteFlash(null), 2500);
+                })();
+              }}
+              spellCheck={false} autoCapitalize="off" autoCorrect="off" data-testid="rest-url"
+              className="relative h-full w-full bg-transparent px-2.5 font-mono text-[13px] text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-foreground" />
+          </div>
+        </div>
         {sending ? (
-          <Button size="sm" variant="destructive" className="h-8 shrink-0 px-5 text-xs" onClick={handleCancel} title="Cancel request (Esc)">
-            <Square className="mr-1 h-3 w-3" />Cancel
-          </Button>
+          <button type="button" className={cn(PRIMARY_BUTTON, "h-[38px] bg-destructive hover:bg-destructive/90")} onClick={handleCancel} title={rs("editor.cancel_title")}><Square />{rs("common.cancel")}</button>
         ) : (
-          <Button size="sm" className="h-8 shrink-0 px-5 text-xs" onClick={handleSend} disabled={!request.url.trim()} title="Send (⌘↩)">
-            <Send className="mr-1 h-3 w-3" />Send
-            <ChevronDown className="ml-1 h-3 w-3 opacity-70" />
-          </Button>
+          <button type="button" className={cn(PRIMARY_BUTTON, "h-[38px] px-4")} onClick={() => { void handleSend(); }} disabled={!request.url.trim()} title={rs("editor.send_title")}>
+            <Send />{rs("editor.send")}<kbd className="rounded bg-white/20 px-1 font-sans text-[10.5px] max-md:hidden">⌘↵</kbd>
+          </button>
+        )}
+        <button type="button" className={cn(unsaved ? PRIMARY_BUTTON : TEXT_BUTTON, "h-[38px]", savedFlash && "text-emerald-500")} onClick={save} title={rs("editor.save_title")} data-testid="rest-save">
+          <Save /><span className="max-md:hidden">{savedFlash ? rs("editor.saved") : rs("editor.save")}</span>
+        </button>
+        {unsaved && onDiscardDraft && (
+          <button type="button" className={cn(TEXT_BUTTON, "h-[38px]")} onClick={onDiscardDraft} title={rs("editor.discard_title")} data-testid="rest-discard">{rs("editor.discard")}</button>
         )}
       </div>
       {curlPasteFlash && (
-        <div className="shrink-0 border-b border-border bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">{curlPasteFlash}</div>
+        <div className="shrink-0 rounded-control bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">{curlPasteFlash}</div>
       )}
 
-      {/* Request + Response split — matching client module (50/50 fixed) */}
-      <div className="flex flex-1 min-h-0 min-w-0">
-        {/* Left: Request — Headers + Body sections (matching gRPC client RequestPanel exactly) */}
-        <div className="flex w-1/2 min-h-0 min-w-0 flex-col overflow-hidden border-r border-border">
-          <div className="flex-1 flex flex-col min-h-0 overflow-auto">
-            {/* Headers — compact table style */}
-            <div className="border-b border-border">
-              <div className="flex items-center justify-between px-3 py-1.5 bg-muted/20">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Headers</span>
-                <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[10px]" onClick={handleAddHeader}>
-                  <Plus className="mr-1 h-3 w-3" />Add
-                </Button>
-              </div>
-              {request.headers.length > 0 && (
-                <div className="divide-y divide-border">
-                  {request.headers.map((h, i) => (
-                    <div key={i} className="flex items-center gap-1.5 px-3 py-1 group">
-                      <input type="checkbox" checked={h.enabled}
-                        onChange={(e) => handleUpdateHeader(i, { enabled: e.target.checked })}
-                        className="h-3.5 w-3.5 rounded border-border accent-primary shrink-0" />
-                      <input value={h.key}
-                        onChange={(e) => handleUpdateHeader(i, { key: e.target.value })}
-                        placeholder="Key" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-                        className="h-7 flex-1 min-w-0 bg-transparent font-mono text-xs px-1.5 rounded border border-transparent focus:border-border focus:outline-none" />
-                      <span className="text-muted-foreground/40 text-xs shrink-0">:</span>
-                      <input value={h.value}
-                        onChange={(e) => handleUpdateHeader(i, { value: e.target.value })}
-                        placeholder="Value" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-                        className="h-7 flex-[2] min-w-0 bg-transparent font-mono text-xs px-1.5 rounded border border-transparent focus:border-border focus:outline-none" />
-                      <button onClick={() => handleRemoveHeader(i)}
-                        className="opacity-0 group-hover:opacity-100 h-5 w-5 shrink-0 inline-flex items-center justify-center rounded hover:bg-destructive/10 transition-opacity">
-                        <X className="h-3 w-3 text-muted-foreground" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+      {/* Request and response: side by side when there is room, one above the other when not */}
+      <div className="grid shrink-0 grid-cols-1 gap-3 @[860px]:min-h-0 @[860px]:flex-1 @[860px]:shrink @[860px]:grid-cols-2" data-testid="rest-split">
+        <section className="pg-ly-sheet flex min-h-[440px] min-w-0 flex-col overflow-hidden @[860px]:min-h-[300px]" data-testid="rest-request">
+          <div className="flex shrink-0 items-center border-b border-[var(--pg-ly-line-soft)] px-3 py-2"><b className="text-[13px]">{rs("editor.request")}</b></div>
+          <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+            <KeyValueRows title={rs("editor.params")} rows={request.queryParams} onAdd={handleAddParam} onUpdate={handleUpdateParam} onRemove={handleRemoveParam} headClass={sectionHead} labelClass={sectionLabel} />
+            <KeyValueRows title={rs("editor.headers")} rows={request.headers} onAdd={handleAddHeader} onUpdate={handleUpdateHeader} onRemove={handleRemoveHeader} headClass={sectionHead} labelClass={sectionLabel} />
 
-            {/* Authorization — collapsible; restored after the simplify
-                refactor orphaned the panel while auth kept being sent */}
+            {/* Authorization — collapsible; the header always says whether a credential is set */}
             <div className="border-b border-border">
-              <button
-                type="button"
-                onClick={() => setAuthOpen((open) => !open)}
-                className="flex w-full items-center justify-between px-3 py-1.5 bg-muted/20"
-              >
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Authorization
+              <button type="button" onClick={() => setAuthOpen((open) => !open)} className={cn(sectionHead, "w-full")}>
+                <span className={sectionLabel}>
+                  {rs("editor.auth")}
                   {request.auth && request.auth.kind !== "none" && (
-                    <span className="ml-1.5 normal-case tracking-normal text-primary">· {request.auth.kind} 已配置</span>
+                    <span className="ml-1.5 text-primary">· {rs("editor.auth_configured", { kind: request.auth.kind })}</span>
                   )}
                 </span>
-                {authOpen
-                  ? <ChevronUp className="h-3 w-3 opacity-60" />
-                  : <ChevronDown className="h-3 w-3 opacity-60" />}
+                {authOpen ? <ChevronUp className="h-3 w-3 opacity-60" /> : <ChevronDown className="h-3 w-3 opacity-60" />}
               </button>
               {authOpen && (
                 <div className="px-3 py-2">
@@ -397,41 +405,24 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
             </div>
 
             {/* Body — JSON / key-value / raw text / binary (hex·base64) / none */}
-            <div className="flex-1 flex flex-col min-h-0">
-              <div className="flex items-center justify-between px-3 py-1.5 bg-muted/20 border-b border-border">
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Body</span>
+            <div className="flex min-h-[220px] flex-1 flex-col">
+              <div className={cn(sectionHead, "border-b border-border")}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={sectionLabel}>{rs("editor.body")}</span>
                   <div className="flex items-center gap-0.5 rounded border border-border p-0.5">
-                    {([["json", "JSON"], ["key-value", "键值对"], ["raw", "Raw"], ["binary", "Binary"], ["none", "None"]] as const).map(([m, label]) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => switchBodyMode(m)}
-                        className={cn(
-                          "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                          bodyMode === m
-                            ? "bg-primary text-primary-foreground"
-                            : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                        )}
-                      >
+                    {([["json", "JSON"], ["key-value", rs("editor.mode.key_value")], ["raw", rs("editor.mode.raw")], ["binary", rs("editor.mode.binary")], ["none", rs("editor.mode.none")]] as const).map(([m, label]) => (
+                      <button key={m} type="button" onClick={() => switchBodyMode(m)}
+                        className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors", bodyMode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
                         {label}
                       </button>
                     ))}
                   </div>
                   {bodyMode === "binary" && (
                     <div className="flex items-center gap-0.5 rounded border border-border p-0.5">
+                      {/* i18n-ignore: encodings */}
                       {(["hex", "base64", "utf8"] as const).map((enc) => (
-                        <button
-                          key={enc}
-                          type="button"
-                          onClick={() => setBinaryEncoding(enc)}
-                          className={cn(
-                            "rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors",
-                            binaryEncoding === enc
-                              ? "bg-primary text-primary-foreground"
-                              : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                          )}
-                        >
+                        <button key={enc} type="button" onClick={() => setBinaryEncoding(enc)}
+                          className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors", binaryEncoding === enc ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
                           {enc}
                         </button>
                       ))}
@@ -440,270 +431,78 @@ export function RestRequestEditor({ request, onChange, envVars = {} }: RestReque
                 </div>
                 {bodyMode === "json" && (
                   <div className="flex gap-0.5">
-                    <button className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-accent text-muted-foreground"
-                      onClick={handleFormatBody} title="Format JSON"><Braces className="h-3 w-3" /></button>
-                    <button className="h-5 w-5 inline-flex items-center justify-center rounded hover:bg-accent text-muted-foreground"
-                      onClick={() => onChange({ ...request, body: { mode: "json", content: "{}" } })} title="Reset"><RotateCcw className="h-3 w-3" /></button>
+                    <button type="button" className={cn(ICON_BUTTON, "h-5 w-5")} onClick={handleFormatBody} aria-label={rs("editor.format_json")} title={rs("editor.format_json")}><Braces className="h-3 w-3" /></button>
+                    <button type="button" className={cn(ICON_BUTTON, "h-5 w-5")} onClick={() => onChange({ ...request, body: { mode: "json", content: "{}" } })} aria-label={rs("editor.reset")} title={rs("editor.reset")}><RotateCcw className="h-3 w-3" /></button>
                   </div>
                 )}
               </div>
-              <div className="flex-1 min-h-0 w-full overflow-auto">
+              <div className="min-h-0 w-full flex-1 overflow-auto">
                 {bodyMode === "key-value" ? (
-                  <RestKeyValueBody
-                    fields={kvFields}
-                    onChange={(fields) => onChange({ ...request, body: { mode: "key-value", fields } })}
-                  />
+                  <RestKeyValueBody fields={kvFields} onChange={(fields) => onChange({ ...request, body: { mode: "key-value", fields } })} />
                 ) : bodyMode === "none" ? (
-                  <div className="flex h-full items-center justify-center p-4 text-[11px] text-muted-foreground">
-                    This request has no body.
-                  </div>
+                  <div className="flex h-full items-center justify-center p-4 text-[11px] text-muted-foreground">{rs("editor.no_body")}</div>
                 ) : bodyMode === "binary" ? (
-                  <textarea
-                    value={body?.mode === "binary" ? body.content : ""}
-                    onChange={(e) => setBinaryContent(e.target.value)}
-                    spellCheck={false}
-                    placeholder={
-                      binaryEncoding === "hex"
-                        ? "hex bytes, whitespace ok — e.g. 00 00 00 00 00"
-                        : binaryEncoding === "base64"
-                          ? "base64-encoded bytes"
-                          : "text sent as UTF-8 bytes"
-                    }
-                    className="h-full w-full resize-none bg-transparent px-3 py-2 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
-                  />
+                  // What the box takes is said above it, never inside it.
+                  <div className="flex h-full flex-col">
+                    <p className="shrink-0 px-3 pt-2 text-[11px] text-muted-foreground" id="rest-binary-hint">
+                      {binaryEncoding === "hex" ? rs("editor.hex_hint") : binaryEncoding === "base64" ? rs("editor.base64_hint") : rs("editor.utf8_hint")}
+                    </p>
+                    <textarea value={body?.mode === "binary" ? body.content : ""} onChange={(e) => setBinaryContent(e.target.value)} spellCheck={false} aria-describedby="rest-binary-hint"
+                      className="min-h-0 w-full flex-1 resize-none bg-transparent px-3 py-2 font-mono text-xs text-foreground outline-none" />
+                  </div>
                 ) : (
-                  <JsonEditor value={bodyContent} onChange={handleBodyChange} placeholder='{"key": "value"}' />
+                  <JsonEditor value={bodyContent} onChange={handleBodyChange} />
                 )}
               </div>
             </div>
           </div>
-        </div>
-
-        {/* Right: Response — fixed 50% width */}
-        <div className="flex w-1/2 min-h-0 min-w-0 flex-col overflow-hidden bg-card/10">
-          {response ? (
-            <ResponsePanel response={response} requestId={request.id} />
-          ) : sendError ? (
-            <ErrorResponsePanel error={sendError} url={request.url} />
-          ) : (
-            <ResponseEmptyState sending={sending} />
-          )}
-        </div>
+        </section>
+        <RestResponsePanel response={response} sendError={sendError} sending={sending} url={request.url} envName={envName} runs={runs} />
       </div>
     </div>
   );
 }
 
-// ---- Simplified response panel (matching gRPC client: no sub-tabs, just body) ----
-const RESPONSE_DISPLAY_CAP = 1_000_000;
+// The method's colour on the select's shown value (the kit's tone colours, written out for Tailwind to find).
+const SELECT_TONE: Record<LayerTone, string> = {
+  ok: "[&>button>span]:!text-[var(--pg-ly-ok-ink)]", warn: "[&>button>span]:!text-[var(--pg-ly-warn-ink)]", info: "[&>button>span]:!text-[var(--pg-ly-info)]",
+  violet: "[&>button>span]:!text-[var(--pg-ly-violet)]", bad: "[&>button>span]:!text-destructive", accent: "[&>button>span]:!text-[var(--pg-ly-accent-ink)]", neutral: "[&>button>span]:!text-muted-foreground",
+};
 
-// Dispatcher (no hooks): gRPC-Web responses get the dedicated lens; everything
-// else falls through to the normal body panel. Keeping this hook-free avoids a
-// conditional-hooks violation when a response changes type between renders.
-function ResponsePanel(props: { response: RestResponse; requestId: string }) {
-  if (isProtoLensResponse(props.response)) {
-    return <GrpcWebResponseView response={props.response} />;
-  }
-  return <RestBodyResponsePanel {...props} />;
+/** About how wide a name is, in em (CJK about 1, Latin about 0.6), so the collection name sits right after it. */
+function nameWidthEm(name: string): number {
+  return [...name].reduce((sum, ch) => sum + (ch.codePointAt(0)! > 0x2e80 ? 1.05 : 0.62), 1.4);
 }
 
-function RestBodyResponsePanel({ response }: { response: RestResponse; requestId: string }) {
-  const [showFullBody, setShowFullBody] = useState(false);
-  const [bodyCopied, setBodyCopied] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeMatch, setActiveMatch] = useState(0);
-
-  useEffect(() => { setShowFullBody(false); }, [response.body]);
-
-  const parsedBody = useMemo(() => parseJsonBody(response.body), [response.body]);
-  const prettyDisplay = useMemo(() => {
-    if (!parsedBody.ok || parsedBody.parsed === undefined) return response.body;
-    try { return JSON.stringify(parsedBody.parsed, null, 2); } catch { return response.body; }
-  }, [parsedBody, response.body]);
-
-  const display = !showFullBody && prettyDisplay.length > RESPONSE_DISPLAY_CAP
-    ? prettyDisplay.slice(0, RESPONSE_DISPLAY_CAP) : prettyDisplay;
-  const isDisplayTruncated = !showFullBody && prettyDisplay.length > RESPONSE_DISPLAY_CAP;
-
-  // Find-in-response — click 🔍 opens search
-  const handleToggleSearch = () => {
-    const el = bodyContainerRef.current;
-    if (el) {
-      const view = EditorView.findFromDOM(el);
-      if (view) {
-        // JSON response: use CodeMirror's built-in search panel
-        openSearchPanel(view);
-        return;
-      }
-    }
-    // non-JSON response: use our custom search bar with highlighting
-    setSearchOpen((o) => !o);
-  };
-
-  // Sync our search query to CodeMirror's search panel
-  const bodyContainerRef = useRef<HTMLDivElement | null>(null);
-
-  // Find-in-response for non-JSON (<pre>) responses
-  const displayLines = useMemo(() => display.split("\n"), [display]);
-  const searching = searchOpen && searchQuery.trim().length > 0;
-  const searchResult = useMemo(
-    () => computeResponseMatches(displayLines, searching ? searchQuery : ""),
-    [displayLines, searchQuery, searching],
-  );
-  const searchMatches = searchResult.flat;
-  const searchPerLine = searchResult.perLine;
-  useEffect(() => { setActiveMatch(0); }, [searchQuery, display]);
-  const goNextMatch = () => setActiveMatch((m) => searchMatches.length ? (m + 1) % searchMatches.length : 0);
-  const goPrevMatch = () => setActiveMatch((m) => searchMatches.length ? (m - 1 + searchMatches.length) % searchMatches.length : 0);
-
-  // Highlight & scroll to current match in <pre> element
-  const preRef = useRef<HTMLPreElement | null>(null);
-  const currentMatch = searchMatches[activeMatch];
-  useEffect(() => {
-    if (!currentMatch || !preRef.current) return;
-    const lineEl = preRef.current.querySelector(`[data-line="${currentMatch.line}"]`);
-    if (lineEl) lineEl.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [currentMatch]);
-
-  // Build highlighted HTML for <pre> when searching
-  const highlightedHtml = useMemo(() => {
-    if (!searching || !searchMatches.length) return null;
-    const highlightLine = (line: string, lineIdx: number): string => {
-      const matchesOnLine = searchPerLine.get(lineIdx);
-      if (!matchesOnLine || !matchesOnLine.length) return escapeHtml(line);
-      const ranges = [...matchesOnLine].sort((a, b) => a.start - b.start);
-      let result = "";
-      let pos = 0;
-      for (const r of ranges) {
-        result += escapeHtml(line.slice(pos, r.start));
-        const isActive = r.globalIndex === activeMatch;
-        result += `<mark class="${isActive ? "bg-amber-400 text-amber-950 dark:bg-amber-600 dark:text-white" : "bg-amber-500/20 text-inherit"} rounded-sm">${escapeHtml(line.slice(r.start, r.end))}</mark>`;
-        pos = r.end;
-      }
-      result += escapeHtml(line.slice(pos));
-      return result;
-    };
-    return displayLines.map((line, i) =>
-      `<span data-line="${i}">${highlightLine(line, i)}</span>`,
-    ).join("\n");
-  }, [displayLines, searching, searchPerLine, activeMatch]);
-
+/** Headers or params: key–value rows, left-aligned so keys and values line up (the owner's exception). */
+function KeyValueRows(props: { title: string; rows: RestHeader[]; onAdd(): void; onUpdate(i: number, p: Partial<RestHeader>): void; onRemove(i: number): void; headClass: string; labelClass: string }) {
   return (
-    <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden border-t border-border bg-background">
-      {/* Status row — matching gRPC client ResponsePanel */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2">
-        <span className={cn("rounded px-2 py-0.5 font-mono text-[11px] font-semibold", statusPill(response.status))}>
-          {response.status > 0 ? `${response.status}${statusText(response.status) ? ` ${statusText(response.status)}` : ""}` : "—"}
-        </span>
-        <span className="text-[11px] text-muted-foreground">{response.elapsedMs}ms</span>
-        <span className="text-[11px] text-muted-foreground">{formatBytes(response.bodyBytes)}</span>
-        {response.truncated && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">truncated</span>}
-        <div className="ml-auto flex items-center gap-1">
-          <button type="button" onClick={handleToggleSearch}
-            className={cn("rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground", searchOpen && "bg-accent text-accent-foreground")}
-            title="Find in response"><Search className="h-3 w-3" /></button>
-          <button type="button" onClick={async () => { try { await writeClipboard(response.body); setBodyCopied(true); window.setTimeout(() => setBodyCopied(false), 1200); } catch {} }}
-            className={cn("rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground", bodyCopied && "text-emerald-500")}
-            title="Copy response body"><Copy className="h-3 w-3" /></button>
-        </div>
+    <div className="border-b border-border">
+      <div className={props.headClass}>
+        <span className={props.labelClass}>{props.title}{props.rows.length > 0 && <span className="ml-1 font-normal">{props.rows.length}</span>}</span>
+        <button type="button" className="inline-flex h-5 items-center rounded px-1.5 text-[10px] font-medium hover:bg-accent" onClick={props.onAdd}>
+          <Plus className="mr-1 h-3 w-3" />{rs("editor.add")}
+        </button>
       </div>
-      {/* Find-in-response search bar — matching gRPC client */}
-      {searchOpen && (
-        <div className="flex items-center gap-2 border-b border-border bg-muted/10 px-4 py-1.5">
-          <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input autoFocus value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") { e.preventDefault(); if (e.shiftKey) goPrevMatch(); else goNextMatch(); }
-              else if (e.key === "Escape") { e.preventDefault(); setSearchOpen(false); }
-            }}
-            placeholder="Find in response…" spellCheck={false} autoComplete="off"
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-background px-2 text-[11px] outline-none focus:ring-1 focus:ring-primary/40" />
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
-            {searchMatches.length ? `${Math.min(activeMatch + 1, searchMatches.length)}/${searchMatches.length}` : searchQuery.trim() ? "0/0" : ""}
-          </span>
-          <button type="button" onClick={goPrevMatch} disabled={!searchMatches.length}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-            title="Previous match (Shift+Enter)"><ChevronUp className="h-3.5 w-3.5" /></button>
-          <button type="button" onClick={goNextMatch} disabled={!searchMatches.length}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-            title="Next match (Enter)"><ChevronDown className="h-3.5 w-3.5" /></button>
-        </div>
-      )}
-      {/* Response body */}
-      <div ref={bodyContainerRef} className="flex flex-1 min-h-0 min-w-0 overflow-hidden p-3">
-        <div className="flex w-full min-w-0 max-w-full flex-1 min-h-0 overflow-hidden rounded border border-border/60 bg-background">
-          {parsedBody.ok
-            ? <JsonEditor value={display} onChange={() => {}} readOnly />
-            : highlightedHtml
-              ? <pre ref={preRef} className="h-full w-full overflow-auto p-2 font-mono text-[11px] leading-relaxed text-foreground/90" dangerouslySetInnerHTML={{ __html: highlightedHtml }} />
-              : <pre ref={preRef} className="h-full w-full overflow-auto p-2 font-mono text-[11px] leading-relaxed text-foreground/90">{display}</pre>}
-        </div>
-      </div>
-      {isDisplayTruncated && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-border px-3 py-1 text-[10px] text-muted-foreground">
-          <span>Showing first {(RESPONSE_DISPLAY_CAP / 1024).toFixed(0)} KB of {formatBytes(prettyDisplay.length)}</span>
-          <button type="button" onClick={() => setShowFullBody(true)} className="rounded border border-border px-2 py-0.5 text-foreground hover:bg-accent">Show full</button>
+      {props.rows.length > 0 && (
+        <div className="divide-y divide-border text-left">
+          {props.rows.map((h, i) => (
+            <div key={i} className="group flex items-center gap-1.5 px-3 py-1">
+              <input type="checkbox" checked={h.enabled} aria-label={rs("editor.row_on")} onChange={(e) => props.onUpdate(i, { enabled: e.target.checked })}
+                className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary" />
+              <input value={h.key} onChange={(e) => props.onUpdate(i, { key: e.target.value })} aria-label={rs("editor.key")} autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                className="h-7 min-w-0 flex-1 rounded border border-transparent bg-transparent px-1.5 font-mono text-xs focus:border-border focus:outline-none" />
+              <span className="shrink-0 text-xs text-muted-foreground/40">:</span>
+              <input value={h.value} onChange={(e) => props.onUpdate(i, { value: e.target.value })} aria-label={rs("common.value")} autoCorrect="off" autoCapitalize="off" spellCheck={false}
+                className="h-7 min-w-0 flex-[2] rounded border border-transparent bg-transparent px-1.5 font-mono text-xs focus:border-border focus:outline-none" />
+              <button type="button" onClick={() => props.onRemove(i)} aria-label={rs("editor.remove_row")}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-destructive/10 focus-visible:opacity-100 group-hover:opacity-100">
+                <X className="h-3 w-3 text-muted-foreground" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>
   );
-}
-
-function ResponseEmptyState({ sending }: { sending: boolean }) {
-  if (sending) return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
-      <p className="text-xs">Sending request…</p><p className="text-[10px]">Press Esc to cancel</p>
-    </div>
-  );
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center text-muted-foreground">
-      <div className="flex h-12 w-12 items-center justify-center rounded-full border border-dashed border-border"><Copy className="h-5 w-5 opacity-40" /></div>
-      <p className="text-sm text-foreground/80">Response will appear here</p>
-      <p className="text-[10px]">Fill in the URL and click Send.</p>
-    </div>
-  );
-}
-
-function ErrorResponsePanel({ error, url }: { error: string; url: string }) {
-  let kind = "Error", message = error;
-  try { const p = JSON.parse(error) as { kind?: string; message?: string }; if (p.kind) kind = p.kind; if (p.message) message = p.message; } catch {}
-  return (
-    <div className="flex flex-1 min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border/60 px-3 py-1.5 text-[11px]">
-        <span className="rounded bg-red-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-red-600 dark:text-red-400">{kind.toUpperCase()}</span>
-        <span className="text-muted-foreground">Request failed</span>
-      </div>
-      <div className="space-y-2 p-3">
-        <div><p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Message</p><p className="mt-1 font-mono text-[11px] text-red-600 dark:text-red-400">{message}</p></div>
-        <div><p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">URL attempted</p><p className="mt-1 break-all font-mono text-[11px] text-foreground/80">{url || "(empty)"}</p></div>
-      </div>
-    </div>
-  );
-}
-
-// ---- Helpers ----
-function statusPill(status: number): string {
-  if (status === 0) return "bg-muted text-muted-foreground";
-  if (status >= 200 && status < 300) return "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400";
-  if (status >= 300 && status < 400) return "bg-amber-500/15 text-amber-600 dark:text-amber-400";
-  return "bg-red-500/15 text-red-600 dark:text-red-400";
-}
-function statusText(status: number): string {
-  const m: Record<number, string> = { 200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 409: "Conflict", 422: "Unprocessable", 429: "Too Many Requests", 500: "Server Error", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout" };
-  return m[status] ?? "";
-}
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }

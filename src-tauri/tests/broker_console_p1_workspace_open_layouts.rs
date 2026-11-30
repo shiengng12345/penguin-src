@@ -123,6 +123,8 @@ async fn a_loaded_non_persistent_topic_opens_from_its_own_lists() {
         requests,
         [
             "GET /admin/v2/broker-stats/topics",
+            // How many brokers the snapshot must cover.
+            "GET /admin/v2/clusters",
             "GET /admin/v2/namespaces/public/p1/inactiveTopicPolicies",
             "GET /admin/v2/non-persistent/public/p1",
             "GET /admin/v2/non-persistent/public/p1/partitioned",

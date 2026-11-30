@@ -1,5 +1,7 @@
 # Penguin Pulsar Panel —— 当前进度与路线
 
+> **2026-11-23 已退役：** 旧 Broker 标签页 UI（`src/components/broker`）与 Phase E 原生测量 harness（`phase-e-native-harness` feature、`broker:phase-e:*` 脚本、`tests/broker-phase-e-*`、`e2e/phase-e-*`、根 Playwright 套件）已删除，只保留新 Broker（`src/workbench/broker`）。下文 Phase E 内容及其链接的计划/评审文档仅为历史记录，其中的命令已不可运行。
+
 > 当前进度：2026-10-13 · feat/broker-module · 旧版Tauri penguin-app；Swift迁移非前置，CC忽略。
 >
 > 全部剩余目标active；R7长跑/R8 Windows由用户明确豁免；E0 CLOSED / E1–E3 IN PROGRESS / CONDITIONAL GO。百分比按列明测试/验收项覆盖，不是工作量估算，不能相加。

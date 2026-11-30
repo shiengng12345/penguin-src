@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicegram/nicegram-web/refs/heads/main/nicegram-schemas/tauri-v2/tauri.conf.json",
   "productName": "Penguin",
-  "version": "1.16.0",
+  "version": "2.0.0",
   "identifier": "com.pengvi.app",
   "build": {
     "frontendDist": "../dist",
@@ -24,7 +24,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' asset: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://www.google.com https://raw.githubusercontent.com; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' asset: data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://www.google.com https://raw.githubusercontent.com; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
     }
   },
   "bundle": {
@@ -45,7 +45,6 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "../.penguin.config.json",
       "../packages/mcp/bundle/package.json",
       "../packages/mcp/bundle/dist/**/*",
       "../packages/knowledge-cli/bundle/**/*"
@@ -57,6 +56,13 @@
       "endpoints": [
         "https://github.com/shiengng12345/penguin/releases/latest/download/latest.json"
       ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "penguin"
+        ]
+      }
     }
   }
 }

@@ -90,3 +90,14 @@ fn a_delete_that_fails_part_way_still_ends_the_connections_sessions() {
     assert!(!registry.is_opened(&deleted, "c1", 1, T));
     assert!(registry.has_session(&other, "c2", 1));
 }
+
+#[test]
+fn a_delete_takes_the_connections_site_binding_with_it() {
+    let conn = memory_db();
+    store::upsert_connection(&conn, &row("c1")).unwrap();
+    conn.execute("INSERT INTO site_pulsars (connection_id, site_key, env) VALUES ('c1', 'CP', 'QAT')", []).unwrap();
+
+    delete_row_ending_sessions(&conn, &TopicSessionRegistry::new(), "c1").unwrap();
+
+    assert_eq!(crate::sites::pulsar_place(&conn, "c1"), None, "a connection saved later as c1 must not inherit it");
+}

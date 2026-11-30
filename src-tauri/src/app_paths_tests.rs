@@ -118,7 +118,6 @@ fn application_home_environment_fails_closed_or_preserves_product_mode() {
     const ROOT: &str = "BROKER_PHASE_E_NATIVE_FIXTURE_ROOT";
     if std::env::var_os(CHILD).is_some() {
         let owned = cfg!(any(
-            feature = "phase-e-native-harness",
             feature = "owned-fixture-db"
         )) || std::env::var_os(ROOT).is_some();
         if owned {
@@ -127,11 +126,9 @@ fn application_home_environment_fails_closed_or_preserves_product_mode() {
             assert!(crate::app_paths::read_owned_configuration().is_err());
             assert!(crate::app_paths::keychain_service("penguin-rest").is_err());
         } else {
-            assert_eq!(crate::app_paths::home_dir(), dirs::home_dir());
-            assert_eq!(
-                crate::app_paths::home_environment(),
-                std::env::var_os("HOME")
-            );
+            let test_home = crate::app_paths::test_home();
+            assert_eq!(crate::app_paths::home_dir(), Some(test_home.clone()));
+            assert_eq!(crate::app_paths::home_environment(), Some(test_home.into_os_string()));
             assert_eq!(
                 crate::app_paths::keychain_service("penguin-rest"),
                 Ok("penguin-rest".into())
@@ -328,4 +325,32 @@ fn database_sidecar_aliases_also_block_owned_home_resolution() {
     assert!(owned_home_at(root.path()).is_err());
     assert!(!root.path().join("home").exists());
     assert_eq!(fs::read(&canary).unwrap(), b"outside unchanged");
+}
+
+// The owner's real database was once rewritten by a plain `cargo test`. Without an owned fixture root, every
+// test-build `~/.penguin` path must land in the per-process temp home, never under the real home.
+#[test]
+fn test_builds_never_resolve_the_real_penguin_folder() {
+    const CHILD: &str = "PENGUIN_TEST_HOME_GUARD_CHILD";
+    const ROOT: &str = "BROKER_PHASE_E_NATIVE_FIXTURE_ROOT";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "app_paths_tests::test_builds_never_resolve_the_real_penguin_folder", "--nocapture"])
+            .env(CHILD, "1")
+            .env_remove(ROOT)
+            // A plain `cargo test` from the owner's shell: HOME is the real home.
+            .env("HOME", crate::app_paths::real_home().unwrap())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let real = dirs::home_dir().unwrap().join(".penguin");
+    let home = crate::app_paths::home_dir().unwrap();
+    let db = crate::db::product_db_path().unwrap();
+    assert!(home.starts_with(std::env::temp_dir()), "{}", home.display());
+    for path in [&home, &db, &PathBuf::from(crate::app_paths::home_environment().unwrap())] {
+        assert!(!path.starts_with(&real), "{} is under the real ~/.penguin", path.display());
+    }
+    assert!(std::panic::catch_unwind(|| crate::app_paths::assert_not_real_penguin(&real.join("penguin.sqlite3"))).is_err());
 }

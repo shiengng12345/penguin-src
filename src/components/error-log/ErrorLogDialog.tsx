@@ -14,6 +14,7 @@ import {
   Square,
   Trash2,
   X,
+  Search,
 } from "lucide-react";
 import {
   Dialog,
@@ -300,16 +301,20 @@ export function ErrorLogDialog({ open, onClose }: ErrorLogDialogProps) {
             onChange={(v) => setSeverityFilter(v as SeverityFilter)}
           />
           <div className="ml-auto flex items-center gap-2">
-            <input
-              ref={searchRef}
-              type="search"
-              value={rawSearch}
-              onChange={(e) => setRawSearch(e.target.value)}
-              placeholder="Fuzzy search message, scope, details…"
-              className="h-8 w-72 rounded border border-border bg-background px-2 text-xs"
-              spellCheck={false}
-              autoComplete="off"
-            />
+            {/* No hint text inside the box: the magnifier says what it is. */}
+            <label className="relative block">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={searchRef}
+                type="search"
+                aria-label="Search the log" // i18n-ignore: this dialog is in English throughout
+                value={rawSearch}
+                onChange={(e) => setRawSearch(e.target.value)}
+                className="h-8 w-72 rounded border border-border bg-background pl-7 pr-2 text-xs"
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </label>
           </div>
         </div>
 

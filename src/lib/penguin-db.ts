@@ -1,10 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { HistoryEntry, SavedRequest } from "./store";
 
-let databaseUnavailable = false;
-
+// No session-wide "database unavailable" latch: the sign-in gate refuses most commands until Lark login (store.ts
+// reads saved requests and history at start), and a latch set by that refusal silently dropped every later app-value
+// write of the session, the onboarding markers included. Each call now fails on its own and returns its fallback.
 function shouldSkipDatabase(): boolean {
-  return databaseUnavailable || typeof window === "undefined";
+  return typeof window === "undefined";
 }
 
 export async function persistSavedRequest(entry: SavedRequest): Promise<void> {
@@ -12,7 +13,7 @@ export async function persistSavedRequest(entry: SavedRequest): Promise<void> {
   try {
     await invoke("db_upsert_saved_request", { entry });
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -20,7 +21,6 @@ export async function persistSavedRequests(entries: SavedRequest[]): Promise<voi
   if (shouldSkipDatabase()) return;
   for (const entry of entries) {
     await persistSavedRequest(entry);
-    if (databaseUnavailable) return;
   }
 }
 
@@ -29,7 +29,6 @@ export async function loadSavedRequestsFromDatabase(): Promise<SavedRequest[]> {
   try {
     return await invoke<SavedRequest[]>("db_list_saved_requests");
   } catch {
-    databaseUnavailable = true;
     return [];
   }
 }
@@ -39,7 +38,7 @@ export async function deleteSavedRequestFromDatabase(id: string): Promise<void> 
   try {
     await invoke("db_delete_saved_request", { id });
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -52,7 +51,6 @@ export async function setAppValueInDatabase(
     await invoke("db_set_app_value", { key, value });
     return true;
   } catch {
-    databaseUnavailable = true;
     return false;
   }
 }
@@ -62,7 +60,6 @@ export async function getAppValueFromDatabase(key: string): Promise<string | nul
   try {
     return await invoke<string | null>("db_get_app_value", { key });
   } catch {
-    databaseUnavailable = true;
     return null;
   }
 }
@@ -72,7 +69,6 @@ export async function loadAppValuesFromDatabase(): Promise<Record<string, string
   try {
     return await invoke<Record<string, string>>("db_list_app_values");
   } catch {
-    databaseUnavailable = true;
     return {};
   }
 }
@@ -83,7 +79,6 @@ export async function deleteAppValueFromDatabase(key: string): Promise<boolean> 
     await invoke("db_delete_app_value", { key });
     return true;
   } catch {
-    databaseUnavailable = true;
     return false;
   }
 }
@@ -96,7 +91,7 @@ export async function renameSavedRequestInDatabase(
   try {
     await invoke("db_rename_saved_request", { id, name });
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -112,7 +107,7 @@ export async function putHistoryEntryInDatabase(
   try {
     await invoke("db_put_history_entry", { entry, maxSize });
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -129,7 +124,6 @@ export async function listHistoryFromDatabase(
       query: query ?? null,
     });
   } catch {
-    databaseUnavailable = true;
     return [];
   }
 }
@@ -139,7 +133,6 @@ export async function countHistoryInDatabase(): Promise<number> {
   try {
     return await invoke<number>("db_count_history");
   } catch {
-    databaseUnavailable = true;
     return 0;
   }
 }
@@ -149,7 +142,7 @@ export async function clearHistoryInDatabase(): Promise<void> {
   try {
     await invoke("db_clear_history");
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -185,7 +178,7 @@ export async function recordErrorLog(entry: {
       details: entry.details ?? null,
     });
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }
 
@@ -194,7 +187,6 @@ export async function listErrorLogFromDatabase(): Promise<ErrorLogEntry[]> {
   try {
     return await invoke<ErrorLogEntry[]>("db_list_error_log");
   } catch {
-    databaseUnavailable = true;
     return [];
   }
 }
@@ -204,7 +196,6 @@ export async function countErrorLogSince(since: number): Promise<number> {
   try {
     return await invoke<number>("db_count_error_log_since", { since });
   } catch {
-    databaseUnavailable = true;
     return 0;
   }
 }
@@ -214,6 +205,6 @@ export async function clearErrorLogInDatabase(): Promise<void> {
   try {
     await invoke("db_clear_error_log");
   } catch {
-    databaseUnavailable = true;
+    // Refused or failed: nothing saved.
   }
 }

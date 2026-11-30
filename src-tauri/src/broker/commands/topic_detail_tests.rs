@@ -815,3 +815,116 @@ async fn b1_auth_and_forbidden_errors_map_without_becoming_unknown() {
         assert_eq!(observe.namespace_retention.status, expected);
     }
 }
+
+/// A broker whose `orders` in `domain` is partitioned, both partitions listed and loaded; its
+/// `partitioned-stats` answers `stats`. The detail read of it, and every request it sent.
+async fn partitioned_detail(
+    domain: &'static str,
+    stats: serde_json::Value,
+) -> (ResultEnvelope<TopicDetailDto>, Vec<String>) {
+    use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
+    use crate::ops::http::mock::{serve, Resp};
+    use serde_json::json;
+    let name = |short: &str| format!("{domain}://public/default/{short}");
+    let partitions = [name("orders-partition-0"), name("orders-partition-1")];
+    let loaded: serde_json::Map<String, serde_json::Value> =
+        partitions.iter().map(|p| (p.clone(), json!({}))).collect();
+    let snapshot = json!({ "public/default": { "0x00000000_0xffffffff": { domain: loaded } } });
+    let (lists, parents) = (json!(partitions), json!([name("orders")]));
+    let base = format!("/admin/v2/{domain}/public/default");
+    let broker = serve(move |req| {
+        let path = req.path.split('?').next().unwrap_or_default();
+        match path.strip_prefix(base.as_str()) {
+            Some("") => Resp::json(200, lists.clone()),
+            Some("/partitioned") => Resp::json(200, parents.clone()),
+            Some("/orders/partitioned-stats") => Resp::json(200, stats.clone()),
+            _ if path == "/admin/v2/broker-stats/topics" => Resp::json(200, snapshot.clone()),
+            _ => Resp::json(404, json!({ "reason": "not part of the fixture" })),
+        }
+    })
+    .await;
+    let admin = PulsarAdminRest::new(broker.url.clone(), 2_000, true, None).expect("adapter");
+    let topic = observe_topic(domain == "persistent");
+    let envelope =
+        read_topic_detail(&admin, &topic, None, &TopicObserveRequestDto::default()).await;
+    let sent = broker.requests().into_iter().map(|req| req.path).collect();
+    (envelope, sent)
+}
+
+/// Pulsar leaves a partition whose read failed out of `partitions` and out of the aggregate
+/// alike: with fewer answered than the topic has, or either count unknown, "stats" and the
+/// findings drawn from it are lower bounds, and the detail says so (the queue view's rule).
+#[tokio::test]
+async fn a_partitioned_detail_says_its_totals_are_lower_bounds_when_a_partition_did_not_answer() {
+    use serde_json::json;
+    let entry = json!({ "subscriptions": {} });
+    let p = |index: u32| format!("persistent://public/default/orders-partition-{index}");
+    let cases = [
+        (
+            json!({ "metadata": { "partitions": 2 }, "subscriptions": {}, "partitions": { p(0): entry, p(1): entry } }),
+            None,
+        ),
+        (
+            json!({ "metadata": { "partitions": 2 }, "subscriptions": {}, "partitions": { p(0): entry } }),
+            Some("only 1 of 2 partitions answered"),
+        ),
+        (
+            json!({ "subscriptions": {}, "partitions": { p(0): entry } }),
+            Some("how many of its partitions answered is unknown"),
+        ),
+    ];
+    for (stats, answered) in cases {
+        let (envelope, _) = partitioned_detail("persistent", stats).await;
+        assert!(envelope.error.is_none(), "{:?}", envelope.error);
+        let lower = envelope
+            .warnings
+            .iter()
+            .find(|w| w.contains("lower bounds"));
+        let expected = answered.map(|answered| {
+            format!(
+                "topic \"persistent://public/default/orders\": {answered}: \"stats\" and its \
+                 findings are lower bounds"
+            )
+        });
+        assert_eq!(lower, expected.as_ref(), "{:?}", envelope.warnings);
+    }
+}
+
+/// The detail reads a partitioned topic per partition, which Penguin registers only for
+/// persistent topics: a non-persistent one is refused as not supported here, in plain words,
+/// before any read of it.
+#[tokio::test]
+async fn a_non_persistent_partitioned_detail_is_refused_before_any_read_of_it() {
+    let (envelope, sent) =
+        partitioned_detail("non-persistent", serde_json::json!({ "subscriptions": {} })).await;
+    let error = envelope.error.expect("refused");
+    assert_eq!(
+        error.code,
+        BrokerErrorCode::NotSupportedHere,
+        "{}",
+        error.message
+    );
+    assert!(
+        error.message.starts_with(
+            "topic \"non-persistent://public/default/orders\" is partitioned and non-persistent:"
+        ),
+        "{}",
+        error.message
+    );
+    assert!(
+        !sent.iter().any(|path| path.contains("/default/orders/")),
+        "{sent:?}"
+    );
+}
+
+
+/// UAT 2026-11-29: an empty retention / TTL answer (null) is said as not set on the namespace, the broker default.
+#[test]
+fn an_unset_namespace_policy_says_the_broker_default_applies() {
+    let dto = super::parse_namespace_policy(&serde_json::Value::Null, super::NamespacePolicyKind::Retention).unwrap();
+    let v = serde_json::to_value(&dto).unwrap();
+    assert_eq!(v["set"], serde_json::json!(false), "{v}");
+    assert!(v["zh"].as_str().unwrap().contains("没有单独设置"), "{v}");
+    let set = serde_json::to_value(super::parse_namespace_policy(&serde_json::json!({ "retentionTimeInMinutes": 60 }), super::NamespacePolicyKind::Retention).unwrap()).unwrap();
+    assert_eq!((set["set"].clone(), set.get("zh")), (serde_json::json!(true), None), "{set}");
+}

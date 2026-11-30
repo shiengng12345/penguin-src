@@ -25,7 +25,15 @@ function processIdentity(pid) {
   return { pid: Number(match[1]), ppid: Number(match[2]), pgid: Number(match[3]), startIdentity: match[4] };
 }
 
-async function waitUntil(predicate, message, timeoutMs = 3_000) {
+// Measured with 16 busy loops on 8 cores: a launcher needs up to ~3 s to start its runtime, and up to ~3.3 s
+// to finish proof-based cleanup after SIGTERM, because every `ps -axo` snapshot it takes slows from ~10 ms
+// to 100-230 ms. These deadlines are liveness bounds, not the grace window under test.
+const STARTUP_DEADLINE_MS = 10_000;
+// Must stay below the launcher's 7_500 ms default grace, so a test that configures a short grace still
+// fails if the launcher ignored it and waited out the default.
+const FORCED_EXIT_DEADLINE_MS = 6_000;
+
+async function waitUntil(predicate, message, timeoutMs = STARTUP_DEADLINE_MS) {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {
     if (Date.now() >= deadline) throw new Error(message);
@@ -33,7 +41,7 @@ async function waitUntil(predicate, message, timeoutMs = 3_000) {
   }
 }
 
-async function waitForExit(child, message, timeoutMs = 3_000) {
+async function waitForExit(child, message, timeoutMs = FORCED_EXIT_DEADLINE_MS) {
   if (child.exitCode !== null || child.signalCode !== null) return;
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
@@ -94,23 +102,16 @@ while :; do sleep 0.1; done
     env: { ...process.env, PENGUIN_RUNTIME_ROOT: runtimes },
     stdio: ["ignore", "ignore", "ignore"],
   });
-  const waitUntil = async (predicate, timeoutMs = 2_000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() >= deadline) throw new Error("timed out waiting for launcher lifecycle evidence");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  };
   try {
-    await waitUntil(() => existsSync(readyFile));
+    await waitUntil(() => existsSync(readyFile), "MCP runtime never became ready");
     const runtimePid = Number(readFileSync(readyFile, "utf8"));
     assert.ok(Number.isInteger(runtimePid) && runtimePid > 1);
     const launcherExit = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("launcher did not exit after forwarding SIGTERM")), 2_000);
+      const timer = setTimeout(() => reject(new Error("launcher did not exit after forwarding SIGTERM")), 10_000);
       launcher.once("exit", (code) => { clearTimeout(timer); resolve(code); });
     });
     launcher.kill("SIGTERM");
-    await waitUntil(() => existsSync(termFile));
+    await waitUntil(() => existsSync(termFile), "MCP runtime never received the forwarded SIGTERM");
     await launcherExit;
     assert.equal(readFileSync(termFile, "utf8"), "terminated");
     assert.throws(() => process.kill(runtimePid, 0), /ESRCH/);
@@ -138,25 +139,18 @@ while :; do sleep 0.1; done
   let launcherStderr = "";
   launcher.stdout.on("data", (chunk) => { launcherStdout += chunk; });
   launcher.stderr.on("data", (chunk) => { launcherStderr += chunk; });
-  const waitUntil = async (predicate, timeoutMs = 2_000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() >= deadline) throw new Error("timed out waiting for CLI launcher lifecycle evidence");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  };
   let runtimePid = null;
   try {
-    await waitUntil(() => existsSync(readyFile) || launcher.exitCode !== null);
+    await waitUntil(() => existsSync(readyFile) || launcher.exitCode !== null, "CLI runtime never became ready");
     assert.equal(existsSync(readyFile), true, `${launcherStdout}\n${launcherStderr}`);
     runtimePid = Number(readFileSync(readyFile, "utf8"));
     assert.ok(Number.isInteger(runtimePid) && runtimePid > 1);
     const launcherExit = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CLI launcher did not exit after forwarding SIGTERM")), 2_000);
+      const timer = setTimeout(() => reject(new Error("CLI launcher did not exit after forwarding SIGTERM")), 10_000);
       launcher.once("exit", (code) => { clearTimeout(timer); resolve(code); });
     });
     launcher.kill("SIGTERM");
-    await waitUntil(() => existsSync(termFile));
+    await waitUntil(() => existsSync(termFile), "CLI runtime never received the forwarded SIGTERM");
     await launcherExit;
     assert.equal(readFileSync(termFile, "utf8"), "terminated");
     assert.throws(() => process.kill(runtimePid, 0), /ESRCH/);
@@ -186,19 +180,12 @@ while :; do sleep 0.1; done
     },
     stdio: ["ignore", "ignore", "ignore"],
   });
-  const waitUntil = async (predicate, timeoutMs = 2_000) => {
-    const deadline = Date.now() + timeoutMs;
-    while (!predicate()) {
-      if (Date.now() >= deadline) throw new Error("timed out waiting for forced CLI launcher cleanup");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  };
   let runtimePid = null;
   try {
-    await waitUntil(() => existsSync(readyFile));
+    await waitUntil(() => existsSync(readyFile), "CLI runtime never became ready for forced cleanup");
     runtimePid = Number(readFileSync(readyFile, "utf8"));
     const launcherExit = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("CLI launcher did not force-terminate its child")), 2_000);
+      const timer = setTimeout(() => reject(new Error("CLI launcher did not force-terminate its child")), FORCED_EXIT_DEADLINE_MS);
       launcher.once("exit", (code) => { clearTimeout(timer); resolve(code); });
     });
     launcher.kill("SIGTERM");
@@ -206,6 +193,8 @@ while :; do sleep 0.1; done
     assert.throws(() => process.kill(runtimePid, 0), /ESRCH/);
   } finally {
     if (launcher.exitCode === null) launcher.kill("SIGKILL");
+    // The runtime is detached and ignores TERM: never leave it spinning for the rest of the suite.
+    if (runtimePid == null && existsSync(readyFile)) runtimePid = Number(readFileSync(readyFile, "utf8"));
     if (runtimePid != null) {
       try { process.kill(runtimePid, "SIGKILL"); } catch { /* already gone */ }
     }
@@ -239,6 +228,7 @@ while :; do sleep 0.1; done
     await waitUntil(() => !pidIsAlive(runtimePid), "ignored-TERM MCP runtime survived launcher exit");
   } finally {
     if (launcher.exitCode === null) launcher.kill("SIGKILL");
+    if (runtimePid == null && existsSync(readyFile)) runtimePid = Number(readFileSync(readyFile, "utf8"));
     if (runtimePid != null && pidIsAlive(runtimePid)) process.kill(runtimePid, "SIGKILL");
   }
 });
@@ -582,7 +572,7 @@ for (const [name, launcherPath] of [["CLI", cliLauncher], ["MCP", mcpLauncher]])
       let stderr = "";
       launcher.stderr.on("data", (chunk) => { stderr += chunk; });
       try {
-        await waitForExit(launcher, `${name} did not handle immediate ${signal}`, 3_000);
+        await waitForExit(launcher, `${name} did not handle immediate ${signal}`);
         assert.equal(existsSync(started), true, `${name} runtime was never spawned: ${stderr}`);
         assert.equal(existsSync(terminated), true, `${name} queued ${signal} was not forwarded after boundary setup: ${stderr}`);
       } finally {
@@ -654,7 +644,7 @@ for (const [name, launcherPath] of [["CLI", cliLauncher], ["MCP", mcpLauncher]])
       await waitUntil(() => existsSync(ready), `${name} forged-registry runtime never started`);
       runtimePid = Number(readFileSync(runtimePidFile, "utf8"));
       launcher.kill("SIGTERM");
-      await waitForExit(launcher, `${name} launcher did not report forged registry`, 3_000);
+      await waitForExit(launcher, `${name} launcher did not report forged registry`);
       assert.notEqual(launcher.exitCode, 0);
       assert.match(stderr, /CLEANUP_UNPROVEN|OWNERSHIP_HANDOFF_UNPROVEN/);
       assert.equal(existsSync(runtimeSignaled), false, "cleanup-unproven must be decided before any termination signal");

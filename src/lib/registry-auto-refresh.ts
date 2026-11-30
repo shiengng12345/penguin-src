@@ -1,20 +1,13 @@
-// The strict gate for registry auto-refresh. Background polling (and the green
-// toggle actually doing anything) is allowed ONLY when all three hold:
-//   - enabled:        the user's persisted toggle is on
-//   - devModeEnabled:  developer mode is on
-//   - hasValidToken:   a valid admin / super-admin dev token is present
-// A persisted `enabled=true` is never sufficient on its own — if the token
-// expires or dev mode is turned off, refresh must stop immediately. Every
-// poller funnels through here so the rule can't drift between call sites.
+// The gate for registry auto-refresh: background polling runs only while the user's persisted toggle is on (Dev Mode
+// and its token tiers are gone: everyone gets the same app). Every poller funnels through here so the rule can't
+// drift between call sites.
 
 export interface RegistryAutoRefreshGate {
   enabled: boolean;
-  devModeEnabled: boolean;
-  hasValidToken: boolean;
 }
 
 export function canBackgroundRefreshRegistry(gate: RegistryAutoRefreshGate): boolean {
-  return gate.enabled && gate.devModeEnabled && gate.hasValidToken;
+  return gate.enabled;
 }
 
 // Cadence: fast while the installer is OPEN (the admin is watching the list),

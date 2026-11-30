@@ -1,7 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isAllowedSnsoftPackageSpec } from "@penguin/core";
-import { NODE_PATH_SETUP } from "./sidecar";
-import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 import type { ProtocolTab, InstalledPackage } from "./store";
 
 interface RawProtoFile {
@@ -35,156 +33,69 @@ export async function listInstalledPackages(
 
   const { parseProtoContent, parseSdkDts } = await import("@penguin/core");
 
-  return raw.map((pkg) => {
-    const files = pkg.protos.map((p) => ({ name: p.name, content: p.content }));
-    const services =
-      protocol === "sdk" ? parseSdkDts(files) : parseProtoContent(files);
-    return {
-      name: pkg.name,
-      version: pkg.version,
-      protoFiles: pkg.protos.map((p) => p.name),
-      services,
-    };
+  const previous = parsedCache.get(protocol);
+  const next = new Map<string, ParsedEntry>();
+  const listed = raw.map((pkg) => {
+    // Keyed by the files' own text, so an install, reinstall or removal re-parses (or drops) exactly that package.
+    const key = JSON.stringify([pkg.version, pkg.protos.map((p) => [p.name, p.content])]);
+    let entry = previous?.get(pkg.name);
+    if (entry?.key !== key) {
+      const files = pkg.protos.map((p) => ({ name: p.name, content: p.content }));
+      const services =
+        protocol === "sdk" ? parseSdkDts(files) : parseProtoContent(files);
+      entry = {
+        key,
+        pkg: {
+          name: pkg.name,
+          version: pkg.version,
+          protoFiles: pkg.protos.map((p) => p.name),
+          services,
+        },
+      };
+    }
+    next.set(pkg.name, entry);
+    // A fresh copy per call: the cached parse must not be changed by a caller (cloning costs far less than parsing).
+    return structuredClone(entry.pkg);
   });
+  parsedCache.set(protocol, next);
+  return listed;
 }
 
-const INSTALL_TIMEOUT_MS = 300_000;
-
-async function shellCmd(script: string, cwd: string, ownedArgs: string[]) {
-  const owned = await getOwnedChildContext(cwd);
-  if (owned) {
-    return ownedChildCommand(owned, ownedArgs[0] === "install" ? "npm-install" : "npm-uninstall", ownedArgs, cwd);
-  }
-  const { Command } = await import("@tauri-apps/plugin-shell");
-  return Command.create("npm-package", ["-l", "-c", `${NODE_PATH_SETUP}; cd ${JSON.stringify(cwd)} && ${script}`]);
+// Every package-list (re)open re-reads the files in Rust (cheap); parsing them is the cost (~10 ms a package).
+interface ParsedEntry {
+  key: string;
+  pkg: InstalledPackage;
 }
+const parsedCache = new Map<ProtocolTab, Map<string, ParsedEntry>>();
 
-interface CommandRunResult {
+// Installs and removals run in Rust (src-tauri/src/ai_bridge/client_tools.rs): the install serves the Client and
+// the AI's install_package tool (removal is the owner's, in the Client, never the AI's), so both get the app-owned npm cache
+// (--cache <dir>/.npm-cache), bounded fetches, --prefer-online, the 5-minute deadline per npm run and the
+// ETARGET publish-race retries. The log is shown when npm finishes.
+interface NpmOutcome {
   ok: boolean;
   exitCode: number | null;
   output: string;
+  attempts: number;
+  dir: string;
 }
 
-async function runLoggedCommand(
-  script: string,
-  cwd: string,
-  onLog: (line: string) => void,
-  timeoutMessage: string,
-  ownedArgs: string[],
-): Promise<CommandRunResult> {
-  const cmd = await shellCmd(script, cwd, ownedArgs);
+function logOutput(output: string, onLog: (line: string) => void): void {
+  for (const line of output.split("\n")) if (line.trim()) onLog(line.trimEnd());
+}
 
-  let finished = false;
-  let output = "";
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-  const appendOutput = (data: string) => {
-    output += data;
-    if (data.trim()) onLog(data.trimEnd());
-  };
-
-  cmd.stdout.on("data", appendOutput);
-  cmd.stderr.on("data", appendOutput);
-
-  const result = new Promise<CommandRunResult>((resolve) => {
-    const resolveOnce = (value: CommandRunResult) => {
-      if (finished) return;
-      finished = true;
-      if (timeoutId) clearTimeout(timeoutId);
-      resolve(value);
-    };
-
-    cmd.on("close", (ev) => {
-      resolveOnce({
-        ok: ev.code === 0,
-        exitCode: ev.code,
-        output,
-      });
-    });
-
-    cmd.on("error", (err) => {
-      onLog(`Error: ${err}`);
-      resolveOnce({
-        ok: false,
-        exitCode: null,
-        output: output + String(err),
-      });
-    });
-  });
-
-  let child;
+/** A refusal (bad spec, an owned fixture that fails its check, no package directory) is logged, then thrown. */
+async function runNpm(command: "client_package_install" | "client_package_uninstall", args: Record<string, string>, onLog: (line: string) => void): Promise<NpmOutcome> {
   try {
-    child = await cmd.spawn();
+    return await invoke<NpmOutcome>(command, args);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     onLog(`Error: ${message}`);
-    return {
-      ok: false,
-      exitCode: null,
-      output: output + message,
-    };
+    throw error;
   }
-
-  timeoutId = setTimeout(() => {
-    if (finished) return;
-    onLog(timeoutMessage);
-    child.kill();
-  }, INSTALL_TIMEOUT_MS);
-
-  return result;
-}
-
-function isLikelyStalePackument(result: CommandRunResult): boolean {
-  return (
-    result.output.includes("ETARGET") ||
-    result.output.includes("No matching version found")
-  );
-}
-
-// A publish race — the requested package is live but a transitive @snsoft
-// dependency it pins hasn't landed on the registry yet — surfaces as a
-// lingering ETARGET even after a fresh-metadata fetch. These multi-package
-// publishes self-heal within minutes, so back off and retry a couple of times
-// before giving up. Delays are in ms; the array length is the retry count.
-const ETARGET_RETRY_DELAYS_MS = [30_000, 60_000];
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function npmInstallScript(packageSpec: string, cacheDir: string): string {
-  const args = [
-    "npm",
-    "install",
-    "--save",
-    "--no-audit",
-    "--no-fund",
-    // npm defaults to 5-min fetch-timeout + 2 retries = up to 15 min silent
-    // hang when the registry is unreachable. Cap aggressively so users see
-    // the real DNS/auth/network error within ~1 minute instead of a perpetual
-    // spinner.
-    "--fetch-timeout=30000",
-    "--fetch-retries=1",
-    "--cache",
-    JSON.stringify(cacheDir),
-    // --prefer-online (NOT --prefer-offline): @snsoft versions are
-    // timestamp-tagged and installed minutes after publish. A packument
-    // cached from before the publish makes npm resolve against stale metadata
-    // and fail with ETARGET for a version that is live on the registry.
-    // --prefer-online forces a manifest revalidation while still reusing
-    // cached tarballs, so already-cached versions install with no slowdown.
-    "--prefer-online",
-  ];
-
-  args.push(JSON.stringify(packageSpec));
-  return args.join(" ");
 }
 
 const installLocks = new Map<string, Promise<boolean>>();
-
-function npmInstallArgs(packageSpec: string, cacheDir: string): string[] {
-  return ["install", "--save", "--no-audit", "--no-fund", "--fetch-timeout=30000", "--fetch-retries=1", "--cache", cacheDir, "--prefer-online", packageSpec];
-}
 
 async function installPackageOnce(
   protocol: ProtocolTab,
@@ -196,43 +107,11 @@ async function installPackageOnce(
     return false;
   }
 
-  const dir = await ensurePackagesDir(protocol);
   onLog(`Installing ${packageSpec}...`);
   onLog(`Protocol: ${protocol.toUpperCase()}`);
-  onLog(`Target: ${dir}`);
-
-  const cacheDir = `${dir}/.npm-cache`;
-  let result = await runLoggedCommand(
-    npmInstallScript(packageSpec, cacheDir),
-    dir,
-    onLog,
-    "Installation timed out (5 min). Killing process...",
-    npmInstallArgs(packageSpec, cacheDir),
-  );
-
-  // The install already forces a fresh manifest (--prefer-online), so an
-  // ETARGET here is not a stale cache — it's a publish race: a pinned @snsoft
-  // dependency hasn't landed on the registry yet. These clear within a few
-  // minutes, so back off and retry.
-  for (
-    let attempt = 0;
-    !result.ok && isLikelyStalePackument(result) && attempt < ETARGET_RETRY_DELAYS_MS.length;
-    attempt++
-  ) {
-    const waitMs = ETARGET_RETRY_DELAYS_MS[attempt];
-    onLog(
-      `A pinned dependency isn't on the registry yet (likely a publish still in progress). ` +
-        `Waiting ${waitMs / 1000}s, then retry ${attempt + 1}/${ETARGET_RETRY_DELAYS_MS.length}...`
-    );
-    await delay(waitMs);
-    result = await runLoggedCommand(
-      npmInstallScript(packageSpec, cacheDir),
-      dir,
-      onLog,
-      "Retry timed out (5 min). Killing process...",
-      npmInstallArgs(packageSpec, cacheDir),
-    );
-  }
+  const result = await runNpm("client_package_install", { protocol, packageSpec }, onLog);
+  onLog(`Target: ${result.dir}`);
+  logOutput(result.output, onLog);
 
   if (result.ok) {
     onLog("Installation complete!");
@@ -272,16 +151,9 @@ export async function uninstallPackage(
   packageName: string,
   onLog: (line: string) => void
 ): Promise<boolean> {
-  const dir = await ensurePackagesDir(protocol);
   onLog(`Removing ${packageName}...`);
-
-  const result = await runLoggedCommand(
-    `npm uninstall --no-audit --no-fund ${JSON.stringify(packageName)}`,
-    dir,
-    onLog,
-    "Uninstall timed out (5 min). Killing process...",
-    ["uninstall", "--no-audit", "--no-fund", packageName],
-  );
+  const result = await runNpm("client_package_uninstall", { protocol, packageName }, onLog);
+  logOutput(result.output, onLog);
 
   if (result.ok) onLog("Package removed!");
   else onLog(`Removal failed (exit code ${result.exitCode ?? "unknown"})`);

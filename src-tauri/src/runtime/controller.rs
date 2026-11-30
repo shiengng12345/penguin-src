@@ -1,5 +1,6 @@
-use crate::runtime::error::RuntimeError;
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use crate::runtime::error::RuntimeError;
 use std::sync::Arc;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex as AsyncMutex;
@@ -10,7 +11,8 @@ pub trait SleepController: Send + Sync {
     async fn engage(&self) -> Result<(), RuntimeError>;
     /// Stop inhibiting sleep. MUST be idempotent (no-op if already released).
     async fn release(&self) -> Result<(), RuntimeError>;
-    /// Whether the inhibitor is currently active.
+    /// Whether the inhibitor is currently active (tests only).
+    #[cfg(test)]
     async fn is_active(&self) -> bool;
     /// Final teardown (defaults to release).
     async fn shutdown(&self) -> Result<(), RuntimeError> {
@@ -18,6 +20,7 @@ pub trait SleepController: Send + Sync {
     }
 }
 
+#[cfg(test)]
 /// In-memory controller for unit tests. Counts only the REAL engage/release
 /// transitions (idempotent repeats do not increment).
 pub struct FakeSleepController {
@@ -32,6 +35,7 @@ pub struct FakeSleepController {
     engage_invocations: AtomicU32,
 }
 
+#[cfg(test)]
 impl FakeSleepController {
     pub fn new() -> Self {
         Self {
@@ -52,6 +56,7 @@ impl FakeSleepController {
     }
 }
 
+#[cfg(test)]
 #[async_trait::async_trait]
 impl SleepController for FakeSleepController {
     async fn engage(&self) -> Result<(), RuntimeError> {
@@ -67,6 +72,7 @@ impl SleepController for FakeSleepController {
         }
         Ok(())
     }
+    #[cfg(test)]
     async fn is_active(&self) -> bool {
         self.active.load(Ordering::SeqCst)
     }
@@ -119,6 +125,7 @@ impl SleepController for MacosCaffeinateController {
         Ok(())
     }
 
+    #[cfg(test)]
     async fn is_active(&self) -> bool {
         self.child.lock().await.is_some()
     }
@@ -127,8 +134,10 @@ impl SleepController for MacosCaffeinateController {
 /// Non-macOS placeholder. Reports failure explicitly rather than pretending
 /// success, so the UI can show "not supported on this platform". Refcount
 /// bookkeeping in RuntimeManager still runs deterministically.
+#[cfg(not(target_os = "macos"))]
 pub struct UnsupportedSleepController;
 
+#[cfg(not(target_os = "macos"))]
 #[async_trait::async_trait]
 impl SleepController for UnsupportedSleepController {
     async fn engage(&self) -> Result<(), RuntimeError> {
@@ -137,6 +146,7 @@ impl SleepController for UnsupportedSleepController {
     async fn release(&self) -> Result<(), RuntimeError> {
         Ok(())
     }
+    #[cfg(test)]
     async fn is_active(&self) -> bool {
         false
     }

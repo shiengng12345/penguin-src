@@ -4,6 +4,13 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+
+// No UI test may reach the owner's real home (~/.penguin, ~/.npmrc): workers see a throwaway HOME, removed with
+// whatever the tests wrote there when this run (or watch session) ends.
+const testHome = mkdtempSync(path.join(tmpdir(), "penguin-vitest-home-"));
+process.on("exit", () => rmSync(testHome, { recursive: true, force: true }));
 
 export default defineConfig({
   plugins: [react()],
@@ -17,6 +24,7 @@ export default defineConfig({
     // complete under the repository's parallel test load.
     testTimeout: 15_000,
     setupFiles: ["./src/test/setup.ts"],
+    env: { HOME: testHome },
     include: ["src/**/*.test.tsx", "src/**/*.test.ts"],
     exclude: ["node_modules", "dist", "tests/**"],
   },

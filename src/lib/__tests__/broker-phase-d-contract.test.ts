@@ -81,6 +81,7 @@ const policy: NamespacePolicyDto = {
   scope: "namespace",
   kind: "retention",
   raw: { retentionTimeInMinutes: 60 },
+  set: true,
 };
 
 const topic: SendTopic = {

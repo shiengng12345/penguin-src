@@ -1,0 +1,36 @@
+Started by user dev
+[Pipeline] Start of Pipeline
+[Pipeline] node
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Update Branch)
+[Pipeline] sh
++ sed -i s#targetRevision: .*#targetRevision: release-2026-11-28# manifests/uat/svc-alpha/rollout.yaml
++ git add manifests/uat/svc-alpha/rollout.yaml
++ git commit -m 'uat: branch update for 1 service'
+[uat 5d6e7f8] uat: branch update for 1 service
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ git push origin HEAD:uat
+To https://git.example.invalid/example-org/argo-gitops.git
+   1a2b3c4..5d6e7f8  HEAD -> uat
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Argo Refresh)
+[Pipeline] sh
++ argocd app get svc-alpha-uat --refresh --server argocd.example.invalid
+Name:               argocd/svc-alpha-uat
+Sync Status:        Synced to release-2026-11-28 (5d6e7f8)
+Health Status:      Healthy
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Declarative: Post Actions)
+[Pipeline] sh
++ curl -sS -o build.log https://jenkins.example.invalid/job/UAT_BRANCH_UPDATE/1641/consoleText
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] }
+[Pipeline] // node
+[Pipeline] End of Pipeline
+Finished: SUCCESS

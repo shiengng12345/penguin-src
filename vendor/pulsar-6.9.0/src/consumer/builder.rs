@@ -9,11 +9,12 @@ use regex::Regex;
 
 use crate::{
     consumer::{
-        config::ConsumerConfig, data::DeadLetterPolicy, multi::MultiTopicConsumer,
-        options::ConsumerOptions, topic::TopicConsumer, InnerConsumer,
+        config::ConsumerConfig, data::DeadLetterPolicy, limits::ReceiveLimits,
+        multi::MultiTopicConsumer, options::ConsumerOptions, topic::TopicConsumer, InnerConsumer,
     },
+    error::ConsumerError,
     message::proto::command_subscribe::SubType,
-    reader::{Reader, State},
+    reader::Reader,
     BrokerAddress, Consumer, DeserializeMessage, Error, Executor, Pulsar,
 };
 
@@ -317,11 +318,34 @@ impl<Exe: Executor> ConsumerBuilder<Exe> {
         Ok(Consumer { inner: consumer })
     }
 
+    /// Penguin patch: the limits of a Reader that is safe to open, checked before
+    /// anything is asked of the broker: it has caps, they hold against the client's frame
+    /// cap, and its client cannot create the topic it reads.
+    fn reader_limits(&self) -> Result<ReceiveLimits, ConsumerError> {
+        let limits = self.consumer_options.as_ref();
+        let limits = limits
+            .and_then(|options| options.limits.clone())
+            .ok_or(ConsumerError::ReaderRefused("it has no ReceiveLimits"))?;
+        let manager = &self.pulsar.manager;
+        if manager.create_missing_topics {
+            return Err(ConsumerError::ReaderRefused("its client may create topics"));
+        }
+        limits
+            .check(manager.limits.max_frame_bytes)
+            .map_err(ConsumerError::ReaderRefused)?;
+        Ok(limits)
+    }
+
     /// creates a [Reader] from this builder
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
     pub async fn into_reader<T: DeserializeMessage>(self) -> Result<Reader<T, Exe>, Error> {
+        let limits = self.reader_limits()?;
         // would this clone() consume too much memory?
         let (mut config, mut joined_topics) = self.clone().validate().await?;
+
+        config.batch_size = Some(limits.flow_credit);
+        // The channel holds its buffer plus one slot per sender; the engine is its only one.
+        config.options.receiver_queue_size = Some(limits.max_queue_messages.saturating_sub(1));
 
         // Internally, the reader interface is implemented as a consumer using an exclusive,
         // non-durable subscription
@@ -341,9 +365,6 @@ impl<Exe: Executor> ConsumerBuilder<Exe> {
         let (topic, addr) = joined_topics.pop().unwrap();
         let consumer = TopicConsumer::new(self.pulsar.clone(), topic, addr, config.clone()).await?;
 
-        Ok(Reader {
-            consumer,
-            state: Some(State::PollingConsumer),
-        })
+        Ok(Reader { consumer })
     }
 }

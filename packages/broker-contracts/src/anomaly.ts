@@ -68,14 +68,17 @@ export interface IndeterminateCheck {
  *  ask the question at all.
  *
  *  `topicsUnavailable` (Phase A final review, finding 1) is the same kind
- *  of guard for a third way a sweep can be incomplete: one sampled topic's
- *  stats fetch can fail without failing the whole overview (see
- *  `src-tauri/src/broker/commands/topic_detail.rs`'s `sample_overview`),
- *  and that failure previously reached the UI only as free text buried in
- *  `warnings` — something a panel could display but never reason about.
- *  Non-optional for the same reason as `indeterminate`: `0` is a real
- *  answer ("every sampled topic's stats were readable"), and an optional
- *  field would let a caller forget to check. */
+ *  of guard for a third way a sweep can be incomplete: a sampled topic can
+ *  go unread without failing the whole overview (see
+ *  `src-tauri/src/broker/commands/topic_detail.rs`'s `sample_overview`) —
+ *  its stats fetch failed, or it was deliberately left unread: reading an
+ *  idle topic loads it and Pulsar may then delete it, and a partitioned
+ *  topic whose partitions were deleted has only its metadata left. Each
+ *  such topic reaches `warnings` only as free text (with its reason) —
+ *  something a panel could display but never reason about. Non-optional
+ *  for the same reason as `indeterminate`: `0` is a real answer ("every
+ *  sampled topic was read"), and an optional field would let a caller
+ *  forget to check. */
 export interface OverviewReport {
   tenant: string;
   namespace: string;

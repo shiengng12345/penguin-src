@@ -22,7 +22,7 @@ test("app bootstrap never clears installed packages on version change", async ()
 
 test("the manual Clear All Packages action in Settings is preserved", async () => {
   const src = await readFile(
-    new URL("../src/components/settings/SettingsDialog.tsx", import.meta.url),
+    new URL("../src/workbench/settings/sections/GeneralSections.tsx", import.meta.url),
     "utf8",
   );
   assert.match(src, /clear_all_packages/, "the explicit user-initiated clear must stay");

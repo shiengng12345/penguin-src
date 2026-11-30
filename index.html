@@ -5,6 +5,8 @@
     <link rel="icon" type="image/png" href="/penguin.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Penguin</title>
+    <!-- Empty on purpose: Tauri gives this tag a nonce and adds it to style-src; CodeMirror reuses it (src/lib/csp-nonce.ts). -->
+    <style data-csp-nonce-carrier></style>
   </head>
   <body>
     <div id="root"></div>

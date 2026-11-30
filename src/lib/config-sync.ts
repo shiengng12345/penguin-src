@@ -4,6 +4,14 @@ export interface ConfigEnvironment {
   name: string;
   color?: string;
   variables?: Record<string, string>;
+  /** The site this environment belongs to; none is the default site. */
+  site?: string;
+}
+
+/** A site in the shared config: its environments and their Vault / Argo CD addresses (never a credential). */
+export interface ConfigSite {
+  key: string;
+  environments: Array<{ env: string; vaultUrl?: string | null; argoUrl?: string | null }>;
 }
 
 export interface ConfigProtocolSection {
@@ -11,7 +19,7 @@ export interface ConfigProtocolSection {
   packages?: string[];
 }
 
-export type ConfigShape = Record<string, ConfigProtocolSection | undefined>;
+export type ConfigShape = Record<string, unknown> & Partial<Record<ConfigProtocol, ConfigProtocolSection>>;
 
 export interface EnvVariable {
   key: string;
@@ -23,6 +31,7 @@ export interface Environment {
   name: string;
   color: string;
   variables: EnvVariable[];
+  site?: string;
 }
 
 export interface ConfigSyncConflict {
@@ -39,24 +48,6 @@ export interface ConfigSyncResult {
   changed: boolean;
 }
 
-export interface RemoteConfigCacheSnapshot {
-  version: 1;
-  source: string;
-  pulledAt: string;
-  config: ConfigShape;
-}
-
-export const REMOTE_CONFIG_URL =
-  "https://raw.githubusercontent.com/shiengng12345/penguin/main/config/penguin.remote-config.json";
-
-interface FetchLikeResponse {
-  ok: boolean;
-  status?: number;
-  statusText?: string;
-  text: () => Promise<string>;
-}
-
-type FetchLike = (url: string) => Promise<FetchLikeResponse>;
 
 function normalizeName(name: string): string {
   return name.trim().toLowerCase();
@@ -68,8 +59,14 @@ function slugify(value: string): string {
     .replace(/^-+|-+$/g, "") || "environment";
 }
 
+// A request-signing key (HMAC_<ALIAS>_KEY, or an older <PREFIX>_HMAC_KEY) is never imported: the remote config is
+// a public URL, and a key belongs only in this machine's keychain (src-tauri/src/client_signing.rs).
+const SIGNING_KEY_VARIABLE = /^(?:HMAC_[A-Za-z0-9_]+_KEY|[A-Za-z0-9_]+_HMAC_KEY)$/i;
+
 function variablesFromRecord(variables?: Record<string, string>): EnvVariable[] {
-  return Object.entries(variables ?? {}).map(([key, value]) => ({ key, value }));
+  return Object.entries(variables ?? {})
+    .filter(([key]) => !SIGNING_KEY_VARIABLE.test(key.trim()))
+    .map(([key, value]) => ({ key, value }));
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -85,7 +82,37 @@ function isConfigEnvironment(value: unknown): value is ConfigEnvironment {
   if (typeof value.name !== "string" || value.name.trim().length === 0) return false;
   if (value.color !== undefined && typeof value.color !== "string") return false;
   if (value.variables !== undefined && !isStringRecord(value.variables)) return false;
+  if (value.site !== undefined && (typeof value.site !== "string" || !SITE_CODE.test(value.site.trim()))) return false;
   return true;
+}
+
+// The same rule as Rust's sites::validate_code.
+const SITE_CODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
+
+const optionalAddress = (value: unknown): value is string | null | undefined =>
+  value === undefined || value === null || (typeof value === "string" && value.length <= 2048);
+
+/** The shared config's sites (`"sites": [{ key, environments: [{ env, vaultUrl, argoUrl }] }]`); bad entries are left out. Rust checks every address again. */
+export function configSites(config: ConfigShape): ConfigSite[] {
+  const raw = config.sites;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry): ConfigSite[] => {
+    if (!isPlainObject(entry) || typeof entry.key !== "string" || !SITE_CODE.test(entry.key.trim())) return [];
+    const environments = Array.isArray(entry.environments) ? entry.environments : [];
+    return [{
+      key: entry.key.trim(),
+      environments: environments.flatMap((env) => {
+        if (!isPlainObject(env) || typeof env.env !== "string" || !SITE_CODE.test(env.env.trim())) return [];
+        if (!optionalAddress(env.vaultUrl) || !optionalAddress(env.argoUrl)) return [];
+        return [{ env: env.env.trim(), vaultUrl: env.vaultUrl ?? null, argoUrl: env.argoUrl ?? null }];
+      }),
+    }];
+  });
+}
+
+/** The shared Jenkins address, if the config names one. */
+export function configJenkinsUrl(config: ConfigShape): string | null {
+  return typeof config.jenkinsUrl === "string" && config.jenkinsUrl.trim() !== "" ? config.jenkinsUrl.trim() : null;
 }
 
 function variablesKey(variables: EnvVariable[]): string {
@@ -116,11 +143,13 @@ export function configEnvToEnvironment(
   protocol: ConfigProtocol,
 ): Environment {
   const name = cfg.name.trim();
+  const site = cfg.site?.trim();
   return {
-    id: `remote-${protocol}-${slugify(name)}`,
+    id: `remote-${protocol}-${site ? `${slugify(site)}-` : ""}${slugify(name)}`,
     name,
     color: cfg.color ?? "green",
     variables: variablesFromRecord(cfg.variables),
+    ...(site ? { site } : {}),
   };
 }
 
@@ -130,7 +159,9 @@ export function mergeConfigEnvironments(
   protocol: ConfigProtocol,
 ): ConfigSyncResult {
   const environments = [...existing];
-  const byName = new Map(existing.map((env) => [normalizeName(env.name), env]));
+  // One environment per site and name: the same name on another site is another environment.
+  const keyOf = (env: { name: string; site?: string }) => `${normalizeName(env.site ?? "")}\u0000${normalizeName(env.name)}`;
+  const byName = new Map(existing.map((env) => [keyOf(env), env]));
   const added: string[] = [];
   const skipped: string[] = [];
   const conflicts: ConfigSyncConflict[] = [];
@@ -139,10 +170,10 @@ export function mergeConfigEnvironments(
     if (!isConfigEnvironment(cfg)) continue;
 
     const remote = configEnvToEnvironment(cfg, protocol);
-    const local = byName.get(normalizeName(remote.name));
+    const local = byName.get(keyOf(remote));
     if (!local) {
       environments.push(remote);
-      byName.set(normalizeName(remote.name), remote);
+      byName.set(keyOf(remote), remote);
       added.push(remote.name);
       continue;
     }
@@ -161,49 +192,4 @@ export function mergeConfigEnvironments(
     conflicts,
     changed: added.length > 0,
   };
-}
-
-export async function fetchRemoteConfig(
-  fetchImpl: FetchLike = globalThis.fetch,
-  url = REMOTE_CONFIG_URL,
-): Promise<ConfigShape> {
-  const response = await fetchImpl(url);
-  if (!response.ok) {
-    const status = response.status ? `HTTP ${response.status}` : "request failed";
-    const statusText = response.statusText ? ` ${response.statusText}` : "";
-    throw new Error(`Failed to pull latest config: ${status}${statusText}`);
-  }
-  return parseConfig(await response.text());
-}
-
-export function createRemoteConfigCacheSnapshot(
-  config: ConfigShape,
-  options: { source?: string; pulledAt?: string } = {},
-): RemoteConfigCacheSnapshot {
-  return {
-    version: 1,
-    source: options.source ?? REMOTE_CONFIG_URL,
-    pulledAt: options.pulledAt ?? new Date().toISOString(),
-    config,
-  };
-}
-
-export function parseRemoteConfigCacheSnapshot(
-  raw: string | null | undefined,
-): RemoteConfigCacheSnapshot | null {
-  if (!raw?.trim()) return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<RemoteConfigCacheSnapshot>;
-    if (
-      parsed?.version !== 1
-      || typeof parsed.source !== "string"
-      || typeof parsed.pulledAt !== "string"
-      || !isPlainObject(parsed.config)
-    ) {
-      return null;
-    }
-    return parsed as RemoteConfigCacheSnapshot;
-  } catch {
-    return null;
-  }
 }

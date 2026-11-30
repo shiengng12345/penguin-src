@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
+import { fakePenguinApp } from "./fake-penguin-app.mjs";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { readFile as readFileP, writeFile as writeFileP, unlink as unlinkP } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import ts from "typescript";
 import { build } from "esbuild";
 import { KnowledgeStore, GitTopologyStore, SourceStore, SourceSnapshotStore, SavedQueryStore, searchKnowledge, SCHEMA_VERSION } from "../packages/knowledge-core/dist/index.js";
 import { CAPABILITIES, validateCapabilityOutput } from "../packages/knowledge-contracts/dist/index.js";
 import { runCli } from "../packages/knowledge-cli/dist/index.js";
+import { CODE_KNOWLEDGE_TOOLS_ENABLED as SHIPPED_CODE_KNOWLEDGE } from "../packages/mcp/dist/knowledge-tool-defs.js";
 
 // knowledge-tools.ts is bundled into the MCP server (esbuild → single file), so
 // it isn't separately importable. Transpile it to a temp .mjs and import (same
@@ -45,7 +47,54 @@ async function loadTools() {
   await build({ entryPoints: [new URL("../packages/mcp/src/knowledge-tool-defs.ts", import.meta.url).pathname], bundle: true, format: "esm", platform: "node", outfile: defs });
   return { ...(await import(`file://${defs}`)), ...(await import(`file://${handler}`)) };
 }
-const { KNOWLEDGE_TOOL_DEFS, MCP_LISTED_TOOL_DEFS, isKnowledgeTool, handleKnowledgeTool, runKnowledgeTool, createMutationConfirmationToken, mutationGuard, unsupportedArguments, STRICT_TOOL_ARGUMENTS } = await loadTools();
+const { KNOWLEDGE_TOOL_DEFS, MCP_LISTED_TOOL_DEFS, LOG_INVESTIGATION_TOOL_DEFS, CODE_KNOWLEDGE_TOOLS_ENABLED, CODE_KNOWLEDGE_OFF, listedKnowledgeTools, listedLogInvestigationTools, isTurnedOffKnowledgeTool, isKnowledgeTool, handleKnowledgeTool, runKnowledgeTool, createMutationConfirmationToken, mutationGuard, unsupportedArguments, STRICT_TOOL_ARGUMENTS } = await loadTools();
+
+// The real MCP server built from the same source with the one switch (CODE_KNOWLEDGE_TOOLS_ENABLED in
+// knowledge-tool-defs.ts) set to `on`: what that state ships. Built outside the repo, never into packages/mcp/dist
+// (copied whole into the app's runtime); the package's node_modules and query worker are linked beside it so it runs
+// as the shipped dist/index.js does.
+const builtServers = new Map();
+const builtDirs = [];
+// File-level: each state built once by whichever test needs it first, removed when the whole file is done.
+after(() => { for (const dir of builtDirs) rmSync(dir, { recursive: true, force: true }); });
+async function serverWithCodeKnowledge(on) {
+  if (builtServers.has(on)) return builtServers.get(on);
+  const mcpPackage = new URL("../packages/mcp/", import.meta.url).pathname;
+  const dir = mkdtempSync(join(tmpdir(), `pk-mcp-${on ? "on" : "off"}-`));
+  builtDirs.push(dir);
+  symlinkSync(join(mcpPackage, "node_modules"), join(dir, "node_modules"));
+  symlinkSync(join(mcpPackage, "dist/knowledge-worker.js"), join(dir, "knowledge-worker.js"));
+  const setSwitch = {
+    name: "code-knowledge-switch",
+    setup(builder) {
+      builder.onLoad({ filter: /knowledge-tool-defs\.ts$/ }, async ({ path }) => {
+        const source = await readFileP(path, "utf8");
+        const line = /^export const CODE_KNOWLEDGE_TOOLS_ENABLED: boolean = (true|false);$/m;
+        assert.match(source, line, "the switch is one exported constant in knowledge-tool-defs.ts");
+        return { contents: source.replace(line, `export const CODE_KNOWLEDGE_TOOLS_ENABLED: boolean = ${on};`), loader: "ts" };
+      });
+    },
+  };
+  // As packages/mcp's build:dist bundles src/index.ts.
+  await build({
+    entryPoints: [join(mcpPackage, "src/index.ts")], bundle: true, platform: "node", target: "node18", format: "esm",
+    outfile: join(dir, "index.js"), external: ["better-sqlite3", "onnxruntime-node"], plugins: [setSwitch], logLevel: "silent",
+    banner: { js: 'import { createRequire as __pgvCreateRequire } from "node:module"; import { fileURLToPath as __pgvFileURLToPath } from "node:url"; import { dirname as __pgvDirname } from "node:path"; const require = __pgvCreateRequire(import.meta.url); const __filename = __pgvFileURLToPath(import.meta.url); const __dirname = __pgvDirname(__filename);' },
+  });
+  builtServers.set(on, join(dir, "index.js"));
+  return builtServers.get(on);
+}
+const serverWithCodeKnowledgeOn = () => serverWithCodeKnowledge(true);
+// Code knowledge off: the shipped dist/index.js while it ships off, else the same server built off, so turning the
+// switch on (and rebuilding) needs no edit in this file.
+const serverWithCodeKnowledgeOff = async () => (SHIPPED_CODE_KNOWLEDGE ? serverWithCodeKnowledge(false) : new URL("../packages/mcp/dist/index.js", import.meta.url).pathname);
+
+/** A temp HOME (and bridge dir) for a server process, removed after the calling test: never the owner's ~/.penguin. */
+function serverHome() {
+  const home = mkdtempSync(join(tmpdir(), "pk-mcp-home-"));
+  after(() => rmSync(home, { recursive: true, force: true }));
+  return { HOME: home, PENGUIN_BRIDGE_DIR: join(home, ".penguin") };
+}
 
 function createJsonLineReader(child) {
   let buffer = "";
@@ -963,14 +1012,16 @@ test("MCP read capabilities expose root total timing consistently", async () => 
   store.close();
 });
 
+// The bounded query pool serves code knowledge only, so these run on the server with the switch turned on.
 test("MCP bounded search exposes the same measurable phase timing shape", async () => {
   const { store } = seed();
   const dbPath = store.db.name;
   const ledgerPath = store.ledgerPath;
   store.close();
-  const server = spawn(process.execPath, ["packages/mcp/dist/index.js"], {
+  const server = spawn(process.execPath, [await serverWithCodeKnowledgeOn()], {
     env: {
       ...process.env,
+      ...serverHome(),
       PENGUIN_KNOWLEDGE_DB: dbPath,
       PENGUIN_KNOWLEDGE_LEDGER: ledgerPath,
       PENGUIN_CLI_LAUNCHER: join(tmpdir(), "penguin-c3-not-installed"),
@@ -1013,9 +1064,10 @@ test("MCP bounded timeout preserves an actionable typed payload", async () => {
   const dbPath = store.db.name;
   const ledgerPath = store.ledgerPath;
   store.close();
-  const server = spawn(process.execPath, ["packages/mcp/dist/index.js"], {
+  const server = spawn(process.execPath, [await serverWithCodeKnowledgeOn()], {
     env: {
       ...process.env,
+      ...serverHome(),
       PENGUIN_KNOWLEDGE_DB: dbPath,
       PENGUIN_KNOWLEDGE_LEDGER: ledgerPath,
       PENGUIN_MCP_QUERY_WORKERS: "1",
@@ -1505,15 +1557,54 @@ test("write_note link_pages records a ledger event; refuses sensitive", () => {
   store.close();
 });
 
-test("tools/list advertises a tiered, explore-first surface without hiding any capability", async () => {
-  const { MCP_LISTED_TOOL_DEFS } = await loadTools();
-  const listed = MCP_LISTED_TOOL_DEFS.map((tool) => tool.name);
+// —— the one switch (owner, 2026-11-27: "关掉先") ————————————————————————————
+// Code knowledge is turned off for AI clients: tools/list and penguin_tools show none of it and a call by name is
+// refused with a clear error. CODE_KNOWLEDGE_TOOLS_ENABLED (knowledge-tool-defs.ts) turns it back on, together with
+// the same-named constant in src-tauri/src/knowledge.rs (the AI guidance block). Every check here names the state it
+// covers, so flipping the switch needs no edit in this file.
+
+test("code knowledge is off for AI clients: nothing listed, every tool refused, until the one switch turns it on", () => {
+  assert.equal(SHIPPED_CODE_KNOWLEDGE, CODE_KNOWLEDGE_TOOLS_ENABLED, "packages/mcp/dist ships the switch as the source sets it: rebuild it after a flip");
+  assert.deepEqual(listedKnowledgeTools(), listedKnowledgeTools(CODE_KNOWLEDGE_TOOLS_ENABLED), "the listing follows the switch");
+  assert.deepEqual(listedKnowledgeTools(false), [], "off: tools/list shows no code-knowledge tool");
+  assert.equal(listedKnowledgeTools(true), MCP_LISTED_TOOL_DEFS, "on: the tiered listing is back");
+  // Every code-knowledge tool, listed or callable by name only, knowledge_capabilities included.
+  for (const { name } of KNOWLEDGE_TOOL_DEFS) {
+    assert.equal(isTurnedOffKnowledgeTool(name), !CODE_KNOWLEDGE_TOOLS_ENABLED, name);
+    assert.equal(isTurnedOffKnowledgeTool(name, false), true, name);
+    assert.equal(isTurnedOffKnowledgeTool(name, true), false, name);
+  }
+  assert.ok(KNOWLEDGE_TOOL_DEFS.some((tool) => tool.name === "knowledge_capabilities"));
+  // A capability id is no way around it.
+  assert.equal(isTurnedOffKnowledgeTool("knowledge.search", false), true);
+  // The SLS log-investigation tools and every other tool stay served.
+  for (const name of [...LOG_INVESTIGATION_TOOL_DEFS.map((tool) => tool.name), "mcp_health", "penguin_tools", "stream_read", "call_method", "search_methods", "sls_logs"]) {
+    assert.equal(isTurnedOffKnowledgeTool(name, false), false, name);
+  }
+  // All of them stay listed; capture just stops promising Knowledge/Wiki correlation while it is off.
+  const captureText = (tools) => tools.find((tool) => tool.name === "capture_log_investigation").description;
+  assert.deepEqual(listedLogInvestigationTools(), listedLogInvestigationTools(CODE_KNOWLEDGE_TOOLS_ENABLED), "the listing follows the switch");
+  assert.deepEqual(listedLogInvestigationTools(false).map((tool) => tool.name), LOG_INVESTIGATION_TOOL_DEFS.map((tool) => tool.name));
+  assert.doesNotMatch(captureText(listedLogInvestigationTools(false)), /Knowledge|Wiki/);
+  assert.equal(listedLogInvestigationTools(true), LOG_INVESTIGATION_TOOL_DEFS, "on: as written");
+  assert.match(captureText(listedLogInvestigationTools(true)), /Knowledge\/Wiki/);
+  assert.deepEqual(CODE_KNOWLEDGE_OFF, {
+    code: "CODE_KNOWLEDGE_OFF",
+    message_zh: "代码知识库已关闭：Penguin 暂不向 AI 提供代码知识工具，请直接阅读代码",
+    message_en: "The code knowledge base is turned off: Penguin offers no code-knowledge tools to AI clients for now; read the code directly",
+    retryable: false,
+  });
+});
+
+test("with the switch on, tools/list advertises a tiered, explore-first surface without hiding any capability", () => {
+  const listedDefs = listedKnowledgeTools(true);
+  const listed = listedDefs.map((tool) => tool.name);
 
   // The entry point is first, so an agent scanning the list top-down starts
   // where the routing advice lives.
   assert.equal(listed[0], "knowledge_explore");
-  assert.match(MCP_LISTED_TOOL_DEFS[0].description, /Default FIRST call/);
-  assert.match(MCP_LISTED_TOOL_DEFS[0].description, /knowledge_search for text\/regex/);
+  assert.match(listedDefs[0].description, /Default FIRST call/);
+  assert.match(listedDefs[0].description, /knowledge_search for text\/regex/);
 
   // The listing is curated, not minimal. An earlier version asserted <30 here
   // and that number was the bug: it was met by hiding 44 implemented read-only
@@ -1532,7 +1623,7 @@ test("tools/list advertises a tiered, explore-first surface without hiding any c
 
   // Tier labelling: core tools carry no prefix, later tiers announce
   // themselves so the agent knows they are not the default move.
-  const byName = new Map(MCP_LISTED_TOOL_DEFS.map((tool) => [tool.name, tool.description]));
+  const byName = new Map(listedDefs.map((tool) => [tool.name, tool.description]));
   assert.doesNotMatch(byName.get("knowledge_search"), /^\[/);
   assert.match(byName.get("find_dead_code"), /^\[specialised/);
   assert.match(byName.get("api_doc_list"), /^\[occasional/);
@@ -1547,36 +1638,111 @@ test("tools/list advertises a tiered, explore-first surface without hiding any c
   assert.doesNotMatch(shared.description, /^\[specialised/);
 });
 
-test("the server's tools/list keeps explore first instead of alphabetising it away", async () => {
-  const { spawn } = await import("node:child_process");
-  const server = spawn(process.execPath, ["packages/mcp/dist/index.js"], {
-    stdio: ["pipe", "pipe", "ignore"],
-  });
-  const done = new Promise((resolve, reject) => {
-    let buffer = "";
-    server.stdout.on("data", (chunk) => {
-      buffer += chunk.toString();
-      for (const line of buffer.split("\n")) {
-        try {
-          const frame = JSON.parse(line);
-          if (frame.id === 2) resolve(frame.result.tools);
-        } catch { /* partial frame */ }
-      }
-    });
-    server.on("error", reject);
-    setTimeout(() => reject(new Error("tools/list timed out")), 20_000).unref?.();
-  });
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "1" } } })}\n`);
-  server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} })}\n`);
-  const tools = await done;
-  server.kill();
+/** A real server process: initialize, tools/list, then each call in turn: [name, arguments], or a function of the replies so far that returns one. */
+async function serverSession(serverPath, calls = [], env = {}) {
+  const server = spawn(process.execPath, [serverPath], { env: { ...process.env, ...serverHome(), ...env }, stdio: ["pipe", "pipe", "ignore"] });
+  const reader = createJsonLineReader(server);
+  const send = (id, method, params) => {
+    server.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+    return reader.next((frame) => frame.id === id);
+  };
+  try {
+    await send(1, "initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    const tools = (await send(2, "tools/list", {})).result.tools;
+    const replies = [];
+    for (const [index, call] of calls.entries()) {
+      const [name, args] = typeof call === "function" ? call(replies) : call;
+      replies.push((await send(3 + index, "tools/call", { name, arguments: args })).result);
+    }
+    return { names: tools.map((tool) => tool.name), tools, replies };
+  } finally {
+    server.kill();
+    if (server.exitCode === null && server.signalCode === null) await new Promise((resolve) => server.once("close", resolve));
+  }
+}
 
-  const names = tools.map((tool) => tool.name);
-  assert.equal(names[0], "knowledge_explore", "entry point leads the list");
-  assert.ok(names.length <= 90, `advertised ${names.length} tools (knowledge + log + rpc surfaces)`);
-  // Non-knowledge tools still sort alphabetically after the tiered block.
-  const tail = names.slice(names.indexOf("knowledge_capabilities") + 1);
-  assert.deepEqual(tail, [...tail].sort(), "remaining tools stay alphabetical");
+test("with the switch off, the server lists no code-knowledge tool and refuses one called by name, in Chinese and English", async () => {
+  const refusedCalls = [["knowledge_explore", { query: "login" }], ["knowledge_search", { query: "login" }], ["knowledge_capabilities", {}], ["get_node", { id: "x" }], ["knowledge.search", { query: "login" }]];
+  // list_sls_targets reads the app's sites (Settings › 站点与环境 › SLS 日志): a stand-in app answers.
+  const app = await fakePenguinApp();
+  after(app.close);
+  const { names, replies } = await serverSession(await serverWithCodeKnowledgeOff(), [...refusedCalls, ["list_sls_targets", {}]], { PENGUIN_BRIDGE_DIR: app.dir });
+  assert.equal(names[0], "penguin_tools", "the tool index leads the list");
+  const codeKnowledge = new Set(KNOWLEDGE_TOOL_DEFS.map((tool) => tool.name));
+  assert.deepEqual(names.filter((name) => codeKnowledge.has(name)), [], "no code-knowledge tool is listed");
+  for (const { name } of LOG_INVESTIGATION_TOOL_DEFS) assert.ok(names.includes(name), `${name}: the SLS log-investigation tools stay`);
+  for (const [index, [name]] of refusedCalls.entries()) {
+    const reply = replies[index];
+    assert.equal(reply.isError, true, name);
+    const { error } = reply.structuredContent;
+    assert.deepEqual({ code: error.code, message_zh: error.message_zh, message_en: error.message_en, retryable: error.retryable }, CODE_KNOWLEDGE_OFF, name);
+    assert.equal(error.message, `${CODE_KNOWLEDGE_OFF.message_zh} / ${CODE_KNOWLEDGE_OFF.message_en}`, name);
+    assert.equal(JSON.parse(reply.content[0].text).error.code, "CODE_KNOWLEDGE_OFF", `${name}: a client reading only the text sees it too`);
+  }
+  const sls = replies.at(-1);
+  assert.notEqual(sls.isError, true, JSON.stringify(sls));
+  assert.deepEqual(sls.structuredContent.items.map((target) => target.targetId), ["cp-qat-qat-logs-api-qat"], "the targets are the owner's, none preset");
+  // The app's bridged tools are listed on top, exactly one per manifest entry (the owner's rule: every UI capability
+  // has its MCP tool), in their manifest tier (0 index, 1 entry, 2 read, 3 write): never a lower tier after a higher one.
+  const manifest = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../packages/mcp/src/bridge-manifest.json", import.meta.url), "utf8"));
+  const bridged = new Set(manifest.tools.filter((tool) => tool.mcpName === tool.name).map((tool) => tool.name));
+  assert.equal(names.filter((name) => bridged.has(name)).length, bridged.size, "every bridged tool is listed once");
+  const tierOf = new Map(manifest.tools.map((tool) => [tool.name, tool.tier]));
+  const bridgedTiers = names.filter((name) => bridged.has(name)).map((name) => tierOf.get(name));
+  assert.deepEqual(bridgedTiers, [...bridgedTiers].sort((a, b) => a - b), "bridged tools are ordered by tier");
+});
+
+test("with the switch on, the server lists the code-knowledge tools again, explore first, and serves them", async () => {
+  const { names, replies } = await serverSession(await serverWithCodeKnowledgeOn(), [["knowledge_capabilities", { compact: true }]]);
+  assert.equal(names[0], "penguin_tools", "the tool index leads the list");
+  for (const { name } of listedKnowledgeTools(true)) assert.equal(names.filter((listed) => listed === name).length, 1, `${name} is listed once`);
+  // Knowledge keeps its own tier order, and its entry point comes before every other knowledge tool.
+  const knowledgeNames = names.filter((name) => name.startsWith("knowledge_"));
+  assert.equal(knowledgeNames[0], "knowledge_explore", "knowledge entry point leads the knowledge tools");
+  // The budget is for the MCP process's own surfaces (knowledge + log + rpc); the app's bridged tools come on top.
+  const manifest = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../packages/mcp/src/bridge-manifest.json", import.meta.url), "utf8"));
+  const bridged = new Set(manifest.tools.filter((tool) => tool.mcpName === tool.name).map((tool) => tool.name));
+  const own = names.filter((name) => !bridged.has(name));
+  assert.ok(own.length <= 90, `advertised ${own.length} tools (knowledge + log + rpc surfaces)`);
+  assert.equal(replies[0].structuredContent?.capabilityCount, CAPABILITIES.length, JSON.stringify(replies[0]));
+});
+
+test("the SLS log investigation hands AI clients no code knowledge while it is off; the switch brings that back too", async () => {
+  // plan_log_investigation searches the code-knowledge index for the question's terms, and capture hands the hits
+  // back (knowledgeSeed) and writes them into the evidence note: a way around the turned-off tools.
+  const investigate = async (serverPath) => {
+    const { store } = seed(); // its own index for each server: the symbol "login" in a.ts
+    const app = await fakePenguinApp();
+    after(app.close);
+    const env = { PENGUIN_KNOWLEDGE_DB: store.db.name, PENGUIN_KNOWLEDGE_LEDGER: store.ledgerPath, PENGUIN_BRIDGE_DIR: app.dir };
+    store.close();
+    const { tools, replies } = await serverSession(serverPath, [
+      ["list_sls_targets", {}],
+      ([targets]) => ["plan_log_investigation", {
+        question: "why does login fail", scope: "targets", target_ids: [targets.structuredContent.items[0].targetId],
+        time_range: { from: "2026-11-27T00:00:00Z", to: "2026-11-27T00:01:00Z", timezone: "UTC" },
+        clues: { traceIds: ["t-1"], keywords: ["login"] },
+      }],
+      // The sibling SLS MCP found no rows, so anything else in the result came from the code-knowledge index.
+      ([, plan]) => ["capture_log_investigation", {
+        continuation: plan.structuredContent.continuation,
+        results: plan.structuredContent.pendingCalls.map((call) => ({ stepId: call.stepId, targetId: call.targetId, queryHash: call.queryHash, phase: call.phase, ok: true, result: { page: { rows: [], warnings: [], truncated: false, done: true } } })),
+      }],
+    ], env);
+    const capture = replies[2].structuredContent;
+    assert.ok(capture.captures?.length, JSON.stringify(replies));
+    return { seed: capture.knowledgeSeed, note: readFileSync(capture.captures[0].path, "utf8"), description: tools.find((tool) => tool.name === "capture_log_investigation").description };
+  };
+  const hit = "Knowledge match for “login”: login (a.ts).";
+  const off = await investigate(await serverWithCodeKnowledgeOff());
+  assert.deepEqual(off.seed.facts, [], "no code-knowledge fact reaches the AI client");
+  assert.deepEqual(off.seed.gaps.map((gap) => gap.code), ["knowledge_preflight_unavailable"]);
+  assert.ok(!off.note.includes("Knowledge match"), "nor the evidence note");
+  assert.doesNotMatch(off.description, /Knowledge|Wiki/);
+  const on = await investigate(await serverWithCodeKnowledgeOn());
+  assert.ok(on.seed.facts.some((fact) => fact.statement === hit), JSON.stringify(on.seed));
+  assert.ok(on.note.includes(hit), on.note);
+  assert.match(on.description, /Knowledge\/Wiki/);
 });
 
 // —— arguments a tool does not accept ————————————————————————————————

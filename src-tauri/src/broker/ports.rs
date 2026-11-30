@@ -105,8 +105,66 @@ pub fn port_not_implemented(operation: &str) -> BrokerError {
     }
 }
 
+/// One stored message entry as Admin REST answered it: the status, the
+/// `X-Pulsar-*` headers and the body bytes, cut at `capped` bytes when the
+/// body was larger. Bodies stay in memory: no `Debug` shows them.
+pub struct EntryResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// The cap the body reached, when it did (the rest was not read).
+    pub capped: Option<u64>,
+}
+
+impl std::fmt::Debug for EntryResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EntryResponse")
+            .field("status", &self.status)
+            .field("headers", &self.headers.len())
+            .field("body_bytes", &self.body.len())
+            .field("capped", &self.capped)
+            .finish()
+    }
+}
+
 #[async_trait::async_trait]
 pub trait BrokerAdmin: Send + Sync {
+    /// Loading read (V6c): the message at a position from one end of a
+    /// persistent topic opened in this session. Consumes nothing.
+    async fn examine_message(
+        &self,
+        _topic: &TopicRef,
+        _latest: bool,
+        _position: u32,
+    ) -> Result<EntryResponse, BrokerError> {
+        Err(port_not_implemented("topicExamineMessage"))
+    }
+    /// Loading read (V6c): one stored entry by its ledger and entry id.
+    async fn get_ledger_entry(
+        &self,
+        _topic: &TopicRef,
+        _ledger_id: u64,
+        _entry_id: u64,
+    ) -> Result<EntryResponse, BrokerError> {
+        Err(port_not_implemented("topicLedgerEntry"))
+    }
+    /// Loading read: `lastMessageId` of a plain topic or one partition
+    /// (`{ledgerId, entryId}`, entry -1 when it is empty).
+    async fn get_last_message_id(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("topicLastMessageId"))
+    }
+    /// Loading read: the first message id published at or after `timestamp_ms`
+    /// (`messageid/{time}`). Past the end it names a place not written yet.
+    async fn get_message_id_by_timestamp(
+        &self,
+        _topic: &TopicRef,
+        _timestamp_ms: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("topicMessageIdByTimestamp"))
+    }
     /// Reduced to the seven Phase 1 keys before it returns; the full runtime
     /// configuration never leaves the adapter.
     async fn get_broker_runtime_settings(
@@ -166,6 +224,14 @@ pub trait BrokerAdmin: Send + Sync {
         &self,
         topic: &TopicRef,
     ) -> Result<serde_json::Value, BrokerError>;
+    /// Loading read: every partition's `internalStats` in one request (the
+    /// queue view's cursor proof). Only for a topic opened in this session.
+    async fn get_topic_partitioned_internal_stats(
+        &self,
+        _topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        Err(port_not_implemented("topicPartitionedInternalStats"))
+    }
     async fn get_topic_partition_metadata(
         &self,
         topic: &TopicRef,

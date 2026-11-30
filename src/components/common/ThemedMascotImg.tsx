@@ -1,29 +1,17 @@
-import { useEffect, useState, type ImgHTMLAttributes } from "react";
-import { useAppStore } from "@/lib/store";
-import { themedMascot } from "@/lib/mascot";
+import type { ImgHTMLAttributes } from "react";
 
-interface ThemedMascotImgProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> {
-  /** The default (penguin) asset path, e.g. "/mascot/penguin/send.png". */
-  base: string;
-}
+/** The penguin's characters (public/mascots/, transparent PNGs). penguin.png stays the brand mark only. */
+export type MascotPose = "wave" | "ski" | "umbrella" | "backpack" | "cheer" | "explorer" | "snowball";
 
-// <img> that swaps to the active theme's mascot variant (currently just the
-// Duck set) and falls back to the penguin original if the variant file is
-// missing — so a partial art set degrades gracefully instead of breaking.
-export function ThemedMascotImg({ base, ...rest }: ThemedMascotImgProps) {
-  const theme = useAppStore((s) => s.theme);
-  const resolved = themedMascot(base, theme);
-  const [src, setSrc] = useState(resolved);
-  useEffect(() => {
-    setSrc(resolved);
-  }, [resolved]);
-  return (
-    <img
-      {...rest}
-      src={src}
-      onError={() => {
-        if (src !== base) setSrc(base);
-      }}
-    />
-  );
+/** wave: hello / nothing here yet · ski: loading, in progress · umbrella: a problem, blocked, offline, protected ·
+ *  backpack: getting started, steps · cheer: done, connected · explorer: search, logs, nothing found ·
+ *  snowball: an action, send, SASE. */
+export const mascotSrc = (pose: MascotPose): string => `/mascots/${pose}.png`;
+
+type ThemedMascotImgProps = Omit<ImgHTMLAttributes<HTMLImageElement>, "src"> &
+  ({ /** The mascot asset path, e.g. "/mascot/penguin/send.png". */ base: string; pose?: never } | { pose: MascotPose; base?: never });
+
+// The penguin mascot image. Every theme uses the penguin art.
+export function ThemedMascotImg({ base, pose, ...rest }: ThemedMascotImgProps) {
+  return <img {...rest} src={pose ? mascotSrc(pose) : base} />;
 }

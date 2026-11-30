@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
+#[cfg(not(feature = "owned-fixture-db"))]
 fn penguin_db_path() -> Result<PathBuf, String> {
     // Unit-test binaries may use the same validated owned fixture as native
     // experiments. This branch does not exist in a shipped product build.
@@ -12,16 +12,99 @@ fn penguin_db_path() -> Result<PathBuf, String> {
     if std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT").is_some() {
         return owned_fixture_db_path();
     }
-    let home = dirs::home_dir().ok_or("Could not determine home directory")?;
-    Ok(home.join(".penguin").join("penguin.sqlite3"))
+    // In test builds this is the per-process temp home, never the real one.
+    let home = crate::app_paths::home_dir().ok_or("Could not determine home directory")?;
+    let dir = home.join(".penguin");
+    let path = dir.join(DB_FILE);
+    own_database(&dir.join(EARLIER_DB_FILE), &path)?;
+    Ok(path)
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db"))]
+/// The database an earlier Penguin (up to 1.16) reads and writes. This build only ever copies from it.
+#[cfg(any(not(feature = "owned-fixture-db"), test))]
+const EARLIER_DB_FILE: &str = "penguin.sqlite3";
+/// This build's own database.
+#[cfg(any(not(feature = "owned-fixture-db"), test))]
+const DB_FILE: &str = "penguin-2.sqlite3";
+
+/// Gives this build its own database. An earlier Penguin shares `~/.penguin` and rewrites whole lists in its
+/// database on its own schedule (its bundled environments on every start), so the two must not share one file.
+/// The first time this build runs next to an earlier database, that database is copied; after that neither sees
+/// the other's writes. Checked once per path per launch.
+#[cfg(not(feature = "owned-fixture-db"))]
+fn own_database(earlier: &Path, path: &Path) -> Result<(), String> {
+    static SETTLED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    let mut settled = SETTLED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if !settled.contains(path) {
+        copy_earlier_database(earlier, path)?;
+        settled.insert(path.to_path_buf());
+    }
+    Ok(())
+}
+
+/// Copies `earlier` to `path` when `path` is not there yet and `earlier` is; true when it copied. `VACUUM INTO`
+/// gives a consistent copy even while the earlier Penguin is running, and never changes what the earlier file
+/// holds. The copy is made under another name and renamed into place, so a failed or interrupted copy leaves no
+/// half-written database: the next launch tries again.
+#[cfg(any(not(feature = "owned-fixture-db"), test))]
+fn copy_earlier_database(earlier: &Path, path: &Path) -> Result<bool, String> {
+    if path.exists() || !earlier.is_file() {
+        return Ok(false);
+    }
+    #[cfg(test)]
+    crate::app_paths::assert_not_real_penguin(earlier);
+    let staging = path.with_extension(format!("sqlite3.copying-{}", std::process::id()));
+    let copied = (|| {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let _ = fs::remove_file(&staging);
+        // Made empty and private first: VACUUM INTO fills an empty file and keeps its mode.
+        private_file(&staging).map_err(|e| e.to_string())?;
+        // Not read-only: a read-only connection cannot open a WAL database whose -shm file is not there.
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let source = Connection::open_with_flags(earlier, flags).map_err(|e| e.to_string())?;
+        source.busy_timeout(std::time::Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        source.execute("VACUUM INTO ?1", [staging.to_string_lossy()]).map_err(|e| e.to_string())?;
+        drop(source);
+        fs::rename(&staging, path).map_err(|e| e.to_string())
+    })();
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&staging);
+        return Err(format!("could not copy the earlier Penguin's database: {error}"));
+    }
+    Ok(true)
+}
+
+/// A new, empty file only this user can read. The database holds credentials in plain text.
+pub(crate) fn private_file(path: &Path) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path).map(drop)
+}
+
+/// Narrows a database file made before this rule (or by another tool) to this user. SQLite gives its -wal,
+/// -shm and -journal files the mode of the database file.
+pub(crate) fn keep_private(path: &Path) {
+    #[cfg(unix)]
+    for file in [path.to_path_buf(), PathBuf::from(format!("{}-wal", path.display())), PathBuf::from(format!("{}-shm", path.display()))] {
+        use std::os::unix::fs::PermissionsExt;
+        if file.exists() {
+            let _ = fs::set_permissions(&file, fs::Permissions::from_mode(0o600));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+#[cfg(feature = "owned-fixture-db")]
 fn penguin_db_path() -> Result<PathBuf, String> {
     owned_fixture_db_path()
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn owned_fixture_db_path() -> Result<PathBuf, String> {
     // Keep an executable-content marker on the required-root error path so a
     // fixture binary cannot be relabeled as a normal product release artifact.
@@ -36,7 +119,7 @@ pub(crate) fn owned_fixture_db_path() -> Result<PathBuf, String> {
     owned_fixture_db_path_from_root(root)
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn owned_fixture_db_path_from_root(root: PathBuf) -> Result<PathBuf, String> {
     use std::path::Component;
 
@@ -309,7 +392,13 @@ const SCHEMA: &str = r#"
 /// Applies the full schema. Idempotent — every statement is CREATE ... IF NOT EXISTS.
 pub fn apply_schema(conn: &rusqlite::Connection) -> Result<(), String> {
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
+    crate::sites::apply_schema(conn)?;
+    crate::sites::retire_default(conn)?;
+    crate::bots::store::apply_schema(conn)?;
+    crate::ops::grafana::push::store::apply_schema(conn)?;
     migrate_broker_connection_columns(conn)?;
+    // Once per launch, before any command reads a row: a token-less Broker-pages Pulsar saved under the old rule sends.
+    crate::broker::connection_extras::fix_token_less_read_only(conn).map_err(|e| e.message)?;
     migrate_broker_send_record_columns(conn)
 }
 
@@ -388,17 +477,64 @@ fn migrate_broker_send_record_columns(conn: &rusqlite::Connection) -> Result<(),
 }
 
 fn open_product_db_at(path: &Path) -> Result<Connection, String> {
+    #[cfg(test)]
+    crate::app_paths::assert_not_real_penguin(path);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    // A new database starts private (an existing one is narrowed below); losing the race to create it is fine.
+    let _ = private_file(path);
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
     // Wait for writer locks instead of failing instantly with SQLITE_BUSY —
     // the startup wal_checkpoint(TRUNCATE) can hold the writer lock for a
     // while on a large WAL, and every command opens its own connection.
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
-    apply_schema(&conn)?;
+    // The schema runs once per database file per launch (it cost ~2 ms of every command and AI call). A new
+    // or replaced file (empty, or another identity) gets it again.
+    let applied = || schema_applied().lock().unwrap_or_else(|e| e.into_inner());
+    let pending = || {
+        let identity = file_identity(path);
+        identity.is_none() || !applied().contains(&(path.to_path_buf(), identity.unwrap_or_default()))
+    };
+    if pending() {
+        // One thread at a time, and the others look again once it is done. Every command opens its own
+        // connection, and two of them switching a new file to WAL at the same moment are both told "database is
+        // locked" at once: SQLite does not wait there, whatever the busy timeout.
+        static APPLYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one_at_a_time = APPLYING.lock().unwrap_or_else(|e| e.into_inner());
+        if pending() {
+            apply_schema(&conn)?;
+            keep_private(path);
+            if let Some(identity) = file_identity(path) {
+                applied().insert((path.to_path_buf(), identity));
+            }
+        }
+    }
     Ok(conn)
+}
+
+/// Database files (path, device and inode) whose schema ran in this launch.
+type AppliedSchemas = std::sync::Mutex<std::collections::HashSet<(PathBuf, (u64, u64))>>;
+
+fn schema_applied() -> &'static AppliedSchemas {
+    static APPLIED: std::sync::OnceLock<AppliedSchemas> = std::sync::OnceLock::new();
+    APPLIED.get_or_init(Default::default)
+}
+
+/// The file's (device, inode); none for an empty file (just created: its schema is not there yet).
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    let meta = fs::metadata(path).ok().filter(|m| m.len() > 0)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
 }
 
 fn open_product_db() -> Result<Connection, String> {
@@ -413,6 +549,11 @@ pub(crate) fn open_owned_test_db(root: &Path) -> Result<Connection, String> {
 
 #[cfg(test)]
 pub(crate) fn product_db_path_for_tests() -> Result<PathBuf, String> {
+    penguin_db_path()
+}
+
+/// The product database file (settings import keeps its backups next to it).
+pub(crate) fn product_db_path() -> Result<PathBuf, String> {
     penguin_db_path()
 }
 
@@ -443,7 +584,8 @@ fn unix_millis() -> i64 {
         .as_millis() as i64
 }
 
-const SENSITIVE_APP_VALUE_PREFIXES: &[&str] = &["rest:secret:", "redis:secret:"];
+// `lark-login:` holds the signed Lark sign-in rows (design §6.4): the page's generic app-value commands never read or write them.
+const SENSITIVE_APP_VALUE_PREFIXES: &[&str] = &["rest:secret:", "redis:secret:", "penguin-ai:", "lark-login:"];
 
 /// Broker secrets happen to also start with `rest:secret:` today, because
 /// Legacy keychain migrations used a `rest:` prefix for every service (see
@@ -497,25 +639,46 @@ pub(crate) fn app_value_get_internal(key: String) -> Result<Option<String>, Stri
 }
 
 pub(crate) fn app_value_delete_internal(key: String) -> Result<(), String> {
-    let conn = open_product_db()?;
-    conn.execute("DELETE FROM app_kv WHERE key = ?1", params![key])
-        .map_err(|e| e.to_string())?;
+    app_value_delete_at(&penguin_db_path()?, &key)
+}
+
+fn app_value_delete_at(path: &Path, key: &str) -> Result<(), String> {
+    let conn = open_product_db_at(path)?;
+    // Read first: a DELETE takes the writer lock even when nothing matches, and the
+    // keychain's legacy cleanup runs while a broker send claim holds that lock.
+    let present = conn
+        .query_row("SELECT 1 FROM app_kv WHERE key = ?1", params![key], |_| Ok(()))
+        .optional()
+        .map_err(|e| e.to_string())?
+        .is_some();
+    if present {
+        conn.execute("DELETE FROM app_kv WHERE key = ?1", params![key])
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
-#[tauri::command]
+// Off the main thread: a slow disk must not hold up the window.
+#[tauri::command(async)]
 pub(crate) fn db_set_app_value(key: String, value: String) -> Result<(), String> {
     reject_sensitive_app_value_key(&key)?;
-    app_value_set_internal(key, value)
+    let before = crate::settings_transfer::holds_credentials(&key).then(|| app_value_get_internal(key.clone())).transpose()?;
+    app_value_set_internal(key.clone(), value.clone())?;
+    if let Some(before) = before {
+        crate::settings_transfer::app_value_written(&key, before.as_deref(), Some(&value));
+    }
+    Ok(())
 }
 
-#[tauri::command]
+// Off the main thread: a slow disk must not hold up the window.
+#[tauri::command(async)]
 pub(crate) fn db_get_app_value(key: String) -> Result<Option<String>, String> {
     reject_sensitive_app_value_key(&key)?;
     app_value_get_internal(key)
 }
 
-#[tauri::command]
+// Off the main thread: a slow disk must not hold up the window.
+#[tauri::command(async)]
 pub(crate) fn db_list_app_values() -> Result<HashMap<String, String>, String> {
     let conn = open_product_db()?;
     // The `rest:secret:%` guard below happens to also cover broker tokens
@@ -543,10 +706,16 @@ pub(crate) fn db_list_app_values() -> Result<HashMap<String, String>, String> {
     Ok(values)
 }
 
-#[tauri::command]
+// Off the main thread: a slow disk must not hold up the window.
+#[tauri::command(async)]
 pub(crate) fn db_delete_app_value(key: String) -> Result<(), String> {
     reject_sensitive_app_value_key(&key)?;
-    app_value_delete_internal(key)
+    let before = crate::settings_transfer::holds_credentials(&key).then(|| app_value_get_internal(key.clone())).transpose()?;
+    app_value_delete_internal(key.clone())?;
+    if let Some(before) = before {
+        crate::settings_transfer::app_value_written(&key, before.as_deref(), None);
+    }
+    Ok(())
 }
 
 fn json_text(entry: &serde_json::Value, key: &str) -> String {
@@ -566,13 +735,19 @@ fn json_i64(entry: &serde_json::Value, key: &str) -> i64 {
 
 #[tauri::command]
 pub(crate) fn db_upsert_saved_request(entry: serde_json::Value) -> Result<(), String> {
-    let id = json_text(&entry, "id");
+    if json_text(&entry, "id").trim().is_empty() {
+        return Err("saved request id is required".to_string());
+    }
+    upsert_saved_request_on(&open_product_db()?, &entry)
+}
+
+/// One saved request row from its entry (the page's shape), on the caller's connection.
+pub(crate) fn upsert_saved_request_on(conn: &Connection, entry: &serde_json::Value) -> Result<(), String> {
+    let id = json_text(entry, "id");
     if id.trim().is_empty() {
         return Err("saved request id is required".to_string());
     }
-
-    let conn = open_product_db()?;
-    let entry_json = serde_json::to_string(&entry).map_err(|e| e.to_string())?;
+    let entry_json = serde_json::to_string(entry).map_err(|e| e.to_string())?;
     conn.execute(
         r#"
         INSERT INTO saved_requests (
@@ -592,13 +767,13 @@ pub(crate) fn db_upsert_saved_request(entry: serde_json::Value) -> Result<(), St
         "#,
         params![
             id,
-            json_text(&entry, "name"),
-            json_i64(&entry, "savedAt"),
-            json_text(&entry, "protocol"),
-            json_text(&entry, "methodFullName"),
-            json_text(&entry, "serviceName"),
-            json_text(&entry, "packageName"),
-            json_text(&entry, "url"),
+            json_text(entry, "name"),
+            json_i64(entry, "savedAt"),
+            json_text(entry, "protocol"),
+            json_text(entry, "methodFullName"),
+            json_text(entry, "serviceName"),
+            json_text(entry, "packageName"),
+            json_text(entry, "url"),
             entry_json,
         ],
     )
@@ -781,6 +956,20 @@ pub(crate) fn db_list_history(
     Ok(entries)
 }
 
+/// How many history entries `db_list_history` with this `query` pages through (all of them without one).
+pub(crate) fn db_count_history_matching(query: Option<String>) -> Result<i64, String> {
+    let Some(q) = query.as_deref().map(str::trim).filter(|q| !q.is_empty()).map(str::to_owned) else {
+        return db_count_history();
+    };
+    let conn = open_product_db()?;
+    conn.query_row(
+        "SELECT COUNT(*) FROM request_history WHERE lower(method_full_name) LIKE ?1 OR lower(service_name) LIKE ?1 OR lower(package_name) LIKE ?1 OR lower(url) LIKE ?1",
+        params![history_like_pattern(&q)],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub(crate) fn db_count_history() -> Result<i64, String> {
     let conn = open_product_db()?;
@@ -945,6 +1134,53 @@ mod product_db_tests {
     }
 
     #[test]
+    fn the_schema_runs_once_per_file_and_again_for_a_replaced_one() {
+        let path = temp_db_path("schema-once");
+        let has_kv = |conn: &Connection| conn.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'app_kv'", [], |r| r.get::<_, i64>(0)).unwrap() == 1;
+        assert!(has_kv(&open_product_db_at(&path).unwrap()));
+        assert!(schema_applied().lock().unwrap().iter().any(|(p, _)| p == &path), "remembered for this file");
+        // A later open does not run it again: a table dropped by hand stays dropped until the file changes.
+        open_product_db_at(&path).unwrap().execute_batch("DROP TABLE app_kv").unwrap();
+        assert!(!has_kv(&open_product_db_at(&path).unwrap()));
+        // A replaced (new) file gets its schema.
+        fs::remove_file(&path).unwrap();
+        for extra in ["-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{extra}", path.display()));
+        }
+        assert!(has_kv(&open_product_db_at(&path).unwrap()));
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn absent_app_value_delete_does_not_wait_on_a_held_writer() {
+        let path = temp_db_path("delete-under-writer");
+        let mut writer = open_product_db_at(&path).unwrap();
+        writer
+            .execute(
+                "INSERT INTO app_kv(key,value,updated_at) VALUES ('present','x',1)",
+                [],
+            )
+            .unwrap();
+        let held = writer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        held.execute("UPDATE app_kv SET updated_at = 2 WHERE key = 'present'", [])
+            .unwrap();
+        let started = std::time::Instant::now();
+        app_value_delete_at(&path, "rest:secret:absent::handle").unwrap();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "an absent key must not wait for the writer lock"
+        );
+        held.commit().unwrap();
+        app_value_delete_at(&path, "present").unwrap();
+        let left: i64 = writer
+            .query_row("SELECT COUNT(*) FROM app_kv WHERE key='present'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0);
+    }
+
+    #[test]
     fn history_rows_round_trip_with_response_and_trim() {
         let path = temp_db_path("history");
         let conn = open_product_db_at(&path).unwrap();
@@ -1083,11 +1319,108 @@ mod product_db_tests {
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
+
+    /// An earlier Penguin's database in its own folder: one table, one row.
+    fn earlier_db(name: &str, wal: bool) -> (PathBuf, PathBuf) {
+        let earlier = temp_db_path(name);
+        fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+        let conn = Connection::open(&earlier).unwrap();
+        if wal {
+            conn.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        }
+        conn.execute_batch("CREATE TABLE app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO app_kv VALUES ('list', 'earlier');").unwrap();
+        drop(conn);
+        let own = earlier.with_file_name(DB_FILE);
+        (earlier, own)
+    }
+
+    fn list_of(path: &Path) -> String {
+        Connection::open(path).unwrap().query_row("SELECT value FROM app_kv WHERE key = 'list'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn the_first_run_copies_the_earlier_database_and_then_the_two_part() {
+        for wal in [false, true] {
+            let (earlier, own) = earlier_db(if wal { "own-wal" } else { "own" }, wal);
+            let before = fs::read(&earlier).unwrap();
+            assert!(copy_earlier_database(&earlier, &own).unwrap());
+            assert_eq!(fs::read(&earlier).unwrap(), before, "the earlier file is only read");
+            assert_eq!(list_of(&own), "earlier");
+            // The earlier Penguin rewrites its list (as it does on every start): this build does not see it,
+            Connection::open(&earlier).unwrap().execute("UPDATE app_kv SET value = 'rewritten'", []).unwrap();
+            assert!(!copy_earlier_database(&earlier, &own).unwrap(), "copied once only");
+            assert_eq!(list_of(&own), "earlier");
+            // and what this build writes stays out of the earlier file.
+            Connection::open(&own).unwrap().execute("UPDATE app_kv SET value = 'own'", []).unwrap();
+            assert_eq!(list_of(&earlier), "rewritten");
+            let leftovers: Vec<String> = fs::read_dir(own.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains("copying")).collect();
+            assert!(leftovers.is_empty(), "{leftovers:?}");
+            let _ = fs::remove_dir_all(own.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_new_install_copies_nothing_and_a_failed_copy_leaves_nothing() {
+        let (earlier, own) = earlier_db("own-none", false);
+        fs::remove_file(&earlier).unwrap();
+        assert!(!copy_earlier_database(&earlier, &own).unwrap());
+        assert!(!own.exists());
+        // Not a database: the copy fails, says so, and no half-written file is taken for this build's database.
+        fs::write(&earlier, b"not a database, only text ".repeat(64)).unwrap();
+        let error = copy_earlier_database(&earlier, &own).unwrap_err();
+        assert!(error.contains("could not copy the earlier Penguin's database"), "{error}");
+        let names: Vec<String> = fs::read_dir(own.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec![EARLIER_DB_FILE.to_string()]);
+        let _ = fs::remove_dir_all(own.parent().unwrap());
+    }
+
+    #[cfg(not(feature = "owned-fixture-db"))]
+    #[test]
+    fn opening_from_many_threads_copies_once() {
+        let (earlier, own) = earlier_db("own-threads", true);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (earlier, own) = (earlier.clone(), own.clone());
+                std::thread::spawn(move || own_database(&earlier, &own).and_then(|()| open_product_db_at(&own).map(drop)))
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap().unwrap();
+        }
+        assert_eq!(list_of(&own), "earlier");
+        let _ = fs::remove_dir_all(own.parent().unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_database_is_readable_by_this_user_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        // A copy of an earlier database,
+        let (earlier, own) = earlier_db("own-private", false);
+        fs::set_permissions(&earlier, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(copy_earlier_database(&earlier, &own).unwrap());
+        assert_eq!(mode(&own), 0o600);
+        // a new one,
+        let fresh = temp_db_path("private-new");
+        drop(open_product_db_at(&fresh).unwrap());
+        assert_eq!(mode(&fresh), 0o600);
+        // and one made wider before this rule.
+        let wide = temp_db_path("private-wide");
+        fs::create_dir_all(wide.parent().unwrap()).unwrap();
+        drop(Connection::open(&wide).unwrap().execute_batch("CREATE TABLE t (x)"));
+        fs::set_permissions(&wide, fs::Permissions::from_mode(0o644)).unwrap();
+        drop(open_product_db_at(&wide).unwrap());
+        assert_eq!(mode(&wide), 0o600);
+        for path in [&own, &fresh, &wide] {
+            let _ = fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
 }
 
 #[cfg(all(
     test,
-    any(feature = "phase-e-native-harness", feature = "owned-fixture-db")
+    feature = "owned-fixture-db"
 ))]
 mod native_fixture_tests {
     use super::penguin_db_path;

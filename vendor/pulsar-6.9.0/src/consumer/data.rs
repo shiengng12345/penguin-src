@@ -11,7 +11,8 @@ use crate::{
 pub type MessageIdDataReceiver = mpsc::Receiver<Result<(MessageIdData, Payload), Error>>;
 
 pub enum EngineEvent<Exe: Executor> {
-    Message(Option<RawMessage>),
+    /// Penguin patch: with the subscription generation it arrived on.
+    Message(Option<RawMessage>, u64),
     EngineMessage(Option<EngineMessage<Exe>>),
 }
 

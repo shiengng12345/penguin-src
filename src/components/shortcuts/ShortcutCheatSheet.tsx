@@ -1,13 +1,14 @@
 import { useEffect } from "react";
 import { Keyboard, X } from "lucide-react";
-import type { MainModule } from "@/components/layout/MainSidebar";
+import type { MainModule } from "@/workbench/shell/modules";
 
 interface ShortcutCheatSheetProps {
   open: boolean;
   onClose: () => void;
   // Drives which module-specific section is shown. The cheat sheet always
   // lists the Universal block; the module block follows whatever the user
-  // is currently looking at so REST users don't see gRPC's Cmd+P / Cmd+E.
+  // is currently looking at. The Client never shows this sheet: it has its
+  // own (clientShortcuts.ts), so no Client key is listed here.
   activeModule?: MainModule;
 }
 
@@ -27,42 +28,7 @@ const UNIVERSAL: ShortcutCategory[] = [
     items: [
       { keys: "⌘ + /", description: "Keyboard shortcuts (this)" },
       { keys: "⌘ + I", description: "Network check & speed test" },
-      { keys: "⌘ + Shift + I", description: "Import from cURL" },
     ],
-  },
-];
-
-const CLIENT_SHORTCUTS: ShortcutCategory[] = [
-  {
-    category: "Request (gRPC)",
-    items: [
-      { keys: "⌘ + Enter", description: "Send request" },
-      { keys: "Esc", description: "Cancel in-flight request" },
-      { keys: "⌘ + Shift + S", description: "Save current request" },
-      { keys: "⌘ + D", description: "Request as documentation" },
-      { keys: "⌘ + P", description: "View proto definitions" },
-      { keys: "⌘ + E", description: "Cycle protocol (gRPC-Web → gRPC → JS-SDK)" },
-    ],
-  },
-  {
-    category: "Navigation (gRPC)",
-    items: [
-      { keys: "⌘ + F", description: "Search methods / services" },
-      { keys: "⌘ + H", description: "Request history" },
-      { keys: "⌘ + O", description: "Open saved requests" },
-    ],
-  },
-  {
-    category: "Tabs (gRPC)",
-    items: [
-      { keys: "⌘ + N", description: "New tab" },
-      { keys: "⌘ + W", description: "Close tab" },
-      { keys: "⌘ + R", description: "Reset tab (clear method, body, response)" },
-    ],
-  },
-  {
-    category: "Packages (gRPC)",
-    items: [{ keys: "⌘ + S", description: "Open package installer" }],
   },
 ];
 
@@ -74,6 +40,7 @@ const REST_SHORTCUTS: ShortcutCategory[] = [
       { keys: "Enter", description: "Send (when URL bar is focused)" },
       { keys: "⌘ + S", description: "Save request" },
       { keys: "⌘ + L", description: "Focus URL bar" },
+      { keys: "⌘ + Shift + I", description: "Import from cURL" },
     ],
   },
   {
@@ -100,24 +67,15 @@ const VAULT_SHORTCUTS: ShortcutCategory[] = [
   },
 ];
 
-const DOCS_SHORTCUTS: ShortcutCategory[] = [
-  {
-    category: "Docs",
-    items: [{ keys: "Esc", description: "Close Docs" }],
-  },
-];
-
 function moduleSections(module: MainModule | undefined): ShortcutCategory[] {
   switch (module) {
     case "rest":
       return REST_SHORTCUTS;
     case "vault":
       return VAULT_SHORTCUTS;
-    case "docs":
-      return DOCS_SHORTCUTS;
-    case "client":
     default:
-      return CLIENT_SHORTCUTS;
+      // The Broker and Settings have no App-level keys; the Client lists its own.
+      return [];
   }
 }
 

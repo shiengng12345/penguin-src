@@ -24,27 +24,11 @@ const {
   REGISTRY_AUTO_REFRESH_MAX_BACKOFF_MS,
 } = await loadModule();
 
-test("allows refresh only when enabled AND devMode AND valid token", () => {
-  assert.equal(
-    canBackgroundRefreshRegistry({ enabled: true, devModeEnabled: true, hasValidToken: true }),
-    true,
-  );
-});
-
-test("strict: any single condition false → no refresh", () => {
-  const base = { enabled: true, devModeEnabled: true, hasValidToken: true };
-  assert.equal(canBackgroundRefreshRegistry({ ...base, enabled: false }), false);
-  assert.equal(canBackgroundRefreshRegistry({ ...base, devModeEnabled: false }), false, "dev mode off must stop it");
-  assert.equal(canBackgroundRefreshRegistry({ ...base, hasValidToken: false }), false, "expired/absent token must stop it");
-});
-
-test("a persisted enabled flag alone is not sufficient (non-admin)", () => {
-  // The load-bearing case: a normal user (or an admin whose token expired) with
-  // a leftover enabled=true must NOT get background polling.
-  assert.equal(
-    canBackgroundRefreshRegistry({ enabled: true, devModeEnabled: false, hasValidToken: false }),
-    false,
-  );
+test("refresh follows the user's toggle alone: Dev Mode and its tokens are gone", async () => {
+  assert.equal(canBackgroundRefreshRegistry({ enabled: true }), true);
+  assert.equal(canBackgroundRefreshRegistry({ enabled: false }), false, "the toggle off must stop it");
+  const hook = await readFileP(new URL("../src/hooks/useRegistryAutoRefresh.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(hook, /useDeveloperMode|devModeEnabled|hasValidToken/);
 });
 
 test("cadence: 5s while open, 30s in background", () => {

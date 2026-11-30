@@ -442,7 +442,12 @@ impl<Exe: Executor> Producer<Exe> {
     ) -> Result<(SendFuture, Option<i32>), Error> {
         let serialized_message = T::serialize_message(message)?;
         match &mut self.inner {
-            ProducerInner::Single(p) => p.send(serialized_message).await.map(|future| (future, None)),
+            // Penguin patch: a one-partition topic is sent through its only partition's producer
+            // (`…-partition-0`); report that partition, as the partitioned branch does.
+            ProducerInner::Single(p) => {
+                let partition = p.partition();
+                p.send(serialized_message).await.map(|future| (future, partition))
+            }
             ProducerInner::Partitioned(p) => {
                 let producer = p.choose_partition(&serialized_message);
                 let partition = producer.partition();

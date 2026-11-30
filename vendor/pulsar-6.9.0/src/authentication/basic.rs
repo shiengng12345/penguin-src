@@ -5,9 +5,15 @@ use async_trait::async_trait;
 use crate::{authentication::Authentication, error::AuthenticationError};
 
 /// Basic Authentication used for username and password authentication
-#[derive(Debug)]
 pub struct BasicAuthentication {
     auth_data: String,
+}
+
+// Penguin patch: the derived Debug printed "username:password".
+impl std::fmt::Debug for BasicAuthentication {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BasicAuthentication(<redacted>)")
+    }
 }
 
 impl BasicAuthentication {

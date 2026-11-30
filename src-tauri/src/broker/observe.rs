@@ -340,7 +340,7 @@ pub(crate) fn effective_admin_timeout_ms(configured_timeout_ms: u64) -> u64 {
     // not a useful "no timeout" value. Keep the operation bounded while
     // ensuring malformed/legacy connection rows cannot turn every Observe
     // request into an instant timeout.
-    configured_timeout_ms.max(1).min(ADMIN_OPERATION_TIMEOUT_MS)
+    configured_timeout_ms.clamp(1, ADMIN_OPERATION_TIMEOUT_MS)
 }
 
 const NO_QUERY: &[&str] = &[];
@@ -361,6 +361,9 @@ const PARTITIONED_STATS_QUERY: &[&str] = &[
     "excludeConsumers",
 ];
 const INACTIVE_POLICIES_APPLIED_QUERY: &[&str] = &["applied"];
+const EXAMINE_MESSAGE_QUERY: &[&str] = &["initialPosition", "messagePosition"];
+/// The furthest position the messages view examines from either end.
+pub const EXAMINE_MAX_POSITION: u32 = 100_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdminHttpMethod {
@@ -433,6 +436,8 @@ pub enum AdminQueryProfile {
     TopicStatsNoAge,
     PartitionedStatsAggregateWithAge,
     PartitionedStatsAggregateNoAge,
+    /// examinemessage's two parameters; its query is built per request.
+    ExamineMessage,
 }
 
 impl AdminQueryProfile {
@@ -447,6 +452,7 @@ impl AdminQueryProfile {
             Self::TopicStatsNoAge => "topic-stats-no-age",
             Self::PartitionedStatsAggregateWithAge => "partitioned-stats-aggregate-with-age",
             Self::PartitionedStatsAggregateNoAge => "partitioned-stats-aggregate-no-age",
+            Self::ExamineMessage => "examine-message",
         }
     }
 
@@ -457,8 +463,13 @@ impl AdminQueryProfile {
                 "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=true&excludePublishers=false&excludeConsumers=false"
             }
             Self::PartitionMetadataSafe => "checkAllowAutoCreation=false",
-            Self::PartitionedStatsAggregate => "perPartition=false",
-            Self::PartitionedStatsPerPartition => "perPartition=true",
+            // Every flag asked, never Pulsar's REST default: that computes each subscription's backlog size (spec §12.3).
+            Self::PartitionedStatsAggregate => {
+                "perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+            }
+            Self::PartitionedStatsPerPartition => {
+                "perPartition=true&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
+            }
             Self::InactivePoliciesApplied => "applied=true",
             Self::TopicStatsNoAge => {
                 "getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
@@ -469,6 +480,8 @@ impl AdminQueryProfile {
             Self::PartitionedStatsAggregateNoAge => {
                 "perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
             }
+            // Parameterised: `AdminRequest::topic_examine_message` writes it.
+            Self::ExamineMessage => "",
         }
     }
 }
@@ -485,6 +498,10 @@ pub enum AdminOperationId {
     ListNonPersistentPartitionedTopics,
     TopicStats,
     TopicInternalStats,
+    /// Every partition's `internalStats` (ledgers and subscription cursors)
+    /// in one read, for the Broker queue view's "has this subscription read
+    /// my message" proof. Loading: only for a topic opened in this session.
+    TopicPartitionedInternalStats,
     TopicPartitions,
     TopicPartitionedStats,
     LatestSchema,
@@ -493,9 +510,27 @@ pub enum AdminOperationId {
     NamespaceMessageTtl,
     NamespaceBacklogQuotaMap,
     BrokerStatsTopics,
+    /// The cluster's active brokers: how many `broker-stats/topics` slices a load-balanced admin address hides
+    /// (CP UAT 2026-11-29: each answer was one broker's, active topics flapped to idle).
+    ActiveBrokers,
     BrokerRuntimeConfiguration,
     NamespaceInactiveTopicPolicies,
+    /// Which roles may produce / consume in a namespace (the Add Pulsar
+    /// check's send-permission evidence; tenant admins only).
+    NamespacePermissions,
     TopicInactiveTopicPoliciesApplied,
+    /// One message by its position from the start or the end (Broker
+    /// messages view). Loading: only for a topic opened in this session.
+    TopicExamineMessage,
+    /// One stored entry by its ledger and entry id (the messages view's
+    /// ledger read, and the subscription-free backlog walk). Loading.
+    TopicLedgerEntry,
+    /// The last message id of a partition or plain topic (a search's end
+    /// watermark). Loading: only for a topic opened in this session.
+    TopicLastMessageId,
+    /// The first message id published at or after a time (a search's
+    /// window). Loading: only for a topic opened in this session.
+    TopicMessageIdByTimestamp,
     CreateNonPartitionedTopic,
     CreatePartitionedTopic,
 }
@@ -525,6 +560,7 @@ impl AdminOperationId {
             Self::ListNonPersistentPartitionedTopics,
             Self::TopicStats,
             Self::TopicInternalStats,
+            Self::TopicPartitionedInternalStats,
             Self::TopicPartitions,
             Self::TopicPartitionedStats,
             Self::LatestSchema,
@@ -533,9 +569,15 @@ impl AdminOperationId {
             Self::NamespaceMessageTtl,
             Self::NamespaceBacklogQuotaMap,
             Self::BrokerStatsTopics,
+            Self::ActiveBrokers,
             Self::BrokerRuntimeConfiguration,
             Self::NamespaceInactiveTopicPolicies,
+            Self::NamespacePermissions,
             Self::TopicInactiveTopicPoliciesApplied,
+            Self::TopicExamineMessage,
+            Self::TopicLedgerEntry,
+            Self::TopicLastMessageId,
+            Self::TopicMessageIdByTimestamp,
             Self::CreateNonPartitionedTopic,
             Self::CreatePartitionedTopic,
         ]
@@ -553,6 +595,7 @@ impl AdminOperationId {
             Self::ListNonPersistentPartitionedTopics => "listNonPersistentPartitionedTopics",
             Self::TopicStats => "topicStats",
             Self::TopicInternalStats => "topicInternalStats",
+            Self::TopicPartitionedInternalStats => "topicPartitionedInternalStats",
             Self::TopicPartitions => "topicPartitions",
             Self::TopicPartitionedStats => "topicPartitionedStats",
             Self::LatestSchema => "latestSchema",
@@ -561,9 +604,15 @@ impl AdminOperationId {
             Self::NamespaceMessageTtl => "namespaceMessageTtl",
             Self::NamespaceBacklogQuotaMap => "namespaceBacklogQuotaMap",
             Self::BrokerStatsTopics => "brokerStatsTopics",
+            Self::ActiveBrokers => "activeBrokers",
             Self::BrokerRuntimeConfiguration => "brokerRuntimeConfiguration",
             Self::NamespaceInactiveTopicPolicies => "namespaceInactiveTopicPolicies",
+            Self::NamespacePermissions => "namespacePermissions",
             Self::TopicInactiveTopicPoliciesApplied => "topicInactiveTopicPoliciesApplied",
+            Self::TopicExamineMessage => "topicExamineMessage",
+            Self::TopicLedgerEntry => "topicLedgerEntry",
+            Self::TopicLastMessageId => "topicLastMessageId",
+            Self::TopicMessageIdByTimestamp => "topicMessageIdByTimestamp",
             Self::CreateNonPartitionedTopic => "createNonPartitionedTopic",
             Self::CreatePartitionedTopic => "createPartitionedTopic",
         }
@@ -613,6 +662,11 @@ impl AdminOperationId {
                 NO_QUERY,
                 AdminResourceScope::Topic,
             ),
+            Self::TopicPartitionedInternalStats => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-internalStats",
+                NO_QUERY,
+                AdminResourceScope::Topic,
+            ),
             Self::TopicPartitions => (
                 "/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions",
                 PARTITION_METADATA_QUERY,
@@ -653,6 +707,11 @@ impl AdminOperationId {
                 NO_QUERY,
                 AdminResourceScope::Broker,
             ),
+            Self::ActiveBrokers => (
+                "/admin/v2/brokers/{cluster}",
+                NO_QUERY,
+                AdminResourceScope::Broker,
+            ),
             Self::BrokerRuntimeConfiguration => (
                 "/admin/v2/brokers/configuration/runtime",
                 NO_QUERY,
@@ -663,9 +722,34 @@ impl AdminOperationId {
                 NO_QUERY,
                 AdminResourceScope::NamespacePolicy,
             ),
+            Self::NamespacePermissions => (
+                "/admin/v2/namespaces/{tenant}/{namespace}/permissions",
+                NO_QUERY,
+                AdminResourceScope::NamespacePolicy,
+            ),
             Self::TopicInactiveTopicPoliciesApplied => (
                 "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies",
                 INACTIVE_POLICIES_APPLIED_QUERY,
+                AdminResourceScope::Topic,
+            ),
+            Self::TopicExamineMessage => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/examinemessage",
+                EXAMINE_MESSAGE_QUERY,
+                AdminResourceScope::Topic,
+            ),
+            Self::TopicLedgerEntry => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/ledger/{ledger}/entry/{entry}",
+                NO_QUERY,
+                AdminResourceScope::Topic,
+            ),
+            Self::TopicLastMessageId => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/lastMessageId",
+                NO_QUERY,
+                AdminResourceScope::Topic,
+            ),
+            Self::TopicMessageIdByTimestamp => (
+                "/admin/v2/{domain}/{tenant}/{namespace}/{topic}/messageid/{timestamp}",
+                NO_QUERY,
                 AdminResourceScope::Topic,
             ),
             Self::CreateNonPartitionedTopic => (
@@ -714,15 +798,22 @@ impl AdminOperationId {
             | Self::NamespaceMessageTtl
             | Self::NamespaceBacklogQuotaMap
             | Self::BrokerStatsTopics
+            | Self::ActiveBrokers
             | Self::BrokerRuntimeConfiguration
-            | Self::NamespaceInactiveTopicPolicies => TopicLoadClass::NonLoading,
+            | Self::NamespaceInactiveTopicPolicies
+            | Self::NamespacePermissions => TopicLoadClass::NonLoading,
             Self::TopicStats
             | Self::TopicInternalStats
+            | Self::TopicPartitionedInternalStats
             | Self::TopicPartitions
             | Self::TopicPartitionedStats
             | Self::LatestSchema
             | Self::SchemaVersion
-            | Self::TopicInactiveTopicPoliciesApplied => TopicLoadClass::Loading,
+            | Self::TopicInactiveTopicPoliciesApplied
+            | Self::TopicExamineMessage
+            | Self::TopicLedgerEntry
+            | Self::TopicLastMessageId
+            | Self::TopicMessageIdByTimestamp => TopicLoadClass::Loading,
             Self::CreateNonPartitionedTopic | Self::CreatePartitionedTopic => TopicLoadClass::Write,
         }
     }
@@ -737,6 +828,9 @@ pub(crate) struct AdminRequest {
     method: AdminHttpMethod,
     path: String,
     query_profile: AdminQueryProfile,
+    /// The query sent: the profile's fixed text, or for examinemessage the
+    /// one parameterised query its validator accepts.
+    query: String,
 }
 
 impl AdminRequest {
@@ -745,19 +839,99 @@ impl AdminRequest {
         path: String,
         query_profile: AdminQueryProfile,
     ) -> Result<Self, BrokerError> {
+        Self::build_with_query(
+            operation,
+            path,
+            query_profile,
+            query_profile.query_string().to_string(),
+        )
+    }
+
+    fn build_with_query(
+        operation: AdminOperationId,
+        path: String,
+        query_profile: AdminQueryProfile,
+        query: String,
+    ) -> Result<Self, BrokerError> {
         let request = Self {
             operation,
             method: operation.spec().method,
             path,
             query_profile,
+            query,
         };
-        validate_registered_request(
-            operation,
-            request.method,
-            &request.path,
-            request.query_profile.query_string(),
-        )?;
+        validate_registered_request(operation, request.method, &request.path, &request.query)?;
         Ok(request)
+    }
+
+    /// `examinemessage?initialPosition=earliest|latest&messagePosition=N`:
+    /// N counts from 1 at that end.
+    pub(crate) fn topic_examine_message(
+        topic: &TopicRef,
+        latest: bool,
+        position: u32,
+    ) -> Result<Self, BrokerError> {
+        if !topic.persistent {
+            return Err(request_rejected(
+                "messages are only stored on persistent topics",
+            ));
+        }
+        let from = if latest { "latest" } else { "earliest" };
+        Self::build_with_query(
+            AdminOperationId::TopicExamineMessage,
+            format!("/admin/v2/{}/examinemessage", topic.rest_path()),
+            AdminQueryProfile::ExamineMessage,
+            format!("initialPosition={from}&messagePosition={position}"),
+        )
+    }
+
+    pub(crate) fn topic_ledger_entry(
+        topic: &TopicRef,
+        ledger_id: u64,
+        entry_id: u64,
+    ) -> Result<Self, BrokerError> {
+        if !topic.persistent {
+            return Err(request_rejected(
+                "messages are only stored on persistent topics",
+            ));
+        }
+        Self::build(
+            AdminOperationId::TopicLedgerEntry,
+            format!(
+                "/admin/v2/{}/ledger/{ledger_id}/entry/{entry_id}",
+                topic.rest_path()
+            ),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn topic_last_message_id(topic: &TopicRef) -> Result<Self, BrokerError> {
+        if !topic.persistent {
+            return Err(request_rejected(
+                "messages are only stored on persistent topics",
+            ));
+        }
+        Self::build(
+            AdminOperationId::TopicLastMessageId,
+            format!("/admin/v2/{}/lastMessageId", topic.rest_path()),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn topic_message_id_by_timestamp(
+        topic: &TopicRef,
+        timestamp_ms: u64,
+    ) -> Result<Self, BrokerError> {
+        if !topic.persistent {
+            return Err(request_rejected(
+                "messages are only stored on persistent topics",
+            ));
+        }
+        Self::build(
+            AdminOperationId::TopicMessageIdByTimestamp,
+            format!("/admin/v2/{}/messageid/{timestamp_ms}", topic.rest_path()),
+            AdminQueryProfile::None,
+        )
     }
 
     pub(crate) fn broker_version() -> Result<Self, BrokerError> {
@@ -878,6 +1052,14 @@ impl AdminRequest {
         Self::build(
             AdminOperationId::TopicInternalStats,
             format!("/admin/v2/{}/internalStats", topic.rest_path()),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn topic_partitioned_internal_stats(topic: &TopicRef) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::TopicPartitionedInternalStats,
+            format!("/admin/v2/{}/partitioned-internalStats", topic.rest_path()),
             AdminQueryProfile::None,
         )
     }
@@ -1008,6 +1190,14 @@ impl AdminRequest {
         )
     }
 
+    pub(crate) fn active_brokers(cluster: &str) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::ActiveBrokers,
+            format!("/admin/v2/brokers/{}", encode_rest_path_segment(cluster)),
+            AdminQueryProfile::None,
+        )
+    }
+
     pub(crate) fn broker_runtime_configuration() -> Result<Self, BrokerError> {
         Self::build(
             AdminOperationId::BrokerRuntimeConfiguration,
@@ -1024,6 +1214,18 @@ impl AdminRequest {
             AdminOperationId::NamespaceInactiveTopicPolicies,
             format!(
                 "/admin/v2/namespaces/{}/{}/inactiveTopicPolicies",
+                encode_rest_path_segment(tenant),
+                encode_rest_path_segment(namespace)
+            ),
+            AdminQueryProfile::None,
+        )
+    }
+
+    pub(crate) fn namespace_permissions(tenant: &str, namespace: &str) -> Result<Self, BrokerError> {
+        Self::build(
+            AdminOperationId::NamespacePermissions,
+            format!(
+                "/admin/v2/namespaces/{}/{}/permissions",
                 encode_rest_path_segment(tenant),
                 encode_rest_path_segment(namespace)
             ),
@@ -1057,27 +1259,30 @@ impl AdminRequest {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn operation(&self) -> AdminOperationId {
         self.operation
     }
 
+    #[cfg(test)]
     pub(crate) fn method(&self) -> AdminHttpMethod {
         self.method
     }
 
+    #[cfg(test)]
     pub(crate) fn path(&self) -> &str {
         &self.path
     }
 
     pub(crate) fn path_and_query(&self) -> String {
-        let query = self.query_profile.query_string();
-        if query.is_empty() {
+        if self.query.is_empty() {
             self.path.clone()
         } else {
-            format!("{}?{}", self.path, query)
+            format!("{}?{}", self.path, self.query)
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn query_profile(&self) -> AdminQueryProfile {
         self.query_profile
     }
@@ -1183,8 +1388,29 @@ fn query_matches_registered_profile(operation: AdminOperationId, query: &str) ->
         ]
         .iter()
         .any(|profile| query == profile.query_string()),
+        AdminOperationId::TopicExamineMessage => examine_query_is_valid(query),
         _ => query == expected_query_profile(operation),
     }
+}
+
+/// Exactly `initialPosition=earliest|latest&messagePosition=N`, N a plain
+/// whole number from 1 to `EXAMINE_MAX_POSITION`.
+fn examine_query_is_valid(query: &str) -> bool {
+    let Some((from, position)) = query.split_once('&') else {
+        return false;
+    };
+    let from_ok = matches!(from, "initialPosition=earliest" | "initialPosition=latest");
+    let Some(number) = position.strip_prefix("messagePosition=") else {
+        return false;
+    };
+    let canonical = !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && !number.starts_with('0');
+    from_ok
+        && canonical
+        && number
+            .parse::<u32>()
+            .is_ok_and(|value| (1..=EXAMINE_MAX_POSITION).contains(&value))
 }
 
 fn path_matches_template(template: &str, path: &str) -> bool {
@@ -1213,7 +1439,9 @@ fn path_matches_template(template: &str, path: &str) -> bool {
                 if name == "domain" && !matches!(actual_segment, "persistent" | "non-persistent") {
                     return false;
                 }
-                if name == "version" && !actual_segment.bytes().all(|byte| byte.is_ascii_digit()) {
+                if matches!(name, "version" | "ledger" | "entry" | "timestamp")
+                    && !actual_segment.bytes().all(|byte| byte.is_ascii_digit())
+                {
                     return false;
                 }
                 true
@@ -1332,6 +1560,7 @@ pub struct ObserveCacheIdentity {
 }
 
 impl ObserveCacheIdentity {
+    #[cfg(test)]
     pub(crate) fn for_request(
         connection_id: impl Into<String>,
         environment_fingerprint: impl Into<String>,
@@ -1387,6 +1616,7 @@ impl ObserveCacheIdentity {
     }
 }
 
+#[cfg(test)]
 fn request_matches_cache_identity(
     request: &AdminRequest,
     tenant: &str,
@@ -1418,6 +1648,15 @@ fn request_matches_cache_identity(
         }
         AdminOperationId::BrokerStatsTopics => {
             segments == ["broker-stats", "topics"]
+                && tenant.is_empty()
+                && namespace.is_empty()
+                && topic.is_none()
+                && domain == ObserveDomain::Broker
+        }
+        AdminOperationId::ActiveBrokers => {
+            segments.len() == 2
+                && segments[0] == "brokers"
+                && !["version", "configuration"].contains(&segments[1])
                 && tenant.is_empty()
                 && namespace.is_empty()
                 && topic.is_none()
@@ -1480,6 +1719,7 @@ fn request_matches_cache_identity(
         }
         AdminOperationId::TopicStats
         | AdminOperationId::TopicInternalStats
+        | AdminOperationId::TopicPartitionedInternalStats
         | AdminOperationId::TopicPartitions
         | AdminOperationId::TopicPartitionedStats
         | AdminOperationId::TopicInactiveTopicPoliciesApplied => {
@@ -1491,6 +1731,7 @@ fn request_matches_cache_identity(
             let expected_suffix = match request.operation() {
                 AdminOperationId::TopicStats => "stats",
                 AdminOperationId::TopicInternalStats => "internalStats",
+                AdminOperationId::TopicPartitionedInternalStats => "partitioned-internalStats",
                 AdminOperationId::TopicPartitions => "partitions",
                 AdminOperationId::TopicPartitionedStats => "partitioned-stats",
                 AdminOperationId::TopicInactiveTopicPoliciesApplied => "inactiveTopicPolicies",
@@ -1525,7 +1766,8 @@ fn request_matches_cache_identity(
         AdminOperationId::NamespaceRetention
         | AdminOperationId::NamespaceMessageTtl
         | AdminOperationId::NamespaceBacklogQuotaMap
-        | AdminOperationId::NamespaceInactiveTopicPolicies => {
+        | AdminOperationId::NamespaceInactiveTopicPolicies
+        | AdminOperationId::NamespacePermissions => {
             segments.len() == 4
                 && segments[0] == "namespaces"
                 && encoded(tenant, segments.get(1))
@@ -1533,13 +1775,18 @@ fn request_matches_cache_identity(
                 && topic.is_none()
                 && domain == ObserveDomain::Namespace
         }
-        // Writes are never cached.
-        AdminOperationId::CreateNonPartitionedTopic | AdminOperationId::CreatePartitionedTopic => {
-            false
-        }
+        // Writes and message reads are never cached: a message read stays in
+        // the page that asked for it.
+        AdminOperationId::CreateNonPartitionedTopic
+        | AdminOperationId::CreatePartitionedTopic
+        | AdminOperationId::TopicExamineMessage
+        | AdminOperationId::TopicLedgerEntry
+        | AdminOperationId::TopicLastMessageId
+        | AdminOperationId::TopicMessageIdByTimestamp => false,
     }
 }
 
+#[cfg(test)]
 fn canonical_registered_query_profile(profile: AdminQueryProfile) -> String {
     let pairs: Vec<(&str, &str)> = profile
         .query_string()

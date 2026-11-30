@@ -158,7 +158,7 @@ jobs:
         with:
           token: ${{ secrets.RELEASES_TOKEN }}
           repository: shiengng12345/penguin
-          draft: false
+          draft: true
           tag_name: ${{ github.ref_name }}
           name: 'Penguin ${{ github.ref_name }}'
           body: 'Penguin ${{ github.ref_name }}'

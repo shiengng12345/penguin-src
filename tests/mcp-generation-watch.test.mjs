@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 // The MCP package builds as a single esbuild bundle, so this module has no
-// standalone dist entry — transpile the source the same way mcp-app-db does.
+// standalone dist entry — transpile the source to a data: module.
 const source = await readFile(
   new URL("../packages/mcp/src/generation-watch.ts", import.meta.url),
   "utf8",

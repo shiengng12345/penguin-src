@@ -181,6 +181,20 @@ async function runMcpSmoke({ nodePath, serverPath, modulePath, timeoutMs }) {
     const tools = (listed.result?.tools ?? []).map((tool) => tool.name);
     const knowledgeTool = KNOWLEDGE_STATUS_TOOLS.find((name) => tools.includes(name));
     if (!knowledgeTool) {
+      // A server with code knowledge turned off for AI clients (CODE_KNOWLEDGE_TOOLS_ENABLED) lists none of it and
+      // refuses one called by name with CODE_KNOWLEDGE_OFF: that is the switch, not a broken runtime.
+      const probe = await request("tools/call", { name: KNOWLEDGE_STATUS_TOOLS[0], arguments: {} });
+      if (probe.result?.structuredContent?.error?.code === "CODE_KNOWLEDGE_OFF") {
+        return {
+          healthy: true,
+          code: "ok",
+          serverName: initialized.result?.serverInfo?.name ?? null,
+          serverVersion: initialized.result?.serverInfo?.version ?? null,
+          tools,
+          knowledgeTool: null,
+          skipped: "code knowledge is turned off for AI clients (CODE_KNOWLEDGE_OFF): the index_status check was skipped",
+        };
+      }
       return { healthy: false, code: "knowledge_tool_missing", error: "index_status tool is not exposed", tools, stderr };
     }
     const called = await request("tools/call", { name: knowledgeTool, arguments: {} });

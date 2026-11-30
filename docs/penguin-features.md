@@ -65,7 +65,7 @@ Penguin 是一款 macOS 桌面应用（Tauri 2 + React 19 + Rust），面向使�
 - 主题调色盘弹层、Settings 齿轮（有更新时显示红点）。
 
 ### 2.3 StatusBar（所有模块可见）
-在线 / 离线圆点 · Shortcuts 按钮 · 错误日志按钮（未读徽标）· 硬刷新（先关闭内嵌 webview 再 reload）· Settings · ☕ Prevent Sleep · 版本号。
+在线 / 离线圆点 · Shortcuts 按钮 · 错误日志按钮（未读徽标）· 硬刷新（先关闭内嵌 webview 再 reload）· Settings · 版本号。（防止休眠在头像菜单里，见 §9.1。）
 
 ### 2.4 主题（8 套）
 `dark` / `light` / `penguin`（1.15.0 起默认）/ `duck` / `cat` / `black-cat` / `hamster` / `rabbit`。后五套各带整套吉祥物贴图。通过 `data-theme` 切换，持久化 `penguin-theme`。**没有 i18n 框架**：文案硬编码，多数为中英双语并列；没有语言 / 字号设置。
@@ -374,8 +374,12 @@ stdio 传输，客户端看到的命名空间为 `penguin`。`initialize` 的 `i
 
 ## 9. Runtime 与 Extras
 
-### 9.1 Prevent Sleep（状态栏 ☕）
-开关 + 两种策略：「Never（手动开）」/「Automatically when Penguin starts」（默认）。macOS 用 `caffeinate -d -i -w <penguin-pid>`，进程崩溃自动释放；非 macOS 明确返回不支持。引用计数多来源（Flow / Backend / Ai / Docker / Manual），实际只有手动来源在用；状态跳变弹 Toast。
+### 9.1 Prevent Sleep 防止休眠（头像菜单）
+- **菜单一行**：头像菜单里「防止休眠」一行，点一下就开 / 关，行尾显示「已开启 / 已关闭」；开着时头像角上有 ☕ 小标。每次开关右上角弹 Toast；开不了时说明原因（zh / en）。
+- **快捷键**：默认 ⌃⌥⌘S（非 macOS 为 Ctrl+Alt+S），在 Penguin 前台任何地方按都能开 / 关。在 Settings › 键盘快捷键 顶部的卡片里修改或清除，存在 Penguin 的 SQLite。录新键时会拒绝：别的快捷键已占用的、没有 ⌘ / ⌃ 的、以及打字或 Penguin 自己要用的键（⌘C / ⌘V / ⌘X / ⌘A / ⌘Z / ⇧⌘Z、⌘Q / ⌘W / ⌘H / ⌘M、REST 的 ⌘L / ⌘F / ⌘T / ⌘R / ⌘↩、SLS 的 ⌘K / ⌘1-9）。
+- **下次启动沿用**：上次的开 / 关存在 SQLite（`runtime.preventSleep` = `{"on": bool}`），启动时由 Rust 在后台恢复；旧版本的 `mode` 值自动换成开 / 关一次。
+- **AI**：`prevent_sleep_get`（读状态、是否支持、快捷键，不用问）和 `prevent_sleep_set`（开 / 关，要你在 Penguin 里点确认）。菜单、快捷键和 AI 走同一个 Rust 开关 `runtime::commands::switch`，一次只跑一个，存下的值总是 Mac 实际的状态。
+- **实现**：macOS 用 `caffeinate -d -i -w <penguin-pid>`，进程崩溃自动释放；非 macOS 明确返回不支持。引用计数多来源（Flow / Backend / Ai / Docker / Manual），实际只有手动来源在用。
 
 ### 9.2 知识运行时供给（后台，无 UI）
 `~/.penguin/runtimes/<buildId>/` 不可变代次：暂存 → 文件树 SHA-256 校验 → 实际探测 CLI 与 MCP 入口 → `.ready` → 原子切换 `current` 符号链接；支持切换与回滚；失败不影响当前代次。manifest 记录 buildId / appVersion / capabilityHash / modelHash / contractSchemaVersion 18 / node 与 wasm 路径 / 签名状态。
@@ -485,7 +489,6 @@ stdio 传输，客户端看到的命名空间为 `penguin`。`initialize` 的 `i
 - REST `multipart` 体：后端 no-op。
 - REST 请求体路径的密钥注入：拒绝。
 - Wallpaper `paused` 状态、多显示器、自定义源。
-- Prevent Sleep 的 `ask_every_time` / `auto` 模式：Rust 枚举有，UI 有意不提供。
 - Spring 框架边、proto / SQL / YAML 语法解析。
 - Cursor / Windsurf / Gemini CLI 等 MCP 客户端自动配置。
 

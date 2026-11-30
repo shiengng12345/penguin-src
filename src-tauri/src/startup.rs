@@ -4,7 +4,6 @@
 pub(crate) fn run_product_services(start: impl FnOnce()) {
     let full = full_startup_enabled().expect("invalid owned full-startup context");
     if !cfg!(any(
-        feature = "phase-e-native-harness",
         feature = "owned-fixture-db"
     )) || full {
         start();
@@ -13,6 +12,8 @@ pub(crate) fn run_product_services(start: impl FnOnce()) {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+// The version and hashes are checked only where the owned fixture runs (full_startup_assets).
+#[cfg_attr(not(all(unix, any(feature = "owned-fixture-db", test))), allow(dead_code))]
 pub(crate) struct FullStartupAssets {
     version: u32,
     pub(crate) cli_bundle: std::path::PathBuf,
@@ -35,7 +36,7 @@ pub(crate) fn full_startup_enabled() -> Result<bool, String> {
 }
 
 pub(crate) fn full_startup_assets() -> Result<FullStartupAssets, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     {
         use std::io::Read;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -76,7 +77,7 @@ pub(crate) fn full_startup_assets() -> Result<FullStartupAssets, String> {
         if verified.is_none() { *verified = Some(identities); }
         Ok(assets)
     }
-    #[cfg(not(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))))]
+    #[cfg(not(all(unix, any(feature = "owned-fixture-db", test))))]
     Err("full owned startup is unavailable in this build".into())
 }
 
@@ -84,23 +85,8 @@ pub(crate) fn task<T>(name: &str, run: impl FnOnce() -> Result<T, String>) -> Re
     let enabled = std::env::var_os("BROKER_PHASE_E_NATIVE_FULL_STARTUP").is_some();
     if enabled { eprintln!("PENGUIN_STARTUP {}", serde_json::json!({"task":name,"state":"begin","branch":"owned-full"})); }
     let result = run();
-    #[cfg(all(unix,feature="phase-e-native-harness"))]
-    if enabled {
-        if let Ok(mut tasks)=MEASUREMENT_TASKS.lock() {
-            let entry=tasks.entry(name.to_owned()).or_insert((0,true));entry.0+=1;entry.1 &= result.is_ok();
-        }
-    }
     if enabled { eprintln!("PENGUIN_STARTUP {}", serde_json::json!({"task":name,"state":if result.is_ok() {"done"} else {"error"},"branch":"owned-full","error":result.as_ref().err()})); }
     result
-}
-
-#[cfg(all(unix,feature="phase-e-native-harness"))]
-static MEASUREMENT_TASKS:std::sync::Mutex<std::collections::BTreeMap<String,(u32,bool)>>=std::sync::Mutex::new(std::collections::BTreeMap::new());
-
-#[cfg(all(unix,feature="phase-e-native-harness"))]
-pub(crate) fn measurement_tasks_completed()->bool {
-    let required=["migrate_legacy_pengvi_dir","capture_user_path","checkpoint_product_db","start_package_watcher","sync_knowledge_runtime_on_startup","prewarm","install_cli_command","sync_stable_mcp_server_on_startup","restore_watch_autostart"];
-    MEASUREMENT_TASKS.lock().map(|tasks|required.iter().all(|name|tasks.get(*name)==Some(&(1,true)))).unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -116,8 +102,14 @@ pub(crate) mod test_support {
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let path = std::env::temp_dir()
-                .join(format!("penguin-phase-e-{}-{nonce}", std::process::id()));
+            // macOS clocks tick in microseconds; parallel tests in one process
+            // can read the same value, so a counter keeps names unique.
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "penguin-phase-e-{}-{nonce}-{sequence}",
+                std::process::id()
+            ));
             let mut builder = std::fs::DirBuilder::new();
             #[cfg(unix)]
             {
@@ -162,7 +154,6 @@ mod tests {
         let marker = directory.path().join("product-startup.txt");
         run_product_services(|| std::fs::write(&marker, "started").unwrap());
         if cfg!(any(
-            feature = "phase-e-native-harness",
             feature = "owned-fixture-db"
         )) {
             assert!(

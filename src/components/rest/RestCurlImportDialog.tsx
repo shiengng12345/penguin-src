@@ -8,10 +8,12 @@
 // Replaces the previous behavior where ⌘+Shift+I inside the REST module
 // would silently open the gRPC-shaped CurlImport which created a gRPC tab.
 
+import { rs, rsn } from "./rest.strings";
 import { useEffect, useMemo, useState } from "react";
 import { Download, FileText, Terminal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { parseCurl, type ParsedCurl } from "@/lib/curl-parser";
 import { jsonToFields } from "@/lib/rest-body-fields";
@@ -24,6 +26,7 @@ import type {
   RestRequestRecord,
 } from "./rest-types";
 import { saveSecret } from "./rest-keychain";
+import { CURL_USERNAME } from "./rest-curl-apply";
 
 // Well-known API-key header names. Lowercase compare so case variants
 // (X-Api-Key vs X-API-Key vs x-api-key) all promote to req.auth and get
@@ -162,7 +165,7 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
       // 2. Authorization: Basic <base64(user:pass)>
       if (lc === "authorization" && /^basic\s+/i.test(h.value) && !auth) {
         const b64 = h.value.replace(/^basic\s+/i, "").trim();
-        let username = "(from curl)";
+        let username = CURL_USERNAME;
         try {
           const decoded = atob(b64);
           const idx = decoded.indexOf(":");
@@ -211,16 +214,16 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
   const commitImport = async () => {
     setError(null);
     if (!parsed) {
-      setError("Couldn't parse the curl command — does it start with `curl`?");
+      setError(rs("curl.parse_failed"));
       return;
     }
     if (!collectionId) {
-      setError("Pick or create a collection first.");
+      setError(rs("curl.pick_collection"));
       return;
     }
     const method = (parsed.method.toUpperCase() as RestMethod);
     if (!VALID_METHODS.has(method)) {
-      setError(`Unsupported HTTP method: ${parsed.method}`);
+      setError(rs("curl.unsupported_method", { method: parsed.method }));
       return;
     }
     const rawHeaders: RestHeader[] = Object.entries(parsed.headers).map(([key, value]) => ({
@@ -257,13 +260,13 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 id="rest-curl-import-title" className="flex items-center gap-2 text-sm font-semibold">
             <Terminal className="h-4 w-4 text-muted-foreground" />
-            Import from cURL
+            {rs("curl.title")}
           </h2>
           <button
             type="button"
             onClick={props.onClose}
             className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-            aria-label="Close"
+            aria-label={rs("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -271,18 +274,18 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
 
         {!props.hasProject ? (
           <div className="px-4 py-6 text-center text-xs text-muted-foreground">
-            Create a project in the sidebar first.
+            {rs("curl.create_project_first")}
           </div>
         ) : (
           <div className="space-y-3 p-4">
             <div className="space-y-1">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Paste curl command
+                {rs("curl.paste")}
               </label>
               <textarea
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                placeholder="curl -X POST https://api.example.com/v1/users -H 'Content-Type: application/json' --data '{&quot;name&quot;:&quot;Ada&quot;}'"
+                aria-label={rs("curl.paste")}
                 rows={6}
                 spellCheck={false}
                 className="w-full rounded border border-input bg-background p-2 font-mono text-[11px] leading-relaxed focus:outline-none focus:ring-1 focus:ring-primary/60"
@@ -292,7 +295,7 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
             {parsed && (
               <div className="space-y-1">
                 <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                  Parsed
+                  {rs("curl.parsed")}
                 </label>
                 <div className="space-y-1 rounded border border-border bg-muted/30 px-2 py-1.5 text-[11px]">
                   <div className="flex items-center gap-2">
@@ -302,11 +305,11 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
                     <span className="truncate font-mono">{parsed.url}</span>
                   </div>
                   <div className="flex gap-3 text-muted-foreground">
-                    <span>{Object.keys(parsed.headers).length} header{Object.keys(parsed.headers).length === 1 ? "" : "s"}</span>
+                    <span>{rsn("rest.curl.headers", Object.keys(parsed.headers).length)}</span>
                     {parsed.body && (
                       <span>
                         <FileText className="mr-0.5 inline-block h-3 w-3 -translate-y-0.5" />
-                        {parsed.body.length} byte{parsed.body.length === 1 ? "" : "s"} body
+                        {rsn("rest.curl.body_bytes", parsed.body.length)}
                       </span>
                     )}
                   </div>
@@ -316,19 +319,25 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
 
             <div className="space-y-1">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Name (optional)
+                {rs("curl.name_optional")}
               </label>
               <Input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder={parsed ? deriveNameFromUrl(parsed.url) : "Imported request"}
+                aria-label={rs("curl.name_optional")}
                 className="h-8 text-xs"
               />
+              {/* The name it gets when the box is left empty, said under the box. */}
+              {name.trim() === "" && (
+                <p className="text-[10px] text-muted-foreground" data-testid="rest-curl-default-name">
+                  {rs("curl.name_default", { name: parsed ? deriveNameFromUrl(parsed.url) : rs("curl.imported_request") })}
+                </p>
+              )}
             </div>
 
             <div className="space-y-1">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Save to
+                {rs("common.save_to")}
               </label>
               {creatingCollection ? (
                 <div className="flex gap-2">
@@ -351,7 +360,7 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
                         }
                       }
                     }}
-                    placeholder="New collection name"
+                    aria-label={rs("common.new_collection_name")}
                     className="h-8 flex-1 text-xs"
                   />
                   <Button
@@ -360,11 +369,11 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
                     disabled={!newCollectionName.trim()}
                     className="h-8 text-xs"
                   >
-                    Create
+                    {rs("common.create")}
                   </Button>
                 </div>
               ) : (
-                <select
+                <Select
                   value={collectionId ?? ""}
                   onChange={(e) => {
                     if (e.target.value === CREATE_SENTINEL) {
@@ -373,15 +382,12 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
                     }
                     setCollectionId(e.target.value || null);
                   }}
-                  className="h-8 w-full rounded border border-input bg-background px-2 text-xs"
-                >
-                  {props.collections.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value={CREATE_SENTINEL}>+ New collection...</option>
-                </select>
+                  options={[
+                    ...props.collections.map((c) => ({ value: c.id, label: c.name })),
+                    { value: CREATE_SENTINEL, label: rs("common.new_collection_option") },
+                  ]}
+                  className="h-8 w-full text-xs"
+                />
               )}
             </div>
 
@@ -393,7 +399,7 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
 
         <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-2">
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={props.onClose}>
-            Cancel
+            {rs("common.cancel")}
           </Button>
           <Button
             size="sm"
@@ -402,7 +408,7 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
             disabled={!parsed || !props.hasProject || !collectionId}
           >
             <Download className="mr-1 h-3 w-3" />
-            Import
+            {rs("curl.import")}
           </Button>
         </div>
       </div>
@@ -416,9 +422,9 @@ function deriveNameFromUrl(url: string): string {
   try {
     const u = new URL(url);
     const path = u.pathname.split("/").filter(Boolean).slice(-2).join("/") || u.host;
-    return path || "Imported request";
+    return path || rs("curl.imported_request");
   } catch {
-    return "Imported request";
+    return rs("curl.imported_request");
   }
 }
 

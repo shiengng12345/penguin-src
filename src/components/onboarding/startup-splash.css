@@ -1,0 +1,101 @@
+/* The welcome splash (StartupSplash.tsx). The picture (1672 × 941) covers the window, anchored at its bottom so the
+   loading bar drawn in it stays in view; capped at 230 vw so a narrow window still shows the whole bar (the sky colour
+   fills the gap above). Everything laid over the picture is placed in % of the picture and sized in cqw (1cqw = 1 % of
+   its width), so it stays on the drawn bar at any window size. Measured in the picture: the bar's pill spans
+   x 521–1152, y 802–872; 「正在启动中…」 x 725–950, y 757–795. */
+.pg-splash {
+  position: fixed;
+  inset: 0;
+  /* Above every layer, the update gate's included: the splash is only ever mounted once that gate has let the app in. */
+  z-index: 2147483000;
+  overflow: hidden;
+  background: linear-gradient(#3d98e6, #9fd0f6 60%, #f3f4fc);
+  cursor: default;
+  user-select: none;
+}
+.pg-splash-pic {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(max(100vw, calc(100vh * 1672 / 941)), 230vw);
+  aspect-ratio: 1672 / 941;
+  transform: translateX(-50%);
+  container-type: inline-size;
+}
+.pg-splash-pic > img { display: block; width: 100%; height: 100%; }
+
+/* Covers the drawn 「正在启动中…」 with the same words on the same snow, feathered into it. */
+.pg-splash-text {
+  position: absolute;
+  left: 42.4%;
+  top: 79.8%;
+  width: 15.2%;
+  height: 5.2%;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1cqw;
+  background: #f7f5fd;
+  box-shadow: 0 0 0.6cqw 0.45cqw #f7f5fd;
+  color: #3a302c;
+  font-size: 1.75cqw;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+/* The pill, a touch larger than the drawn one so its edge and shadow are hidden. */
+.pg-splash-pill {
+  position: absolute;
+  left: 30.9%;
+  top: 84.9%;
+  width: 38.4%;
+  height: 8%;
+  box-sizing: border-box;
+  padding: 0.82cqw 0.9cqw;
+  border: 0.14cqw solid #cfd0e3;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 0.25cqw 0.7cqw rgba(70, 80, 140, 0.18);
+}
+.pg-splash-track {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dfdeeb;
+  box-shadow: inset 0 0.1cqw 0.2cqw rgba(60, 60, 110, 0.12);
+}
+.pg-splash-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.3) 25%, transparent 25% 50%, rgba(255, 255, 255, 0.3) 50% 75%, transparent 75%) 0 0 / 2.2cqw 2.2cqw,
+    linear-gradient(#ffdc6e, #ffb321 40%, #fb9204);
+  box-shadow: inset 0 -0.12cqw 0 rgba(200, 100, 0, 0.35);
+}
+.pg-splash-percent {
+  position: absolute;
+  right: 1.3cqw;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #3a302c;
+  font-size: 1.55cqw;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes pg-splash-stripes { to { background-position: 2.2cqw 0, 0 0; } }
+@keyframes pg-splash-in { from { opacity: 0; } }
+@keyframes pg-splash-done { 45% { transform: scale(1.04); } }
+@keyframes pg-splash-out { to { opacity: 0; } }
+@keyframes pg-splash-out-b { to { opacity: 0; transform: scale(1.06); } }
+
+/* Reduced motion (no data-moving): no stripes moving, the splash just fades. */
+.pg-splash { animation: pg-splash-in 200ms ease-out; }
+.pg-splash[data-phase="leaving"] { pointer-events: none; animation: pg-splash-out 320ms ease-in forwards; }
+.pg-splash[data-moving] .pg-splash-fill { animation: pg-splash-stripes 0.7s linear infinite; }
+.pg-splash[data-moving][data-phase="leaving"] { animation: pg-splash-out-b 320ms cubic-bezier(0.2, 0, 0, 1) forwards; }
+.pg-splash[data-moving][data-phase="ready"] .pg-splash-pill { animation: pg-splash-done 420ms cubic-bezier(0.2, 1.6, 0.4, 1); }

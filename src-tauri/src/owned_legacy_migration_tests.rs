@@ -521,7 +521,7 @@ fn dispatch_rejects_regular_source_and_aliased_home() {
 }
 
 #[test]
-#[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db")))]
+#[cfg(not(feature = "owned-fixture-db"))]
 fn product_dispatch_preserves_existing_npm_symlink_migration_behavior() {
     isolated(
         "product_dispatch_preserves_existing_npm_symlink_migration_behavior",

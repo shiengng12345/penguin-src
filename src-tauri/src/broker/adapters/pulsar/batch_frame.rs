@@ -6,8 +6,10 @@
 //!
 //!   [u32 BE metadata length][SingleMessageMetadata protobuf][payload bytes]
 //!
-//! We only need `payload_size` (field 3) to walk the frame; the remaining
-//! metadata fields are decoded opportunistically and never block a parse.
+//! We only need `payload_size` (field 3) to walk the frame. The fields a
+//! person reads (properties, key, whether the value was compacted out or set
+//! to null) are decoded beside it; a field this decoder does not know is
+//! skipped by its wire type and never blocks a parse.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchedMessage {
@@ -15,6 +17,20 @@ pub struct BatchedMessage {
     pub payload: Vec<u8>,
     pub properties: Vec<(String, String)>,
     pub partition_key: Option<String>,
+    /// The key was set as bytes and is stored base64 (field 6).
+    pub partition_key_b64: bool,
+    /// Compacted out (field 4) or a null value (field 9): no body to show.
+    pub absent: bool,
+}
+
+/// What one SingleMessageMetadata says, as far as a reader needs it.
+#[derive(Debug, Default)]
+struct SingleMeta {
+    payload_size: Option<u64>,
+    properties: Vec<(String, String)>,
+    partition_key: Option<String>,
+    partition_key_b64: bool,
+    absent: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -41,14 +57,15 @@ fn read_varint(buf: &[u8]) -> Option<(u64, usize)> {
     None
 }
 
-/// Extracts `payload_size` (field 3, varint) from a SingleMessageMetadata blob.
-/// Unknown fields are skipped by wire type so future Pulsar versions do not break us.
+/// Decodes the SingleMessageMetadata fields a reader needs. Unknown fields
+/// are skipped by wire type so future Pulsar versions do not break us.
 ///
 /// All position arithmetic is `checked_*`: `meta` comes from a broker-supplied
 /// frame, and a length-delimited (wire type 2) field's length is an
 /// attacker-controlled varint, not something bounded by `meta.len()` the way a
 /// `read_varint` result is. An unchecked `pos += len` can overflow `usize`.
-fn payload_size_of(meta: &[u8]) -> Option<u64> {
+fn decode_metadata(meta: &[u8]) -> Option<SingleMeta> {
+    let mut out = SingleMeta::default();
     let mut pos = 0usize;
     while pos < meta.len() {
         let (tag, used) = read_varint(&meta[pos..])?;
@@ -57,27 +74,66 @@ fn payload_size_of(meta: &[u8]) -> Option<u64> {
         let wire = tag & 0x7;
         match wire {
             0 => {
-                let (value, used) = read_varint(&meta[pos..])?;
+                let (value, used) = read_varint(meta.get(pos..)?)?;
                 pos = pos.checked_add(used)?;
-                if field == 3 {
-                    return Some(value);
+                match field {
+                    3 => out.payload_size = Some(value),
+                    4 | 9 if value != 0 => out.absent = true,
+                    6 => out.partition_key_b64 = value != 0,
+                    _ => {}
                 }
             }
             2 => {
-                let (len, used) = read_varint(&meta[pos..])?;
+                let (len, used) = read_varint(meta.get(pos..)?)?;
                 pos = pos.checked_add(used)?;
-                // `len` is u64; on a 32-bit target `len as usize` would
-                // silently truncate a huge value into a small, wrong one.
-                // Reject anything that doesn't fit instead.
                 let len = usize::try_from(len).ok()?;
-                pos = pos.checked_add(len)?;
+                let end = pos.checked_add(len)?;
+                let bytes = meta.get(pos..end);
+                match (field, bytes) {
+                    (1, Some(bytes)) => out.properties.push(key_value(bytes)?),
+                    (2, Some(bytes)) => {
+                        out.partition_key = Some(String::from_utf8_lossy(bytes).into_owned())
+                    }
+                    (1 | 2, None) => return None,
+                    _ => {}
+                }
+                pos = end;
             }
             5 => pos = pos.checked_add(4)?,
             1 => pos = pos.checked_add(8)?,
             _ => return None,
         }
     }
-    None
+    Some(out)
+}
+
+/// A `KeyValue { key = 1; value = 2 }` message.
+fn key_value(bytes: &[u8]) -> Option<(String, String)> {
+    let (mut key, mut value) = (String::new(), String::new());
+    let mut pos = 0usize;
+    while pos < bytes.len() {
+        let (tag, used) = read_varint(&bytes[pos..])?;
+        pos = pos.checked_add(used)?;
+        match tag & 0x7 {
+            2 => {
+                let (len, used) = read_varint(bytes.get(pos..)?)?;
+                pos = pos.checked_add(used)?;
+                let end = pos.checked_add(usize::try_from(len).ok()?)?;
+                let text = String::from_utf8_lossy(bytes.get(pos..end)?).into_owned();
+                match tag >> 3 {
+                    1 => key = text,
+                    2 => value = text,
+                    _ => {}
+                }
+                pos = end;
+            }
+            0 => pos = pos.checked_add(read_varint(bytes.get(pos..)?)?.1)?,
+            5 => pos = pos.checked_add(4)?,
+            1 => pos = pos.checked_add(8)?,
+            _ => return None,
+        }
+    }
+    Some((key, value))
 }
 
 pub fn parse_batch(
@@ -121,8 +177,10 @@ pub fn parse_batch(
         let meta = &payload[pos..pos + meta_len];
         pos += meta_len;
 
-        let size =
-            payload_size_of(meta).ok_or(BatchFrameError::MalformedMetadata { offset: pos })?;
+        let decoded = decode_metadata(meta)
+            .filter(|decoded| decoded.payload_size.is_some())
+            .ok_or(BatchFrameError::MalformedMetadata { offset: pos })?;
+        let size = decoded.payload_size.unwrap_or_default();
         let remaining = payload.len() - pos;
         // Compare as u64 BEFORE any downcast: `size` can be near u64::MAX
         // from a crafted varint, and `size as usize` on a 32-bit target would
@@ -139,8 +197,10 @@ pub fn parse_batch(
         out.push(BatchedMessage {
             index: out.len() as u32,
             payload: payload[pos..pos + size].to_vec(),
-            properties: Vec::new(),
-            partition_key: None,
+            properties: decoded.properties,
+            partition_key: decoded.partition_key,
+            partition_key_b64: decoded.partition_key_b64,
+            absent: decoded.absent,
         });
         pos += size;
     }
@@ -322,5 +382,43 @@ mod tests {
         let messages = parse_batch(&buf, 1).expect("large single-message frame should parse");
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].payload, payload);
+    }
+
+    #[test]
+    fn decodes_each_messages_properties_key_and_absence() {
+        // field 1: KeyValue{1:"tenant",2:"shop"}; field 2: "k1"; field 3: size 2; field 9: null value.
+        let kv = [&[0x0A, 6][..], b"tenant", &[0x12, 4][..], b"shop"].concat();
+        let meta = [
+            &[0x0A, kv.len() as u8][..],
+            &kv,
+            &[0x12, 2][..],
+            b"k1",
+            &[0x18, 2, 0x48, 1][..],
+        ]
+        .concat();
+        let mut buf = (meta.len() as u32).to_be_bytes().to_vec();
+        buf.extend_from_slice(&meta);
+        buf.extend_from_slice(b"{}");
+        let messages = parse_batch(&buf, 1).unwrap();
+        assert_eq!(
+            messages[0].properties,
+            vec![("tenant".to_string(), "shop".to_string())]
+        );
+        assert_eq!(messages[0].partition_key.as_deref(), Some("k1"));
+        assert!(messages[0].absent);
+        assert!(!messages[0].partition_key_b64);
+        assert_eq!(messages[0].payload, b"{}");
+    }
+
+    #[test]
+    fn a_property_whose_length_runs_past_the_metadata_is_malformed() {
+        let meta = vec![0x0A, 0x7F, 0x18, 0x02];
+        let mut buf = (meta.len() as u32).to_be_bytes().to_vec();
+        buf.extend_from_slice(&meta);
+        buf.extend_from_slice(b"hi");
+        assert!(matches!(
+            parse_batch(&buf, 1),
+            Err(BatchFrameError::MalformedMetadata { .. })
+        ));
     }
 }

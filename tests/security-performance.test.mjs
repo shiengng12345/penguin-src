@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { evaluateCspPolicy } from "../scripts/broker-phase-e-release-gate.mjs";
+import { evaluateCspPolicy } from "../scripts/csp-policy.mjs";
 
 async function loadSource(relPath) {
   return readFile(new URL(relPath, import.meta.url), "utf8");
@@ -10,7 +10,6 @@ async function loadSource(relPath) {
 test("generic app_kv commands never expose reserved secret keys", async () => {
   const db = await loadSource("../src-tauri/src/db.rs");
   const keychain = await loadSource("../src-tauri/src/rest/keychain.rs");
-  const mcpAppDb = await loadSource("../packages/mcp/src/app-db.ts");
 
   assert.match(db, /const SENSITIVE_APP_VALUE_PREFIXES:/);
   assert.match(db, /fn is_sensitive_app_value_key\(/);
@@ -31,9 +30,9 @@ test("generic app_kv commands never expose reserved secret keys", async () => {
   assert.doesNotMatch(keychain, /app_value_set_internal/);
   assert.doesNotMatch(keychain, /crate::db::db_set_app_value/);
   assert.doesNotMatch(keychain, /crate::db::db_get_app_value/);
-  assert.match(mcpAppDb, /SENSITIVE_APP_VALUE_PREFIXES/);
-  assert.match(mcpAppDb, /isSensitiveAppValueKey/);
-  assert.match(mcpAppDb, /if \(key && !isSensitiveAppValueKey\(key\)\)/);
+  // The MCP process reads no app data of its own: everything goes through the app (AI bridge).
+  const mcpIndex = await loadSource("../packages/mcp/src/index.ts");
+  assert.doesNotMatch(mcpIndex, /app-db/);
 });
 
 test("Tauri shell capability does not expose arbitrary zsh scripts", async () => {
@@ -41,57 +40,59 @@ test("Tauri shell capability does not expose arbitrary zsh scripts", async () =>
   const sidecar = await loadSource("../src/lib/sidecar.ts");
   const packageManager = await loadSource("../src/lib/package-manager.ts");
   const grpcNative = await loadSource("../src/lib/grpc-native-client.ts");
-  const vaultLark = await loadSource("../src/components/vault/vault-lark.ts");
 
   assert.doesNotMatch(capabilities, /\(\?s\)\.\+/);
   assert.doesNotMatch(capabilities, /"name":\s*"zsh"/);
   assert.doesNotMatch(capabilities, /"name":\s*"zsh-login"/);
   for (const commandName of [
     "node-path",
-    "node-eval",
-    "node-eval-login",
-    "npm-package",
     "grpc-deps",
-    "lark-fetch",
-    "lark-update",
   ]) {
     assert.match(capabilities, new RegExp(`"name":\\s*"${commandName}"`));
   }
+  // Sidecar scripts go over stdin through Rust commands: the WebView can no longer launch node with code.
+  // npm installs run in Rust (the same function the AI's install_package tool uses): no npm shell scope.
+  // The Lark sync of the old Vault is gone with it: no lark-cli scope at all.
+  for (const removed of ["node-eval", "node-eval-login", "lark-update", "lark-fetch", "npm-package"]) {
+    assert.doesNotMatch(capabilities, new RegExp(`"name":\\s*"${removed}"`));
+  }
 
   assert.match(sidecar, /Command\.create\("node-path"/);
-  assert.match(sidecar, /Command\.create\("node-eval"/);
-  assert.match(sidecar, /Command\.create\("node-eval-login"/);
-  assert.match(packageManager, /Command\.create\("npm-package"/);
+  assert.doesNotMatch(sidecar, /node-eval/);
+  assert.match(sidecar, /invoke(<[^>]*>)?\(\s*"node_sidecar_run"/);
+  assert.match(sidecar, /invoke\("node_sidecar_cancel"/);
+  // The WebView names an embedded script; it never sends code.
+  assert.match(sidecar, /\{ kind, input, timeoutMs:/);
+  assert.doesNotMatch(sidecar, /\{ script,/);
+  assert.match(await loadSource("../src/lib/sdk-client.ts"), /\(_script, input, kind\) => runNodeScript\(kind, input, signal\)/);
+  // A signed native gRPC call names its key for Rust; the key itself never passes through the WebView.
+  assert.match(grpcNative, /\(_script, input, kind\) => runNodeScript\(kind, input, signal, signing \? \{ signing \} : \{\}\)/);
+  assert.doesNotMatch(packageManager, /Command\.create\(/);
+  assert.match(packageManager, /invoke<NpmOutcome>\(command, args\)/);
   assert.match(grpcNative, /Command\.create\("grpc-deps"/);
-  assert.match(vaultLark, /Command\.create\("lark-fetch"/);
-  assert.match(vaultLark, /Command\.create\("lark-update"/);
 });
 
-test("npm-package shell scope allows the current cache-isolated prefer-online install command", async () => {
+test("the app's npm install keeps the cache-isolated, bounded, prefer-online command", async () => {
   const capabilities = JSON.parse(await loadSource("../src-tauri/capabilities/default.json"));
-  const npmPackageValidators = capabilities.permissions
+  const names = capabilities.permissions
     .filter((permission) => permission && typeof permission === "object")
     .flatMap((permission) => permission.allow ?? [])
-    .filter((entry) => entry.name === "npm-package")
-    .map((entry) => entry.args?.[2]?.validator)
-    .filter(Boolean);
-
-  assert.equal(npmPackageValidators.length, 2);
-
-  const installCommand =
-    'export NVM_DIR="$HOME/.nvm"; [ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"; command -v nvm >/dev/null 2>&1 && (nvm use default >/dev/null 2>&1 || nvm use node >/dev/null 2>&1) || true; export VOLTA_HOME="$HOME/.volta"; export PATH="$VOLTA_HOME/bin:$HOME/.fnm:/opt/homebrew/bin:/usr/local/bin:$PATH"; command -v fnm >/dev/null 2>&1 && eval "$(fnm env 2>/dev/null)"; command -v npm >/dev/null 2>&1 && export PATH="$(npm prefix -g)/bin:$PATH" || true; cd "/Users/shieng/.penguin/grpc-web" && npm install --save --no-audit --no-fund --fetch-timeout=30000 --fetch-retries=1 --cache "/Users/shieng/.penguin/grpc-web/.npm-cache" --prefer-online "@snsoft/auth-grpc-web@2.1.2-20260701140327"';
-
-  for (const validator of npmPackageValidators) {
-    assert.match(installCommand, new RegExp(validator));
+    .map((entry) => entry.name);
+  assert.ok(!names.includes("npm-package"), "the WebView cannot launch npm");
+  const rust = await loadSource("../src-tauri/src/ai_bridge/client_tools.rs");
+  for (const flag of ['"install"', '"--save"', '"--ignore-scripts"', '"--no-audit"', '"--no-fund"', '"--fetch-timeout=30000"', '"--fetch-retries=1"', '"--cache"', '"--prefer-online"']) {
+    assert.ok(rust.includes(flag), flag);
   }
+  assert.match(rust, /format!\("\{dir\}\/\.npm-cache"\)/);
+  assert.match(rust, /fn valid_package_spec/);
+  assert.match(rust, /const NPM_TIMEOUT: Duration = Duration::from_secs\(300\)/);
 });
 
-test("package installer logs shell spawn rejections back into the install log", async () => {
+test("package installer logs a refused install back into the install log", async () => {
   const packageManager = await loadSource("../src/lib/package-manager.ts");
 
-  assert.match(packageManager, /try\s*\{[\s\S]*?cmd\.spawn\(\)/);
+  assert.match(packageManager, /try\s*\{\s*return await invoke<NpmOutcome>\(command, args\);/);
   assert.match(packageManager, /catch\s*\(\s*error\s*\)\s*\{[\s\S]*?onLog\(`Error:/);
-  assert.match(packageManager, /exitCode:\s*null/);
 });
 
 test("HTTP proxy and REST sender stream responses through explicit byte caps", async () => {
@@ -123,7 +124,7 @@ test("Tauri security config uses a real CSP instead of disabling it", async () =
   assert.doesNotMatch(capabilities, /"cmd": "\/bin\/zsh", "args": true/);
 });
 
-test("Phase E release CSP is strict and preserves the observe-only broker boundary", async () => {
+test("Release CSP is strict and preserves the observe-only broker boundary", async () => {
   const config = JSON.parse(await loadSource("../src-tauri/tauri.conf.json"));
   const observe = await loadSource("../src-tauri/src/broker/observe.rs");
   const commands = await loadSource("../src-tauri/src/broker/commands/mod.rs");
@@ -141,7 +142,7 @@ test("Phase E release CSP is strict and preserves the observe-only broker bounda
   assert.doesNotMatch(commands, /\b(?:Consumer|Reader|Subscription)::(?:new|create|subscribe)\b/);
 });
 
-test("Phase E release CSP keeps the explicit current-origin and IPC allowlist", async () => {
+test("Release CSP keeps the explicit current-origin and IPC allowlist", async () => {
   const config = JSON.parse(await loadSource("../src-tauri/tauri.conf.json"));
   const csp = evaluateCspPolicy(config.app.security.csp, { mode: "release" });
 
@@ -154,24 +155,23 @@ test("Phase E release CSP keeps the explicit current-origin and IPC allowlist", 
     "https://raw.githubusercontent.com",
   ]);
   assert.deepEqual(csp.directives["frame-src"], ["'none'"]);
+  for (const directive of ["base-uri", "form-action", "object-src"]) assert.deepEqual(csp.directives[directive], ["'none'"], directive);
 });
 
-test("Native child webview only allows http(s) URLs", async () => {
-  const inline = await loadSource("../src-tauri/src/inline_webview.rs");
-
-  assert.match(inline, /fn parse_http_webview_url/);
-  assert.match(inline, /unsupported inline webview URL scheme/);
+test("No embedded web pages: the native child webview and its commands are gone", async () => {
+  const lib = await loadSource("../src-tauri/src/lib.rs");
+  assert.doesNotMatch(lib, /inline_webview/);
+  await assert.rejects(loadSource("../src-tauri/src/inline_webview.rs"));
+  assert.doesNotMatch(await loadSource("../src/App.tsx"), /inline-webview|InlineWebview/);
 });
 
 test("Package install backs off and retries on a lingering ETARGET (publish-race)", async () => {
-  const pm = await loadSource("../src/lib/package-manager.ts");
+  const rust = await loadSource("../src-tauri/src/ai_bridge/client_tools.rs");
   // Backoff schedule exists with at least two escalating waits.
-  assert.match(pm, /ETARGET_RETRY_DELAYS_MS\s*=\s*\[/);
-  assert.match(pm, /30_000/);
-  assert.match(pm, /60_000/);
+  assert.match(rust, /ETARGET_RETRY_DELAYS: \[Duration; 2\] = \[Duration::from_secs\(30\), Duration::from_secs\(60\)\]/);
   // The retry loop must be gated on the stale/ETARGET detector — never an
   // unconditional retry that would loop on real failures (auth, network).
-  assert.match(pm, /isLikelyStalePackument\(result\)\s*&&\s*attempt\s*<\s*ETARGET_RETRY_DELAYS_MS\.length/);
+  assert.match(rust, /is_likely_stale_packument\(&log\) && retry < ETARGET_RETRY_DELAYS\.len\(\)/);
   // It must actually wait between retries.
-  assert.match(pm, /await delay\(waitMs\)/);
+  assert.match(rust, /tokio::time::sleep\(wait\)\.await/);
 });

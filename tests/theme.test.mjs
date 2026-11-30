@@ -15,27 +15,26 @@ async function loadThemeModule() {
   return import(`data:text/javascript;base64,${encoded}`);
 }
 
-test("includes the mascot themes and drops the removed color themes", async () => {
+test("keeps dark, light and penguin and drops every removed theme", async () => {
   const { THEMES, isAppTheme } = await loadThemeModule();
 
-  for (const id of ["dark", "light", "penguin", "duck", "cat", "black-cat", "hamster", "rabbit"]) {
+  for (const id of ["dark", "light", "penguin"]) {
     assert.equal(isAppTheme(id), true, `${id} should be a valid theme`);
     assert.ok(THEMES.some((t) => t.id === id), `${id} should be in THEMES`);
   }
-  // Nord / Emerald / Rose / Violet / Antarctic Snow were removed.
-  for (const id of ["nord", "emerald", "rose", "violet", "antarctic-snow"]) {
+  // Nord / Emerald / Rose / Violet / Antarctic Snow, then the five animal themes, were removed.
+  for (const id of ["nord", "emerald", "rose", "violet", "antarctic-snow", "duck", "cat", "black-cat", "hamster", "rabbit"]) {
     assert.equal(isAppTheme(id), false, `${id} should be removed`);
     assert.ok(!THEMES.some((t) => t.id === id), `${id} should be gone from THEMES`);
   }
 });
 
-test("treats the pale mascot themes as light visual themes", async () => {
+test("treats light and penguin as light visual themes", async () => {
   const { isLightAppTheme } = await loadThemeModule();
 
   assert.equal(isLightAppTheme("light"), true);
   assert.equal(isLightAppTheme("penguin"), true);
-  assert.equal(isLightAppTheme("duck"), true);
-  assert.equal(isLightAppTheme("rabbit"), true);
+  assert.equal(isLightAppTheme("duck"), false); // removed
   assert.equal(isLightAppTheme("dark"), false);
   assert.equal(isLightAppTheme("antarctic-snow"), false); // removed
 });

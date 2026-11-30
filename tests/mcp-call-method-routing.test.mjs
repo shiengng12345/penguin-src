@@ -11,7 +11,7 @@ async function loadTs(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(outputText).toString("base64")}`);
 }
 
-const { requireCallTarget, buildDefaultHeaders, attachRequestId } = await loadTs(
+const { requireCallTarget, attachRequestId } = await loadTs(
   "../packages/mcp/src/mcp-input-validation.ts",
 );
 // The real generator now lives in @penguin/core (mcp/src/request-id.ts is a
@@ -36,17 +36,6 @@ test("call_method requires either url or environmentName", () => {
   assert.throws(() => requireCallTarget(undefined, undefined), /requires either `url` or `environmentName`/);
   assert.doesNotThrow(() => requireCallTarget("https://example.com", undefined));
   assert.doesNotThrow(() => requireCallTarget(undefined, "QAT"));
-});
-
-test("buildDefaultHeaders maps X_ENV_TAG and TOKEN the same way resolve_environment does", () => {
-  assert.deepEqual(buildDefaultHeaders({ X_ENV_TAG: "QAT", TOKEN: "abc" }), {
-    "x-env-tag": "QAT",
-    authorization: "Bearer abc",
-  });
-  assert.deepEqual(buildDefaultHeaders({ TOKEN: "Bearer already-prefixed" }), {
-    authorization: "Bearer already-prefixed",
-  });
-  assert.deepEqual(buildDefaultHeaders({}), {});
 });
 
 test("attachRequestId always overrides any existing value under that header", () => {

@@ -1,17 +1,13 @@
-// Shared Node.js sidecar plumbing for everything that shells out of the
-// webview: gRPC native calls, SDK calls, npm, lark-cli.
-//
-// Login shells are expensive — `zsh -l` re-sources .zprofile (nvm/volta/fnm
-// init) on every spawn, which costs hundreds of ms per request. We pay that
-// price once to resolve the absolute node path, cache it for the session,
-// and run all subsequent sidecar scripts through a plain (non-login) zsh.
-// If the cached path goes stale (node upgraded/removed mid-session, exit
-// 127), we re-resolve through a login shell and retry once.
+// Shared Node.js sidecar plumbing: gRPC native and SDK calls run through the
+// Rust `node_sidecar_run` command; NODE_PATH_SETUP is shared with npm and
+// lark-cli. Rust resolves and caches node itself (same login-shell lookup as
+// getNodePath below) and re-resolves once if the cached path went stale.
 import { Command } from "@tauri-apps/plugin-shell";
+import { invoke } from "@tauri-apps/api/core";
+import type { SidecarKind } from "@penguin/core";
 import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 
-// Single source of truth — previously duplicated in package-manager.ts and
-// vault-lark.ts (Sprint 4 DEC #115 / Sprint 5 DEC #126).
+// Single source of truth for the Node PATH setup (package-manager.ts uses it).
 export const NODE_PATH_SETUP = [
   'export NVM_DIR="$HOME/.nvm"',
   '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"',
@@ -73,88 +69,48 @@ export function invalidateNodePathCache(): void {
   cachedNodePath = null;
 }
 
-function encodeScript(script: string): string {
-  return btoa(unescape(encodeURIComponent(script)));
+export interface RunNodeScriptOptions {
+  // Wall-clock limit enforced in Rust (node lookup included); the whole
+  // process group is killed. Rust's default is SIDECAR_DEFAULT_TIMEOUT_MS.
+  timeoutMs?: number;
+  // A signed native gRPC call names its key (environment and variable) and
+  // service; Rust reads the key from the keychain and adds it to the input it
+  // writes to the child (src-tauri/src/client_signing.rs). Never the key itself.
+  signing?: { service: string; envId: string | null; variable: string | null };
 }
 
-// `exec` replaces the shell with node, so the spawned pid IS node — killing
-// it on abort actually stops the request instead of orphaning a node child
-// behind a dead zsh pipeline.
-function nodeEvalShellScript(b64: string, nodeInvocation: string, login: boolean): string {
-  const run = `exec ${nodeInvocation} -e "$(printf %s '${b64}' | base64 -d)"`;
-  return login ? `${NODE_PATH_SETUP}; ${run}` : run;
-}
-
-async function runShell(args: string[], signal?: AbortSignal): Promise<SidecarResult> {
-  const cmd = args[0] === "-l"
-    ? Command.create("node-eval-login", args)
-    : Command.create("node-eval", args);
-  return runCommand(cmd, signal);
-}
-
-async function runCommand(cmd: Command<string>, signal?: AbortSignal): Promise<SidecarResult> {
-  let stdout = "";
-  let stderr = "";
-  cmd.stdout.on("data", (d: string) => { stdout += d; });
-  cmd.stderr.on("data", (d: string) => { stderr += d; });
-
-  return new Promise<SidecarResult>((resolve, reject) => {
-    let settled = false;
-    let removeAbortListener = () => {};
-    const settle = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      removeAbortListener();
-      fn();
-    };
-
-    cmd.on("close", (ev: { code: number | null }) =>
-      settle(() => resolve({ stdout, stderr, code: ev.code ?? 0 })),
+// Run one of the two scripts Rust embeds ("grpc-native" or "sdk") through the
+// Rust sidecar command. The WebView sends only the kind and the JSON input
+// (delivered to the script as process.argv[1]); it cannot send code. Script
+// and input go to `node -` over stdin; the child's argv is just `node -`, its
+// environment an allowlist. The optional signal cancels the call and kills
+// the process group. Rust errors (owned-context rejection, launch failure,
+// timeout, output cap) reject with Rust's message; callGrpcNative/callSdk
+// turn that into an ERROR response.
+export async function runNodeScript(
+  kind: SidecarKind,
+  input: string,
+  signal?: AbortSignal,
+  options: RunNodeScriptOptions = {},
+): Promise<SidecarResult> {
+  if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
+  const requestId = crypto.randomUUID();
+  const onAbort = () => { invoke("node_sidecar_cancel", { requestId }).catch(() => {}); };
+  signal?.addEventListener("abort", onAbort);
+  try {
+    const result = await invoke<{ code: number | null; signal: number | null; stdout: string; stderr: string }>(
+      "node_sidecar_run",
+      { kind, input, timeoutMs: options.timeoutMs ?? null, requestId, signing: options.signing ?? null },
     );
-    cmd.on("error", (err: unknown) =>
-      settle(() => resolve({ stdout, stderr: stderr + String(err), code: 1 })),
-    );
-
-    cmd
-      .spawn()
-      .then((child) => {
-        if (!signal) return;
-        const onAbort = () => {
-          settle(() => {
-            child.kill().catch(() => {});
-            reject(new DOMException("Request cancelled", "AbortError"));
-          });
-        };
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
-        signal.addEventListener("abort", onAbort);
-        removeAbortListener = () => signal.removeEventListener("abort", onAbort);
-      })
-      .catch((err) => settle(() => resolve({ stdout, stderr: String(err), code: 1 })));
-  });
-}
-
-// Run a Node script through the sidecar. The optional signal kills the node
-// process on abort. Matches @penguin/core's SidecarRunner signature when the
-// signal is bound via closure.
-export async function runNodeScript(script: string, signal?: AbortSignal): Promise<SidecarResult> {
-  const owned = await getOwnedChildContext();
-  if (owned) return runCommand(ownedChildCommand(owned, "node-eval", [script]), signal);
-  const b64 = encodeScript(script);
-
-  const nodePath = await getNodePath();
-  if (nodePath) {
-    const result = await runShell(
-      ["-c", nodeEvalShellScript(b64, JSON.stringify(nodePath), false)],
-      signal,
-    );
-    // 127 = command not found: the cached path went stale. Re-resolve below.
-    if (result.code !== 127) return result;
-    invalidateNodePathCache();
+    if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
+    const stderr = result.code === null && result.signal !== null
+      ? `${result.stderr}${result.stderr ? "\n" : ""}node sidecar terminated by signal ${result.signal}`
+      : result.stderr;
+    return { stdout: result.stdout, stderr, code: result.code ?? 1 };
+  } catch (error) {
+    if (signal?.aborted) throw new DOMException("Request cancelled", "AbortError");
+    throw error instanceof Error ? error : new Error(String(error));
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
   }
-
-  // Fallback: full login shell + node-manager activation, node from PATH.
-  return runShell(["-l", "-c", nodeEvalShellScript(b64, "node", true)], signal);
 }

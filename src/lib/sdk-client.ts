@@ -7,6 +7,7 @@ import { runNodeScript } from "./sidecar";
 
 export function callSdk(params: SdkCallParams, signal?: AbortSignal): Promise<ResponseState> {
   // Bind the abort signal via closure: aborting kills the node process.
-  const runner: SidecarRunner = (script) => runNodeScript(script, signal);
+  // Desktop never sends code: Rust runs its embedded copy of the script.
+  const runner: SidecarRunner = (_script, input, kind) => runNodeScript(kind, input, signal);
   return coreCallSdk(params, runner);
 }

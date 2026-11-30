@@ -58,6 +58,7 @@ export interface LogInvestigationDeps {
 }
 export type LogInvestigationResult =
   | { status: "awaiting_sls_execution"; continuation: InvestigationContinuation; pendingCalls: PendingSlsCall[] }
+  | { status: "no_targets"; code: "NO_TARGETS"; message: string; remediation: string }
   | { status: TargetQueryStatus; sessionId: string; request: ValidatedInvestigationRequest; targets: TargetInvestigationResult[]; warnings: string[]; knowledgeSeed?: import("./log-investigation-contract.js").KnowledgeEvidenceSeed; continuation?: InvestigationContinuation };
 
 function targetInput(target: SlsTarget) { return { targetId: target.targetId, regionId: target.regionId, project: target.project, logstore: target.logstore }; }
@@ -147,6 +148,10 @@ function continuationCalls(state: import("./log-investigation-contract.js").Inve
 export async function planLogInvestigation(request: InvestigationRequest, deps: Omit<LogInvestigationDeps, "slsClient">): Promise<LogInvestigationResult> {
   const validated = validateInvestigationRequest(request);
   const targets = selectInvestigationTargets(validated, deps.registry);
+  // Nothing to query: said plainly, never an awaiting answer with no calls (UAT 1.16.0).
+  if (targets.length === 0) {
+    return { status: "no_targets", code: "NO_TARGETS", message: "No SLS target to query: none is set up (or enabled) for this investigation.", remediation: "list_sls_targets shows the SLS logstores set in Penguin (Settings › 站点与环境 › SLS 日志); pass target_ids or sls_urls" };
+  }
   const knowledgeSeed = deps.knowledgePreflight
     ? await deps.knowledgePreflight.collect({ request: validated, targets })
     : { collectedAt: deps.now().toISOString(), facts: [], gaps: [{ gapId: "gap_knowledge_preflight_unavailable", code: "knowledge_preflight_unavailable", message: "Knowledge preflight was not configured; SLS planning continues without code or Wiki context.", targetIds: targets.map((target) => target.targetId), evidenceIds: [] }], targetHints: [], evidence: [] };

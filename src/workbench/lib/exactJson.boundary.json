@@ -1,0 +1,230 @@
+[
+{
+"number": "0",
+"server": "same"
+},
+{
+"number": "-0",
+"server": "same"
+},
+{
+"number": "0.0",
+"server": "same"
+},
+{
+"number": "-0.0",
+"server": "same"
+},
+{
+"number": "0e5",
+"server": "same"
+},
+{
+"number": "0e999",
+"server": "same"
+},
+{
+"number": "0.000e-999",
+"server": "same"
+},
+{
+"number": "0E+400",
+"server": "same"
+},
+{
+"number": "1",
+"server": "same"
+},
+{
+"number": "-1",
+"server": "same"
+},
+{
+"number": "10",
+"server": "same"
+},
+{
+"number": "1.10",
+"server": "same"
+},
+{
+"number": "100.00",
+"server": "same"
+},
+{
+"number": "1e2",
+"server": "same"
+},
+{
+"number": "1E2",
+"server": "same"
+},
+{
+"number": "1e+2",
+"server": "same"
+},
+{
+"number": "1e-2",
+"server": "same"
+},
+{
+"number": "0.000123456789012345",
+"server": "same"
+},
+{
+"number": "18446744073709551615",
+"server": "same"
+},
+{
+"number": "-9223372036854775808",
+"server": "same"
+},
+{
+"number": "12345678901234567890",
+"server": "same"
+},
+{
+"number": "9007199254740993",
+"server": "same"
+},
+{
+"number": "18446744073709551616",
+"server": "changes"
+},
+{
+"number": "-9223372036854775809",
+"server": "changes"
+},
+{
+"number": "99999999999999999999",
+"server": "changes"
+},
+{
+"number": "1.2345678901234567",
+"server": "unsure"
+},
+{
+"number": "0.1234567890123456",
+"server": "unsure"
+},
+{
+"number": "1.7976931348623157e308",
+"server": "unsure"
+},
+{
+"number": "2.2250738585072014e-308",
+"server": "unsure"
+},
+{
+"number": "123456789012345.0",
+"server": "unsure"
+},
+{
+"number": "1e308",
+"server": "same"
+},
+{
+"number": "9.99999999999999e307",
+"server": "same"
+},
+{
+"number": "1.5e300",
+"server": "same"
+},
+{
+"number": "1e22",
+"server": "same"
+},
+{
+"number": "1e23",
+"server": "same"
+},
+{
+"number": "1e309",
+"server": "refuses"
+},
+{
+"number": "1e400",
+"server": "refuses"
+},
+{
+"number": "-1e400",
+"server": "refuses"
+},
+{
+"number": "1.8e308",
+"server": "refuses"
+},
+{
+"number": "1e99999",
+"server": "refuses"
+},
+{
+"number": "3e-308",
+"server": "same"
+},
+{
+"number": "2.3e-308",
+"server": "same"
+},
+{
+"number": "2.22507385850721e-308",
+"server": "same"
+},
+{
+"number": "-1e-307",
+"server": "same"
+},
+{
+"number": "2.2507e-308",
+"server": "same"
+},
+{
+"number": "2.225e-308",
+"server": "unsure"
+},
+{
+"number": "2.2e-308",
+"server": "unsure"
+},
+{
+"number": "1e-308",
+"server": "unsure"
+},
+{
+"number": "1e-310",
+"server": "unsure"
+},
+{
+"number": "4.9e-324",
+"server": "unsure"
+},
+{
+"number": "5e-324",
+"server": "unsure"
+},
+{
+"number": "-5e-324",
+"server": "unsure"
+},
+{
+"number": "3e-324",
+"server": "unsure"
+},
+{
+"number": "2e-324",
+"server": "changes"
+},
+{
+"number": "1e-400",
+"server": "changes"
+},
+{
+"number": "-1e-400",
+"server": "changes"
+},
+{
+"number": "1e-99999",
+"server": "changes"
+}
+]

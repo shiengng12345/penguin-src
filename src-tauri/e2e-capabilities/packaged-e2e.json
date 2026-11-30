@@ -1,0 +1,6 @@
+{
+  "identifier": "packaged-e2e",
+  "description": "packaged-e2e builds only (build.rs adds this directory for that feature): loads the embedded WebDriver plugin's ACL. Never in a product build.",
+  "windows": ["main"],
+  "permissions": ["wdio-webdriver:default"]
+}

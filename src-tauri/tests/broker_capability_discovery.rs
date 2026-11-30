@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
+mod pulsar_ns;
+use pulsar_ns::live_ns;
+
 const ADMIN: &str = "http://localhost:8080";
 const BROKER: &str = "pulsar://localhost:6650";
 const SECURE_ADMIN: &str = "http://127.0.0.1:8081";
@@ -58,7 +61,7 @@ async fn wait_for_secure_fixture() {
 /// happened to leave the set of names unchanged (e.g. same count, different
 /// transient ordering from a broker-side cache invalidation).
 async fn topics_text() -> String {
-    reqwest::get(format!("{ADMIN}/admin/v2/persistent/public/default"))
+    reqwest::get(format!("{ADMIN}/admin/v2/persistent/{}", live_ns().full()))
         .await
         .expect("admin REST reachable")
         .text()
@@ -374,6 +377,7 @@ async fn admin_version_failure_does_not_hide_a_reachable_binary_endpoint() {
                                 server_version: "phase-a-admin-failure".into(),
                                 protocol_version: Some(21),
                                 max_message_size: Some(5 * 1024 * 1024),
+                                feature_flags: None,
                             }),
                             ..Default::default()
                         },

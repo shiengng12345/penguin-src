@@ -120,11 +120,13 @@ fn probe_runtime_update_is_atomic_on_the_connection_revision() {
         &conn,
         "c1",
         1,
-        "ok",
-        20,
-        Some("4.0.0"),
-        Some(r#"{"probed":true}"#),
-        20,
+        store::ProbeRuntime {
+            last_status: "ok",
+            last_checked_at: 20,
+            broker_version: Some("4.0.0"),
+            capabilities_json: Some(r#"{"probed":true}"#),
+            updated_at: 20,
+        },
     )
     .unwrap());
     let observed = store::get_connection(&conn, "c1").unwrap().unwrap();
@@ -140,11 +142,13 @@ fn probe_runtime_update_is_atomic_on_the_connection_revision() {
         &conn,
         "c1",
         1,
-        "unreachable",
-        30,
-        Some("stale"),
-        Some(r#"{"stale":true}"#),
-        30,
+        store::ProbeRuntime {
+            last_status: "unreachable",
+            last_checked_at: 30,
+            broker_version: Some("stale"),
+            capabilities_json: Some(r#"{"stale":true}"#),
+            updated_at: 30,
+        },
     )
     .unwrap());
     let current = store::get_connection(&conn, "c1").unwrap().unwrap();
@@ -196,14 +200,16 @@ fn produce_policy_is_separate_and_defaults_to_fail_closed() {
 #[test]
 fn send_history_claim_is_atomic_and_never_persists_payload() {
     let conn = memory_db();
-    let mut record = store::SendRecordRow::default();
-    record.request_id = "request-1".into();
-    record.status = "awaitingConfirmation".into();
-    record.connection_id = "c1".into();
-    record.confirmation_hash = Some("hash-1".into());
-    record.confirmation_expires_at = Some(10_000);
-    record.payload_length = 5;
-    record.payload_sha256 = "payload-digest".into();
+    let record = store::SendRecordRow {
+        request_id: "request-1".into(),
+        status: "awaitingConfirmation".into(),
+        connection_id: "c1".into(),
+        confirmation_hash: Some("hash-1".into()),
+        confirmation_expires_at: Some(10_000),
+        payload_length: 5,
+        payload_sha256: "payload-digest".into(),
+        ..Default::default()
+    };
     store::insert_send_record(&conn, &record).unwrap();
 
     assert!(store::claim_send_for_execution(&conn, "request-1", "hash-1", 1).unwrap());
@@ -230,10 +236,12 @@ fn send_history_claim_is_atomic_and_never_persists_payload() {
 #[test]
 fn terminal_update_cannot_overwrite_a_recovered_unknown_outcome() {
     let conn = memory_db();
-    let mut record = store::SendRecordRow::default();
-    record.request_id = "request-terminal-guard".into();
-    record.status = "sending".into();
-    record.connection_id = "c1".into();
+    let record = store::SendRecordRow {
+        request_id: "request-terminal-guard".into(),
+        status: "sending".into(),
+        connection_id: "c1".into(),
+        ..Default::default()
+    };
     store::insert_send_record(&conn, &record).unwrap();
 
     store::recover_inflight_sends(&conn, 20).unwrap();
@@ -253,10 +261,12 @@ fn terminal_update_cannot_overwrite_a_recovered_unknown_outcome() {
 #[test]
 fn restart_recovery_marks_inflight_unknown_and_discards_prepared_confirmation() {
     let conn = memory_db();
-    let mut record = store::SendRecordRow::default();
-    record.request_id = "request-2".into();
-    record.status = "sending".into();
-    record.connection_id = "c1".into();
+    let record = store::SendRecordRow {
+        request_id: "request-2".into(),
+        status: "sending".into(),
+        connection_id: "c1".into(),
+        ..Default::default()
+    };
     store::insert_send_record(&conn, &record).unwrap();
     let mut accepted = record.clone();
     accepted.request_id = "request-3".into();
@@ -296,10 +306,12 @@ fn restart_recovery_marks_inflight_unknown_and_discards_prepared_confirmation() 
 #[test]
 fn send_history_can_be_scoped_to_one_connection() {
     let conn = memory_db();
-    let mut first = store::SendRecordRow::default();
-    first.request_id = "request-c1".into();
-    first.connection_id = "c1".into();
-    first.created_at = 2;
+    let first = store::SendRecordRow {
+        request_id: "request-c1".into(),
+        connection_id: "c1".into(),
+        created_at: 2,
+        ..Default::default()
+    };
     store::insert_send_record(&conn, &first).unwrap();
 
     let mut second = first.clone();
@@ -317,11 +329,13 @@ fn send_history_can_be_scoped_to_one_connection() {
 #[test]
 fn send_history_can_be_scoped_to_the_current_environment_fingerprint() {
     let conn = memory_db();
-    let mut current = store::SendRecordRow::default();
-    current.request_id = "request-current-env".into();
-    current.connection_id = "c1".into();
-    current.environment_fingerprint = "env-current".into();
-    current.created_at = 2;
+    let current = store::SendRecordRow {
+        request_id: "request-current-env".into(),
+        connection_id: "c1".into(),
+        environment_fingerprint: "env-current".into(),
+        created_at: 2,
+        ..Default::default()
+    };
     store::insert_send_record(&conn, &current).unwrap();
 
     let mut old = current.clone();

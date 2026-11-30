@@ -3,6 +3,9 @@ use penguin_lib::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use penguin_lib::broker::cache::{namespace_scope_key, tenant_scope_key};
 use penguin_lib::broker::ports::BrokerAdmin;
 
+mod pulsar_ns;
+use pulsar_ns::live_ns;
+
 const ADMIN: &str = "http://localhost:8080";
 
 fn adapter() -> PulsarAdminRest {
@@ -11,25 +14,27 @@ fn adapter() -> PulsarAdminRest {
 
 #[tokio::test]
 async fn lists_the_brokers_real_tenants() {
+    let ns = live_ns();
     let tenants = adapter().list_tenants().await.expect("tenants");
-    assert!(tenants.contains(&"public".to_string()), "got {tenants:?}");
+    assert!(tenants.contains(&ns.tenant), "got {tenants:?}");
     assert!(tenants.contains(&"pulsar".to_string()), "got {tenants:?}");
 }
 
 #[tokio::test]
 async fn namespaces_come_back_fully_qualified() {
-    // Pulsar returns "public/default", not "default" — a caller that assumes
+    // Pulsar returns "tenant/name", not "name" — a caller that assumes
     // the bare name will build a wrong topic path.
+    let ns = live_ns();
     let namespaces = adapter()
-        .list_namespaces("public")
+        .list_namespaces(&ns.tenant)
         .await
         .expect("namespaces");
     assert!(
-        namespaces.iter().any(|n| n == "public/default"),
+        namespaces.contains(&ns.full()),
         "expected a fully-qualified name, got {namespaces:?}"
     );
     assert!(
-        !namespaces.iter().any(|n| n == "default"),
+        !namespaces.contains(&ns.name),
         "bare names would mean the split logic is wrong"
     );
 }
@@ -121,6 +126,7 @@ async fn tenants_second_read_is_a_real_cache_hit() {
         );
         return;
     }
+    let ns = live_ns();
 
     let path = scratch_db_path();
     let seed = open_scratch(&path);
@@ -145,7 +151,7 @@ async fn tenants_second_read_is_a_real_cache_hit() {
         .into_iter()
         .map(|t| t.name)
         .collect();
-    assert!(names.contains(&"public".to_string()), "got {names:?}");
+    assert!(names.contains(&ns.tenant), "got {names:?}");
 
     // Call 2: no refresh -> must be a genuine cache hit. `source ==
     // BrokerSource::Cache` is something only the cache path can produce —
@@ -171,7 +177,7 @@ async fn tenants_second_read_is_a_real_cache_hit() {
 
 #[tokio::test]
 async fn namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name() {
-    if reqwest::get(format!("{ADMIN}/admin/v2/namespaces/public"))
+    if reqwest::get(format!("{ADMIN}/admin/v2/tenants"))
         .await
         .is_err()
     {
@@ -181,6 +187,7 @@ async fn namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name()
         );
         return;
     }
+    let ns = live_ns();
 
     let path = scratch_db_path();
     let seed = open_scratch(&path);
@@ -191,21 +198,21 @@ async fn namespaces_second_read_is_a_real_cache_hit_and_splits_tenant_and_name()
     drop(seed);
 
     let first =
-        commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
+        commands::list_namespaces_through_cache(open_scratch(&path), &row, &ns.tenant, false, None)
             .await
             .expect("first call should succeed");
     assert_eq!(first.source, BrokerSource::AdminRest);
     let data = first.data.expect("data");
-    let default_ns = data
+    let scratch_ns = data
         .iter()
-        .find(|n| n.full == "public/default")
-        .expect("public/default present");
-    assert_eq!(default_ns.tenant, "public");
-    assert_eq!(default_ns.name, "default");
+        .find(|n| n.full == ns.full())
+        .expect("scratch namespace present");
+    assert_eq!(scratch_ns.tenant, ns.tenant);
+    assert_eq!(scratch_ns.name, ns.name);
 
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let second =
-        commands::list_namespaces_through_cache(open_scratch(&path), &row, "public", false, None)
+        commands::list_namespaces_through_cache(open_scratch(&path), &row, &ns.tenant, false, None)
             .await
             .expect("second call should succeed");
     assert_eq!(
@@ -390,4 +397,26 @@ async fn a_namespace_without_a_slash_becomes_a_bare_name_with_a_warning_not_a_pa
     );
 
     let _ = std::fs::remove_file(&path);
+}
+
+/// The namespace guard itself: no default, no business namespace, only a
+/// `penguin-final-<tag>` scratch namespace.
+#[test]
+fn the_live_namespace_guard_refuses_anything_but_a_penguin_final_scratch_namespace() {
+    use pulsar_ns::parse;
+    for bad in [
+        None,
+        Some(""),
+        Some("public/default"),
+        Some("public/payments"),
+        Some("public/penguin-final-"),
+        Some("penguin-final-x"),
+        Some("/penguin-final-x"),
+        Some("public/penguin-final-x/extra"),
+        Some("public/penguin-final-x?force=true"),
+    ] {
+        assert!(parse(bad).is_err(), "{bad:?} must be refused");
+    }
+    let ok = parse(Some("public/penguin-final-overnight")).expect("scratch namespace");
+    assert_eq!(ok.full(), "public/penguin-final-overnight");
 }

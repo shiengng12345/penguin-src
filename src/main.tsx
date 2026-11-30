@@ -1,17 +1,15 @@
+import { lazy, Suspense } from "react";
 import ReactDOM from "react-dom/client";
 import "./index.css";
 import { getPersistedValue, hydratePersistedValues } from "./lib/app-persistence";
+import { APP_VALUE_KEYS } from "./lib/persistence-keys";
 import { installErrorLogSink } from "./lib/error-log-sink";
-import { RUNTIME_PREVENT_SLEEP_KEY } from "./lib/persistence-keys";
-import { setPreventSleep, setRuntimeMode, type PreventSleepPolicy } from "./lib/runtime-client";
+import { followRestStore, hydrateRestStore } from "./components/rest/rest-store";
 // IMPORTANT: do NOT statically `import App from "./App"` here. App's
 // transitive import graph includes src/lib/store.ts, whose Zustand
-// initializer SYNCHRONOUSLY reads getPersistedValue(devModeEnabled) at
-// module-eval time. With a static import that read happens BEFORE
-// `await hydratePersistedValues()` populates the cache, so the store
-// locks devModeEnabled to false even when the user IS in dev mode →
-// initializeDevModeOnAppStart early-returns → token stays on disk but
-// the in-memory flags stay false → Vault/Docs/REST/Home look locked.
+// initializer SYNCHRONOUSLY reads persisted values (theme, user name, …) at
+// module-eval time. With a static import those reads happen BEFORE
+// `await hydratePersistedValues()` populates the cache and lock in defaults.
 // Dynamic-importing App AFTER hydration restores the ordering contract.
 
 // NOTE: installed packages (~/.penguin/*/node_modules) deliberately survive
@@ -22,24 +20,7 @@ import { setPreventSleep, setRuntimeMode, type PreventSleepPolicy } from "./lib/
 // future version that truly needs a wipe should ship a one-shot targeted
 // migration instead.
 
-// Runtime Manager — Task 13: re-apply the user's saved Prevent Sleep policy
-// on every launch. Runs exactly once, right after hydration populates the
-// persistence cache, so it never fires mid-session or on every render.
-// Best-effort — a missing/invalid persisted value or a backend call
-// failure here must not block app boot.
-async function applyPersistedRuntimePolicy(): Promise<void> {
-  const raw = getPersistedValue(RUNTIME_PREVENT_SLEEP_KEY);
-  if (raw === null) return;
-  try {
-    const policy = JSON.parse(raw) as PreventSleepPolicy;
-    await setRuntimeMode(policy);
-    if (policy.mode === "on_startup") {
-      await setPreventSleep(true);
-    }
-  } catch (err) {
-    console.error("Failed to apply persisted runtime policy", err);
-  }
-}
+// Prevent sleep's last on/off comes back in Rust at launch (runtime::commands::start), not here.
 
 async function bootstrap(): Promise<void> {
   // Hydrate stays blocking — otherwise components mount with empty cache
@@ -47,29 +28,56 @@ async function bootstrap(): Promise<void> {
   // transitive module graph (including store.ts whose Zustand
   // initializer reads getPersistedValue synchronously) evaluates
   // against a POPULATED cache. See header comment for the bug class.
-  await hydratePersistedValues();
-  // Fire-and-forget: don't block first paint on a runtime backend
-  // round-trip. Prevent-sleep engaging a beat after the window appears is
-  // an acceptable trade-off for not delaying app boot.
-  void applyPersistedRuntimePolicy();
-  // Wire logger.warn() / logger.error() and global window errors into
-  // the SQLite error_log table BEFORE App mounts — otherwise the
-  // earliest crashes / warnings during boot escape the dialog.
-  installErrorLogSink();
-  const { default: App } = await import("./App");
+  const hydrated = hydratePersistedValues();
+  // 强制更新: the update gate is the outermost wrapper and needs only local storage (theme, language), so it shows
+  // even when the rest of the start fails: a broken release can still be updated past.
+  const hydratedOk = await hydrated.then(() => true, () => false);
+  const restReady = (async () => {
+    await hydrated;
+    // REST's projects, collections, requests and history come from the Rust store (the AI's too); a failed read is
+    // logged and the page starts empty rather than blocking boot.
+    await hydrateRestStore();
+    followRestStore();
+  })();
+  const appModule = (async () => {
+    await restReady;
+    // Wire logger.warn() / logger.error() and global window errors into
+    // the SQLite error_log table BEFORE App mounts — otherwise the
+    // earliest crashes / warnings during boot escape the dialog.
+    installErrorLogSink();
+    const { default: App } = await import("./App");
+    // 用 Lark 登录: while nobody is signed in App is not mounted at all (no module, hook or poll runs); Rust refuses
+    // every command but the sign-in page's meanwhile. The reads above are on that page's list (local storage only).
+    const { LoginGate } = await import("./workbench/login/LoginGate");
+    // 使用须知: right after the sign-in, before SASE (App holds the SASE gate); App is not mounted until accepted.
+    const { TermsGate } = await import("./workbench/terms/TermsGate");
+    return { default: () => <LoginGate><TermsGate><App /></TermsGate></LoginGate> };
+  })();
+  // A failed start shows in the app's error boundary when it mounts; noted here so it is not an unhandled rejection.
+  appModule.catch(() => {});
+  // Loaded meanwhile; mounted only once the update gate lets the app in (a gated cold start never mounts it).
+  const LoadedApp = lazy(() => appModule);
   const { ErrorBoundary } = await import("./components/error-log/ErrorBoundary");
-
-  // Compile-time false in the ordinary R9 build; the owned diagnostic build
-  // uses the same normal mount and real Tauri dispatch. No store/auth mutation.
-  if (__PHASE_E_NORMAL_OBSERVER__) {
-    const { observeNormalApp } = await import("./diagnostics/phase-e-normal-observer");
-    void observeNormalApp();
+  const { UpdateGate } = await import("./workbench/update/UpdateGate");
+  // 更新后第一次: the welcome splash, once per version (dev builds skip it, as they skip the update gate). Inside the
+  // update gate, so a required update wins and it never mounts; its bar follows the start's real steps.
+  let content = (
+    <ErrorBoundary>
+      <Suspense fallback={null}>
+        <LoadedApp />
+      </Suspense>
+    </ErrorBoundary>
+  );
+  if (!import.meta.env.DEV && hydratedOk) {
+    const { StartupSplash, shouldShowStartupSplash } = await import("./components/onboarding/StartupSplash");
+    if (shouldShowStartupSplash(__APP_VERSION__, getPersistedValue(APP_VALUE_KEYS.startupSplashSeenVersion))) {
+      const loginKnown = import("./workbench/login/loginApi").then((login) => login.larkLoginKnown());
+      content = <StartupSplash version={__APP_VERSION__} steps={[hydrated, restReady, appModule, loginKnown]}>{content}</StartupSplash>;
+    }
   }
 
   ReactDOM.createRoot(document.getElementById("root")!).render(
-    <ErrorBoundary>
-      <App />
-    </ErrorBoundary>,
+    <UpdateGate>{content}</UpdateGate>,
   );
 }
 

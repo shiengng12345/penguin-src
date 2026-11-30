@@ -1,0 +1,16 @@
+{
+  "header": { "title": "发布 · {{service}}", "subtitle": "每周", "color": "green", "tags": [{ "text": "{{env}}", "color": "green" }] },
+  "blocks": [
+    { "type": "markdown", "id": "b1", "text": "<at id=all></at> **{{service}}** 发布了 <font color='red'>注意</font>", "align": "left" },
+    { "type": "columns", "id": "b2", "columns": [
+      { "weight": 1, "blocks": [{ "type": "markdown", "id": "b3", "text": "左", "align": "center" }] },
+      { "weight": 2, "blocks": [{ "type": "note", "id": "b4", "text": "右" }] }
+    ] },
+    { "type": "fields", "id": "b5", "fields": [{ "key": "发布人", "value": "{{owner}}" }], "short": true },
+    { "type": "buttons", "id": "b6", "buttons": [{ "text": "打开", "url": "{{link}}", "style": "primary" }] },
+    { "type": "divider", "id": "b7" },
+    { "type": "note", "id": "b8", "text": "Penguin" }
+  ],
+  "wide": true,
+  "atAll": false
+}

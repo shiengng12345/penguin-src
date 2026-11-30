@@ -10,8 +10,11 @@ import { createInterface } from "node:readline";
 import { spawn, spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { CAPABILITIES, capabilityHash } from "../packages/knowledge-contracts/dist/index.js";
 
 const root = resolve(import.meta.dirname, "..");
+// As the app writes it (EXPECTED_CAPABILITY_HASH): the hash the runtime computes, which mcp_health reports from the manifest.
+const CAPABILITY_HASH = capabilityHash(CAPABILITIES);
 const tempHome = resolve(tmpdir(), `penguin-upgrade-${process.pid}-${Date.now()}`);
 const spawned = [];
 const runtimeRoot = join(tempHome, ".penguin", "runtimes");
@@ -24,7 +27,7 @@ const report = process.env.PENGUIN_INSTALL_UPGRADE_REPORT ?? resolve(root, ".sup
 const OUTDATED_RUNTIME = "OUTDATED_RUNTIME";
 
 function manifest(buildId) {
-  return { schemaVersion: 1, ready: true, buildId, appVersion: buildId, capabilityHash: "a".repeat(64), contractSchemaVersion: 18, contractVersion: "2", modelHash: "b".repeat(64), cliEntry: "penguin.mjs", mcpEntry: "mcp/dist/index.js", nodePath: "node", wasmPath: "wasm" };
+  return { schemaVersion: 1, ready: true, buildId, appVersion: buildId, capabilityHash: CAPABILITY_HASH, contractSchemaVersion: 18, contractVersion: "2", modelHash: "b".repeat(64), cliEntry: "penguin.mjs", mcpEntry: "mcp/dist/index.js", nodePath: "node", wasmPath: "wasm" };
 }
 function installGeneration(buildId) {
   const dir = join(runtimeRoot, buildId);
@@ -80,14 +83,6 @@ function parseLastJson(stdout) {
   return JSON.parse(stdout);
 }
 
-function toolPayload(response) {
-  if (response?.result?.structuredContent && typeof response.result.structuredContent === "object") {
-    return response.result.structuredContent;
-  }
-  const text = response?.result?.content?.find((item) => item.type === "text")?.text;
-  return text ? JSON.parse(text) : null;
-}
-
 function currentRuntimePath() {
   return realpathSync(join(runtimeRoot, "current"));
 }
@@ -128,11 +123,6 @@ try {
   const firstText = JSON.parse(first.result.content[0].text);
   assert.equal(firstText.status, "ok");
   assert.equal(firstText.serverGeneration.runningBuildId, "runtime-A");
-  const capabilities = await session.request(20, "tools/call", { name: "knowledge_capabilities", arguments: {} });
-  const firstCapabilities = toolPayload(capabilities);
-  assert.ok(capabilities.result, "knowledge_capabilities must be callable in a fresh MCP process");
-  assert.equal(firstCapabilities?.buildId, "runtime-A");
-  const nodeId = firstCapabilities?.capabilities?.[0]?.id ?? "runtime-A";
   installGeneration("runtime-B");
   activate("runtime-B");
   const runtimePathAfterUpgrade = currentRuntimePath();
@@ -149,26 +139,25 @@ try {
   session.child.kill("SIGTERM");
   await new Promise((resolveExit) => session.child.once("exit", resolveExit));
   const newSession = startMcp();
-  await newSession.request(10, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "upgrade-test-new", version: "1" } });
+  const newInitialized = await newSession.request(10, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "upgrade-test-new", version: "1" } });
   newSession.child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const newHealth = await newSession.request(11, "tools/call", { name: "mcp_health", arguments: {} });
+  // The MCP's build and contract identity come from mcp_health, served whether or not code knowledge is on.
   const newText = JSON.parse(newHealth.result.content[0].text);
-  const newCapabilitiesResponse = await newSession.request(12, "tools/call", { name: "knowledge_capabilities", arguments: {} });
-  const newCapabilities = toolPayload(newCapabilitiesResponse);
   const cliAfterUpgrade = cliCapabilities();
   assert.equal(newText.status, "ok");
   assert.equal(newText.serverGeneration.runningBuildId, "runtime-B");
-  assert.equal(newCapabilities?.buildId, "runtime-B");
   assert.equal(cliAfterUpgrade.buildId, "runtime-B");
-  assert.equal(cliAfterUpgrade.capabilityHash, newCapabilities?.capabilityHash);
+  assert.equal(cliAfterUpgrade.capabilityHash, newText.contract.capabilityHash);
+  // mcp_health reports the manifest's hash; the hash the MCP bundle computes itself (initialize) must agree with the CLI's.
+  assert.equal(JSON.parse(newInitialized.result.instructions).capabilityHash, cliAfterUpgrade.capabilityHash);
   assert.equal(currentRuntimePath(), generationRuntimePath("runtime-B"));
   evidence.sessions.push({
-    nodeId,
     old: {
       initialized: Boolean(initialized.result),
       selectedRuntimePath: runtimePathBeforeUpgrade,
       runningBuildId: firstText.serverGeneration.runningBuildId,
-      capabilityHash: firstCapabilities?.capabilityHash ?? null,
+      capabilityHash: firstText.contract?.capabilityHash ?? null,
       afterUpgrade: oldText.serverGeneration,
       outdatedContract: {
         meta: oldSessionHealth.result._meta["penguin/serverOutdated"],
@@ -186,9 +175,9 @@ try {
         schemaVersion: cliAfterUpgrade.schemaVersion ?? null,
       },
       mcp: {
-        buildId: newCapabilities?.buildId ?? null,
-        capabilityHash: newCapabilities?.capabilityHash ?? null,
-        schemaVersion: newCapabilities?.schemaVersion ?? null,
+        buildId: newText.serverGeneration.runningBuildId,
+        capabilityHash: newText.contract?.capabilityHash ?? null,
+        schemaVersion: newText.contract?.schemaVersion ?? null,
       },
     },
     reconfigure: {

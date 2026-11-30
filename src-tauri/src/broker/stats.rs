@@ -121,11 +121,9 @@ pub const PARTITIONED_STATS_MAX_CONCURRENCY: usize = 1;
 /// shape (a plain object, not an internally-tagged enum like `BacklogAge` —
 /// there is no sentinel here, every field is a plain bool) is pinned by
 /// `stats_request_scope_serialises_to_the_pinned_wire_shape` in
-/// `stats_tests.rs`. The field↔flag mapping that tells the UI which
-/// `TopicStats`/`SubscriptionStats` fields each flag governs lives in
-/// TypeScript as code, not a comment — see
-/// `src/components/broker/broker-value.ts` (ruling R38) — deliberately not
-/// duplicated here as a list of strings for the UI to match against: that
+/// `stats_tests.rs`. Which `TopicStats`/`SubscriptionStats` fields each flag
+/// governs is deliberately not duplicated here as a list of strings for the
+/// UI to match against (ruling R38): that
 /// is the exact defect the Overview panel was fixed for (a free-text list a
 /// panel can only display, never reason about).
 ///
@@ -404,7 +402,9 @@ pub fn parse_topic_stats_with_scope(
         .map(|(name, sub)| SubscriptionStats {
             name,
             msg_backlog: sub.msg_backlog,
-            unacked_messages: sub.unacked_messages,
+            // A count below zero is the broker's accounting slip (it logs one and reports it anyway), not a count:
+            // unknown, and never a reason to fail the whole read.
+            unacked_messages: sub.unacked_messages.and_then(|n| u64::try_from(n).ok()),
             msg_rate_out: sub.msg_rate_out,
             sub_type: normalize_subscription_type(sub.sub_type),
             consumers: sub.consumers.map(|consumers| {
@@ -415,7 +415,7 @@ pub fn parse_topic_stats_with_scope(
                         address: c.address,
                         client_version: c.client_version,
                         available_permits: c.available_permits,
-                        unacked_messages: c.unacked_messages,
+                        unacked_messages: c.unacked_messages.and_then(|n| u64::try_from(n).ok()),
                         last_acked_timestamp: normalize_consumer_timestamp(c.last_acked_timestamp),
                         last_consumed_timestamp: normalize_consumer_timestamp(
                             c.last_consumed_timestamp,
@@ -535,6 +535,16 @@ fn explicit_partition_coverage(
     failed_partitions: Option<Vec<String>>,
     has_aggregate: bool,
 ) -> Result<Option<ObserveCoverage>, BrokerError> {
+    // Real Pulsar sends no `failedPartitions`: it leaves a partition it could not read out of `partitions`. Fewer
+    // returned than declared is then a partial answer whose failed set it never named, so coverage stays unknown.
+    if mode == PartitionedStatsMode::PerPartition
+        && failed_partitions.is_none()
+        && declared_count
+            .zip(returned_count)
+            .is_some_and(|(total, covered)| covered < total as usize)
+    {
+        return Ok(None);
+    }
     let failed = failed_partitions.unwrap_or_default();
     let mut seen = std::collections::HashSet::new();
     if failed
@@ -628,10 +638,12 @@ pub fn parse_partitioned_topic_stats(
         });
     }
 
+    // Both modes' requests ask getEarliestTimeInBacklog=false (`AdminQueryProfile`).
+    let scope = TOPIC_STATS_NO_AGE_SCOPE;
     let aggregate = parsed
         .aggregate
         .as_ref()
-        .map(parse_topic_stats)
+        .map(|value| parse_topic_stats_with_scope(value, scope))
         .transpose()?;
     let per_partition = parsed
         .partitions
@@ -639,10 +651,12 @@ pub fn parse_partitioned_topic_stats(
             partitions
                 .into_iter()
                 .map(|(name, value)| {
-                    let stats = parse_topic_stats(&value).map_err(|error| BrokerError {
-                        code: error.code,
-                        message: format!("partitioned stats `{name}`: {}", error.message),
-                        retryable: error.retryable,
+                    let stats = parse_topic_stats_with_scope(&value, scope).map_err(|error| {
+                        BrokerError {
+                            code: error.code,
+                            message: format!("partitioned stats `{name}`: {}", error.message),
+                            retryable: error.retryable,
+                        }
                     })?;
                     Ok((name, stats))
                 })

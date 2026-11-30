@@ -1,0 +1,47 @@
+Started by user dev
+[Pipeline] Start of Pipeline
+[Pipeline] node
+Running on agent-1 in /home/jenkins/workspace/UAT_BRANCH_UPDATE
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Checkout)
+[Pipeline] git
+Fetching changes from the remote Git repository
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Update Branch)
+[Pipeline] sh
++ sed -i s#targetRevision: .*#targetRevision: release-2026-11-28# manifests/uat/svc-alpha/rollout.yaml
++ sed -i s#targetRevision: .*#targetRevision: release-2026-11-28# manifests/uat/svc-beta-rollout.yaml
++ sed -i s#targetRevision: .*#targetRevision: release-2026-11-28# manifests/uat/svc-gamma-rollout.yaml
++ sed -i s#targetRevision: .*#targetRevision: release-2026-11-28# manifests/uat/svc-delta-rollout.yaml
++ git add manifests/uat/svc-alpha/rollout.yaml manifests/uat/svc-beta-rollout.yaml manifests/uat/svc-gamma-rollout.yaml manifests/uat/svc-delta-rollout.yaml
++ git commit -m 'uat: branch update for 4 services'
+[uat 1a2b3c4] uat: branch update for 4 services
+ 4 files changed, 4 insertions(+), 4 deletions(-)
++ git push origin HEAD:uat
+To https://git.example.invalid/example-org/argo-gitops.git
+   9f8e7d6..1a2b3c4  HEAD -> uat
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Argo Refresh)
+[Pipeline] sh
++ argocd app get svc-alpha-uat --refresh --server argocd.example.invalid
+time="2026-11-28T07:42:11Z" level=fatal msg="rpc error: code = Unauthenticated desc = invalid session: token has invalid claims: token is expired"
+[Pipeline] unstable
+WARNING: argo refresh did not complete
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] stage
+[Pipeline] { (Declarative: Post Actions)
+[Pipeline] sh
++ curl -sS -o build.log https://jenkins.example.invalid/job/UAT_BRANCH_UPDATE/1640/consoleText
+curl: (6) Could not resolve host: jenkins.example.invalid
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] }
+[Pipeline] // node
+[Pipeline] End of Pipeline
+Finished: UNSTABLE

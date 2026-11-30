@@ -158,10 +158,9 @@ async function probeMcp({ node, server, env, label }) {
     const initialized = await session.initialize();
     const instructions = parseInstructions(initialized);
     const tools = await session.request("tools/list");
-    const healthResponse = await session.callTool("mcp_health");
-    const capabilitiesResponse = await session.callTool("knowledge_capabilities", { compact: true });
-    const health = mcpStructured(healthResponse);
-    const capabilities = mcpStructured(capabilitiesResponse);
+    // The protocol identity comes from initialize and mcp_health, both served whether or not code knowledge is on
+    // (knowledge_capabilities is a code-knowledge tool, refused while CODE_KNOWLEDGE_TOOLS_ENABLED is false).
+    const health = mcpStructured(await session.callTool("mcp_health"));
     assert.equal(initialized.result?.serverInfo?.name, "penguin-mcp");
     assert.equal(initialized.result?.serverInfo?.version, buildId);
     assert.equal(instructions.capabilityHash, expectedCapabilityHash);
@@ -172,10 +171,6 @@ async function probeMcp({ node, server, env, label }) {
     assert.equal(health.contract?.modelHash, expectedModelHash);
     assert.equal(health.serverGeneration?.runningBuildId, buildId);
     assert.equal(health.serverGeneration?.outdated, false);
-    assert.equal(capabilities.capabilityHash, expectedCapabilityHash);
-    assert.equal(capabilities.buildId, buildId);
-    assert.equal(capabilities.modelHash, expectedModelHash);
-    assert.equal(capabilities.compact, true);
     assert.ok(Array.isArray(tools.result?.tools) && tools.result.tools.length > 0, "tools/list must be non-empty");
     return {
       label,
@@ -187,9 +182,8 @@ async function probeMcp({ node, server, env, label }) {
         availableBuildId: health.serverGeneration?.availableBuildId,
         capabilityHash: health.contract?.capabilityHash,
       },
-      capabilityHash: capabilities.capabilityHash,
-      modelHash: capabilities.modelHash,
-      capabilityCount: capabilities.capabilityCount,
+      capabilityHash: health.contract.capabilityHash,
+      modelHash: health.contract.modelHash,
       toolCount: tools.result.tools.length,
     };
   } finally {

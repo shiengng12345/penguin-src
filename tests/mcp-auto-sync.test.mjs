@@ -23,22 +23,10 @@ test("release upgrade flow consumes the structured automatic MCP refresh result"
     new URL("../src/components/onboarding/ReleaseWelcomeDialog.tsx", import.meta.url),
     "utf8",
   );
-  const clientSource = await readFile(
-    new URL("../src/lib/knowledge-client.ts", import.meta.url),
-    "utf8",
-  );
-  const onboardingSource = await readFile(
-    new URL("../src/components/wiki/WikiOnboarding.tsx", import.meta.url),
-    "utf8",
-  );
 
   assert.match(source, /interface McpInstallResult/);
   assert.match(source, /invoke<McpInstallResult>\("mcp_install_to_local_clients"\)/);
   assert.match(source, /changedClients/);
   assert.match(source, /unchangedClients/);
   assert.match(source, /skippedClients/);
-  assert.match(clientSource, /export interface McpInstallResult/);
-  assert.match(clientSource, /mcpInstallToLocalClients\(\): Promise<McpInstallResult>/);
-  assert.match(onboardingSource, /const result = await mcpInstallToLocalClients\(\)/);
-  assert.match(onboardingSource, /result\.skippedClients/);
 });

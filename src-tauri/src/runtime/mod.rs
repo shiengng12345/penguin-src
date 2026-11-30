@@ -3,10 +3,8 @@ pub mod controller;
 pub mod error;
 pub mod knowledge_runtime;
 pub mod manager;
-pub mod policy;
 
 pub use commands::{new_state, RuntimeState};
-pub use error::RuntimeError;
 
 /// Logical reasons the OS is being kept awake. Reference-counted per source.
 #[derive(Clone, Copy, Hash, Eq, PartialEq, Debug, serde::Serialize, serde::Deserialize)]

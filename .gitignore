@@ -4,9 +4,6 @@ node_modules/
 
 # Build output
 dist/
-dist-phase-e-native/
-dist-phase-e-native-reference/
-dist-phase-e-normal/
 src-tauri/target/
 
 # OS
@@ -89,3 +86,6 @@ infra/broker/secure/*.srl
 evidence/**/admin-log*
 # The Rust live-probe logs are cited evidence (the repo-wide *.log rule above would drop them).
 !evidence/broker-console-p0/rust-*.log
+
+# Lark app credentials (企鹅APP), local only; the sealed copy is src-tauri/src/lark_app/embedded.rs
+/lark/

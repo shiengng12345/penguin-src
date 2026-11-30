@@ -1,0 +1,177 @@
+{
+  "emptyBodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "sign": [
+    {
+      "name": "basic",
+      "secret": "test-secret-01",
+      "requesterId": "offlineCasino",
+      "timestamp": "1753305600000",
+      "method": "credit",
+      "bodyText": "{\"playerId\":\"P123\",\"amount\":100}",
+      "bodyHash": "e42ae8b6f6cd04ee92981fd46949b15b34e9f45dbac238bce85cccf1d149d88a",
+      "canonical": "13:offlineCasino\n13:1753305600000\n6:credit\n64:e42ae8b6f6cd04ee92981fd46949b15b34e9f45dbac238bce85cccf1d149d88a",
+      "signature": "v1:eae247856bee0abe6592aada21dad07537a1344620ae157fead2d4297b81961a"
+    },
+    {
+      "name": "empty-body",
+      "secret": "test-secret-01",
+      "requesterId": "offlineCasino",
+      "timestamp": "1753305600000",
+      "method": "health",
+      "bodyText": "",
+      "bodyHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "canonical": "13:offlineCasino\n13:1753305600000\n6:health\n64:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "signature": "v1:c7bbc6a50be54594286fc2d5787b8e7cf9cea24f14ff92bb3b97c66cd8325e9f"
+    },
+    {
+      "name": "grpc-method",
+      "secret": "test-secret-02",
+      "requesterId": "payment",
+      "timestamp": "1753305600000",
+      "method": "GetCreditInternal",
+      "bodyText": "{\"playerObjId\":\"66f0aa\"}",
+      "bodyHash": "524973bdd250c4e52a7afe1bb2735570a91fc93fabe08d8a7985b715be9c2da5",
+      "canonical": "7:payment\n13:1753305600000\n17:GetCreditInternal\n64:524973bdd250c4e52a7afe1bb2735570a91fc93fabe08d8a7985b715be9c2da5",
+      "signature": "v1:9e0a5bbc3b23ff1226ba9d4a26588142ca0ff9f66ca76b02203802ce15d21642"
+    },
+    {
+      "name": "unicode",
+      "secret": "sécret-密钥",
+      "requesterId": "调用方-α",
+      "timestamp": "1753305600000",
+      "method": "接口",
+      "bodyText": "{\"名字\":\"测试\"}",
+      "bodyHash": "fd4565f1de229e1cca931e2d45f9cc72304568766420c054886366291bd3f0b8",
+      "canonical": "12:调用方-α\n13:1753305600000\n6:接口\n64:fd4565f1de229e1cca931e2d45f9cc72304568766420c054886366291bd3f0b8",
+      "signature": "v1:8740fd61f095edee7e1b331a3fb35804ace3b0e5eccbe95aad4ae6e00490931f"
+    }
+  ],
+  "verify": [
+    {
+      "name": "ok-first-key",
+      "use": "basic",
+      "secrets": ["test-secret-01", "old-secret"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": true,
+        "requesterId": "offlineCasino"
+      }
+    },
+    {
+      "name": "ok-rotated-second-key",
+      "use": "basic",
+      "secrets": ["new-secret", "test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": true,
+        "requesterId": "offlineCasino"
+      }
+    },
+    {
+      "name": "ok-window-disabled",
+      "use": "basic",
+      "secrets": ["test-secret-01"],
+      "now": 1999999999999,
+      "maxAgeMs": null,
+      "expect": {
+        "ok": true,
+        "requesterId": "offlineCasino"
+      }
+    },
+    {
+      "name": "fail-missing-timestamp",
+      "use": "basic",
+      "dropTimestamp": true,
+      "secrets": ["test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "MISSING_HEADER"
+      }
+    },
+    {
+      "name": "fail-expired",
+      "use": "basic",
+      "secrets": ["test-secret-01"],
+      "now": 1753305661000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "TIMESTAMP_EXPIRED"
+      }
+    },
+    {
+      "name": "fail-tampered-body",
+      "use": "basic",
+      "tamperBody": "{\"playerId\":\"P123\",\"amount\":999}",
+      "secrets": ["test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "SIGNATURE_MISMATCH"
+      }
+    },
+    {
+      "name": "fail-tampered-method",
+      "use": "basic",
+      "tamperMethod": "debit",
+      "secrets": ["test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "SIGNATURE_MISMATCH"
+      }
+    },
+    {
+      "name": "fail-wrong-secret",
+      "use": "basic",
+      "secrets": ["not-the-secret"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "SIGNATURE_MISMATCH"
+      }
+    },
+    {
+      "name": "fail-unknown-requester",
+      "use": "basic",
+      "secrets": [],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "UNKNOWN_REQUESTER"
+      }
+    },
+    {
+      "name": "fail-bad-format-no-prefix",
+      "use": "basic",
+      "overrideSignatureHeader": "eae247856bee0abe6592aada21dad07537a1344620ae157fead2d4297b81961a",
+      "secrets": ["test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "BAD_FORMAT"
+      }
+    },
+    {
+      "name": "fail-bad-format-unknown-version",
+      "use": "basic",
+      "overrideSignatureHeader": "v9:eae247856bee0abe6592aada21dad07537a1344620ae157fead2d4297b81961a",
+      "secrets": ["test-secret-01"],
+      "now": 1753305610000,
+      "maxAgeMs": 60000,
+      "expect": {
+        "ok": false,
+        "reason": "BAD_FORMAT"
+      }
+    }
+  ]
+}

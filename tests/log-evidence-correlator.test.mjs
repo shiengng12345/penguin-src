@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { correlateInvestigationEvidence } from "../packages/mcp/dist/log-evidence-correlator.js";
-import { INITIAL_SLS_TARGETS } from "../packages/mcp/dist/sls-target-registry.js";
+import { SLS_TARGETS as INITIAL_SLS_TARGETS } from "./sls-targets-fixture.mjs";
 
 const target = INITIAL_SLS_TARGETS.find((item) => item.targetId === "fpms-uat");
 const raw = { _time_: "2026-07-01T08:00:00+08:00", trace_id: "trace-1", span_id: "span-1", msg: "Turnstile rejected", content: null };

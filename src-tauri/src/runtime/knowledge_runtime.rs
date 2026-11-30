@@ -103,6 +103,7 @@ impl KnowledgeRuntimeManager {
 
     /// Copy a complete runtime tree, verify its executable contracts, and
     /// atomically make it current.
+    #[cfg(test)]
     pub fn install_bundled_knowledge_runtime(
         &self,
         source: &Path,
@@ -227,6 +228,7 @@ impl KnowledgeRuntimeManager {
         Ok(manifest)
     }
 
+    #[cfg(test)]
     pub fn switch_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
         let _guard = ACTIVATION_LOCK
             .lock()
@@ -236,12 +238,13 @@ impl KnowledgeRuntimeManager {
         self.activate_locked(manifest)
     }
 
+    #[cfg(test)]
     pub fn rollback_knowledge_runtime(&self, build_id: &str) -> Result<RuntimeManifest, String> {
         self.switch_knowledge_runtime(build_id)
     }
 
     fn activate_locked(&self, manifest: RuntimeManifest) -> Result<RuntimeManifest, String> {
-        #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+        #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
         if crate::app_paths::uses_owned_home() {
             let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
             if io.relative(&self.root)? != ".penguin/runtimes" { return Err("owned runtime store must use the checked runtime root".into()); }
@@ -280,7 +283,7 @@ impl KnowledgeRuntimeManager {
     }
 
     fn current_dir(&self) -> Result<PathBuf, String> {
-        #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+        #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
         if crate::app_paths::uses_owned_home() {
             let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
             if io.relative(&self.root)? != ".penguin/runtimes" { return Err("owned runtime store must use the checked runtime root".into()); }
@@ -308,7 +311,7 @@ pub fn runtime_root() -> Option<PathBuf> {
 }
 
 fn create_runtime_directory(path: &Path) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         if io.relative(path)? != ".penguin/runtimes" { return Err("invalid owned runtime root".into()); }
@@ -322,7 +325,7 @@ fn create_runtime_directory(path: &Path) -> Result<(), String> {
 }
 
 fn check_owned_runtime_tree(path: &Path) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         let relative = io.relative(path)?;
@@ -335,7 +338,7 @@ fn check_owned_runtime_tree(path: &Path) -> Result<(), String> {
 }
 
 fn publish_runtime_directory(source: &Path, target: &Path) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         return io.publish_directory(&io.relative(source)?, &io.relative(target)?);
@@ -344,7 +347,7 @@ fn publish_runtime_directory(source: &Path, target: &Path) -> Result<(), String>
 }
 
 fn remove_runtime_directory(path: &Path) {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let _ = (|| { let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?; io.remove_tree(&io.relative(path)?) })();
         return;
@@ -717,7 +720,7 @@ fn copy_tree_without_runtime(source: &Path, target: &Path) -> Result<(), String>
 }
 
 fn copy_tree_inner(source: &Path, target: &Path, skip_runtime: bool) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         return io.copy_bundle(source, &io.relative(target)?, skip_runtime);
@@ -807,7 +810,7 @@ fn write_json(path: &Path, value: &RuntimeManifest) -> Result<(), String> {
 }
 
 fn write_atomic_text(path: &Path, text: &str) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         return io.atomic_write(&io.relative(path)?, text.as_bytes());

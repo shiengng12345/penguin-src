@@ -20,10 +20,13 @@ pub const MAX_PROPERTY_VALUE_BYTES: usize = 16 * 1024;
 pub const MAX_PROPERTIES_BYTES: usize = 1024 * 1024;
 pub const MAX_TOPIC_BYTES: usize = 1024;
 
+/// A character no text field may hold: a control character (U+0085 among them) or a line or paragraph separator.
+pub fn is_forbidden_text_control(character: char) -> bool {
+    character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
+}
+
 fn contains_forbidden_text_control(value: &str) -> bool {
-    value
-        .chars()
-        .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
+    value.chars().any(is_forbidden_text_control)
 }
 
 fn is_valid_topic_shape(topic: &str) -> bool {

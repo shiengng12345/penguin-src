@@ -4,6 +4,8 @@ export type {
   FieldInfo,
   MetadataEntry,
   ResponseState,
+  WireHeader,
+  WireRecord,
   ConnectMessageType,
   ConnectMethodDef,
   ConnectServiceDef,
@@ -47,15 +49,25 @@ export {
   type SnsoftPackageProtocol,
 } from "./package-spec.js";
 export { callGrpcWeb, callConnect, type LoadPackageModule, type WebRpcProtocol } from "./grpc-web-client.js";
-export type { SidecarRunner, SidecarOutput } from "./sidecar-runner.js";
+export type { SidecarRunner, SidecarOutput, SidecarScript, SidecarKind } from "./sidecar-runner.js";
+export {
+  composeSidecarStdin,
+  SIDECAR_ENV_ALLOWLIST,
+  SIDECAR_DEFAULT_TIMEOUT_MS,
+  SIDECAR_OUTPUT_LIMIT_BYTES,
+} from "./sidecar-runner.js";
 export {
   callGrpcNative,
   buildGrpcNativeScript,
+  isWire,
+  GRPC_NATIVE_SIDECAR_SCRIPT,
   type GrpcNativeCallParams,
 } from "./grpc-native-client.js";
 export {
   callSdk,
   buildSdkScript,
+  SDK_SIDECAR_SCRIPT,
   type SdkCallParams,
 } from "./sdk-client.js";
+export { signBytes, type SignBytesInput, type SignedBytes, type SigningCrypto } from "./request-signing.js";
 export { PENGUIN_REQUEST_ID_HEADER, generatePenguinRequestId } from "./request-id.js";

@@ -1,0 +1,80 @@
+Started by user dev
+[Pipeline] Start of Pipeline
+[Pipeline] podTemplate
+[Pipeline] {
+[Pipeline] node
+Agent fpms-update-1637-abc is provisioned from template FPMS_UPDATE_1637-abc
+---
+apiVersion: "v1"
+kind: "Pod"
+spec:
+  containers:
+  - image: "jenkins/inbound-agent:3309.v27b_9314fd1a_4-5"
+  initContainers:
+  - args:
+    - |
+      echo "[preflight] Quick disk check..."
+      if [ -z "$$USED" ]; then
+        echo "[preflight] Could not check disk, proceeding"
+        exit 0
+      fi
+      echo "[preflight] ERROR: disk usage too high"
+
+Running on fpms-update-1637-abc in /home/jenkins/agent/workspace/FPMS_NT/UPDATE
+[Pipeline] {
+[Pipeline] stage
+[Pipeline] { (Execute Script Template)
+[Pipeline] sh
++ set +x
+tmp_service_update_status_filepath: 
+---
+service:
+  player-public-rollout:
+    error-message: ""
+    filepath: ./fpms-uat/manifests/fpms-nt/player-public-rollout-test/player-public-rollout.yaml
+    namespace: fpms-nt
+    manifest_kind: Rollout
+    target-image-registry:
+      url: registry.example.invalid
+      namespace: uat
+    image: fpms-nt-player-public-distroless
+git-branch-protected: false
+Updating image: fpms-nt-player-public-distroless ... 
+project_git_url: https://github.com/example-org/FPMS-NT-Auth-Player.git
+Building Docker image: fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29 ...
+Image: fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29, built & pushed successfully.
+Updating k8s manifest files ...
+player-public-rollout: 
+current_image: fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29
+Updated k8s manifest files
+Skopeo copied (Docker push) registry.example.invalid/uat/fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29 to registry.example.invalid/uat/fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29
+Updated image: fpms-nt-player-public-distroless:v2.0.63__master__20261113-1519-29
+Git pushing ...
+[fpms-nt-aliyun ba310aa] Update player-public-rollout
+ 3 files changed, 22 insertions(+), 22 deletions(-)
+To https://github.com/example-org/fpms-uat.git
+   6b9fd98..ba310aa  fpms-nt-aliyun -> fpms-nt-aliyun
+Git pushed
+service:
+  player-public-rollout:
+    error-message: ""
+    filepath: ./fpms-uat/manifests/fpms-nt/player-public-rollout-test/player-public-rollout.yaml
+    namespace: fpms-nt
+    manifest_kind: Rollout
+    target-image-registry:
+      url: registry.example.invalid
+      namespace: uat
+    image: fpms-nt-player-public-distroless
+    updated: true
+Service(s) Update Results
+Success:  
+    player-public-rollout
+'admin:login' logged in successfully
+[Pipeline] echo
+Argocd refreshed
+[Pipeline] }
+[Pipeline] // stage
+[Pipeline] }
+[Pipeline] // podTemplate
+[Pipeline] End of Pipeline
+Finished: SUCCESS

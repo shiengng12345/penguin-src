@@ -1,0 +1,5 @@
+{
+  "name": "@fixture/demo-grpc",
+  "version": "1.0.0",
+  "description": "Request-signing test fixture: raw .proto files under dist/protos (the native gRPC package layout)."
+}

@@ -32,6 +32,7 @@ export async function buildCurl(req: RestRequestRecord): Promise<string> {
       const plain = await safePlain(req.auth.tokenHandleId);
       // Keychain stores the full "Bearer <token>" string — emit as
       // an Authorization header, not -H + manual prefix.
+      // i18n-ignore: curl output
       lines.push(`  -H ${shellQuote(`Authorization: ${plain || "Bearer <token>"}`)}`);
     } else if (req.auth.kind === "basic" && req.auth.passwordHandleId) {
       const plain = await safePlain(req.auth.passwordHandleId);
@@ -42,6 +43,7 @@ export async function buildCurl(req: RestRequestRecord): Promise<string> {
       if (decoded) {
         lines.push(`  -u ${shellQuote(decoded)}`);
       } else {
+        // i18n-ignore: curl output
         lines.push(`  -H ${shellQuote(`Authorization: ${plain || "Basic <base64>"}`)}`);
       }
     } else if (
@@ -83,6 +85,7 @@ export async function buildCurl(req: RestRequestRecord): Promise<string> {
       }
       if (parts.length > 0) lines.push(`  -d ${shellQuote(parts.join("&"))}`);
     } else if (req.body.mode === "binary") {
+      // i18n-ignore: curl output
       lines.push(`  --data-binary '<binary payload — base64 omitted from curl export>'`);
     }
   }

@@ -188,9 +188,12 @@ compile_error!("You have selected both features \"async-std-rustls-runtime-aws-l
 #[cfg(feature = "admin-api")]
 pub use admin::AdminClient;
 pub use client::{DeserializeMessage, Pulsar, PulsarBuilder, SerializeMessage};
-pub use connection::Authentication;
+pub use connection::{tls_server_name, Authentication, ConnectTarget, ConnectionGuard, RouteMemory};
+#[doc(hidden)]
+pub use connection::{sni_route_candidate, unreachable_before_broker};
+pub use error::GuardRefusal;
 pub use connection_manager::{
-    BrokerAddress, ConnectionRetryOptions, OperationRetryOptions, TlsOptions,
+    BrokerAddress, ConnectionLimits, ConnectionRetryOptions, OperationRetryOptions, TlsOptions,
 };
 pub use consumer::{Consumer, ConsumerBuilder, ConsumerOptions};
 pub use error::Error;

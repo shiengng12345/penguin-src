@@ -72,13 +72,13 @@ where
         if let Some((payload, observed_at)) = &existing {
             match parse_snapshot::<Snapshot>(payload) {
                 Ok(snapshot) => {
-                    return Ok(cache_envelope(
+                    return cache_envelope(
                         render(&snapshot),
                         scope,
                         *observed_at,
                         scope_key,
                         Vec::new(),
-                    )?)
+                    )
                 }
                 Err(parse_error) => {
                     let _ = store::delete_snapshot(&conn, &row.id, scope.scope_name(), scope_key);

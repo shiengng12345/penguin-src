@@ -160,8 +160,6 @@ fn write_owned_board(
         );
         write(&board)
     })?;
-    #[cfg(feature = "phase-e-native-harness")]
-    crate::broker::phase_e_native::clipboard_board_written(&name);
     Ok(())
 }
 

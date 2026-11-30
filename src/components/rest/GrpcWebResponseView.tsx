@@ -6,6 +6,7 @@
 // Named-field decoding (via installed descriptors) is a separate, later
 // path — this view never invents field names.
 
+import { rs, rsn } from "./rest.strings";
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import {
   parseGrpcWebFrames,
@@ -116,7 +117,7 @@ function decode(response: RestResponse): DecodedGrpcWeb {
     // the usual reason a well-formed response fails to parse here.
     const encoding = lensHeader(response, "content-encoding")?.toLowerCase();
     if (encoding && encoding !== "identity") {
-      message += ` (body is ${encoding}-compressed and was not decompressed; resend with accept-encoding: identity)`;
+      message += rs("grpc.compressed", { encoding });
     }
     return { protocol, malformed: message, frames: [], messages: [], trailer: null, endStream: null, bytes };
   }
@@ -205,6 +206,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
   const connectError = decoded.endStream?.error ?? null;
   const statusMessage = decoded.protocol === "grpc-web" ? (decoded.trailer?.message ?? null) : (connectError?.message ?? null);
   const protocolLabel =
+    // i18n-ignore: protocol names
     decoded.protocol === "grpc-web" ? "gRPC-Web" : decoded.protocol === "proto-unary" ? "Proto" : "Connect";
   // trailer-* response headers carry Connect unary trailing metadata — group
   // them separately in the headers tab so they read as trailers, not headers.
@@ -219,6 +221,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
         <span className="text-muted-foreground">·</span>
         {decoded.protocol === "proto-unary" ? (
           <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono font-semibold text-emerald-500">
+            {/* i18n-ignore: a protocol status */}
             Proto OK
           </span>
         ) : decoded.protocol === "connect-stream" ? (
@@ -228,6 +231,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
               connectError === null ? "bg-emerald-500/15 text-emerald-500" : "bg-amber-500/15 text-amber-500",
             )}
           >
+            {/* i18n-ignore: a protocol status */}
             {connectError === null ? "Connect OK" : `Connect ${connectError.code}`}
           </span>
         ) : effectiveStatus !== null ? (
@@ -240,11 +244,11 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
             gRPC {effectiveStatus} {statusName(effectiveStatus)}
           </span>
         ) : (
-          <span className="text-muted-foreground">gRPC status: —</span>
+          <span className="text-muted-foreground">{rs("grpc.no_status")}</span>
         )}
         <span className="text-muted-foreground">·</span>
         <span className="text-muted-foreground">
-          {decoded.messages.length} message{decoded.messages.length === 1 ? "" : "s"}
+          {rsn("rest.grpc.messages", decoded.messages.length)}
         </span>
         <span className="text-muted-foreground">·</span>
         <span className="text-muted-foreground">{response.bodyBytes} B</span>
@@ -256,7 +260,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
         )}
         {statusDisagree && (
           <span className="w-full text-red-500">
-            ⚠ protocol error: trailer grpc-status {trailerStatus} ≠ header grpc-status {headerStatus}
+            {rs("grpc.status_disagree", { trailer: String(trailerStatus), header: String(headerStatus) })}
           </span>
         )}
       </div>
@@ -275,11 +279,12 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
                 : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
             )}
           >
-            {t === "raw" ? "Raw (hex)" : t}
+            {/* i18n-ignore: a catalog key */}
+            {rs(`grpc.tab.${t}`)}
           </button>
         ))}
         <span className="ml-2 text-[10px] uppercase tracking-wide text-muted-foreground/70">
-          {protocolLabel} · schema-less
+          {rs("grpc.schema_less", { protocol: protocolLabel })}
         </span>
       </div>
 
@@ -287,7 +292,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
       <div className="min-h-0 flex-1 overflow-auto p-3">
         {decoded.malformed && tab !== "raw" ? (
           <div className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-500">
-            Malformed {protocolLabel} response: {decoded.malformed}. See the Raw (hex) tab.
+            {rs("grpc.malformed", { protocol: protocolLabel, detail: String(decoded.malformed) })}
           </div>
         ) : tab === "decoded" ? (
           <DecodedTab decoded={decoded} />
@@ -304,7 +309,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
                   onClick={() => setShowAllHeaders((expanded) => !expanded)}
                   className="text-[10px] text-primary hover:underline"
                 >
-                  {showAllHeaders ? "Hide extra headers" : `Show all headers (${response.headers.length})`}
+                  {showAllHeaders ? rs("grpc.hide_headers") : rs("grpc.show_headers", { count: response.headers.length })}
                 </button>
               </div>
             )}
@@ -314,7 +319,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
                   key={i}
                   type="button"
                   onClick={(e) => handleCopyHeader({ value: h.value, x: e.clientX, y: e.clientY })}
-                  title="Click to copy / 点击复制"
+                  title={rs("grpc.click_to_copy")}
                   className="flex gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/60"
                 >
                   <span className="shrink-0 text-muted-foreground">{h.key}:</span>
@@ -325,7 +330,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
             {trailingMeta.length > 0 && (
               <>
                 <div className="mb-1 mt-3 text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Trailing metadata (trailer-*)
+                  {rs("grpc.trailing_metadata")}
                 </div>
                 <div className="flex flex-col gap-1 font-mono text-[11px]">
                   {trailingMeta.map((h, i) => (
@@ -333,7 +338,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
                       key={i}
                       type="button"
                       onClick={(e) => handleCopyHeader({ value: h.value, x: e.clientX, y: e.clientY })}
-                      title="Click to copy / 点击复制"
+                      title={rs("grpc.click_to_copy")}
                       className="flex gap-2 rounded px-1 py-0.5 text-left transition-colors hover:bg-muted/60"
                     >
                       <span className="shrink-0 text-muted-foreground">{h.key}:</span>
@@ -354,7 +359,7 @@ export function GrpcWebResponseView({ response }: { response: RestResponse }): R
           className="pointer-events-none fixed z-50 select-none rounded-md bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-white shadow-lg"
           style={{ left: copyToast.x + 12, top: copyToast.y - 28 }}
         >
-          ✓ Copied
+          {rs("grpc.copied")}
         </div>
       ) : null}
     </div>
@@ -365,7 +370,7 @@ function DecodedTab({ decoded }: { decoded: DecodedGrpcWeb }): ReactElement {
   if (decoded.messages.length === 0) {
     return (
       <div className="text-xs text-muted-foreground">
-        No message frames{decoded.trailer ? " — trailers-only response." : "."}
+        {decoded.trailer ? rs("grpc.no_frames_trailers") : rs("grpc.no_frames")}
       </div>
     );
   }
@@ -374,7 +379,7 @@ function DecodedTab({ decoded }: { decoded: DecodedGrpcWeb }): ReactElement {
       {decoded.messages.map((view, i) => (
         <div key={i}>
           {decoded.messages.length > 1 && (
-            <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">message {i + 1}</div>
+            <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{rs("grpc.message_n", { n: i + 1 })}</div>
           )}
           <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed text-foreground">
             {JSON.stringify(wireViewToPlain(view), null, 2)}

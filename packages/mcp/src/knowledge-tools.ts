@@ -80,8 +80,9 @@ import {
 import { CAPABILITIES, capabilityHash, listMcpRegistrations, CAPABILITY_ALIASES, canonicalInputSchema, knowledgeErrorEnvelope, normalizeKnowledgeError, scopeResolutionErrorEnvelope, KnowledgeContractError, validateSemanticStatusResponse, type EndpointProvenanceKind, type KnowledgeErrorEnvelope } from "@penguin/knowledge-contracts";
 import { analyzeRepository } from "./repository-analysis.js";
 import { preflightSearchTerms } from "./log-investigation-preflight.js";
-import { readConfig } from "./config.js";
-import { INITIAL_SLS_TARGETS, mergeSlsTargets } from "./sls-target-registry.js";
+import { CODE_KNOWLEDGE_TOOLS_ENABLED } from "./knowledge-tool-defs.js";
+import { bridgeCall } from "./bridge-client.js";
+import { slsTargetsFromSites } from "./sls-target-registry.js";
 import { planLogInvestigation, continueLogInvestigation } from "./log-investigation.js";
 import { correlateInvestigationEvidence } from "./log-evidence-correlator.js";
 import { FileInvestigationStateStore } from "./log-investigation-store.js";
@@ -156,8 +157,10 @@ function openKnowledgeStore(): KnowledgeStore | null {
 }
 
 // Entry point the server dynamically imports: open store → dispatch → close.
-function slsRegistry() {
-  return mergeSlsTargets(INITIAL_SLS_TARGETS, readConfig().sls?.targets ?? []);
+// The SLS targets are the logstores the owner set per site × environment (Settings › 站点与环境 › SLS 日志), read
+// from the app (one Rust implementation); nothing is hardcoded, and ~/.penguin/config.json's sls.targets is no longer read.
+async function slsRegistry() {
+  return slsTargetsFromSites(await bridgeCall("sites_list", {}));
 }
 
 function investigationStateStore(): FileInvestigationStateStore {
@@ -594,15 +597,16 @@ async function runKnowledgeToolUnsafe(name: string, a: Record<string, unknown>, 
       const saved = new ApiDocPreviewStore(root).save({ ir: generated.ir, rendered, mode: validation.request!.mode === "sync" ? "preview" : validation.request!.mode });
       return { ...saved, preview: { documentKey: generated.ir.documentKey, coverage: generated.ir.coverage, gaps: generated.ir.gaps.length } };
     }
-    if (routedName === "list_sls_targets") return slsRegistry().filter((target) => a.include_disabled === true || target.enabled);
+    if (routedName === "list_sls_targets") return (await slsRegistry()).filter((target) => a.include_disabled === true || target.enabled);
     if (routedName === "plan_log_investigation") {
       const request = { ...a, timeRange: a.time_range, targetIds: a.target_ids, slsUrls: a.sls_urls } as unknown as InvestigationRequest;
-      return await planLogInvestigation(request, { registry: slsRegistry(), stateStore: investigationStateStore(), knowledgePreflight: knowledgePreflight(store), now: () => new Date(), delay: async (ms, signal) => { await new Promise<void>((resolve, reject) => { const timer = setTimeout(resolve, ms); signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true }); }); } });
+      // The preflight searches the code-knowledge index and capture hands its hits to the AI client: only while code knowledge is on.
+      return await planLogInvestigation(request, { registry: await slsRegistry(), stateStore: investigationStateStore(), knowledgePreflight: CODE_KNOWLEDGE_TOOLS_ENABLED ? knowledgePreflight(store) : undefined, now: () => new Date(), delay: async (ms, signal) => { await new Promise<void>((resolve, reject) => { const timer = setTimeout(resolve, ms); signal.addEventListener("abort", () => { clearTimeout(timer); reject(new Error("aborted")); }, { once: true }); }); } });
     }
     if (routedName === "capture_log_investigation") {
       if (!store) return { error: "knowledge not initialized — open Penguin before capturing evidence" };
-      const result = await continueLogInvestigation(a.continuation as InvestigationContinuation, (a.results ?? []) as never[], { registry: slsRegistry(), stateStore: investigationStateStore(), now: () => new Date(), delay: async () => {} });
-      if (result.status === "awaiting_sls_execution") return result;
+      const result = await continueLogInvestigation(a.continuation as InvestigationContinuation, (a.results ?? []) as never[], { registry: await slsRegistry(), stateStore: investigationStateStore(), now: () => new Date(), delay: async () => {} });
+      if (result.status === "awaiting_sls_execution" || result.status === "no_targets") return result;
       const packet = await correlateInvestigationEvidence(result, result.knowledgeSeed ?? { collectedAt: new Date().toISOString(), facts: [], gaps: [], targetHints: [], evidence: [] });
       const captures = packet.targetPackets.map((targetPacket) => notes.upsertEvidenceNote({ store: store!, notesDir: join(homedir(), ".penguin", "knowledge", "notes"), packet: targetPacket as never }));
       const failedCapture = captures.some((capture: { searchable: boolean; status: string }) => capture.status === "failed" || !capture.searchable);
@@ -610,7 +614,12 @@ async function runKnowledgeToolUnsafe(name: string, a: Record<string, unknown>, 
       return { ...result, captures, packet: { investigationId: packet.investigationId, targetIds: packet.targetPackets.map((item) => item.target.targetId) } };
     }
     if (["list_evidence_notes", "set_evidence_status", "evidence_doctor", "repair_evidence"].includes(routedName)) {
-      if (!store) return { error: "knowledge not initialized — open Penguin or capture evidence after owner setup" };
+      if (!store) {
+        const message = "Evidence notes are not set up on this computer yet: none have been captured (capture_log_investigation creates the first one).";
+        if (routedName === "list_evidence_notes") return { status: "not_set_up", message, notes: [] };
+        if (routedName === "evidence_doctor") return { status: "not_set_up", message };
+        return { error: { code: "KNOWLEDGE_NOT_SET_UP", message: `${message} Nothing was changed.`, retryable: false, remediation: "capture evidence with plan_log_investigation and capture_log_investigation first" } };
+      }
       if (routedName === "list_evidence_notes") {
         const rows = notes.publicEvidenceSummaries(notes.listEvidenceNotes({ store, notesDir: evidenceNotesDir(), targetId: a.target_id as string | undefined, status: a.status as never, limit: Number(a.limit ?? 100) }));
         return affectedByFiles.listEnvelope(store, rows, { candidateCount: null, totalIsExact: false, gaps: rows.flatMap((row: { provenanceGaps: string[] }) => row.provenanceGaps) });
@@ -2465,7 +2474,7 @@ function handleKnowledgeToolUnsafe(
       return exploreGraph(store, "backlinks", target, { limit: Number(a.limit ?? 100) });
     }
     case "list_sls_targets":
-      return slsRegistry().filter((target) => a.include_disabled === true || target.enabled);
+      return slsRegistry().then((targets) => targets.filter((target) => a.include_disabled === true || target.enabled));
     default:
       if (CAPABILITIES.some((capability) => capability.id.replaceAll(".", "_") === name)) {
         const error = new Error(`capability not implemented: ${name}`) as Error & { code?: string };

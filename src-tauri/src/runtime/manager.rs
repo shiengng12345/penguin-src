@@ -4,7 +4,6 @@ use tokio::sync::Mutex;
 
 use crate::runtime::controller::SleepController;
 use crate::runtime::error::RuntimeError;
-use crate::runtime::policy::{PreventSleepMode, PreventSleepPolicy};
 use crate::runtime::{RuntimeSource, RuntimeTransition};
 
 #[derive(Default)]
@@ -12,7 +11,6 @@ struct RuntimeManagerState {
     per_source: HashMap<RuntimeSource, u32>,
     total: u32,
     active: bool,
-    policy: PreventSleepPolicy,
 }
 
 pub struct RuntimeManager {
@@ -124,6 +122,7 @@ impl RuntimeManager {
 
     /// Public register/unregister path: acquire the transition lock once per
     /// call, then delegate to the inner implementation.
+    #[cfg(test)]
     async fn apply_delta(
         &self,
         source: RuntimeSource,
@@ -133,6 +132,7 @@ impl RuntimeManager {
         self.apply_delta_inner(source, delta).await
     }
 
+    #[cfg(test)]
     pub async fn register_source(
         &self,
         source: RuntimeSource,
@@ -140,6 +140,7 @@ impl RuntimeManager {
         self.apply_delta(source, 1).await
     }
 
+    #[cfg(test)]
     pub async fn unregister_source(
         &self,
         source: RuntimeSource,
@@ -179,6 +180,7 @@ impl RuntimeManager {
         self.state.lock().await.active
     }
 
+    #[cfg(test)]
     pub async fn active_sources(&self) -> Vec<(RuntimeSource, u32)> {
         self.state
             .lock()
@@ -223,21 +225,6 @@ impl RuntimeManager {
             }
         }
     }
-
-    pub async fn set_policy(&self, policy: PreventSleepPolicy) {
-        self.state.lock().await.policy = policy;
-    }
-
-    pub async fn policy(&self) -> PreventSleepPolicy {
-        self.state.lock().await.policy.clone()
-    }
-
-    /// Does the current policy want prevent-sleep held while `source` is active?
-    pub async fn auto_wants(&self, source: RuntimeSource) -> bool {
-        let st = self.state.lock().await;
-        matches!(st.policy.mode, PreventSleepMode::Auto)
-            && st.policy.auto_conditions.contains(&source)
-    }
 }
 
 #[cfg(test)]
@@ -278,6 +265,7 @@ mod tests {
         async fn release(&self) -> Result<(), RuntimeError> {
             Ok(())
         }
+        #[cfg(test)]
         async fn is_active(&self) -> bool {
             false
         }
@@ -397,19 +385,5 @@ mod tests {
         mgr.register_source(RuntimeSource::Flow).await.unwrap();
         mgr.shutdown().await.unwrap();
         assert_eq!(fake.release_calls(), 1);
-    }
-
-    #[tokio::test]
-    async fn auto_wants_reflects_policy_conditions() {
-        use crate::runtime::policy::{PreventSleepMode, PreventSleepPolicy};
-        let (mgr, _fake) = manager();
-        mgr.set_policy(PreventSleepPolicy {
-            mode: PreventSleepMode::Auto,
-            auto_conditions: vec![RuntimeSource::Flow, RuntimeSource::Ai],
-        })
-        .await;
-        assert!(mgr.auto_wants(RuntimeSource::Flow).await);
-        assert!(mgr.auto_wants(RuntimeSource::Ai).await);
-        assert!(!mgr.auto_wants(RuntimeSource::Backend).await);
     }
 }

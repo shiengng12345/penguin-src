@@ -21,6 +21,7 @@ use crate::{
         config::ConsumerConfig,
         data::{DeadLetterPolicy, EngineMessage, MessageData, MessageIdDataReceiver},
         engine::ConsumerEngine,
+        limits::{ByteBudget, ReaderPath},
         message::Message,
     },
     error::{ConnectionError, ConsumerError},
@@ -41,6 +42,8 @@ pub struct TopicConsumer<T: DeserializeMessage, Exe: Executor> {
     pub(crate) dead_letter_policy: Option<DeadLetterPolicy>,
     pub(super) last_message_received: Option<DateTime<Utc>>,
     pub(super) messages_received: u64,
+    /// Penguin patch: a Reader's queue, released here as the caller takes each message.
+    queue_bytes: Option<Arc<ByteBudget>>,
 }
 
 impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
@@ -67,6 +70,8 @@ impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
             consumer_id.unwrap_or_else(|| CONSUMER_ID_GENERATOR.fetch_add(1, Ordering::SeqCst));
         let batch_size = batch_size.unwrap_or(1000);
         let mut connection = client.manager.get_connection(&addr).await?;
+        let reader = options.limits.clone().map(ReaderPath::new);
+        let queue_bytes = reader.as_ref().map(|reader| reader.queue_bytes.clone());
 
         let messages = retry_subscribe_consumer(
             &client,
@@ -79,6 +84,7 @@ impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
             &consumer_name,
             &options,
             batch_size,
+            reader.as_ref().map(|reader| reader.ingress.clone()),
         )
         .await?;
 
@@ -120,13 +126,17 @@ impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
             unacked_message_redelivery_delay,
             dead_letter_policy.clone(),
             options.clone(),
+            reader,
         );
         let engine_task = client.executor.spawn(Box::pin(async move {
-            c.engine()
-                .map(|res| {
-                    debug!("consumer engine stopped: {:?}", res);
-                })
-                .await;
+            // Penguin patch: a panic would otherwise end a Reader's stream as if the topic
+            // had ended; caught, it becomes the reason the reader stopped.
+            let result = std::panic::AssertUnwindSafe(c.engine())
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| Err(Error::Custom("the consumer engine panicked".into())));
+            debug!("consumer engine stopped: {:?}", result);
+            c.report_reader_end(result).await;
         }));
         if engine_task.is_err() {
             return Err(Error::Executor);
@@ -142,6 +152,7 @@ impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
             dead_letter_policy,
             last_message_received: None,
             messages_received: 0,
+            queue_bytes,
         })
     }
 
@@ -194,11 +205,6 @@ impl<T: DeserializeMessage, Exe: Executor> TopicConsumer<T, Exe> {
             .send(EngineMessage::Ack(msg_id, false))
             .await?;
         Ok(())
-    }
-
-    #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    pub(crate) fn acker(&self) -> mpsc::UnboundedSender<EngineMessage<Exe>> {
-        self.engine_tx.clone()
     }
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
@@ -323,6 +329,9 @@ impl<T: DeserializeMessage, Exe: Executor> Stream for TopicConsumer<T, Exe> {
             Poll::Pending => Poll::Pending,
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Ready(Some(Ok((id, payload)))) => {
+                if let Some(queue_bytes) = &self.queue_bytes {
+                    queue_bytes.release(payload.held_bytes());
+                }
                 self.last_message_received = Some(Utc::now());
                 self.messages_received += 1;
                 Poll::Ready(Some(Ok(self.create_message(id, payload))))

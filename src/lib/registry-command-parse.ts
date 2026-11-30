@@ -1,6 +1,6 @@
 // Parse an internal-registry credential that a user pastes as an npm command,
 // e.g.
-//   npm config set //sonatype.client88.me/repository/npm_hosted/:_auth="$(echo -n snsoft-read:snsoft-read123 | base64)"
+//   npm config set //registry.example.com/repository/npm/:_auth="$(echo -n user:pass | base64)"
 // into the three Settings fields. Pure + framework-free so it unit-tests
 // without a DOM. Returns null for anything that isn't such a command, so the
 // caller can fall back to treating the input as a plain Registry URL.

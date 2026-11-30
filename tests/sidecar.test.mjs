@@ -11,7 +11,9 @@ async function loadSidecarModule() {
   const source = await readFile(new URL("../src/lib/sidecar.ts", import.meta.url), "utf8");
   const mockSource = "export const Command = { create: (...args) => globalThis.__sidecarMockCreate(...args) };";
   const mockUrl = `data:text/javascript;base64,${Buffer.from(mockSource).toString("base64")}`;
-  const ipcSource = "export const invoke = async (name) => { if (name !== 'application_child_context') throw new Error('Unexpected IPC: ' + name); return null; };";
+  // application_child_context answers the normal-product context; every other
+  // IPC call is recorded and answered by globalThis.__sidecarMockInvoke.
+  const ipcSource = "export const invoke = async (name, args) => { if (name === 'application_child_context') return null; (globalThis.__sidecarInvokes ??= []).push({ name, args }); if (!globalThis.__sidecarMockInvoke) throw new Error('Unexpected IPC: ' + name); return globalThis.__sidecarMockInvoke(name, args); };";
   const ipcUrl = `data:text/javascript;base64,${Buffer.from(ipcSource).toString("base64")}`;
   const moduleUrl = (body) => {
     const { outputText } = ts.transpileModule(body, {
@@ -29,6 +31,7 @@ async function loadSidecarModule() {
     .replace('"@tauri-apps/api/core"', JSON.stringify(ipcUrl)));
   const patched = source
     .replace('"@tauri-apps/plugin-shell"', JSON.stringify(mockUrl))
+    .replace('"@tauri-apps/api/core"', JSON.stringify(ipcUrl))
     .replace('"./owned-child"', JSON.stringify(policyUrl));
   return import(moduleUrl(patched));
 }
@@ -103,64 +106,88 @@ test("concurrent getNodePath calls share one resolution", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("runNodeScript uses fast non-login shell once node path is known", async () => {
+// Records IPC calls and answers node_sidecar_run / node_sidecar_cancel.
+function mockIpc(handler) {
+  globalThis.__sidecarInvokes = [];
+  globalThis.__sidecarMockInvoke = handler;
+  return globalThis.__sidecarInvokes;
+}
+
+test("runNodeScript sends only a script kind and input to the Rust sidecar command, never code or a shell", async () => {
   const sidecar = await loadSidecarModule();
-  const calls = mockShell(({ args }) => {
-    if (args[0] === "-l") return { stdout: "/opt/homebrew/bin/node\n", code: 0 };
-    return { stdout: '{"ok":true}', code: 0 };
-  });
+  const shellCalls = mockShell(() => ({ code: 0 }));
+  const calls = mockIpc(() => ({ code: 0, signal: null, stdout: '{"ok":true}', stderr: "" }));
+  const input = JSON.stringify({ metadata: { authorization: "Bearer fixture-secret" } });
 
-  const result = await sidecar.runNodeScript("console.log('hi')");
+  const result = await sidecar.runNodeScript("grpc-native", input, undefined, { timeoutMs: 1234 });
 
-  assert.equal(result.code, 0);
-  assert.equal(result.stdout, '{"ok":true}');
-  const runCall = calls[calls.length - 1];
-  assert.equal(runCall.name, "node-eval", "fast sidecar runs must use the scoped node-eval command");
-  assert.equal(runCall.args[0], "-c", "script run must avoid the login shell");
-  assert.ok(
-    runCall.script.includes('exec "/opt/homebrew/bin/node" -e'),
-    "must exec the cached absolute node path so kill() reaches node itself",
-  );
+  assert.deepEqual(result, { code: 0, stdout: '{"ok":true}', stderr: "" });
+  assert.equal(shellCalls.length, 0, "no plugin-shell command may run a sidecar script");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "node_sidecar_run");
+  assert.equal(calls[0].args.kind, "grpc-native");
+  assert.equal("script" in calls[0].args, false, "the WebView must not send code");
+  assert.equal(calls[0].args.input, input);
+  assert.equal(calls[0].args.timeoutMs, 1234);
+  assert.match(calls[0].args.requestId, /^[0-9a-f-]{36}$/);
 });
 
-test("runNodeScript falls back to login shell when cached path is stale (exit 127)", async () => {
+test("runNodeScript without a timeout leaves Rust's default in place", async () => {
   const sidecar = await loadSidecarModule();
-  const calls = mockShell(({ args, script }) => {
-    if (args[0] === "-l" && script.includes("command -v node")) {
-      return { stdout: "/stale/node\n", code: 0 };
-    }
-    if (args[0] === "-c") {
-      return { stderr: "zsh: command not found: /stale/node", code: 127 };
-    }
-    // login-shell fallback run
-    return { stdout: '{"recovered":true}', code: 0 };
-  });
-
-  const result = await sidecar.runNodeScript("console.log('hi')");
-
-  assert.equal(result.code, 0);
-  assert.equal(result.stdout, '{"recovered":true}');
-  assert.equal(calls.length, 3, "resolve + fast attempt + login fallback");
-  const fallback = calls[calls.length - 1];
-  assert.equal(fallback.name, "node-eval-login", "fallback must use the scoped login sidecar command");
-  assert.equal(fallback.args[0], "-l", "stale path must fall back to a login shell run");
-  assert.ok(fallback.script.includes("exec node -e"), "fallback resolves node from PATH");
+  const calls = mockIpc(() => ({ code: 0, signal: null, stdout: "", stderr: "" }));
+  await sidecar.runNodeScript("sdk", "{}");
+  assert.equal(calls[0].args.kind, "sdk");
+  assert.equal(calls[0].args.input, "{}");
+  assert.equal(calls[0].args.timeoutMs, null);
+  assert.equal(calls[0].args.signing, null, "an unsigned call names no signing key");
 });
 
-test("aborting runNodeScript kills the spawned node process", async () => {
+test("a signed call names its key by environment and variable, never by value", async () => {
   const sidecar = await loadSidecarModule();
-  const calls = mockShell(({ args }) => {
-    if (args[0] === "-l") return { stdout: "/opt/homebrew/bin/node\n", code: 0 };
-    return { hang: true };
-  });
+  const calls = mockIpc(() => ({ code: 0, signal: null, stdout: "", stderr: "" }));
+  const signing = { service: "payment", envId: "env_1", variable: "HMAC_PAYMENT_KEY" };
+  await sidecar.runNodeScript("grpc-native", "{}", undefined, { signing });
+  assert.deepEqual(calls[0].args.signing, signing);
+  assert.equal(calls[0].args.input, "{}");
+});
 
+test("aborting runNodeScript cancels the Rust run and rejects with AbortError", async () => {
+  const sidecar = await loadSidecarModule();
+  let finish;
+  const calls = mockIpc((name) => {
+    if (name === "node_sidecar_run") return new Promise((_, reject) => { finish = reject; });
+    if (name === "node_sidecar_cancel") { finish("node sidecar cancelled"); return true; }
+    throw new Error("unexpected " + name);
+  });
   const controller = new AbortController();
-  const pending = sidecar.runNodeScript("setInterval(() => {}, 1000)", controller.signal);
+  const pending = sidecar.runNodeScript("sdk", "{}", controller.signal);
   await new Promise((r) => setTimeout(r, 10));
   controller.abort();
 
   await assert.rejects(pending, (err) => err.name === "AbortError");
-  assert.equal(calls[calls.length - 1].killed, true, "abort must kill the child process");
+  const cancel = calls.find((call) => call.name === "node_sidecar_cancel");
+  assert.ok(cancel, "abort must call node_sidecar_cancel");
+  assert.equal(cancel.args.requestId, calls[0].args.requestId, "cancel must name the running request");
+});
+
+test("an already-aborted signal never starts a sidecar", async () => {
+  const sidecar = await loadSidecarModule();
+  const calls = mockIpc(() => ({ code: 0, signal: null, stdout: "", stderr: "" }));
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(sidecar.runNodeScript("sdk", "{}", controller.signal), (err) => err.name === "AbortError");
+  assert.equal(calls.length, 0);
+});
+
+test("Rust errors reject with the Rust message; signal deaths are not success", async () => {
+  const sidecar = await loadSidecarModule();
+  mockIpc(() => { throw "node sidecar timed out after 50ms"; });
+  await assert.rejects(sidecar.runNodeScript("sdk", "{}"), /node sidecar timed out after 50ms/);
+
+  mockIpc(() => ({ code: null, signal: 9, stdout: "", stderr: "" }));
+  const killed = await sidecar.runNodeScript("sdk", "{}");
+  assert.equal(killed.code, 1);
+  assert.match(killed.stderr, /terminated by signal 9/);
 });
 
 test("NODE_PATH_SETUP is single-sourced from sidecar.ts", async () => {
@@ -168,14 +195,9 @@ test("NODE_PATH_SETUP is single-sourced from sidecar.ts", async () => {
   assert.ok(sidecar.NODE_PATH_SETUP.includes("nvm.sh"));
   assert.ok(sidecar.NODE_PATH_SETUP.includes("VOLTA_HOME"));
 
-  for (const rel of ["../src/lib/package-manager.ts", "../src/components/vault/vault-lark.ts"]) {
-    const consumer = await readFile(new URL(rel, import.meta.url), "utf8");
-    assert.ok(
-      !consumer.includes("const NODE_PATH_SETUP ="),
-      `${rel} must import NODE_PATH_SETUP from sidecar.ts, not redefine it`,
-    );
-    assert.match(consumer, /NODE_PATH_SETUP.*from ["']@?\/?(lib\/)?sidecar["']|from ["']\.\/sidecar["']|@\/lib\/sidecar/);
-  }
+  // package-manager.ts runs no shell any more (npm runs in Rust); it must not grow its own copy either.
+  const packageManager = await readFile(new URL("../src/lib/package-manager.ts", import.meta.url), "utf8");
+  assert.ok(!packageManager.includes("const NODE_PATH_SETUP ="));
 });
 
 test("grpc-native and sdk clients run through the shared sidecar runner with abort support", async () => {
@@ -189,8 +211,8 @@ test("grpc-native and sdk clients run through the shared sidecar runner with abo
     );
   }
 
-  // RequestPanel must actually pass its abort controller down.
-  const panel = await readFile(new URL("../src/components/request/RequestPanel.tsx", import.meta.url), "utf8");
-  assert.match(panel, /callGrpcNative\(\{[\s\S]*?\}, controller\.signal\)/);
+  // The Client's send path must actually pass its abort controller down.
+  const panel = await readFile(new URL("../src/workbench/client/penguinClientApi.ts", import.meta.url), "utf8");
+  assert.match(panel, /callGrpcNative\(\{[\s\S]*?\}, controller\.signal[,)]/);
   assert.match(panel, /callSdk\(\{[\s\S]*?\}, controller\.signal\)/);
 });

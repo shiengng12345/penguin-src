@@ -6,6 +6,7 @@ pub mod config;
 pub mod data;
 mod engine;
 pub(crate) mod initial_position;
+pub(crate) mod limits;
 pub mod message;
 mod multi;
 pub mod options;
@@ -26,6 +27,7 @@ use futures::{
     Stream, StreamExt,
 };
 pub use initial_position::InitialPosition;
+pub use limits::{EntryRefusal, PayloadDecoder, ReceiveLimits, ReconnectPolicy};
 pub use message::Message;
 use multi::MultiTopicConsumer;
 pub use options::ConsumerOptions;

@@ -31,6 +31,8 @@ pub(crate) struct ConfiguredStatus {
     configured: bool,
     username: Option<String>,
     registry_url: Option<String>,
+    /// Shown on the Settings page with the rest (the owner's decision of 2026-11-24: stored values are shown).
+    password: Option<String>,
 }
 
 fn registry_unconfigured_status() -> ConfiguredStatus {
@@ -39,6 +41,7 @@ fn registry_unconfigured_status() -> ConfiguredStatus {
         configured: false,
         username: None,
         registry_url: None,
+        password: None,
     };
     eprintln!("INFO registry_unconfigured_status - exit");
     status
@@ -122,7 +125,7 @@ fn find_snsoft_registry_auth(content: &str) -> Option<(String, String)> {
 // 只回用户名不回凭据，故单独提供。返回 (带尾斜线的 registry url, base64 _auth 值)。
 pub(crate) fn read_registry_connection() -> Option<(String, String)> {
     eprintln!("INFO read_registry_connection - entry");
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if crate::app_paths::uses_owned_home() {
         #[cfg(unix)]
         return crate::app_paths::owned_io::OwnedHomeIo::from_environment()
@@ -307,7 +310,7 @@ fn write_application_registry_npmrc(
     auth_line: &str,
     scope_lines: &[String; 2],
 ) -> Result<(), String> {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if crate::app_paths::uses_owned_home() {
         #[cfg(unix)]
         {
@@ -431,14 +434,14 @@ pub(crate) fn write_registry_npmrc(
 }
 
 // 从 _auth 值（base64 的 username:password）取出用户名；解不出则 None。
-fn decode_auth_username(encoded_auth: &str) -> Option<String> {
+fn decode_auth(encoded_auth: &str) -> Option<(String, String)> {
     let decoded_bytes = STANDARD.decode(encoded_auth).ok()?;
     let decoded_text = String::from_utf8(decoded_bytes).ok()?;
-    let (username, _password) = decoded_text.split_once(REGISTRY_AUTH_SEPARATOR)?;
+    let (username, password) = decoded_text.split_once(REGISTRY_AUTH_SEPARATOR)?;
     if username.is_empty() {
         return None;
     }
-    Some(username.to_string())
+    Some((username.to_string(), password.to_string()))
 }
 
 // 纯函数：从 .npmrc 内容解析出配置状态。以 @snsoft 作用域行为准定位 registry，
@@ -451,8 +454,8 @@ fn registry_status_from_content(content: &str) -> ConfiguredStatus {
             return registry_unconfigured_status();
         }
     };
-    let username = match decode_auth_username(&encoded_auth) {
-        Some(username) => username,
+    let (username, password) = match decode_auth(&encoded_auth) {
+        Some(pair) => pair,
         None => {
             eprintln!("WARN registry_status_from_content - registry auth 无法解出用户名");
             return registry_unconfigured_status();
@@ -462,12 +465,13 @@ fn registry_status_from_content(content: &str) -> ConfiguredStatus {
         configured: true,
         username: Some(username),
         registry_url: Some(registry_url),
+        password: Some(password),
     }
 }
 
 fn read_registry_npmrc_status_inner() -> ConfiguredStatus {
     eprintln!("INFO read_registry_npmrc_status_inner - entry");
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if crate::app_paths::uses_owned_home() {
         #[cfg(unix)]
         return crate::app_paths::owned_io::OwnedHomeIo::from_environment()

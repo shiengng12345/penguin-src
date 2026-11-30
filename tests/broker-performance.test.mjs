@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { test } from "node:test";
 import { foldTopics, paginate } from "@penguin/broker-core";
-import { buildBenchmarkReport } from "../scripts/broker-phase-e-benchmark.mjs";
 
 // This is a deterministic local algorithm budget, not a live Pulsar
 // throughput claim. Network latency, broker load, and real Admin REST payload
@@ -34,11 +33,4 @@ test("synthetic broker list operations stay bounded at 10k topics", () => {
   assert.equal(page.total, 10_000);
   assert.equal(page.items.length, 100);
   assert.ok(elapsedMs < 2_000, `local 10k topic fold/page took ${elapsedMs.toFixed(1)}ms`);
-});
-
-test("the algorithm benchmark is explicitly fixture trend evidence", () => {
-  const report = buildBenchmarkReport({ logicalTopics: 10, partitionCount: 4, iterations: 1, warmup: 0 });
-  assert.equal(report.environment, "fixture");
-  assert.equal(report.claimClass, "trend");
-  assert.match(report.limitations.join("\n"), /cannot prove native|reference performance/i);
 });

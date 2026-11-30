@@ -63,6 +63,11 @@ pub(crate) fn classify_row_with(
                 .map(|topic| (name.as_str(), topic))
         })
         .collect();
+    // Some brokers were not reached: what this snapshot does not list may be loaded there (CP UAT 2026-11-29).
+    if let (Some((seen, active)), true) = (snapshot.unseen_brokers, entries.len() < physical.len()) {
+        reasons.insert("metrics".to_string(), format!("Only {seen} of {active} brokers' snapshots were read; this topic may be loaded on another broker"));
+        return (TopicLoadState::Unknown, None, reasons);
+    }
     if entries.is_empty() {
         reasons.insert("metrics".to_string(), IDLE_REASON.to_string());
         return (TopicLoadState::Idle, None, reasons);

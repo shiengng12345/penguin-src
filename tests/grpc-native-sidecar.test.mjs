@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, existsSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
-import { buildGrpcNativeScript } from "../packages/core/dist/index.js";
+import { buildGrpcNativeScript, composeSidecarStdin } from "../packages/core/dist/index.js";
 
 const GRPC_MODULES = join(homedir(), ".penguin", "grpc", "node_modules", "@grpc");
 const hasGrpcRuntime =
@@ -40,20 +40,20 @@ function makePackagesDir(packages) {
   return dir;
 }
 
-// Runs the real sidecar script in a child node process against a fixture
-// packagesDir. Nothing listens on port 1, so a successful proto load ends in
+// Runs the real sidecar script in a child `node -` (script and input on stdin,
+// as every runner does) against a fixture packagesDir. Nothing listens on port 1, so a successful proto load ends in
 // gRPC UNAVAILABLE (14) — anything else is a resolution/loading failure.
 function runSidecar(packagesDir, servicePath) {
-  const script = buildGrpcNativeScript({
+  const { script, input } = buildGrpcNativeScript({
     url: "http://127.0.0.1:1",
     servicePath,
     body: "{}",
     metadata: [],
     packagesDir,
   });
-  const file = join(packagesDir, "sidecar.cjs");
-  writeFileSync(file, script);
-  const proc = spawnSync(process.execPath, [file], { encoding: "utf8", timeout: 30_000 });
+  const proc = spawnSync(process.execPath, ["-"], {
+    input: composeSidecarStdin(script, input), encoding: "utf8", timeout: 30_000,
+  });
   assert.equal(proc.status, 0, `sidecar crashed: ${proc.stderr}`);
   return JSON.parse(proc.stdout);
 }

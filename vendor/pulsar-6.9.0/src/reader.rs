@@ -2,85 +2,37 @@ use std::pin::Pin;
 
 use chrono::{DateTime, Utc};
 use futures::{
-    channel::mpsc::SendError,
     task::{Context, Poll},
-    Future, SinkExt, Stream,
+    Stream,
 };
 use url::Url;
 
 use crate::{
     client::DeserializeMessage,
-    consumer::{ConsumerOptions, DeadLetterPolicy, EngineMessage, Message, TopicConsumer},
+    consumer::{ConsumerOptions, DeadLetterPolicy, Message, TopicConsumer},
     error::Error,
     executor::Executor,
     message::proto::{command_subscribe::SubType, MessageIdData},
 };
 
-/// A client that acknowledges messages systematically
+/// A non-durable, read-only view of a topic.
+///
+/// Penguin patch: upstream acknowledged every message as it was polled. A Reader has no
+/// use for that, and its permits do not depend on it: the engine grants them as messages
+/// are taken, and only Shared and Key_Shared subscriptions count unacknowledged messages
+/// (the live view's real-broker test holds a broker to that).
 pub struct Reader<T: DeserializeMessage, Exe: Executor> {
     pub(crate) consumer: TopicConsumer<T, Exe>,
-    pub(crate) state: Option<State<T>>,
 }
 
 impl<T: DeserializeMessage + 'static, Exe: Executor> Unpin for Reader<T, Exe> {}
-
-pub enum State<T: DeserializeMessage> {
-    PollingConsumer,
-    PollingAck(
-        Message<T>,
-        Pin<Box<dyn Future<Output = Result<(), SendError>> + Send + Sync>>,
-    ),
-}
 
 impl<T: DeserializeMessage + 'static, Exe: Executor> Stream for Reader<T, Exe> {
     type Item = Result<Message<T>, Error>;
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.get_mut();
-        match this.state.take().unwrap() {
-            State::PollingConsumer => match Pin::new(&mut this.consumer).poll_next(cx) {
-                Poll::Pending => {
-                    this.state = Some(State::PollingConsumer);
-                    Poll::Pending
-                }
-
-                Poll::Ready(None) => {
-                    this.state = Some(State::PollingConsumer);
-                    Poll::Ready(None)
-                }
-
-                Poll::Ready(Some(Ok(msg))) => {
-                    let mut acker = this.consumer.acker();
-                    let message_id = msg.message_id().clone();
-                    this.state = Some(State::PollingAck(
-                        msg,
-                        Box::pin(
-                            async move { acker.send(EngineMessage::Ack(message_id, false)).await },
-                        ),
-                    ));
-                    Pin::new(this).poll_next(cx)
-                }
-
-                Poll::Ready(Some(Err(e))) => {
-                    this.state = Some(State::PollingConsumer);
-                    Poll::Ready(Some(Err(e)))
-                }
-            },
-            State::PollingAck(msg, mut ack_fut) => match ack_fut.as_mut().poll(cx) {
-                Poll::Pending => {
-                    this.state = Some(State::PollingAck(msg, ack_fut));
-                    Poll::Pending
-                }
-
-                Poll::Ready(res) => {
-                    this.state = Some(State::PollingConsumer);
-                    Poll::Ready(Some(
-                        res.map_err(|err| Error::Consumer(err.into())).map(|()| msg),
-                    ))
-                }
-            },
-        }
+        Pin::new(&mut self.get_mut().consumer).poll_next(cx)
     }
 }
 

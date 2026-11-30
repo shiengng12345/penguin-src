@@ -1,7 +1,7 @@
 // Sprint 10 Phase 10B — Authorization tab for the REST request editor.
 //
 // Four modes (matches RestAuth in rest-types.ts):
-//   • No Auth — placeholder, no inputs
+//   • No Auth — no inputs
 //   • Bearer Token — single token field; we store "Bearer <token>" as the
 //     secret so the keychain blob is the literal Authorization header value
 //   • Basic Auth — username (plaintext, kept in request.auth) + password
@@ -15,6 +15,7 @@
 // keychain's plaintext is resolved by Rust just before the HTTP call goes
 // out via the SecretRef path notation.
 
+import { rs, rsx } from "./rest.strings";
 import { useEffect, useRef, useState } from "react";
 import { Copy, Key, Lock, ShieldAlert } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -26,22 +27,10 @@ import { writeClipboard } from "@/lib/clipboard";
 
 type AuthMode = RestAuth["kind"];
 
-const MODE_OPTIONS: { value: AuthMode; label: string }[] = [
-  { value: "none", label: "No Auth" },
-  { value: "bearer", label: "Bearer Token" },
-  { value: "basic", label: "Basic Auth" },
-  { value: "api-key", label: "API Key" },
-];
-
-// Short per-mode description shown below the TYPE selector so the user
-// can confirm at a glance what each auth mode does. Helps first-timers
-// pick the right mode without leaving the editor.
-const MODE_DESCRIPTIONS: Record<AuthMode, string> = {
-  none: "This request doesn't send authentication credentials.",
-  bearer: "Sends an `Authorization: Bearer <token>` header on every request.",
-  basic: "Sends an `Authorization: Basic <base64(user:pass)>` header.",
-  "api-key": "Sends a custom header or query parameter carrying the API key.",
-};
+// Each mode's catalog name: `rest.auth.mode.<key>` in the picker, and `rest.auth.desc.<key>`, a short line shown
+// next to it so the user can confirm at a glance what each auth mode does.
+const MODE_KEYS: Record<AuthMode, "none" | "bearer" | "basic" | "api_key"> = { none: "none", bearer: "bearer", basic: "basic", "api-key": "api_key" };
+const MODES: AuthMode[] = ["none", "bearer", "basic", "api-key"];
 
 export interface RestAuthorizationPanelProps {
   request: RestRequestRecord;
@@ -70,17 +59,19 @@ export function RestAuthorizationPanel({ request, onChange }: RestAuthorizationP
       <div className="flex items-start gap-3">
         <div className="space-y-1">
           <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            Type
+            {rs("auth.type")}
           </label>
           <Select
             value={auth.kind}
             onChange={(e) => handleMode(e.target.value as AuthMode)}
-            options={MODE_OPTIONS}
+            // i18n-ignore: a catalog key
+            options={MODES.map((value) => ({ value, label: rs(`auth.mode.${MODE_KEYS[value]}`) }))}
             className="h-7 w-40 text-xs"
           />
         </div>
         <p className="flex-1 pt-5 text-[11px] leading-relaxed text-muted-foreground">
-          {MODE_DESCRIPTIONS[auth.kind]}
+          {/* i18n-ignore: a catalog key */}
+          {rs(`auth.desc.${MODE_KEYS[auth.kind]}`)}
         </p>
       </div>
 
@@ -130,12 +121,9 @@ export function RestAuthorizationPanel({ request, onChange }: RestAuthorizationP
         <div className="mt-1 flex items-start gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            Keep this credential private. Don't paste this request into
-            public chats / git commits — share the curl from
-            <span className="mx-1 rounded bg-amber-500/15 px-1 py-0.5 font-mono">
-              Copy curl
-            </span>
-            only with people who already have access.
+            {rsx("rest.auth.keep_private", {
+              copy: <span className="mx-1 rounded bg-amber-500/15 px-1 py-0.5 font-mono">{rs("auth.copy_curl")}</span>,
+            })}
           </span>
         </div>
       )}
@@ -157,10 +145,9 @@ function BearerForm({
   return (
     <SecretFieldRow
       label="Token"
-      placeholder="Paste your bearer token"
       icon={<Key className="h-3 w-3" />}
       request={request}
-      slot="bearer"
+      slot="bearer" // i18n-ignore: a keychain slot name
       handleId={handleId}
       // We prefix "Bearer " for the on-disk + on-wire form. The user
       // edits the bare token; stripDisplayPrefix removes the prefix
@@ -168,7 +155,7 @@ function BearerForm({
       buildPlaintext={(input) => `Bearer ${input}`}
       stripDisplayPrefix={(stored) => stored.replace(/^Bearer\s+/i, "")}
       onSaved={onSaved}
-      hint="Stored in your OS keychain. Injected as `Authorization: Bearer …` at send time."
+      hint={rs("auth.bearer_hint")}
     />
   );
 }
@@ -190,27 +177,27 @@ function BasicForm({
     <div className="space-y-2">
       <div className="space-y-1">
         <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-          Username
+          {rs("auth.username")}
         </label>
         <Input
           value={username}
           onChange={(e) => onUsernameChange(e.target.value)}
-          placeholder="username"
+          aria-label={rs("auth.username")}
           className="h-7 text-xs"
         />
       </div>
       <SecretFieldRow
-        label="Password"
-        placeholder="Password"
+        label={rs("auth.password")}
         icon={<Lock className="h-3 w-3" />}
         request={request}
-        slot="basic"
+        slot="basic" // i18n-ignore: a keychain slot name
         handleId={handleId}
         // Encode as "Basic <base64(user:pass)>" on save. On read, decode
         // back to the user's plaintext password so the inline editor
         // shows what they originally typed. If username changes after
         // save the cached encoding goes stale — re-typing the password
         // re-encodes with the current username.
+        // i18n-ignore: the header value
         buildPlaintext={(input) => `Basic ${b64(`${username}:${input}`)}`}
         stripDisplayPrefix={(stored) => {
           const m = stored.match(/^Basic\s+(.+)$/i);
@@ -224,7 +211,7 @@ function BasicForm({
           }
         }}
         onSaved={(handle) => onSaved(handle, username)}
-        hint="If you change username, edit the password again to re-encode."
+        hint={rs("auth.reencode_hint")}
       />
     </div>
   );
@@ -252,47 +239,50 @@ function ApiKeyForm({
       <div className="flex gap-2">
         <div className="flex-1 space-y-1">
           <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            Key name
+            {rs("auth.key_name")}
           </label>
           <Input
             value={name}
             onChange={(e) => onNameChange(e.target.value)}
-            placeholder="x-api-key"
+            aria-label={rs("auth.key_name")}
             className="h-7 text-xs"
           />
           {/* Friendly hint — mirrors the "建议使用有意义的名称" guidance.
               Lists the most common conventions so the user doesn't
               have to guess what the server expects. */}
           <p className="text-[10px] text-muted-foreground">
-            Use a meaningful name. Common: <code className="font-mono">x-api-key</code>,
-            {" "}<code className="font-mono">api_key</code>, <code className="font-mono">apikey</code>.
+            {rsx("rest.auth.key_name_hint", {
+              a: <code className="font-mono">x-api-key</code>,
+              b: <code className="font-mono">api_key</code>, // i18n-ignore: header names
+              c: <code className="font-mono">apikey</code>, // i18n-ignore: header names
+            })}
           </p>
         </div>
         <div className="w-32 space-y-1">
           <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            Add to
+            {rs("auth.add_to")}
           </label>
           <Select
             value={location}
             onChange={(e) => onLocationChange(e.target.value as "header" | "query")}
             options={[
-              { value: "header", label: "Header" },
-              { value: "query", label: "Query Params" },
+              { value: "header", label: rs("auth.header") },
+              { value: "query", label: rs("auth.query_params") },
             ]}
             className="h-7 text-xs"
           />
         </div>
       </div>
       <SecretFieldRow
-        label="Value"
-        placeholder="API key value"
+        label={rs("common.value")}
         icon={<Key className="h-3 w-3" />}
         request={request}
         slot="api-key"
         handleId={handleId}
         buildPlaintext={(input) => input}
         onSaved={onSaved}
-        hint={`Injected at \`${location === "query" ? "query" : "headers"}.${name || "<key>"}\` at send time.`}
+        // i18n-ignore: a path placeholder
+        hint={rs("auth.injected_at", { path: `${location === "query" ? "query" : "headers"}.${name || "<key>"}` })}
       />
     </div>
   );
@@ -302,7 +292,6 @@ function ApiKeyForm({
 
 function SecretFieldRow({
   label,
-  placeholder,
   icon,
   request,
   slot,
@@ -313,7 +302,6 @@ function SecretFieldRow({
   hint,
 }: {
   label: string;
-  placeholder: string;
   icon: React.ReactNode;
   request: RestRequestRecord;
   slot: "bearer" | "basic" | "api-key";
@@ -443,7 +431,7 @@ function SecretFieldRow({
           value={value}
           onChange={(e) => handleChange(e.target.value)}
           onBlur={handleBlur}
-          placeholder={placeholder}
+          aria-label={label}
           className="h-7 flex-1 font-mono text-xs"
           spellCheck={false}
         />
@@ -454,8 +442,8 @@ function SecretFieldRow({
           <button
             type="button"
             onClick={() => void handleCopy()}
-            aria-label={`Copy ${label.toLowerCase()}`}
-            title={`Copy ${label.toLowerCase()}`}
+            aria-label={rs("auth.copy_named", { label: label.toLowerCase() })}
+            title={rs("auth.copy_named", { label: label.toLowerCase() })}
             className={cn(
               "flex h-7 w-7 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
               copied && "text-emerald-500",
@@ -465,8 +453,8 @@ function SecretFieldRow({
           </button>
         )}
         {saving && (
-          <span className="text-[10px] text-muted-foreground" aria-label="Saving…">
-            saving…
+          <span className="text-[10px] text-muted-foreground" aria-label={rs("auth.saving")}>
+            {rs("auth.saving")}
           </span>
         )}
       </div>

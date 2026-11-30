@@ -132,17 +132,21 @@ impl<Exe: Executor> ServiceDiscovery<Exe> {
                 }
             };
 
-            let (connection_url, broker_url) = if let Some(u) = broker_url_maybe_none {
-                (
-                    u.clone(),
-                    format!(
-                        "{}:{}",
-                        u.host_str().unwrap(),
-                        u.port().unwrap_or(broker_port)
+            // Penguin patch: this address comes from the broker. A URL without a
+            // host, such as `file:///tmp/broker`, used to panic here, and one with
+            // another scheme could turn a TLS connection into a plaintext one.
+            let (connection_url, broker_url) = match broker_url_maybe_none {
+                Some(u) => match u.host_str() {
+                    Some(host) if !host.is_empty() && u.scheme() == base_url.scheme() => (
+                        u.clone(),
+                        format!("{}:{}", host, u.port().unwrap_or(broker_port)),
                     ),
-                )
-            } else {
-                return Err(ServiceDiscoveryError::NotFound);
+                    _ => {
+                        error!("lookup({}) answered an unusable broker address", topic);
+                        return Err(ServiceDiscoveryError::NotFound);
+                    }
+                },
+                None => return Err(ServiceDiscoveryError::NotFound),
             };
 
             // if going through a proxy, we use the base URL
@@ -202,14 +206,17 @@ impl<Exe: Executor> ServiceDiscovery<Exe> {
         let mut current_retries = 0u32;
         let start = std::time::Instant::now();
         let operation_retry_options = self.manager.operation_retry_options.clone();
+        let create_missing = self.manager.create_missing_topics;
 
         let response = loop {
-            let response = match connection.sender().lookup_partitioned_topic(&topic).await {
+            let sender = connection.sender();
+            let response = match sender.lookup_partitioned_topic(&topic, create_missing).await {
                 Ok(res) => res,
                 Err(ConnectionError::Disconnected) => {
                     error!("tried to lookup a topic but connection was closed, reconnecting...");
                     connection = self.manager.get_base_connection().await?;
-                    connection.sender().lookup_partitioned_topic(&topic).await?
+                    let sender = connection.sender();
+                    sender.lookup_partitioned_topic(&topic, create_missing).await?
                 }
                 Err(e) => return Err(e.into()),
             };
@@ -277,6 +284,12 @@ impl<Exe: Executor> ServiceDiscovery<Exe> {
     ) -> Result<Vec<(String, BrokerAddress)>, ServiceDiscoveryError> {
         let topic = topic.into();
         let partitions = self.lookup_partitioned_topic_number(&topic).await?;
+
+        // Penguin patch: a name per partition below, from a number the broker chose.
+        let limit = self.manager.limits.max_partitions;
+        if partitions > limit {
+            return Err(ServiceDiscoveryError::TooManyPartitions { limit });
+        }
 
         trace!("Partitions for topic {}: {}", &topic, &partitions);
         let topics = match partitions {

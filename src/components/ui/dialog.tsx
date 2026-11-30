@@ -96,11 +96,7 @@ function DialogContent({
       <div
         role="dialog"
         aria-modal="true"
-        // `data-state="open"` is the signal InlineWebviewPanel's
-        // `useFloatingOverlayOpen` hook scans for to hide the native
-        // child WKWebView while a dialog is up. Without it, the webview
-        // (native subview, paints above HTML) renders ON TOP of the
-        // dialog content and obscures it.
+        // `data-state="open"` marks an open dialog for overlay checks.
         data-state="open"
         ref={contentRef}
         tabIndex={-1}

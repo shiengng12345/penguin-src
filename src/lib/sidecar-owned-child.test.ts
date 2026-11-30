@@ -1,32 +1,50 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir, constants } from "node:os";
 import { join } from "node:path";
 
-const fixture = vi.hoisted(() => ({ context: null as null | { home: string; env: Record<string, string> }, inherited: {} as Record<string, string>, cwd: "", failure: false, backendError: null as string | null }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: async (name: string, payload?: { operation: string; url: string; markdown: string | null }) => {
+const fixture = vi.hoisted(() => ({ context: null as null | { home: string; env: Record<string, string> }, inherited: {} as Record<string, string>, cwd: "", failure: false, backendError: null as string | null, scripts: {} as Record<string, string> }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: async (name: string, payload?: any) => {
   if (name === "application_child_context") {
     if (fixture.failure) throw new Error("owned root rejected");
     return fixture.context;
   }
   if (name === "ensure_packages_dir") return fixture.cwd;
-  if (name === "owned_lark_command") {
+  if (name === "node_sidecar_run") {
+    // Stands in for the Rust command's owned branch: revalidate, then run
+    // `node -` with only the validated environment and the script for
+    // `payload.kind` on stdin. Rust embeds the two real scripts; this stand-in
+    // lets a test choose the body behind a kind to observe the child's
+    // environment. The Rust suite (node_sidecar_tests.rs) exercises the real
+    // backend.
     if (fixture.failure || !fixture.context) throw new Error("owned root rejected");
-    if (fixture.backendError) throw fixture.backendError;
-    const args = ["docs", payload!.operation === "fetch" ? "+fetch" : "+update", "--doc", payload!.url,
-      ...(payload!.operation === "fetch" ? ["--doc-format", "markdown", "--format", "pretty"] : ["--command", "overwrite", "--doc-format", "markdown", "--content", "-"])];
-    // This bridge exercises frontend IPC payloads against a real local CLI.
-    // The separate Rust suite exercises the actual backend/group lifecycle.
+    if ("script" in payload) throw new Error("the WebView must not send a script");
+    const script = fixture.scripts[payload.kind];
+    if (script === undefined) throw new Error(`unknown sidecar kind ${payload.kind}`);
+    const stdin = `process.argv[1] = ${JSON.stringify(payload.input)};\n${script}`;
     return new Promise((resolve, reject) => {
-      const child = spawn("lark-cli", args, { cwd: fixture.context!.home, env: fixture.context!.env });
+      const child = spawn("node", ["-"], { cwd: fixture.context!.home, env: fixture.context!.env });
       let stdout = "", stderr = "";
       child.stdout.on("data", value => { stdout += value.toString(); });
       child.stderr.on("data", value => { stderr += value.toString(); });
-      child.stdin.on("error", reject);
       child.on("error", reject);
       child.on("close", (code, signal) => resolve({ code, signal: signal ? constants.signals[signal] : null, stdout, stderr }));
-      child.stdin.end(payload!.markdown ?? undefined);
+      child.stdin.end(stdin);
+    });
+  }
+  if (name === "client_package_uninstall") {
+    // Stands in for the Rust command's owned branch (src-tauri/src/ai_bridge/client_tools.rs): revalidate the
+    // fixture, then run npm with only its environment in the protocol's package directory. The Rust owned-child
+    // suite exercises the real backend.
+    if (fixture.failure || !fixture.context) throw new Error("owned root rejected");
+    return new Promise((resolve, reject) => {
+      const child = spawn("npm", ["uninstall", "--save", "--no-audit", "--no-fund", payload!.packageName], { cwd: fixture.cwd, env: fixture.context!.env });
+      let output = "";
+      child.stdout.on("data", value => { output += value.toString(); });
+      child.stderr.on("data", value => { output += value.toString(); });
+      child.on("error", reject);
+      child.on("close", code => resolve({ ok: code === 0, exitCode: code, output, attempts: 1, dir: fixture.cwd }));
     });
   }
   throw new Error(`Unexpected command: ${name}`);
@@ -44,7 +62,7 @@ vi.mock("@tauri-apps/plugin-shell", () => ({ Command: { create: (alias: string, 
     const env = options?.env === null ? {} : { ...inherited, ...options?.env };
     if (alias.startsWith("owned-")) return spawn("/usr/bin/env", args, { cwd: options?.cwd, env });
     if (alias === "node-path") return spawn("/bin/zsh", ["-f", "-c", "command -v node"], { env });
-    if (["node-eval", "node-eval-login", "npm-package", "grpc-deps", "lark-fetch", "lark-update"].includes(alias))
+    if (alias === "grpc-deps")
       return spawn("/bin/zsh", ["-f", "-c", args.at(-1)!], { env });
     throw new Error(`Unexpected alias: ${alias}`);
   };
@@ -71,10 +89,7 @@ vi.mock("@tauri-apps/plugin-shell", () => ({ Command: { create: (alias: string, 
 vi.mock("@penguin/core", () => ({ callGrpcNative: async () => ({ statusCode: 200 }) }));
 vi.mock("@/lib/logger", () => ({ logger: { info() {}, warn() {}, error() {} } }));
 vi.mock("@/lib/app-persistence", () => ({ getPersistedValue: () => null, setPersistedValue() {}, deletePersistedValue() {} }));
-vi.mock("@/lib/dev-mode-store", () => ({ getInMemoryDevToken: () => null }));
 vi.mock("@/lib/store", () => ({ useAppStore: { getState: () => ({}) } }));
-vi.mock("@/components/vault/vault-storage", () => ({ parseVaultJson: () => ({ success: true, projects: [] }), persistVaultToDisk: () => ({ success: true }) }));
-vi.mock("@/components/vault/vault-crypto", () => ({ decryptVaultJson: async () => ({ success: false }), getVaultCryptoTokensFromToken: () => ({}), isVaultEncryptedEnvelope: () => false }));
 
 import { getNodePath, invalidateNodePathCache, runNodeScript } from "./sidecar";
 import { uninstallPackage } from "./package-manager";
@@ -102,12 +117,13 @@ describe("owned frontend children", () => {
     const fakeConfig = join(outside, ".npmrc"); writeFileSync(fakeConfig, "");
     const outsideGlobalConfig = join(outside, "global.npmrc"); writeFileSync(outsideGlobalConfig, "");
     fixture.inherited = { HOME: outside, ZDOTDIR: outside, PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", NODE_OPTIONS: `--require=${hook}`, NPM_CONFIG_USERCONFIG: fakeConfig, NPM_CONFIG_GLOBALCONFIG: outsideGlobalConfig, NPM_CONFIG_CACHE: join(outside, "cache"), PENGUIN_SYNTHETIC_SECRET: "fixture-only" };
-    fixture.failure = false; fixture.backendError = null; invalidateNodePathCache();
+    fixture.failure = false; fixture.backendError = null; fixture.scripts = {}; invalidateNodePathCache();
   });
   afterEach(() => { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); });
 
   it("runs a real Node script with private home and without inherited startup options or arbitrary variables", async () => {
-    const result = await runNodeScript("const fs=require('node:fs'); fs.writeFileSync(process.env.HOME+'/child-output','owned'); console.log(JSON.stringify({home:process.env.HOME,secret:process.env.PENGUIN_SYNTHETIC_SECRET,options:process.env.NODE_OPTIONS}));");
+    fixture.scripts.sdk = "const fs=require('node:fs'); fs.writeFileSync(process.env.HOME+'/child-output','owned'); console.log(JSON.stringify({home:process.env.HOME,secret:process.env.PENGUIN_SYNTHETIC_SECRET,options:process.env.NODE_OPTIONS}));";
+    const result = await runNodeScript("sdk", "{}");
     expect(result.code).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ home: fixture.context!.home });
     expect(readFileSync(join(fixture.context!.home, "child-output"), "utf8")).toBe("owned");
@@ -122,7 +138,8 @@ describe("owned frontend children", () => {
   });
 
   it("makes an actual npm config probe resolve the private cache", async () => {
-    const result = await runNodeScript("const r=require('node:child_process').spawnSync('npm',['config','get','cache'],{encoding:'utf8'}); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.status);");
+    fixture.scripts["grpc-native"] = "const r=require('node:child_process').spawnSync('npm',['config','get','cache'],{encoding:'utf8'}); process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.status);";
+    const result = await runNodeScript("grpc-native", "{}");
     expect(result.code).toBe(0);
     expect(result.stdout.trim()).toBe(fixture.context!.env.NPM_CONFIG_CACHE);
     expect(existsSync(marker)).toBe(false);
@@ -138,7 +155,8 @@ describe("owned frontend children", () => {
   it("rejects an invalid owned context even after Node resolution was cached", async () => {
     expect(await getNodePath()).toMatch(/^\//);
     fixture.failure = true;
-    await expect(runNodeScript("console.log('must not execute')")).rejects.toThrow("owned root rejected");
+    fixture.scripts.sdk = "console.log('must not execute')";
+    await expect(runNodeScript("sdk", "{}")).rejects.toThrow("owned root rejected");
   });
 
   async function grpcFixture() {
@@ -167,77 +185,5 @@ describe("owned frontend children", () => {
     await grpc.callGrpcNative({} as any);
     fixture.failure = true;
     await expect(grpc.callGrpcNative({} as any)).rejects.toThrow("owned root rejected");
-  });
-
-  async function larkFixture() {
-    const bin = join(fixture.context!.home, ".penguin", "child", "bin");
-    mkdirSync(bin, { recursive: true });
-    const cli = join(bin, "lark-cli");
-    writeFileSync(cli, `#!/usr/local/bin/node\nconst fs=require('node:fs');const args=process.argv.slice(2);const flag=args.includes('--content')?'--content':'--markdown';let body=args[args.indexOf(flag)+1];if(args.includes(flag)&&body==='-')body=fs.readFileSync(0,'utf8');fs.writeFileSync(process.env.HOME+'/lark-call.json',JSON.stringify({args,body,secret:process.env.PENGUIN_SYNTHETIC_SECRET}));if(args.some(v=>v.includes('?signal=term')))process.kill(process.pid,'SIGTERM');console.log('# synthetic local document');\n`);
-    chmodSync(cli, 0o700);
-    fixture.context!.env.PATH = bin + ":" + fixture.context!.env.PATH;
-    fixture.inherited.PATH = bin + ":" + fixture.inherited.PATH;
-    return import("@/components/vault/vault-lark");
-  }
-
-  it("fetches through a real local CLI with private environment and literal URL arguments", async () => {
-    const lark = await larkFixture();
-    const url = `https://fixture.feishu.cn/docx/owned?value=$(touch ${marker})`;
-    expect(await lark.runLarkFetch({ url })).toEqual({ success: true, markdown: "# synthetic local document\n" });
-    expect(existsSync(join(fixture.context!.home, "lark-call.json"))).toBe(true);
-    const call = JSON.parse(readFileSync(join(fixture.context!.home, "lark-call.json"), "utf8"));
-    expect(call.args).toEqual(["docs", "+fetch", "--doc", url, "--doc-format", "markdown", "--format", "pretty"]);
-    expect(call.secret).toBeUndefined();
-    expect(existsSync(marker)).toBe(false);
-    expect(existsSync(join(outside, "lark-call.json"))).toBe(false);
-  });
-
-  it("updates only the local fixture CLI with exact markdown and no startup hooks", async () => {
-    const lark = await larkFixture();
-    const url = "https://fixture.feishu.cn/docx/owned";
-    const markdown = `# fixture\n'quoted' \"double\" \\ path\n$(touch ${marker})\nPENGUIN_VAULT_TEST_EOF`;
-    expect(await lark.runLarkUpdate({ url, markdown })).toEqual({ success: true });
-    expect(existsSync(join(fixture.context!.home, "lark-call.json"))).toBe(true);
-    const call = JSON.parse(readFileSync(join(fixture.context!.home, "lark-call.json"), "utf8"));
-    expect(call.args).toEqual(["docs", "+update", "--doc", url, "--command", "overwrite", "--doc-format", "markdown", "--content", "-"]);
-    expect(call.body).toBe(markdown);
-    expect(call.secret).toBeUndefined();
-    expect(existsSync(marker)).toBe(false);
-    expect(existsSync(join(outside, "lark-call.json"))).toBe(false);
-  });
-
-  it("streams a large Unicode document without exceeding the operating system argv limit", async () => {
-    const lark = await larkFixture();
-    const markdown = "# 大文档\n引号 ' \" 以及 $(literal)\n".repeat(100000);
-    expect(Buffer.byteLength(markdown)).toBeGreaterThan(2 * 1024 * 1024);
-    expect(await lark.runLarkUpdate({ url: "https://fixture.feishu.cn/docx/owned", markdown })).toEqual({ success: true });
-    const call = JSON.parse(readFileSync(join(fixture.context!.home, "lark-call.json"), "utf8"));
-    expect(call.body).toBe(markdown);
-    expect(call.args).toEqual(["docs", "+update", "--doc", "https://fixture.feishu.cn/docx/owned", "--command", "overwrite", "--doc-format", "markdown", "--content", "-"]);
-    expect(existsSync(marker)).toBe(false);
-  });
-
-  it("rejects both Lark routes before launch when the owned context fails", async () => {
-    const lark = await larkFixture();
-    fixture.failure = true;
-    const url = "https://fixture.feishu.cn/docx/owned";
-    expect(await lark.runLarkFetch({ url })).toEqual({ success: false, reason: "owned root rejected" });
-    expect(await lark.runLarkUpdate({ url, markdown: "fixture" })).toEqual({ success: false, reason: "owned root rejected" });
-    expect(existsSync(join(fixture.context!.home, "lark-call.json"))).toBe(false);
-    expect(existsSync(join(outside, "lark-call.json"))).toBe(false);
-  });
-
-  it("surfaces Rust IPC timeout errors without replacing them with a generic shell error", async () => {
-    const lark = await larkFixture();
-    fixture.backendError = "lark-cli timeout";
-    const url = "https://fixture.feishu.cn/docx/owned";
-    expect(await lark.runLarkFetch({ url })).toEqual({ success: false, reason: "lark-cli timeout" });
-    expect(await lark.runLarkUpdate({ url, markdown: "fixture" })).toEqual({ success: false, reason: "lark-cli timeout" });
-    expect(existsSync(join(fixture.context!.home, "lark-call.json"))).toBe(false);
-  });
-
-  it("reports actual signal termination instead of an exit code of null", async () => {
-    const lark = await larkFixture();
-    expect(await lark.runLarkFetch({ url: "https://fixture.feishu.cn/docx/owned?signal=term" })).toEqual({ success: false, reason: "lark-cli terminated by signal 15. Check 'lark-cli auth status'." });
   });
 });

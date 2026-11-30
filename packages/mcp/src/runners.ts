@@ -3,10 +3,17 @@
 // regular Node process so it gets to use child_process + fs.readFile directly.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { isAllowedSnsoftPackageSpec, type SidecarRunner, type LoadPackageModule } from "@penguin/core";
-import { ensurePackageDir, protocolDir, type Protocol } from "./penguin-paths.js";
+import {
+  composeSidecarStdin,
+  SIDECAR_DEFAULT_TIMEOUT_MS,
+  SIDECAR_ENV_ALLOWLIST,
+  SIDECAR_OUTPUT_LIMIT_BYTES,
+  type SidecarRunner,
+  type LoadPackageModule,
+} from "@penguin/core";
+import { protocolDir, type Protocol } from "./penguin-paths.js";
 
 // Dynamic-imports the @snsoft package's main entry point. Resolves the same
 // way Penguin desktop does: read the package's package.json, follow `main`.
@@ -34,154 +41,93 @@ export function makeLoadModule(protocol: Protocol): LoadPackageModule {
   };
 }
 
-// Prefer the npm shipped alongside the node binary that's running this MCP
-// process — Claude Desktop launches the server without an interactive shell,
-// so $PATH doesn't necessarily contain npm. The node-adjacent fallback works
-// for homebrew, nvm, fnm, and system installs.
-function resolveNpmBinary(): string {
-  const beside = join(dirname(process.execPath), "npm");
-  if (existsSync(beside)) return beside;
-  return "npm";
-}
+// install_package runs inside the Penguin app now (the AI bridge:
+// src-tauri/src/ai_bridge/client_tools.rs), behind its AI permissions. There is no
+// uninstall tool: removing a package is the owner's, in the app (2026-11-26).
 
-export interface InstallResult {
-  ok: boolean;
-  code: number;
-  output: string;
-  dir: string;
-  npmBinary: string;
-}
-
-// Run `npm install --save <spec>` inside the protocol's package dir. The Rust
-// filesystem watcher in the desktop app picks up the resulting node_modules
-// churn and triggers a UI refresh, so packages installed via MCP appear in
-// Penguin's package list without a reload.
-//
-// Uses --prefer-online (NOT --prefer-offline): @snsoft/*-grpc(-web)/sdk
-// versions are timestamp-tagged and installed minutes after publish. With a
-// cached packument from before the publish, npm would resolve against stale
-// metadata and fail with ETARGET ("No matching version found") for a version
-// that is actually live on the registry. --prefer-online forces npm to
-// revalidate the version manifest while still reusing any cached tarballs, so
-// already-cached versions install with no meaningful slowdown.
-export async function installPackageViaNpm(
-  protocol: Protocol,
-  packageSpec: string,
-): Promise<InstallResult> {
-  const dir = ensurePackageDir(protocol);
-  const npmBinary = resolveNpmBinary();
-  if (!isAllowedSnsoftPackageSpec(packageSpec)) {
-    return {
-      ok: false,
-      code: -1,
-      output: `Invalid package spec: ${packageSpec}. Expected a versioned @snsoft/*-(grpc-web|grpc) or @snsoft/js-sdk package.`,
-      dir,
-      npmBinary,
-    };
-  }
-
-  return await new Promise((resolve) => {
-    const child = spawn(
-      npmBinary,
-      [
-        "install",
-        "--save",
-        "--no-audit",
-        "--no-fund",
-        // Now that we always hit the network (--prefer-online), cap the fetch
-        // timeout/retries the same way the desktop path does. npm's defaults
-        // (5-min timeout × 2 retries) would otherwise hang this MCP tool call
-        // for ~15 min if the registry is unreachable instead of failing fast.
-        "--fetch-timeout=30000",
-        "--fetch-retries=1",
-        "--prefer-online",
-        packageSpec,
-      ],
-      { cwd: dir, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let output = "";
-    child.stdout.on("data", (c) => {
-      output += c.toString();
-    });
-    child.stderr.on("data", (c) => {
-      output += c.toString();
-    });
-    child.on("error", (err) => {
-      resolve({
-        ok: false,
-        code: -1,
-        output: output + String(err),
-        dir,
-        npmBinary,
+// Streams the sidecar script and its input into `node -` via stdin, so ps
+// shows only `node -`. Uses process.execPath (the node running THIS MCP
+// server) instead of bare "node" — Claude Desktop launches the server without
+// an interactive shell, so $PATH may not contain "node". The child gets only
+// the allowlisted environment, its own process group, a deadline and a
+// per-stream output cap (stdout and stderr each, like the Rust runner); on
+// timeout, cap or leader exit the whole group is killed. A failure settles at
+// once and closes our ends of the pipes, so a descendant that escaped the
+// group (setsid) and still holds them cannot keep the call open.
+export function makeNodeSidecarRunner(
+  options: { timeoutMs?: number; outputLimitBytes?: number; nodePath?: string } = {},
+): SidecarRunner {
+  const timeoutMs = options.timeoutMs ?? SIDECAR_DEFAULT_TIMEOUT_MS;
+  const limit = options.outputLimitBytes ?? SIDECAR_OUTPUT_LIMIT_BYTES;
+  return async (script: string, input: string) => {
+    const payload = composeSidecarStdin(script, input);
+    const env: NodeJS.ProcessEnv = {};
+    for (const key of SIDECAR_ENV_ALLOWLIST) {
+      if (process.env[key] !== undefined) env[key] = process.env[key];
+    }
+    return await new Promise((resolve, reject) => {
+      const child = spawn(options.nodePath ?? process.execPath, ["-"], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env,
+        detached: true, // own process group: one signal reaches every descendant
       });
-    });
-    child.on("close", (code) => {
-      resolve({ ok: code === 0, code: code ?? -1, output, dir, npmBinary });
-    });
-  });
-}
-
-// Symmetric counterpart to installPackageViaNpm. Same flags minus the
-// install-specific --prefer-online (registry metadata is irrelevant when
-// removing an already-installed package).
-export async function uninstallPackageViaNpm(
-  protocol: Protocol,
-  packageName: string,
-): Promise<InstallResult> {
-  const dir = ensurePackageDir(protocol);
-  const npmBinary = resolveNpmBinary();
-
-  return await new Promise((resolve) => {
-    const child = spawn(
-      npmBinary,
-      ["uninstall", "--save", "--no-audit", "--no-fund", packageName],
-      { cwd: dir, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    let output = "";
-    child.stdout.on("data", (c) => {
-      output += c.toString();
-    });
-    child.stderr.on("data", (c) => {
-      output += c.toString();
-    });
-    child.on("error", (err) => {
-      resolve({
-        ok: false,
-        code: -1,
-        output: output + String(err),
-        dir,
-        npmBinary,
+      const killGroup = () => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          // ESRCH: the group is already gone.
+        }
+      };
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      let settled = false;
+      const finish = (result: { stdout: string; stderr: string; code: number }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const fail = (message: string) => {
+        if (settled) return;
+        killGroup();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.stdin.destroy();
+        const stderr = Buffer.concat(err).toString();
+        finish({
+          stdout: Buffer.concat(out).toString(),
+          stderr: stderr ? `${stderr}\n${message}` : message,
+          code: 1,
+        });
+      };
+      const collect = (sink: Buffer[]) => {
+        let bytes = 0;
+        return (chunk: Buffer) => {
+          if (settled) return;
+          bytes += chunk.length;
+          if (bytes > limit) return fail(`node sidecar output exceeds ${limit} bytes`);
+          sink.push(chunk);
+        };
+      };
+      child.stdout.on("data", collect(out));
+      child.stderr.on("data", collect(err));
+      const timer = setTimeout(() => fail(`node sidecar timed out after ${timeoutMs}ms`), timeoutMs);
+      // Descendants can keep stdout open after the leader exits; end them too.
+      child.on("exit", killGroup);
+      child.on("error", (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
       });
+      child.on("close", (code) => {
+        finish({ stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(), code: code ?? 1 });
+      });
+      child.stdin.on("error", () => {}); // EPIPE when the child exits early; close reports it.
+      child.stdin.end(payload);
     });
-    child.on("close", (code) => {
-      resolve({ ok: code === 0, code: code ?? -1, output, dir, npmBinary });
-    });
-  });
+  };
 }
 
-// Streams the sidecar script into the running node binary via stdin.
-// Uses process.execPath (absolute path of the node binary running THIS
-// MCP server) instead of bare "node" — Claude Desktop launches the server
-// without an interactive shell, so $PATH may not contain "node", but
-// process.execPath is guaranteed to be a valid node binary.
-export const nodeSidecarRunner: SidecarRunner = async (script: string) => {
-  return await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["-"], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ stdout, stderr, code: code ?? 0 });
-    });
-    child.stdin.write(script);
-    child.stdin.end();
-  });
-};
+export const nodeSidecarRunner: SidecarRunner = makeNodeSidecarRunner();

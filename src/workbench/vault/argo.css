@@ -1,0 +1,27 @@
+/* The opened Argo app's top bar (owner 2026-11-30, mock approved): stays at the top of the page while it scrolls.
+   It reaches across the page's side padding (px-8, px-4 narrow) so what scrolls under it is hidden. */
+.pg-argo-bar {
+  position: sticky;
+  /* Sticks at the scroller's top edge, not below its 24px top padding (sticky insets by the scroller's padding). */
+  top: -24px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: -24px -32px 0;
+  padding: 12px 32px;
+  background: var(--pg-ly-canvas);
+  border-bottom: 1px solid var(--pg-ly-line-soft);
+}
+.pg-argo-bar-name { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.pg-argo-bar-where { font-size: 13px; color: var(--color-muted-foreground); white-space: nowrap; }
+.pg-argo-bar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+
+/* Narrow: the buttons take their own row, 同步 at its right end. */
+@media (max-width: 767px) {
+  /* Here the whole column scrolls, and it has no top padding. */
+  .pg-argo-bar { top: 0; margin: -24px -16px 0; padding: 10px 16px; }
+  .pg-argo-bar-acts { width: 100%; margin-left: 0; }
+  .pg-argo-bar-sync { margin-left: auto; }
+}

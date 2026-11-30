@@ -255,6 +255,47 @@ test("runtime doctor reports when Codex points Penguin at a missing runtime", as
   rmSync(root, { recursive: true, force: true });
 });
 
+// A server that lists no index_status and answers a call by name with `reply` (the real server's refusal while
+// CODE_KNOWLEDGE_TOOLS_ENABLED is false is CODE_KNOWLEDGE_OFF, as tests/knowledge-mcp-tools.test.mjs pins).
+async function inspectServerWithoutIndexStatus(reply) {
+  const root = mkdtempSync(join(tmpdir(), "penguin-runtime-no-index-status-"));
+  try {
+    mkdirSync(join(root, "dist"), { recursive: true });
+    mkdirSync(join(root, "node_modules", "better-sqlite3"), { recursive: true });
+    writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
+    const nodePath = join(root, "node");
+    writeFileSync(nodePath, `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+    chmodSync(nodePath, 0o755);
+    writeFileSync(join(root, "node_modules", "better-sqlite3", "index.js"), "module.exports = function Database() { this.close = function () {}; };\n");
+    writeFileSync(join(root, "dist", "index.js"), `import readline from "node:readline";
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const request = JSON.parse(line);
+  const result = request.method === "initialize" ? { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "penguin-mcp", version: "test" } }
+    : request.method === "tools/list" ? { tools: [{ name: "mcp_health" }, { name: "list_sls_targets" }] }
+    : request.method === "tools/call" ? ${JSON.stringify(reply)} : null;
+  if (result) console.log(JSON.stringify({ jsonrpc: "2.0", id: request.id, result }));
+});
+`);
+    return await inspectKnowledgeRuntime({ nodePath, serverPath: join(root, "dist", "index.js"), modulePath: join(root, "node_modules"), smoke: true, timeoutMs: 2_000 });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("runtime doctor skips the knowledge tool check, with a clear line, while the server has code knowledge turned off", async () => {
+  const error = { code: "CODE_KNOWLEDGE_OFF", message: "代码知识库已关闭 / The code knowledge base is turned off", retryable: false };
+  const off = await inspectServerWithoutIndexStatus({ isError: true, content: [{ type: "text", text: JSON.stringify({ error }) }], structuredContent: { error } });
+  assert.equal(off.healthy, true, JSON.stringify(off));
+  assert.equal(off.code, "ok");
+  assert.equal(off.smoke.knowledgeTool, null);
+  assert.match(off.smoke.skipped, /code knowledge is turned off for AI clients \(CODE_KNOWLEDGE_OFF\)/);
+  // Any other answer is still a runtime missing its knowledge tool.
+  const missing = await inspectServerWithoutIndexStatus({ isError: true, content: [{ type: "text", text: "unknown tool: index_status" }] });
+  assert.equal(missing.healthy, false, JSON.stringify(missing));
+  assert.equal(missing.code, "knowledge_tool_missing");
+  assert.equal(missing.smoke.skipped, undefined);
+});
+
 test("runtime doctor rejects an MCP knowledge tool result marked as an error", async () => {
   const root = mkdtempSync(join(tmpdir(), "penguin-runtime-tool-error-"));
   const dist = join(root, "dist");

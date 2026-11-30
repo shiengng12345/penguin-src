@@ -1,0 +1,18 @@
+Started by user dev
+[Pipeline] Start of Pipeline
+current_date_time="20261128-1542-10"
+Updating image: fpms-nt-auth-player ...
+project_git_url: https://github.com/example-org/FPMS-NT-Auth-Player
+project build repo (FPMS-NT-Auth-Player) git SHA: be2b4495b6cfde0daab7eece14ba0e03c1ec88df
+Building Docker image: fpms-nt-auth-player:fpms-nt-aliyun__20261128-1542-10 ...
+#12 naming to registry.example.invalid/qat/fpms-nt-auth-player:fpms-nt-aliyun__20261128-1542-10 done
+pushing manifest for registry.example.invalid/qat/fpms-nt-auth-player:fpms-nt-aliyun__20261128-1542-10@sha256:0b7b7e78aaaa
++ sed -i s#image: .*#image: registry.example.invalid/qat/fpms-nt-auth-player:fpms-nt-aliyun__20261128-1542-10# manifests/fpms-nt/auth-rollout.yaml
++ git add manifests/fpms-nt/auth-rollout.yaml
++ git commit -m 'update auth-rollout image'
+[fpms-nt-aliyun eec65eb] update auth-rollout image
+ 1 file changed, 1 insertion(+), 1 deletion(-)
++ git push origin HEAD:fpms-nt-aliyun
+To https://github.com/example-org/fpms-qat.git
+   21dcaf6..eec65eb  HEAD -> fpms-nt-aliyun
+Finished: SUCCESS

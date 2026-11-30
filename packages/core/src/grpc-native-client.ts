@@ -1,5 +1,6 @@
-import type { ResponseState, MetadataEntry } from "./types.js";
-import type { SidecarRunner } from "./sidecar-runner.js";
+import type { ResponseState, MetadataEntry, WireHeader, WireRecord } from "./types.js";
+import type { SidecarRunner, SidecarScript } from "./sidecar-runner.js";
+import { signBytes } from "./request-signing.js";
 
 export interface GrpcNativeCallParams {
   url: string;
@@ -7,13 +8,17 @@ export interface GrpcNativeCallParams {
   body: string;
   metadata: MetadataEntry[];
   packagesDir: string;
+  // Request signing (unary only). Node hosts pass the key here; the desktop
+  // never does: Rust reads it from the keychain and puts it into the input it
+  // writes to the child's stdin (src-tauri/src/client_signing.rs).
+  signing?: { requesterId: string; key: string };
 }
 
-// Builds the full Node.js script (input payload + sidecar logic) for one
-// gRPC-Native call. Caller must ensure @grpc/grpc-js and @grpc/proto-loader
-// are installed under packagesDir/node_modules.
-export function buildGrpcNativeScript(params: GrpcNativeCallParams): string {
-  const { url, servicePath, body, metadata, packagesDir } = params;
+// Builds the sidecar script and its JSON input for one gRPC-Native call.
+// Caller must ensure @grpc/grpc-js and @grpc/proto-loader are installed
+// under packagesDir/node_modules.
+export function buildGrpcNativeScript(params: GrpcNativeCallParams): SidecarScript {
+  const { url, servicePath, body, metadata, packagesDir, signing } = params;
 
   const parts = servicePath.replace(/^\//, "").split("/");
   const typeName = parts.length >= 3
@@ -35,9 +40,10 @@ export function buildGrpcNativeScript(params: GrpcNativeCallParams): string {
     body,
     metadata: enabledMeta,
     packagesDir,
+    ...(signing ? { signing } : {}),
   };
 
-  return `process.argv[1] = ${JSON.stringify(JSON.stringify(request))};\n${SIDECAR_SCRIPT}`;
+  return { kind: "grpc-native", script: GRPC_NATIVE_SIDECAR_SCRIPT, input: JSON.stringify(request) };
 }
 
 export async function callGrpcNative(
@@ -47,8 +53,8 @@ export async function callGrpcNative(
   const startTime = performance.now();
 
   try {
-    const fullScript = buildGrpcNativeScript(params);
-    const output = await runner(fullScript);
+    const { kind, script, input } = buildGrpcNativeScript(params);
+    const output = await runner(script, input, kind);
     const duration = performance.now() - startTime;
 
     if (output.code !== 0) {
@@ -74,6 +80,8 @@ export async function callGrpcNative(
         headers: result.headers ?? {},
         duration: Math.round(duration),
         error: result.error,
+        ...(result.signed === true ? { signed: true } : {}),
+        ...(isWire(result.wire) ? { wire: result.wire } : {}),
       };
     } catch {
       return {
@@ -97,10 +105,22 @@ export async function callGrpcNative(
   }
 }
 
-const SIDECAR_SCRIPT = `
+/** A sidecar's `wire`, checked before it is trusted. */
+export function isWire(value: unknown): value is WireRecord {
+  const list = (v: unknown): boolean => Array.isArray(v) && v.every((h) => h && typeof h === "object" && typeof (h as WireHeader).name === "string" && typeof (h as WireHeader).value === "string");
+  const w = value as WireRecord | null;
+  return !!w && typeof w === "object" && list(w.request) && list(w.response) && list(w.trailers);
+}
+
+// Exported so the desktop build can embed the exact body in Rust.
+export const GRPC_NATIVE_SIDECAR_SCRIPT = `
 const path = require('path');
 const fs = require('fs');
 const input = JSON.parse(process.argv[1]);
+process.argv[1] = '';
+// A signing key lives in this one variable, used once below.
+let signing = input.signing;
+delete input.signing;
 
 const modulePath = path.join(input.packagesDir, 'node_modules');
 module.paths.unshift(modulePath);
@@ -253,22 +273,111 @@ if (!method) {
   process.exit(0);
 }
 
-method.call(client, reqBody, meta, (err, response) => {
+function refuseSigned(message) {
+  console.log(JSON.stringify({ error: message, statusCode: 0, body: '', headers: {} }));
+  client.close();
+  process.exit(0);
+}
+
+// The wire, for the Client's 「请求详情」: the metadata as sent (after signing), the transport headers grpc-js adds
+// itself, then the response headers and trailers as they arrive.
+const pairs = (m) => {
+  const out = [];
+  for (const [name, values] of Object.entries(m ? m.toJSON() : {})) {
+    for (const value of [].concat(values)) out.push({ name, value: Buffer.isBuffer(value) ? value.toString('base64') : String(value) });
+  }
+  return out;
+};
+let grpcVersion = '';
+try { grpcVersion = require('@grpc/grpc-js/package.json').version; } catch (_) {}
+const wire = { method: 'POST', url: input.url, request: [], response: [], trailers: [] };
+const recordRequest = (path) => {
+  wire.url = (useTls ? 'https://' : 'http://') + target + path;
+  wire.request = [
+    { name: ':method', value: 'POST' },
+    { name: ':scheme', value: useTls ? 'https' : 'http' },
+    { name: ':path', value: path },
+    { name: ':authority', value: target },
+    { name: 'content-type', value: 'application/grpc' },
+    { name: 'te', value: 'trailers' },
+    { name: 'user-agent', value: 'grpc-node-js/' + grpcVersion },
+    ...pairs(meta),
+  ];
+};
+const watch = (call) => {
+  call.on('metadata', (m) => { wire.response = pairs(m); });
+  call.on('status', (s) => { wire.trailers = [{ name: 'grpc-status', value: String(s.code) }, ...(s.details ? [{ name: 'grpc-message', value: String(s.details) }] : []), ...pairs(s.metadata)]; });
+};
+
+const finish = (err, response) => {
+  // grpc-js gives the trailers ('status') right after this callback: print once they are in.
+  setImmediate(() => print(err, response));
+};
+const print = (err, response) => {
+  const signed = signing ? { signed: true } : {};
+  signing = null;
   if (err) {
     console.log(JSON.stringify({
       error: err.message || err.details,
       statusCode: err.code || 0,
       body: JSON.stringify({ code: err.code, details: err.details, metadata: err.metadata?.toJSON() }, null, 2),
       headers: err.metadata ? err.metadata.toJSON() : {},
+      ...signed,
+      wire,
     }));
   } else {
     console.log(JSON.stringify({
       statusCode: 0,
       body: JSON.stringify(response, null, 2),
       headers: {},
+      ...signed,
+      wire,
     }));
   }
   client.close();
   process.exit(0);
-});
+};
+
+if (!signing) {
+  const known = ServiceClass.service[input.methodName] || Object.values(ServiceClass.service).find((d) => d.originalName === input.methodName);
+  recordRequest(known && known.path ? known.path : '/' + input.typeName + '/' + input.methodName);
+  watch(method.call(client, reqBody, meta, finish));
+} else {
+  if (typeof signing.key !== 'string' || !signing.key || typeof signing.requesterId !== 'string') {
+    refuseSigned('Request signing is on but its key or requester id is missing. Nothing was sent.');
+  }
+  if (!/^[!-~]+$/.test(signing.requesterId)) {
+    refuseSigned('The requester id must be visible ASCII to travel in a gRPC header. Nothing was sent.');
+  }
+  // client[name] also answers to the camelCase alias: find the definition either way.
+  const definition = Object.values(ServiceClass.service).find((d) => d === ServiceClass.service[input.methodName] || d.originalName === input.methodName);
+  if (!definition) refuseSigned('Method not found: ' +input.methodName);
+  if (definition.requestStream || definition.responseStream) {
+    refuseSigned('Request signing covers unary methods only; this is a stream method. Nothing was sent.');
+  }
+  // SPEC §5: serialize once, sign those bytes, send those bytes.
+  let bytes;
+  try {
+    bytes = Buffer.from(definition.requestSerialize(reqBody));
+  } catch (error) {
+    refuseSigned('The request body could not be serialized: ' +(error.message || String(error)));
+  }
+  const timestamp = String(Date.now());
+  const signBytes = ${signBytes.toString()};
+  const { signature } = signBytes(require('node:crypto'), {
+    secret: signing.key,
+    requesterId: signing.requesterId,
+    timestamp,
+    method: definition.path.split('/').pop(),
+    body: bytes,
+  });
+  // A grpc-js transparent retry reuses this signature, inside the window.
+  // After the request's own metadata: set() replaces, so these cannot be overridden.
+  meta.set('x-requester-id', signing.requesterId);
+  meta.set('x-hmac-timestamp', timestamp);
+  meta.set('x-hmac-signature', signature);
+  signing.key = '';
+  recordRequest(definition.path);
+  watch(client.makeUnaryRequest(definition.path, (b) => b, definition.responseDeserialize, bytes, meta, finish));
+}
 `;

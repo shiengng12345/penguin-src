@@ -295,10 +295,7 @@ fn ascii_matches_at(haystack: &[u8], index: usize, needle: &[u8]) -> bool {
 fn redact_url_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    loop {
-        let Some(scheme_idx) = rest.find("://") else {
-            break;
-        };
+    while let Some(scheme_idx) = rest.find("://") {
         let authority_start = scheme_idx + 3;
         let authority = &rest[authority_start..];
         let authority_end = authority

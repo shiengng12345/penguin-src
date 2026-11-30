@@ -22,6 +22,9 @@ const SUMMARY_SOURCES: &[AdminOperationId] = &[
     AdminOperationId::ListNonPersistentTopics,
     AdminOperationId::ListNonPersistentPartitionedTopics,
     AdminOperationId::BrokerStatsTopics,
+    // How many brokers the snapshot must cover (read beside it): non-loading too.
+    AdminOperationId::ListClusters,
+    AdminOperationId::ActiveBrokers,
 ];
 
 pub fn namespace_route() -> Route {
@@ -100,7 +103,7 @@ async fn summary_refresh_ticks_issue_only_topic_lists_and_broker_stats() {
             .all(|r| r.metrics.is_none()));
     }
     let requests = broker.requests();
-    assert_eq!(requests.len(), 15, "{requests:#?}");
+    assert_eq!(requests.len(), 18, "{requests:#?}");
     assert_only(&requests, SUMMARY_SOURCES);
 }
 

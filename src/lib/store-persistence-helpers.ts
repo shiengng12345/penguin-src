@@ -17,7 +17,6 @@ import type {
 // --- Persistence keys ---
 
 export const THEME_KEY = APP_VALUE_KEYS.theme;
-export const TUTORIAL_KEY = APP_VALUE_KEYS.tutorialSeen;
 export const USERNAME_KEY = APP_VALUE_KEYS.userName;
 export const TABS_KEY = APP_VALUE_KEYS.tabs;
 export const ACTIVE_TAB_KEY = APP_VALUE_KEYS.activeTab;
@@ -29,21 +28,6 @@ export const DEFAULT_HEADERS_KEY = APP_VALUE_KEYS.defaultHeaders;
 export const DEFAULT_WEB_TRANSPORT_KEY = APP_VALUE_KEYS.defaultWebTransport;
 
 // --- Load/save helpers ---
-
-// Backend routes all UAT/QAT traffic through one shared URL per group;
-// x-env-tag is the routing signal. Value left empty so the user fills it in
-// (literal "QAT"/"UAT" or a `{{VAR}}` template) — no implicit template default.
-const X_ENV_TAG_DEFAULT: MetadataEntry = {
-  key: "x-env-tag",
-  value: "",
-  enabled: true,
-};
-
-const PLATFORM_ID_DEFAULT: MetadataEntry = {
-  key: "platform-id",
-  value: "",
-  enabled: true,
-};
 
 export function loadMaxHistorySize(): number {
   const raw = getPersistedValue(MAX_HISTORY_KEY);
@@ -58,66 +42,23 @@ export function loadDefaultWebTransport(): WebTransport {
   return getPersistedValue(DEFAULT_WEB_TRANSPORT_KEY) === "connect" ? "connect" : "grpc-web";
 }
 
+/**
+ * The headers a new tab starts with, per protocol: only the ones the owner saved (Settings › 请求与历史). Penguin is a
+ * product, so it ships none of its own (no Authorization row, no company header names), and a header the owner
+ * removes stays removed: nothing is added back on the next start.
+ */
 export function loadDefaultHeaders(): Record<ProtocolTab, MetadataEntry[]> {
-  const fallback: Record<ProtocolTab, MetadataEntry[]> = {
-    "grpc-web": [
-      { key: "Authorization", value: "Bearer ", enabled: true },
-      { key: "eId", value: "", enabled: true },
-      { ...X_ENV_TAG_DEFAULT },
-      { ...PLATFORM_ID_DEFAULT },
-    ],
-    grpc: [
-      { key: "Authorization", value: "Bearer ", enabled: true },
-      { key: "eId", value: "", enabled: true },
-      { ...X_ENV_TAG_DEFAULT },
-      { ...PLATFORM_ID_DEFAULT },
-    ],
-    sdk: [
-      { key: "Authorization", value: "Bearer ", enabled: true },
-      { key: "eId", value: "", enabled: true },
-      { ...X_ENV_TAG_DEFAULT },
-      { ...PLATFORM_ID_DEFAULT },
-    ],
-    rest: [
-      { key: "Authorization", value: "Bearer ", enabled: true },
-      { key: "Content-Type", value: "application/json", enabled: true },
-      { ...X_ENV_TAG_DEFAULT },
-      { ...PLATFORM_ID_DEFAULT },
-    ],
-  };
+  const none: Record<ProtocolTab, MetadataEntry[]> = { "grpc-web": [], grpc: [], sdk: [], rest: [] };
   try {
     const raw = getPersistedValue(DEFAULT_HEADERS_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Record<ProtocolTab, MetadataEntry[]>;
-      const merged = { ...fallback, ...parsed };
-      // One-time migration: existing users predate x-env-tag; if their stored
-      // default headers don't include it, append it without disturbing other entries.
-      const protocols: ProtocolTab[] = ["grpc-web", "grpc", "sdk", "rest"];
-      let migrated = false;
-      for (const protocol of protocols) {
-        const current = merged[protocol] ?? [];
-        const hasXEnvTag = current.some(
-          (entry) => entry.key.trim().toLowerCase() === "x-env-tag",
-        );
-        if (!hasXEnvTag) {
-          merged[protocol] = [...current, { ...X_ENV_TAG_DEFAULT }];
-          migrated = true;
-        }
-        const hasPlatformId = merged[protocol].some(
-          (entry) => entry.key.trim().toLowerCase() === "platform-id",
-        );
-        if (!hasPlatformId) {
-          merged[protocol] = [...merged[protocol], { ...PLATFORM_ID_DEFAULT }];
-          migrated = true;
-        }
+      const parsed = JSON.parse(raw) as Partial<Record<ProtocolTab, MetadataEntry[]>>;
+      for (const protocol of Object.keys(none) as ProtocolTab[]) {
+        if (Array.isArray(parsed[protocol])) none[protocol] = parsed[protocol]!;
       }
-      if (migrated) {
-        setPersistedValue(DEFAULT_HEADERS_KEY, JSON.stringify(merged));
-      }
-      return merged;
     }
-  } catch { /* corrupted */ }
-  return fallback;
+  } catch { /* corrupted: no default headers */ }
+  return none;
 }
 
 export function loadUserName(): string {
@@ -231,6 +172,3 @@ export function loadTheme(): AppTheme {
   return "penguin";
 }
 
-export function loadShowTutorial(): boolean {
-  return getPersistedValue(TUTORIAL_KEY) !== "true";
-}

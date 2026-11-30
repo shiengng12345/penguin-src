@@ -5,6 +5,10 @@
 //! Rust, persists metadata before any binary send, and is the only caller of
 //! the one-shot producer path. Prepared bytes remain in memory only; a process
 //! restart therefore cannot silently resume a send.
+//!
+//! Every prepare runs Penguin's check (`send_check`) on the bytes the broker
+//! would get, before anything reaches a broker: a block stops it, and only the
+//! owner's own press can go on past what the check found (`SendGate`).
 
 use crate::broker::adapters::pulsar::binary::{
     self, BinaryClientConfig, BinaryError, ProduceOptions,
@@ -17,6 +21,8 @@ use crate::broker::send::{
     ConfirmationToken, PayloadEncoding, PreparedSend, ProduceAllowlist, SendPrepareRequest,
     SendStatus, SendTopic,
 };
+use crate::broker::send_check::{self, CheckRecord, SendCheck};
+use crate::broker::send_ledger::{self, KeyDecision, SendLedgerRow, SentIdentity};
 use crate::broker::store::{self, ConnectionRow, ProducePolicyRow, SendRecordRow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -60,6 +66,15 @@ pub struct SendPrepareResponse {
     pub confirmation_token: Option<String>,
     pub preview: Option<SendPreviewDto>,
     pub error: Option<SendErrorDto>,
+    /// The identity this send carries (`send_ledger::IDENTITY`), once it was stamped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<SentIdentity>,
+    /// Sent already under this idempotency key (the `request_id`): its ledger row, and nothing sent now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<SendLedgerRow>,
+    /// What Penguin's check found (`send_check`): on every admitted prepare and on a check's refusal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<SendCheck>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -81,6 +96,9 @@ pub struct SendExecuteResponse {
     pub producer_name: Option<String>,
     pub close_confirmed: Option<bool>,
     pub error: Option<SendErrorDto>,
+    /// The receipt's sequence id, as text (a u64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sequence_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -115,7 +133,34 @@ struct PendingPrepared {
     request: SendPrepareRequest,
     prepared: PreparedSend,
     fingerprint: String,
+    /// Its confirmation's end: the next insert after it drops the entry.
+    expires_at: i64,
+    /// The contracts the send was checked against (`NO_BINDING` until contracts can be bound).
+    binding_digest: String,
+    /// What the check found, for the AI card.
+    check: SendCheck,
 }
+
+impl PendingPrepared {
+    /// What it holds: the payload as given and as bytes, and the key and properties of both copies.
+    fn bytes(&self) -> usize {
+        let properties: usize = self
+            .request
+            .properties
+            .iter()
+            .map(|p| p.key.len() + p.value.len())
+            .sum();
+        let key = self.request.key.as_ref().map_or(0, String::len);
+        self.request.payload.len() + self.prepared.payload_bytes.len() + 2 * (properties + key)
+    }
+}
+
+/// At most this many frozen sends wait in memory for their execute, and this many bytes of them in all.
+const PENDING_MAX_ENTRIES: usize = 64;
+const PENDING_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+/// The binding digest of a send no contract applies to.
+const NO_BINDING: &str = "none";
 
 static PENDING_PREPARED: OnceLock<Mutex<HashMap<String, PendingPrepared>>> = OnceLock::new();
 static SEND_GATES: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
@@ -155,11 +200,32 @@ fn recover_inflight_once(conn: &rusqlite::Connection, now: i64) -> Result<(), St
     Ok(())
 }
 
+/// What the ledger commands read through: a send a restart cut off is UNKNOWN before any page sees it.
+pub(super) fn recover_sends_once(conn: &rusqlite::Connection, now: i64) -> Result<(), String> {
+    recover_inflight_once(conn, now)
+}
+
 fn producer_name(request_id: &str) -> String {
     format!("penguin-panel-{}-{}", session_id(), request_id)
 }
 
-fn policy_from_row(policy: Option<&ProducePolicyRow>) -> ProduceAllowlist {
+/// Whether the connection may send to any of its topics (made by the Broker pages).
+fn sends_to_any_topic(conn: &rusqlite::Connection, connection_id: &str) -> Result<bool, String> {
+    crate::broker::connection_extras::get(conn, connection_id)
+        .map(|extras| extras.send_any_topic)
+        .map_err(|error| error.message)
+}
+
+fn no_send_token() -> SendErrorDto {
+    error(
+        "produceCredentialMissing",
+        "This connection has no send token, so it is read-only; nothing was sent.",
+        false,
+        false,
+    )
+}
+
+fn policy_from_row(policy: Option<&ProducePolicyRow>, any_topic: bool) -> ProduceAllowlist {
     let namespaces = policy
         .and_then(|policy| {
             serde_json::from_str::<Vec<String>>(&policy.namespace_allowlist_json).ok()
@@ -168,7 +234,7 @@ fn policy_from_row(policy: Option<&ProducePolicyRow>) -> ProduceAllowlist {
     let topics = policy
         .and_then(|policy| serde_json::from_str::<Vec<String>>(&policy.topic_allowlist_json).ok())
         .unwrap_or_default();
-    ProduceAllowlist::new(namespaces, topics)
+    ProduceAllowlist::new(namespaces, topics).any_topic(any_topic)
 }
 
 fn config_version(row: &ConnectionRow, _policy: Option<&ProducePolicyRow>) -> i64 {
@@ -184,6 +250,18 @@ fn error(code: &str, message: &str, retryable: bool, may_have_published: bool) -
     }
 }
 
+/// A connection whose sending is stopped or that is archived takes no send
+/// (`connection_extras`); read before every prepare and every execute.
+fn sending_refusal(
+    conn: &rusqlite::Connection,
+    connection_id: &str,
+) -> Result<Option<SendErrorDto>, String> {
+    let extras =
+        crate::broker::connection_extras::get(conn, connection_id).map_err(|e| e.message)?;
+    Ok(crate::broker::connection_extras::sending_refusal(&extras)
+        .map(|(code, message)| error(code, message, false, false)))
+}
+
 fn validation_error(validation: send::SendValidationError) -> SendErrorDto {
     let code = match validation.code {
         send::SendValidationCode::InvalidPayload => "invalidPayload",
@@ -196,6 +274,7 @@ fn validation_error(validation: send::SendValidationError) -> SendErrorDto {
 fn execute_preflight_error(
     row: &ConnectionRow,
     policy: Option<&ProducePolicyRow>,
+    any_topic: bool,
     record: &SendRecordRow,
     topic: &SendTopic,
 ) -> Option<SendErrorDto> {
@@ -208,14 +287,19 @@ fn execute_preflight_error(
         ));
     }
     if row.read_only {
-        return Some(error(
-            "readOnlyBlocked",
-            "The connection is read-only; nothing was sent.",
-            false,
-            false,
-        ));
+        // An any-topic connection is read-only exactly while it holds a read token but no send token: say that.
+        return Some(if any_topic {
+            no_send_token()
+        } else {
+            error(
+                "readOnlyBlocked",
+                "The connection is read-only; nothing was sent.",
+                false,
+                false,
+            )
+        });
     }
-    let allowlist = policy_from_row(policy);
+    let allowlist = policy_from_row(policy, any_topic);
     if allowlist.matching_rule(topic).as_deref() != record.allow_rule.as_deref() {
         return Some(error(
             "targetNotAllowed",
@@ -251,11 +335,13 @@ fn execute_preflight_error(
 /// IMMEDIATE transaction before replacing credentials, so neither its row nor
 /// its policy/secret-store replacement can cross this recheck and claim.
 /// Once claimed, the immutable config/token may finish sending across later saves.
+#[allow(clippy::too_many_arguments)]
 fn start_current_send<F, Resolve, Start, Clock>(
     conn: &mut rusqlite::Connection,
     record: &SendRecordRow,
     topic: &SendTopic,
     provided_hash: &str,
+    expected_binding: &str,
     claim_clock: Clock,
     resolve: Resolve,
     start: Start,
@@ -280,8 +366,21 @@ where
     };
     let policy =
         store::get_produce_policy(&transaction, &record.connection_id).map_err(|e| e.message)?;
-    if let Some(send_error) = execute_preflight_error(&row, policy.as_ref(), record, topic) {
+    let any_topic = sends_to_any_topic(&transaction, &record.connection_id)?;
+    if let Some(send_error) =
+        execute_preflight_error(&row, policy.as_ref(), any_topic, record, topic)
+    {
         return Ok(Err(send_error));
+    }
+    // The contracts the send was checked against still apply (spec §1.2), compared inside this transaction so no
+    // bind lands between them and the claim. No topic can have one yet: only a send checked against none goes.
+    if expected_binding != NO_BINDING {
+        return Ok(Err(error(
+            "CONTRACT_CHANGED",
+            "This topic's contract changed after the send was prepared; prepare it again.",
+            false,
+            false,
+        )));
     }
     if crate::broker::cache::environment_fingerprint(&row) != record.environment_fingerprint {
         return Ok(Err(error(
@@ -322,6 +421,8 @@ where
             false,
         )));
     }
+    // Claimed only after the owner allowed it: warnings frozen with it were looked at (spec §1.1).
+    send_ledger::ack_warnings(&transaction, &record.request_id).map_err(|e| e.message)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(Ok((claim_now, start(row, token))))
 }
@@ -332,6 +433,8 @@ fn persist_current_prepared(
     conn: &mut rusqlite::Connection,
     record: &SendRecordRow,
     topic: &SendTopic,
+    admitted: Option<(&SentIdentity, Option<&str>, Option<i64>, bool)>,
+    check: Option<&CheckRecord>,
 ) -> Result<Option<SendErrorDto>, String> {
     let transaction = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -348,7 +451,9 @@ fn persist_current_prepared(
     };
     let policy =
         store::get_produce_policy(&transaction, &record.connection_id).map_err(|e| e.message)?;
-    if let Some(err) = execute_preflight_error(&current, policy.as_ref(), record, topic) {
+    let any_topic = sends_to_any_topic(&transaction, &record.connection_id)?;
+    if let Some(err) = execute_preflight_error(&current, policy.as_ref(), any_topic, record, topic)
+    {
         return Ok(Some(err));
     }
     if crate::broker::cache::environment_fingerprint(&current) != record.environment_fingerprint {
@@ -358,6 +463,31 @@ fn persist_current_prepared(
             false,
             false,
         )));
+    }
+    if let Some((identity, traceparent, token_version, readmit)) = admitted {
+        // The same key again: its row is replaced only while it still has sent nothing.
+        if readmit
+            && !store::delete_readmittable_send(&transaction, &record.request_id)
+                .map_err(|e| e.message)?
+        {
+            return Ok(Some(error(
+                "ALREADY_SENDING",
+                send_ledger::ALREADY_SENDING,
+                false,
+                false,
+            )));
+        }
+        send_ledger::put_identity(
+            &transaction,
+            &record.request_id,
+            identity,
+            traceparent,
+            token_version,
+        )
+        .map_err(|e| e.message)?;
+    }
+    if let Some(check) = check {
+        send_ledger::put_check(&transaction, &record.request_id, check).map_err(|e| e.message)?;
     }
     store::insert_send_record(&transaction, record).map_err(|e| e.message)?;
     transaction.commit().map_err(|e| e.to_string())?;
@@ -372,6 +502,9 @@ fn rejected_prepare(request_id: String, err: SendErrorDto) -> SendPrepareRespons
         confirmation_token: None,
         preview: None,
         error: Some(err),
+        identity: None,
+        replay: None,
+        check: None,
     }
 }
 
@@ -386,6 +519,7 @@ fn rejected_execute(request_id: String, err: SendErrorDto) -> SendExecuteRespons
         producer_name: None,
         close_confirmed: None,
         error: Some(err),
+        sequence_id: None,
     }
 }
 
@@ -400,6 +534,7 @@ fn pending_execute(request_id: String, err: SendErrorDto) -> SendExecuteResponse
         producer_name: None,
         close_confirmed: None,
         error: Some(err),
+        sequence_id: None,
     }
 }
 
@@ -414,13 +549,8 @@ fn encoding_name(encoding: PayloadEncoding) -> String {
 
 /// List-only existence, the same rule as the Send target chooser
 /// (`summaries::find_topic_in_lists`, Invariant 9): never a loading read.
-async fn topic_exists(
-    row: &ConnectionRow,
-    topic: &SendTopic,
-    token: Option<String>,
-) -> Result<bool, BrokerError> {
-    let admin = super::admin_for_row(row, token)?;
-    super::find_topic_in_lists(&admin, &send_topic_ref(topic))
+async fn topic_exists(admin: &impl BrokerAdmin, topic: &SendTopic) -> Result<bool, BrokerError> {
+    super::find_topic_in_lists(admin, &send_topic_ref(topic))
         .await
         .map(|found| found.exists)
 }
@@ -434,14 +564,18 @@ enum VerifyPhase {
 /// The existence gate both `broker_send_prepare` and `broker_send_execute`
 /// pass before anything is produced. Fail closed: any list failure (either
 /// the topic list or the partitioned list) is `topicVerificationFailed`,
-/// never a guess that the topic exists.
+/// never a guess that the topic exists. `admin` is the one admin client the
+/// prepare or the execute built (spec §3.2), or why it could not be built.
 async fn verify_topic_listed(
-    row: &ConnectionRow,
+    admin: Result<&impl BrokerAdmin, &BrokerError>,
     topic: &SendTopic,
-    token: Option<String>,
     phase: VerifyPhase,
 ) -> Result<(), SendErrorDto> {
-    match (topic_exists(row, topic, token).await, phase) {
+    let listed = match admin {
+        Ok(admin) => topic_exists(admin, topic).await,
+        Err(broker_error) => Err(broker_error.clone()),
+    };
+    match (listed, phase) {
         (Ok(true), _) => Ok(()),
         (Ok(false), VerifyPhase::Prepare) => Err(error(
             "topicNotFound",
@@ -489,11 +623,10 @@ fn schema_allows_raw_payload(schema: &serde_json::Value) -> bool {
 }
 
 async fn verify_raw_payload_schema(
-    row: &ConnectionRow,
+    admin: Result<&impl BrokerAdmin, &BrokerError>,
     topic: &SendTopic,
-    token: Option<String>,
 ) -> Result<(), SendErrorDto> {
-    let admin = super::admin_for_row(row, token).map_err(|_| {
+    let admin = admin.map_err(|_| {
         error(
             "topicVerificationFailed",
             "The selected topic schema could not be verified before send.",
@@ -736,23 +869,70 @@ fn load_pending(request_id: &str) -> Option<PendingPrepared> {
         .cloned()
 }
 
-fn insert_pending(request_id: String, pending_value: PendingPrepared) {
-    pending_prepared()
+fn insert_pending(request_id: String, pending_value: PendingPrepared, now: i64) {
+    let mut pending = pending_prepared()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(request_id, pending_value);
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    pending.insert(request_id.clone(), pending_value);
+    bound_pending(
+        &mut pending,
+        &request_id,
+        now,
+        PENDING_MAX_ENTRIES,
+        PENDING_MAX_BYTES,
+    );
 }
 
-fn rejection_record(
-    conn: &rusqlite::Connection,
-    request_id: &str,
-    request: &SendPrepareRequest,
-    prepared: &PreparedSend,
-    row: &ConnectionRow,
-    policy: Option<&ProducePolicyRow>,
-    err: &SendErrorDto,
+/// Drops what expired, then the oldest others while either cap is passed; the one just frozen stays. Executing a
+/// dropped send answers "prepare again" (`load_pending`).
+fn bound_pending(
+    pending: &mut HashMap<String, PendingPrepared>,
+    newest: &str,
     now: i64,
-) -> Result<(), String> {
+    max_entries: usize,
+    max_bytes: usize,
+) {
+    pending.retain(|_, entry| entry.expires_at > now);
+    let mut bytes: usize = pending.values().map(PendingPrepared::bytes).sum();
+    while pending.len() > max_entries || bytes > max_bytes {
+        let Some(oldest) = pending
+            .iter()
+            .filter(|(id, _)| id.as_str() != newest)
+            .min_by_key(|(_, entry)| entry.expires_at)
+            .map(|(id, _)| id.clone())
+        else {
+            break;
+        };
+        bytes -= pending.remove(&oldest).map_or(0, |entry| entry.bytes());
+    }
+}
+
+/// The AI confirm card of a frozen send (`send::card_text`), built from the bytes frozen for it; none once it was
+/// executed, cancelled or dropped from memory.
+pub fn send_card_text(request_id: &str) -> Option<String> {
+    load_pending(request_id)
+        .map(|pending| send::card_text(&pending.request, &pending.prepared, &pending.check))
+}
+
+/// What a refused prepare is recorded from.
+struct Refused<'a> {
+    request_id: &'a str,
+    request: &'a SendPrepareRequest,
+    prepared: &'a PreparedSend,
+    row: &'a ConnectionRow,
+    policy: Option<&'a ProducePolicyRow>,
+    now: i64,
+}
+
+fn rejection_record(conn: &rusqlite::Connection, refused: &Refused<'_>, err: &SendErrorDto) -> Result<(), String> {
+    let Refused { request_id, request, prepared, row, policy, now } = *refused;
+    // Only the same key's admitted row can be here (a refusal row was cleared before): a refusal leaves it as it was.
+    if store::get_send_record(conn, request_id)
+        .map_err(|error| error.message)?
+        .is_some()
+    {
+        return Ok(());
+    }
     let mut record = record_from_prepared(
         request_id,
         request,
@@ -767,20 +947,201 @@ fn rejection_record(
     store::insert_send_record(conn, &record).map_err(|error| error.message)
 }
 
+/// Who may go on past what Penguin's check found (spec §1.2). The owner's gate is built in one place only, the
+/// owner's Tauri command below: its `OwnerPress` cannot be made outside this module, and the AI bridge never calls
+/// that command (`the_ai_bridge_never_builds_an_owner_gate`).
+pub(crate) enum SendGate {
+    /// The owner's press in Penguin.
+    Owner(OwnerPress),
+    /// An AI prepare: a block refuses it; warnings are frozen with it and shown on the confirm card.
+    Ai,
+}
+
+/// The owner's own press, with the `ackDigest` of a check Penguin showed the owner when they went on past it. Its field
+/// is private: only this module (`broker_send_prepare`) makes one.
+pub(crate) struct OwnerPress {
+    ack: Option<String>,
+}
+
+/// What the check lets through, and what the ledger then records (spec §1.2, §1.5). A block goes on only with the
+/// owner's go-on naming this very check; warnings stop the owner's press until that go-on, and go with an AI's frozen
+/// send to its confirm card. The refusal's words hold counts only: the records keep no payload.
+fn admitted_check(gate: &SendGate, check: &SendCheck) -> Result<CheckRecord, SendErrorDto> {
+    let acked = matches!(
+        gate,
+        SendGate::Owner(OwnerPress { ack: Some(ack) }) if check.ack_digest.as_deref() == Some(ack.as_str())
+    );
+    let (blocks, warnings) = (check.blocking.len(), check.warnings.len());
+    if blocks > 0 && !acked {
+        let message = if blocks == 1 {
+            "Nothing was sent: 1 value looks like an unfilled placeholder (see check).".to_string()
+        } else {
+            format!(
+                "Nothing was sent: {blocks} values look like unfilled placeholders (see check)."
+            )
+        };
+        return Err(error("SEND_CHECK_BLOCKED", &message, false, false));
+    }
+    if warnings > 0 && !acked && matches!(gate, SendGate::Owner(_)) {
+        let message = format!(
+            "Not sent yet: {warnings} warning{} to look at first (see check).",
+            if warnings == 1 { "" } else { "s" }
+        );
+        return Err(error("SEND_CHECK_WARNINGS", &message, false, false));
+    }
+    Ok(CheckRecord {
+        as_is: acked && blocks > 0,
+        warnings_acked: acked && warnings > 0,
+        ..CheckRecord::of(check)
+    })
+}
+
+/// The owner's press. `requestId` is the idempotency key the pages give a send; without one a fresh id is used, as
+/// before. `ownerAck` is the owner's go-on past the check ("我知道，照样发送" / "仍然发送").
 #[tauri::command]
 pub async fn broker_send_prepare(
     request: SendPrepareRequest,
+    request_id: Option<String>,
+    owner_ack: Option<String>,
 ) -> Result<SendPrepareResponse, String> {
-    let request_id = uuid::Uuid::new_v4().to_string();
-    let now = super::now_ms();
+    // Only the owner's own press can go on past the check: never a call the AI made.
+    if owner_ack.is_some() && crate::ai_bridge::CALL.try_with(|_| ()).is_ok() {
+        return Err("only the owner can go on past Penguin's check".into());
+    }
     let mut conn = crate::db::open_product_db_shared()?;
-    recover_inflight_once(&conn, now)?;
+    send_prepare_checked(
+        &mut conn,
+        request,
+        request_id,
+        super::now_ms(),
+        SendGate::Owner(OwnerPress { ack: owner_ack }),
+    )
+    .await
+}
+
+/// The AI's prepare (the `broker_send_prepare` tool): Penguin's check stops a block, and freezes warnings with the
+/// send for the owner's confirm card.
+pub async fn send_prepare_for_ai(
+    request: SendPrepareRequest,
+    key: String,
+) -> Result<SendPrepareResponse, String> {
+    let mut conn = crate::db::open_product_db_shared()?;
+    send_prepare_in(&mut conn, request, Some(key), super::now_ms()).await
+}
+
+/// A prepare over a given database, under the AI's gate.
+pub async fn send_prepare_in(
+    conn: &mut rusqlite::Connection,
+    request: SendPrepareRequest,
+    request_id: Option<String>,
+    now: i64,
+) -> Result<SendPrepareResponse, String> {
+    send_prepare_checked(conn, request, request_id, now, SendGate::Ai).await
+}
+
+/// `broker_send_prepare` over a given database. The same key again is decided by `send_ledger::decide`
+/// before anything is checked against the broker: an UNKNOWN or a send under way is never sent again,
+/// a sent one answers with its row, and one that never left may go again with the same bytes.
+pub(crate) async fn send_prepare_checked(
+    conn: &mut rusqlite::Connection,
+    mut request: SendPrepareRequest,
+    request_id: Option<String>,
+    now: i64,
+    gate: SendGate,
+) -> Result<SendPrepareResponse, String> {
+    recover_inflight_once(conn, now)?;
+    // Only the ported composer names a key; the older Send tab's prepare stays as it was, unstamped.
+    let keyed = request_id.is_some();
+    let request_id = match request_id {
+        None => uuid::Uuid::new_v4().to_string(),
+        Some(key) => match send_ledger::valid_key(&key) {
+            Ok(()) => key,
+            Err(message) => {
+                return Ok(rejected_prepare(
+                    key,
+                    error("invalidTarget", message, false, false),
+                ))
+            }
+        },
+    };
+    let existing = store::get_send_record(conn, &request_id).map_err(|error| error.message)?;
+    let stored_identity = match &existing {
+        Some(record) if send_ledger::admitted(record) => {
+            send_ledger::get(conn, &request_id)
+                .map_err(|error| error.message)?
+                .identity
+        }
+        _ => None,
+    };
+    let identity = if !keyed {
+        None
+    } else {
+        match send_ledger::stamp_identity(&mut request.properties, stored_identity.as_ref(), || {
+            send_ledger::fresh_id(now)
+        }) {
+            Ok(identity) => Some(identity),
+            Err(message) => {
+                return Ok(rejected_prepare(
+                    request_id,
+                    error("invalidProperties", message, false, false),
+                ))
+            }
+        }
+    };
+    let traceparent = send_ledger::traceparent_of(&request.properties);
 
     let prepared = match validate_prepare_request(&request) {
         Ok(prepared) => prepared,
         Err(validation) => return Ok(rejected_prepare(request_id, validation_error(validation))),
     };
-    let row = match super::load_row(&request.connection_id) {
+    let fingerprint = canonical_fingerprint(&request, &prepared.payload_bytes);
+    let readmit = match send_ledger::decide(
+        existing.as_ref(),
+        &request.connection_id,
+        (
+            request.topic.tenant.as_str(),
+            request.topic.namespace.as_str(),
+            request.topic.topic.as_str(),
+            request.topic.persistent,
+        ),
+        &fingerprint,
+        now,
+    ) {
+        KeyDecision::Fresh => {
+            // A refusal row claims no key.
+            if existing.is_some() {
+                store::delete_refusal_send(conn, &request_id).map_err(|error| error.message)?;
+            }
+            false
+        }
+        KeyDecision::Readmit => {
+            remove_pending(&request_id);
+            true
+        }
+        KeyDecision::Replay => {
+            let row =
+                send_ledger::get_row(conn, &request_id, now).map_err(|error| error.message)?;
+            return Ok(SendPrepareResponse {
+                request_id,
+                status: SendStatus::Accepted,
+                expires_at: None,
+                confirmation_token: None,
+                preview: None,
+                error: None,
+                identity,
+                replay: row,
+                check: None,
+            });
+        }
+        // Refused like any refusal: what it would have carried is not an answer about a send.
+        KeyDecision::Refuse(code, message) => {
+            return Ok(rejected_prepare(
+                request_id,
+                error(code, message, false, code == "OUTCOME_UNKNOWN"),
+            ));
+        }
+    };
+    let row = match super::stored_row(conn, &request.connection_id) {
         Ok(row) => row,
         Err(message) => {
             return Ok(rejected_prepare(
@@ -790,20 +1151,28 @@ pub async fn broker_send_prepare(
         }
     };
     let policy =
-        store::get_produce_policy(&conn, &request.connection_id).map_err(|error| error.message)?;
-    let policy_allowlist = policy_from_row(policy.as_ref());
+        store::get_produce_policy(conn, &request.connection_id).map_err(|error| error.message)?;
+    let any_topic = sends_to_any_topic(conn, &request.connection_id)?;
+    let policy_allowlist = policy_from_row(policy.as_ref(), any_topic);
 
-    if let Err(broker_error) = WriteGuard::new(row.read_only).authorize("broker.send.prepare") {
-        let send_error = error("readOnlyBlocked", &broker_error.message, false, false);
+    if let Some(send_error) = sending_refusal(conn, &request.connection_id)? {
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
+        )?;
+        return Ok(rejected_prepare(request_id, send_error));
+    }
+    if let Err(broker_error) = WriteGuard::new(row.read_only).authorize("broker.send.prepare") {
+        let send_error = if any_topic {
+            no_send_token()
+        } else {
+            error("readOnlyBlocked", &broker_error.message, false, false)
+        };
+        rejection_record(
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
+            &send_error,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     }
@@ -815,14 +1184,9 @@ pub async fn broker_send_prepare(
             false,
         );
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     };
@@ -834,14 +1198,9 @@ pub async fn broker_send_prepare(
             false,
         );
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     }
@@ -858,54 +1217,76 @@ pub async fn broker_send_prepare(
             false,
         );
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     }
+
+    // Penguin's check of the bytes the broker would get (spec §1.2): after the key's decision, so a sent key still
+    // replays, and after the connection's refusals; before a token is read or a broker is asked anything.
+    let masks = crate::broker::connection_extras::get(conn, &request.connection_id)
+        .map_err(|error| error.message)?
+        .mask_rules;
+    let check = send_check::check(&send_check::CheckInput {
+        connection_id: &request.connection_id,
+        topic: &prepared.topic,
+        payload: &prepared.payload_bytes,
+        key: prepared.key_bytes.as_deref(),
+        properties: &request.properties,
+        masks: &masks,
+        contract: None,
+        learned: None,
+    });
+    let check_record = match admitted_check(&gate, &check) {
+        Ok(record) => record,
+        Err(send_error) => {
+            rejection_record(
+                conn,
+                &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
+                &send_error,
+            )?;
+            return Ok(SendPrepareResponse {
+                check: Some(check),
+                ..rejected_prepare(request_id, send_error)
+            });
+        }
+    };
 
     let observe_token = super::resolve_secret(row.secret_handle_id.as_deref())?;
-    if let Err(send_error) = verify_topic_listed(
-        &row,
-        &request.topic,
-        observe_token.clone(),
-        VerifyPhase::Prepare,
-    )
-    .await
+    // One admin client for this prepare's reads, the topic lists then the schema (spec §3.2).
+    let admin = super::admin_for_row(&row, observe_token);
+    if let Err(send_error) =
+        verify_topic_listed(admin.as_ref(), &request.topic, VerifyPhase::Prepare).await
     {
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     }
-    if let Err(send_error) = verify_raw_payload_schema(&row, &request.topic, observe_token).await {
+    if let Err(send_error) = verify_raw_payload_schema(admin.as_ref(), &request.topic).await {
         rejection_record(
-            &conn,
-            &request_id,
-            &request,
-            &prepared,
-            &row,
-            policy.as_ref(),
+            conn,
+            &Refused { request_id: &request_id, request: &request, prepared: &prepared, row: &row, policy: policy.as_ref(), now },
             &send_error,
-            now,
         )?;
         return Ok(rejected_prepare(request_id, send_error));
     }
 
-    let fingerprint = canonical_fingerprint(&request, &prepared.payload_bytes);
+    // The send token's version it goes with (a token saved before versions were counted is version 1).
+    let send_token_version = if row.auth_type == "jwt" {
+        Some(
+            crate::broker::connection_extras::get(conn, &request.connection_id)
+                .map_err(|error| error.message)?
+                .send_token_sets
+                .max(1),
+        )
+    } else {
+        None
+    };
     let token = ConfirmationToken::issue(now, send::CONFIRMATION_TTL_MS);
     let producer_name = producer_name(&request_id);
     let version = config_version(&row, policy.as_ref());
@@ -922,7 +1303,20 @@ pub async fn broker_send_prepare(
     record.allow_rule = Some(allow_rule.clone());
     record.confirmation_hash = Some(token.digest().to_string());
     record.confirmation_expires_at = Some(token.expires_at);
-    if let Some(send_error) = persist_current_prepared(&mut conn, &record, &request.topic)? {
+    if let Some(send_error) = persist_current_prepared(
+        conn,
+        &record,
+        &request.topic,
+        identity.as_ref().map(|identity| {
+            (
+                identity,
+                traceparent.as_deref(),
+                send_token_version,
+                readmit,
+            )
+        }),
+        Some(&check_record),
+    )? {
         return Ok(rejected_prepare(request_id, send_error));
     }
     insert_pending(
@@ -931,7 +1325,11 @@ pub async fn broker_send_prepare(
             request: request.clone(),
             prepared: prepared.clone(),
             fingerprint,
+            expires_at: token.expires_at,
+            binding_digest: NO_BINDING.to_string(),
+            check: check.clone(),
         },
+        now,
     );
 
     Ok(SendPrepareResponse {
@@ -954,6 +1352,9 @@ pub async fn broker_send_prepare(
             allow_rule,
         }),
         error: None,
+        identity,
+        replay: None,
+        check: Some(check),
     })
 }
 
@@ -985,6 +1386,7 @@ fn update_rejected(
         producer_name: record.producer_name.clone(),
         close_confirmed: None,
         error: Some(send_error),
+        sequence_id: None,
     })
 }
 
@@ -992,11 +1394,21 @@ fn update_rejected(
 pub async fn broker_send_execute(
     request: SendExecuteRequest,
 ) -> Result<SendExecuteResponse, String> {
-    let now = super::now_ms();
+    // 强制更新 waits for it (or warns that a stopped one is not sent again) while it runs.
+    let _busy = crate::app_update::busy::hold("broker_send");
     let mut conn = crate::db::open_product_db_shared()?;
-    recover_inflight_once(&conn, now)?;
+    send_execute_in(&mut conn, request, super::now_ms()).await
+}
+
+/// `broker_send_execute` over a given database.
+pub async fn send_execute_in(
+    conn: &mut rusqlite::Connection,
+    request: SendExecuteRequest,
+    now: i64,
+) -> Result<SendExecuteResponse, String> {
+    recover_inflight_once(conn, now)?;
     let Some(mut record) =
-        store::get_send_record(&conn, &request.request_id).map_err(|error| error.message)?
+        store::get_send_record(conn, &request.request_id).map_err(|error| error.message)?
     else {
         return Ok(rejected_execute(
             request.request_id,
@@ -1036,7 +1448,7 @@ pub async fn broker_send_execute(
         ));
     };
     if now >= expires_at {
-        store::expire_send(&conn, &request.request_id, now).map_err(|error| error.message)?;
+        store::expire_send(conn, &request.request_id, now).map_err(|error| error.message)?;
         return Ok(rejected_execute(
             request.request_id,
             error(
@@ -1059,9 +1471,13 @@ pub async fn broker_send_execute(
             ),
         ));
     }
+    // Stopped or archived after the prepare: the bytes still go nowhere.
+    if let Some(send_error) = sending_refusal(conn, &record.connection_id)? {
+        return update_rejected(conn, &mut record, send_error, now);
+    }
     let Some(pending) = load_pending(&request.request_id) else {
         return update_rejected(
-            &conn,
+            conn,
             &mut record,
             error(
                 "confirmationReplayed",
@@ -1079,7 +1495,7 @@ pub async fn broker_send_execute(
         || pending.fingerprint != record.request_fingerprint
     {
         return update_rejected(
-            &conn,
+            conn,
             &mut record,
             error(
                 "internal",
@@ -1091,7 +1507,7 @@ pub async fn broker_send_execute(
         );
     }
 
-    let row = match super::load_row(&record.connection_id) {
+    let row = match super::stored_row(conn, &record.connection_id) {
         Ok(row) => row,
         Err(message) => {
             return Ok(rejected_execute(
@@ -1101,41 +1517,46 @@ pub async fn broker_send_execute(
         }
     };
     let policy =
-        store::get_produce_policy(&conn, &record.connection_id).map_err(|error| error.message)?;
+        store::get_produce_policy(conn, &record.connection_id).map_err(|error| error.message)?;
     let topic = SendTopic {
         tenant: record.tenant.clone(),
         namespace: record.namespace.clone(),
         topic: record.topic.clone(),
         persistent: record.persistent,
     };
-    if let Some(send_error) = execute_preflight_error(&row, policy.as_ref(), &record, &topic) {
-        return update_rejected(&conn, &mut record, send_error, now);
+    let any_topic = sends_to_any_topic(conn, &record.connection_id)?;
+    if let Some(send_error) =
+        execute_preflight_error(&row, policy.as_ref(), any_topic, &record, &topic)
+    {
+        return update_rejected(conn, &mut record, send_error, now);
     }
 
     let observe_token = match super::resolve_secret(row.secret_handle_id.as_deref()) {
         Ok(token) => token,
         Err(message) => {
             return update_rejected(
-                &conn,
+                conn,
                 &mut record,
                 error("topicVerificationFailed", &message, false, false),
                 now,
             )
         }
     };
+    // One admin client for this execute's reads, the topic lists then the schema (spec §3.2).
+    let admin = super::admin_for_row(&row, observe_token);
     if let Err(send_error) =
-        verify_topic_listed(&row, &topic, observe_token.clone(), VerifyPhase::Execute).await
+        verify_topic_listed(admin.as_ref(), &topic, VerifyPhase::Execute).await
     {
-        return update_rejected(&conn, &mut record, send_error, now);
+        return update_rejected(conn, &mut record, send_error, now);
     }
-    if let Err(send_error) = verify_raw_payload_schema(&row, &topic, observe_token).await {
-        return update_rejected(&conn, &mut record, send_error, now);
+    if let Err(send_error) = verify_raw_payload_schema(admin.as_ref(), &topic).await {
+        return update_rejected(conn, &mut record, send_error, now);
     }
 
     let gate = gate_for(&format!("{}:{}", record.connection_id, topic.full_name()));
     let _gate_guard = gate.lock().await;
     let Some(latest_record) =
-        store::get_send_record(&conn, &request.request_id).map_err(|error| error.message)?
+        store::get_send_record(conn, &request.request_id).map_err(|error| error.message)?
     else {
         return Ok(rejected_execute(
             request.request_id,
@@ -1166,7 +1587,7 @@ pub async fn broker_send_execute(
     if latest_record.config_version != record.config_version {
         record = latest_record;
         return update_rejected(
-            &conn,
+            conn,
             &mut record,
             error(
                 "internal",
@@ -1199,10 +1620,11 @@ pub async fn broker_send_execute(
         event_time_ms: pending.prepared.event_time_ms,
     };
     let producer = start_current_send(
-        &mut conn,
+        conn,
         &record,
         &topic,
         &provided_hash,
+        &pending.binding_digest,
         super::now_ms,
         super::resolve_secret,
         |current, produce_token| async move {
@@ -1229,7 +1651,7 @@ pub async fn broker_send_execute(
         Err(send_error) if send_error.code == "confirmationReplayed" => {
             return Ok(rejected_execute(request.request_id, send_error));
         }
-        Err(send_error) => return update_rejected(&conn, &mut record, send_error, super::now_ms()),
+        Err(send_error) => return update_rejected(conn, &mut record, send_error, super::now_ms()),
     };
     record.status = "sending".into();
     record.started_at = Some(claim_now);
@@ -1245,12 +1667,21 @@ pub async fn broker_send_execute(
             record.message_id = Some(receipt.message_id.clone());
             record.partition_id = receipt.partition.map(i64::from);
             record.close_confirmed = Some(receipt.producer_closed);
-            let updated = store::update_send_record(&conn, &record, "sending")
+            let updated = store::update_send_record(conn, &record, "sending")
                 .map_err(|error| error.message)?;
             if !updated {
                 return Err("send record changed before Accepted could be recorded".into());
             }
             remove_pending(&record.request_id);
+            // Only what the ledger shows beside the receipt; the send is recorded above whatever this says.
+            if let Err(ledger_error) =
+                send_ledger::put_sequence_id(conn, &record.request_id, receipt.sequence_id)
+            {
+                eprintln!(
+                    "broker/send: the receipt's sequence id was not kept: {}",
+                    ledger_error.message
+                );
+            }
             Ok(SendExecuteResponse {
                 request_id: record.request_id,
                 status: SendStatus::Accepted,
@@ -1261,6 +1692,7 @@ pub async fn broker_send_execute(
                 producer_name: record.producer_name,
                 close_confirmed: Some(receipt.producer_closed),
                 error: None,
+                sequence_id: Some(receipt.sequence_id.to_string()),
             })
         }
         Err(adapter_error) => {
@@ -1272,7 +1704,7 @@ pub async fn broker_send_execute(
             };
             record.ended_at = Some(ended_at);
             set_record_error(&mut record, &send_error);
-            let updated = store::update_send_record(&conn, &record, "sending")
+            let updated = store::update_send_record(conn, &record, "sending")
                 .map_err(|error| error.message)?;
             if !updated {
                 return Err(
@@ -1290,6 +1722,7 @@ pub async fn broker_send_execute(
                 producer_name: record.producer_name,
                 close_confirmed: None,
                 error: Some(send_error),
+                sequence_id: None,
             })
         }
     }
@@ -1347,6 +1780,7 @@ pub async fn broker_cancel_send(
         producer_name: record.producer_name,
         close_confirmed: None,
         error: None,
+        sequence_id: None,
     })
 }
 
@@ -1377,6 +1811,11 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    /// The one admin client a prepare or an execute builds for `row`.
+    fn admin(row: &ConnectionRow) -> impl BrokerAdmin {
+        super::super::admin_for_row(row, None).unwrap()
+    }
 
     fn test_row(admin_url: String) -> ConnectionRow {
         ConnectionRow {
@@ -1557,7 +1996,7 @@ mod tests {
         record.request_id = "late-prepare".into();
         row.config_version += 1;
         store::upsert_connection(&conn, &row).unwrap();
-        let error = persist_current_prepared(&mut conn, &record, &topic(true))
+        let error = persist_current_prepared(&mut conn, &record, &topic(true), None, None)
             .unwrap()
             .unwrap();
         assert_eq!(error.code, "internal");
@@ -1586,6 +2025,7 @@ mod tests {
             &record,
             &topic(true),
             "fixture-hash",
+            NO_BINDING,
             || clock.get(),
             |handle| {
                 assert_eq!(handle, Some("fixture-produce"));
@@ -1626,6 +2066,7 @@ mod tests {
             &record,
             &topic(true),
             "fixture-hash",
+            NO_BINDING,
             || clock.get(),
             |handle| {
                 assert_eq!(handle, Some("fixture-produce"));
@@ -1650,6 +2091,63 @@ mod tests {
         assert_eq!(stored.confirmation_expires_at, None);
     }
 
+    /// The contracts a send was checked against must still be the ones that apply when it is claimed (spec §1.2). No
+    /// topic has one yet, so a send checked against any is refused, and its confirmation is left as it was.
+    #[test]
+    fn a_send_checked_against_a_contract_that_no_longer_applies_is_refused_at_the_claim() {
+        let (mut conn, _, record) = claim_fixture();
+        let producer_calls = std::cell::Cell::new(0);
+        let result = start_current_send(
+            &mut conn,
+            &record,
+            &topic(true),
+            "fixture-hash",
+            "a-binding-digest",
+            || 2,
+            |_| Ok(None),
+            |_, _| producer_calls.set(producer_calls.get() + 1),
+        )
+        .unwrap();
+        assert_eq!(result.unwrap_err().code, "CONTRACT_CHANGED");
+        assert_eq!(producer_calls.get(), 0);
+        let stored = store::get_send_record(&conn, &record.request_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.status, "awaitingConfirmation");
+    }
+
+    /// The owner's Allow is the acknowledgement (spec §1.1): a send frozen with warnings is claimed only after the owner
+    /// allowed it (an AI's on its card, which lists them), so its ledger says they were looked at. A block sent as it
+    /// is, a clean send and a send with no record stay as they were.
+    #[test]
+    fn a_claimed_send_records_its_frozen_warnings_as_acknowledged() {
+        let frozen = |as_is: bool| CheckRecord {
+            rules: vec![crate::broker::send_check::RuleCount {
+                rule: "placeholder.angleWord".into(),
+                kind: "body".into(),
+                count: 1,
+            }],
+            as_is,
+            ..CheckRecord::default()
+        };
+        for (check, acked) in [
+            (Some(frozen(false)), Some(true)),
+            (Some(frozen(true)), Some(false)),
+            (Some(CheckRecord::default()), Some(false)),
+            (None, None),
+        ] {
+            let (mut conn, _, record) = claim_fixture();
+            if let Some(check) = &check {
+                send_ledger::put_check(&conn, &record.request_id, check).unwrap();
+            }
+            start_current_send(&mut conn, &record, &topic(true), "fixture-hash", NO_BINDING, || 2, |_| Ok(None), |_, _| ())
+                .unwrap()
+                .unwrap();
+            let kept = send_ledger::get(&conn, &record.request_id).unwrap().check;
+            assert_eq!(kept.map(|check| check.warnings_acked), acked, "{check:?}");
+        }
+    }
+
     #[test]
     fn cancelled_confirmation_cannot_start_producer_at_final_claim() {
         let (mut conn, _, record) = claim_fixture();
@@ -1660,6 +2158,7 @@ mod tests {
             &record,
             &topic(true),
             "fixture-hash",
+            NO_BINDING,
             || 101,
             |_| Ok(None),
             |_, _| producer_calls.set(producer_calls.get() + 1),
@@ -1684,6 +2183,7 @@ mod tests {
             assert!(execute_preflight_error(
                 &row,
                 store::get_produce_policy(&conn, &row.id).unwrap().as_ref(),
+                false,
                 &record,
                 &topic(true)
             )
@@ -1702,6 +2202,7 @@ mod tests {
                 &record,
                 &topic(true),
                 "fixture-hash",
+                NO_BINDING,
                 || 2,
                 |_| panic!("rejected revision must not resolve credentials"),
                 |_, _| producer_calls.set(producer_calls.get() + 1),
@@ -1728,6 +2229,7 @@ mod tests {
             &record,
             &topic(true),
             "fixture-hash",
+            NO_BINDING,
             || 2,
             |_| Ok(None),
             |_, _| producer_calls.set(producer_calls.get() + 1),
@@ -1739,6 +2241,7 @@ mod tests {
             &record,
             &topic(true),
             "fixture-hash",
+            NO_BINDING,
             || 3,
             |_| Ok(None),
             |_, _| producer_calls.set(producer_calls.get() + 1),
@@ -1775,8 +2278,8 @@ mod tests {
         )
         .unwrap();
         store::insert_send_record(&writer, &record).unwrap();
-        // This is the save command's ordering: acquire writer transaction, run
-        // the synthetic credential-store hook, then persist revision and policy.
+        // The save command's writer transaction: it publishes the new revision and
+        // handle reference (staged in the credential store before it) on commit.
         let transaction = writer
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
             .unwrap();
@@ -1796,6 +2299,7 @@ mod tests {
                 &record,
                 &topic(true),
                 "fixture-hash",
+                NO_BINDING,
                 || 2,
                 |_| {
                     assert_eq!(credential.load(Ordering::SeqCst), 2);
@@ -1894,17 +2398,19 @@ mod tests {
             updated_at: 1,
             ..Default::default()
         };
-        let mut record = SendRecordRow::default();
-        record.connection_id = "c1".into();
-        record.config_version = 1;
-        record.allow_rule = Some("namespace:public/default".into());
+        let record = SendRecordRow {
+            connection_id: "c1".into(),
+            config_version: 1,
+            allow_rule: Some("namespace:public/default".into()),
+            ..Default::default()
+        };
 
-        assert!(execute_preflight_error(&row, Some(&policy), &record, &topic).is_none());
+        assert!(execute_preflight_error(&row, Some(&policy), false, &record, &topic).is_none());
 
         let mut read_only = row.clone();
         read_only.read_only = true;
         assert_eq!(
-            execute_preflight_error(&read_only, Some(&policy), &record, &topic)
+            execute_preflight_error(&read_only, Some(&policy), false, &record, &topic)
                 .expect("read-only policy must block")
                 .code,
             "readOnlyBlocked"
@@ -1913,10 +2419,28 @@ mod tests {
         let mut changed_policy = policy.clone();
         changed_policy.namespace_allowlist_json = "[]".into();
         assert_eq!(
-            execute_preflight_error(&row, Some(&changed_policy), &record, &topic)
+            execute_preflight_error(&row, Some(&changed_policy), false, &record, &topic)
                 .expect("changed allowlist must block")
                 .code,
             "targetNotAllowed"
+        );
+
+        // An any-topic connection admits the topic under its own rule, and only that rule.
+        let mut any = record.clone();
+        any.allow_rule = Some(crate::broker::send::ANY_TOPIC_RULE.into());
+        assert!(execute_preflight_error(&row, Some(&changed_policy), true, &any, &topic).is_none());
+        assert_eq!(
+            execute_preflight_error(&row, Some(&changed_policy), false, &any, &topic)
+                .expect("a connection that is not any-topic must block that rule")
+                .code,
+            "targetNotAllowed"
+        );
+        assert_eq!(
+            execute_preflight_error(&read_only, Some(&changed_policy), true, &any, &topic)
+                .expect("read-only still blocks an any-topic connection")
+                .code,
+            "produceCredentialMissing",
+            "an any-topic connection is read-only for want of a send token, and says so"
         );
     }
 
@@ -1973,7 +2497,7 @@ mod tests {
             ],
         ));
 
-        let exists = topic_exists(&test_row(admin_url), &topic(true), None)
+        let exists = topic_exists(&admin(&test_row(admin_url)), &topic(true))
             .await
             .expect("Admin list should be enough to verify an existing topic");
         server.await.expect("server task completes");
@@ -2004,12 +2528,12 @@ mod tests {
             ],
         ));
 
-        let row = test_row(admin_url);
-        let observe_token = None;
-        assert!(topic_exists(&row, &topic(true), observe_token.clone())
+        // One admin client for both, as a prepare builds it.
+        let admin = admin(&test_row(admin_url));
+        assert!(topic_exists(&admin, &topic(true))
             .await
             .expect("Admin topic list should succeed"));
-        verify_raw_payload_schema(&row, &topic(true), observe_token)
+        verify_raw_payload_schema(Ok(&admin), &topic(true))
             .await
             .expect("NONE schema should allow raw payloads");
         server.await.expect("server task completes");
@@ -2030,7 +2554,7 @@ mod tests {
             r#"{"type":"JSON"}"#,
         ));
 
-        let result = verify_raw_payload_schema(&test_row(admin_url), &topic(true), None).await;
+        let result = verify_raw_payload_schema(Ok(&admin(&test_row(admin_url))), &topic(true)).await;
         server.await.expect("server task completes");
         let error = result.expect_err("Schema-producing topics must be rejected");
         assert_eq!(error.code, "unsupported");
@@ -2053,7 +2577,7 @@ mod tests {
             r#"{"reason":"schema not found"}"#,
         ));
 
-        verify_raw_payload_schema(&test_row(admin_url), &topic(true), None)
+        verify_raw_payload_schema(Ok(&admin(&test_row(admin_url))), &topic(true))
             .await
             .expect("a missing schema should allow raw payloads");
         server.await.expect("server task completes");
@@ -2073,7 +2597,7 @@ mod tests {
             ],
         ));
 
-        let exists = topic_exists(&test_row(first_url), &topic(true), None)
+        let exists = topic_exists(&admin(&test_row(first_url)), &topic(true))
             .await
             .expect("empty persistent list should continue with partitioned observation");
         first_server.await.expect("first server task completes");
@@ -2100,7 +2624,7 @@ mod tests {
             ],
         ));
 
-        let exists = topic_exists(&test_row(admin_url), &topic(false), None)
+        let exists = topic_exists(&admin(&test_row(admin_url)), &topic(false))
             .await
             .expect("non-persistent Admin list should verify the topic");
         server.await.expect("server task completes");
@@ -2128,13 +2652,12 @@ mod tests {
         ));
 
         let exists = topic_exists(
-            &test_row(admin_url),
+            &admin(&test_row(admin_url)),
             &SendTopic {
                 topic: "heartbeats".into(),
                 persistent: false,
                 ..topic(false)
             },
-            None,
         )
         .await
         .expect("partitioned non-persistent observation should succeed");
@@ -2173,13 +2696,9 @@ mod tests {
     #[tokio::test]
     async fn prepare_fails_closed_when_the_partitioned_list_fails() {
         let (admin_url, server) = partitioned_list_failure_server().await;
-        let result = verify_topic_listed(
-            &test_row(admin_url),
-            &topic(true),
-            None,
-            VerifyPhase::Prepare,
-        )
-        .await;
+        let result =
+            verify_topic_listed(Ok(&admin(&test_row(admin_url))), &topic(true), VerifyPhase::Prepare)
+                .await;
         server.await.expect("server task completes");
         let error = result.expect_err("a failed partitioned list must block the send");
         assert_eq!(error.code, "topicVerificationFailed");
@@ -2189,13 +2708,9 @@ mod tests {
     #[tokio::test]
     async fn execute_fails_closed_when_the_partitioned_list_fails() {
         let (admin_url, server) = partitioned_list_failure_server().await;
-        let result = verify_topic_listed(
-            &test_row(admin_url),
-            &topic(true),
-            None,
-            VerifyPhase::Execute,
-        )
-        .await;
+        let result =
+            verify_topic_listed(Ok(&admin(&test_row(admin_url))), &topic(true), VerifyPhase::Execute)
+                .await;
         server.await.expect("server task completes");
         let error = result.expect_err("a failed partitioned list must block the send");
         assert_eq!(error.code, "topicVerificationFailed");
@@ -2212,7 +2727,7 @@ mod tests {
         let production = source.split("#[cfg(test)]").next().unwrap();
         let body = |name: &str| {
             let start = production
-                .find(&format!("pub async fn {name}("))
+                .find(&format!("async fn {name}("))
                 .unwrap_or_else(|| panic!("{name} exists"));
             let rest = &production[start..];
             let end = rest[1..]
@@ -2221,8 +2736,8 @@ mod tests {
             &rest[..end]
         };
         for (name, phase) in [
-            ("broker_send_prepare", "VerifyPhase::Prepare"),
-            ("broker_send_execute", "VerifyPhase::Execute"),
+            ("send_prepare_checked", "VerifyPhase::Prepare"),
+            ("send_execute_in", "VerifyPhase::Execute"),
         ] {
             let body = body(name);
             let gate = body
@@ -2240,4 +2755,109 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn a_stopped_or_archived_connection_gives_its_refusal_and_a_sending_one_none() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        assert!(sending_refusal(&conn, "c1").unwrap().is_none());
+        crate::broker::connection_extras::update(&conn, "c1", 1, |extras| {
+            extras.stopped_at = Some(1);
+            Ok(())
+        })
+        .unwrap();
+        let stopped = sending_refusal(&conn, "c1").unwrap().unwrap();
+        assert_eq!(stopped.code, "sendingStopped");
+        assert!(!stopped.may_have_published && !stopped.retryable);
+        crate::broker::connection_extras::update(&conn, "c1", 2, |extras| {
+            extras.archived_at = Some(2);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            sending_refusal(&conn, "c1").unwrap().unwrap().code,
+            "connectionArchived"
+        );
+    }
+
+    /// Stopping refuses every new send at once: both commands read the stop
+    /// before they verify the topic, resolve a token or open a producer.
+    #[test]
+    fn prepare_and_execute_check_the_stop_before_anything_reaches_the_broker() {
+        let source = include_str!("send.rs");
+        let production = source.split("#[cfg(test)]").next().unwrap();
+        for name in ["send_prepare_checked", "send_execute_in"] {
+            let start = production.find(&format!("async fn {name}(")).unwrap();
+            let rest = &production[start..];
+            let end = rest[1..]
+                .find("\n#[tauri::command]")
+                .map_or(rest.len(), |o| o + 1);
+            let body = &rest[..end];
+            let stop = body
+                .find("sending_refusal(")
+                .unwrap_or_else(|| panic!("{name} reads the stop"));
+            for later in ["verify_topic_listed(", "resolve_secret(", "load_pending("] {
+                if let Some(at) = body.find(later) {
+                    assert!(stop < at, "{name}: the stop is read before {later}");
+                }
+            }
+        }
+    }
+
+    /// The frozen sends waiting in memory drop what expired, then the oldest past either cap; the one just frozen
+    /// stays. (The bridge test `prepared_maps_stay_bounded_in_bytes` runs the real caps through prepares.)
+    #[test]
+    fn pending_sends_drop_the_expired_then_the_oldest_past_either_cap() {
+        let entry = |expires_at: i64| {
+            let request = SendPrepareRequest {
+                connection_id: "c1".into(),
+                topic: topic(true),
+                payload: "x".repeat(1000),
+                payload_encoding: PayloadEncoding::Utf8,
+                key: None,
+                key_encoding: send::KeyEncoding::Utf8,
+                properties: vec![],
+                event_time_ms: None,
+            };
+            let prepared = validate_prepare_request(&request).unwrap();
+            PendingPrepared {
+                request,
+                prepared,
+                fingerprint: String::new(),
+                expires_at,
+                binding_digest: NO_BINDING.into(),
+                check: SendCheck::default(),
+            }
+        };
+        let kept = |pending: &HashMap<String, PendingPrepared>| {
+            let mut ids: Vec<String> = pending.keys().cloned().collect();
+            ids.sort();
+            ids
+        };
+        let mut pending: HashMap<String, PendingPrepared> =
+            [("expired", 50), ("old", 200), ("mid", 300), ("new", 400)]
+                .into_iter()
+                .map(|(id, at)| (id.to_string(), entry(at)))
+                .collect();
+        assert_eq!(entry(1).bytes(), 2000, "the text and its bytes");
+        // 5000 bytes hold two of them.
+        bound_pending(&mut pending, "new", 100, 64, 5000);
+        assert_eq!(kept(&pending), ["mid", "new"]);
+        bound_pending(&mut pending, "new", 100, 1, usize::MAX);
+        assert_eq!(kept(&pending), ["new"]);
+        // The one just frozen stays even alone past the byte cap.
+        bound_pending(&mut pending, "new", 100, 64, 10);
+        assert_eq!(kept(&pending), ["new"]);
+    }
 }
+
+#[cfg(test)]
+#[path = "send_keyed_tests.rs"]
+mod keyed;
+
+#[cfg(test)]
+#[path = "send_any_topic_tests.rs"]
+mod any_topic;
+
+#[cfg(test)]
+#[path = "send_token_less_tests.rs"]
+mod token_less;

@@ -32,6 +32,14 @@ export async function loadPackageModule(
     packageName,
   });
 
+  // The packaged app's CSP loads scripts only from its own origin (no blob:), so there the bundle is
+  // imported from the app's package route (package_assets.rs). The read above still gives the errors.
+  if (servedByTauri()) {
+    const mod = await import(/* @vite-ignore */ `${packageRoute(protocol, packageName)}?load=${++loads}`);
+    moduleCache.set(cacheKey, mod);
+    return mod;
+  }
+
   const blob = new Blob([bundleJs], { type: "application/javascript" });
   const url = URL.createObjectURL(blob);
 
@@ -43,6 +51,17 @@ export async function loadPackageModule(
     URL.revokeObjectURL(url);
   }
 }
+
+/** The app's same-origin address for a package bundle; package_assets.rs reads it back. */
+export const packageRoute = (protocol: string, packageName: string): string =>
+  `/__penguin-package/${[protocol, ...packageName.split("/")].map(encodeURIComponent).join("/")}.js`;
+
+/** Served by Tauri's own protocol (the built app), not a dev server or browser harness. */
+export const servedByTauri = (where: Location = window.location): boolean =>
+  where.protocol === "tauri:" || where.hostname === "tauri.localhost";
+
+// A new address per load, so a reinstalled package is not served from the module map.
+let loads = 0;
 
 // discoverServices now lives in @penguin/core. Re-exported here for backward
 // compatibility with existing call sites.

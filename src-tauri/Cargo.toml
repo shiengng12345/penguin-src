@@ -1,10 +1,12 @@
 [package]
 name = "penguin"
-version = "1.16.0"
+version = "2.0.0"
 description = "gRPC/gRPC-Web API Client"
 authors = ["Penguin"]
 edition = "2021"
 default-run = "penguin"
+# A desktop app, never published: cargo deny skips its own license (deny.toml).
+publish = false
 
 [features]
 default = []
@@ -13,9 +15,11 @@ broker-sim = []
 # Explicit fixture builds isolate integration-library and full-App tests from
 # product data without enabling the native measurement report command.
 owned-fixture-db = []
-# Compile the native Phase E report command only into the measurement binary.
-# The normal product binary does not expose this command or its file sink.
-phase-e-native-harness = []
+# Packaged end-to-end tests only (e2e/packaged): the embedded WebDriver server
+# and a keychain file of the run's own. Implies the owned fixture home/DB so a
+# test app never reads or writes the user's data. Never in a product build;
+# e2e/packaged/check-release-bundle.mjs checks the release bundle for it.
+packaged-e2e = ["owned-fixture-db", "dep:tauri-plugin-wdio-webdriver", "dep:security-framework"]
 
 # Phase E release measurement must use one explicit, repeatable profile. Keep
 # the development profile unchanged; these settings apply only to packaged
@@ -47,6 +51,15 @@ tauri-build = { version = "=2.6.3", features = [] }
 # Property tests exercise URL-origin normalization and credential redaction
 # beyond the fixed adversarial examples in broker/security/tests.rs.
 proptest = "1"
+# Request-signing conformance: the SPEC's vectors checked by an independent
+# signer and verifier in the tests (the product signs in the node child).
+hmac = "0.12"
+# The Reader tests' fake broker writes protocol frames itself (already locked through `pulsar`).
+prost = "0.13"
+bytes = "1"
+# A short-lived test CA and leaf made at test time, for TLS tests with verification on: macOS
+# refuses a leaf valid for more than 825 days, so a committed one would expire.
+rcgen = "0.14"
 
 [dependencies]
 # `unstable` unlocks the multi-webview API (Manager::webviews/get_window,
@@ -59,6 +72,8 @@ tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-store = "2"
 tauri-plugin-updater = "2"
+# 强制更新 compares versions as SemVer (already locked through the updater).
+semver = "1"
 tauri-plugin-process = "2"
 # Clipboard writes via WKWebView's navigator.clipboard fail in async
 # code paths because the user-gesture token is consumed by the first
@@ -78,6 +93,10 @@ regex = "1"
 # the offending field instead of just "invalid type: string ... expected u64".
 serde_path_to_error = "0.1"
 sha2 = "0.10"
+# MACs on the AI permission rows (ai_bridge::integrity).
+hmac = "0.12"
+# Wipes signing keys and sidecar stdin payloads from Rust-owned memory.
+zeroize = "1"
 uuid = { version = "1", features = ["v4"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
 toml_edit = "0.25"
@@ -86,6 +105,9 @@ dirs = "6"
 # Use rustls so gRPC-Web requests can negotiate HTTP/2 via ALPN on macOS.
 # Native-tls reached this CDN but failed when the request was pinned to h2.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "http2"] }
+# Already under reqwest (ring provider): Grafana's company root CA is checked and its chain read
+# (`ops::grafana::ca`) with rustls itself.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # The Pulsar crate's `tokio-runtime` uses native-tls. These direct entries are
 # needed by the trusted binary adapter's bounded TLS preflight so a generic
 # Pulsar handshake error can be classified as TLS failure without exposing a
@@ -100,6 +122,8 @@ tokio-native-tls = "0.3"
 url = "2"
 tokio = { version = "1", features = ["full"] }
 base64 = "0.22"
+# SLS request signing (HMAC-SHA1, which SLS requires); already locked under rustls.
+ring = "0.17"
 # Set-Cookie `Expires=` HTTP-date parsing (zero-dep; many servers send only
 # Expires, no Max-Age — without this those cookies never expire in our store).
 httpdate = "1"
@@ -118,6 +142,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 fred = { version = "9", features = ["enable-rustls-ring", "i-memory"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 futures = "0.3"
+# 机器人 › 听 @ 命令: Lark's long connection ("使用长连接接收事件") is a WebSocket carrying protobuf frames
+# (bots::ws). rustls with the webpki roots, as reqwest's; prost is already locked through `pulsar` (frames are derived
+# in code, no protoc at build time).
+tokio-tungstenite = { version = "0.26", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+prost = "0.13"
 # Runtime Manager — async trait objects for the SleepController abstraction.
 async-trait = "0.1"
 
@@ -133,6 +162,13 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # its peek cannot serve as a continuous event stream — see spec V-C1/V-E5.
 # `compression` is off: we only need the plain path for Phase 0.
 pulsar = { version = "6.9", default-features = false, features = ["tokio-runtime"] }
+# The live view's Readers decompress entries themselves, under a cap, through the
+# vendored client's decoder hook: its own codecs (features left off above) read
+# without a limit.
+flate2 = "1"
+lz4_flex = "0.14"
+ruzstd = "0.9"
+snap = "1"
 
 # Already resolved transitively via `pulsar`; promoted to a direct dependency
 # so tests/broker_secure_tls.rs (Stage 0, task 6) can install a logger and
@@ -141,6 +177,8 @@ pulsar = { version = "6.9", default-features = false, features = ["tokio-runtime
 # mismatch, bad token, ...) into one generic io::Error unless you read its
 # log line for the real cause. Not used by the shipped app itself.
 log = { version = "0.4", features = ["std"] }
+tauri-plugin-deep-link = "2"
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 
 # Desktop broker/REST credentials are stored through the platform credential
 # store. Tests inject MockKeychain; there is no plaintext SQLite fallback.
@@ -151,6 +189,10 @@ log = { version = "0.4", features = ["std"] }
 # below are enabled.
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6", default-features = false, features = ["apple-native"] }
+# packaged-e2e only: the embedded WebDriver server (WKWebView) and the run's own
+# keychain file (already locked through keyring's apple-native backend).
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }
+security-framework = { version = "2.11", optional = true }
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-foundation = "0.3"
 objc2-core-graphics = "0.3"

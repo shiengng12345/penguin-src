@@ -423,6 +423,16 @@ async fn client() -> Result<Pulsar<TokioExecutor>, String> {
         .map_err(|e| format!("pulsar client: {e}"))
 }
 
+/// A Reader's own client: the vendored client builds a Reader only on one that cannot create a topic.
+async fn reader_client() -> Result<Pulsar<TokioExecutor>, String> {
+    Pulsar::builder(BROKER, TokioExecutor)
+        .never_create_topics()
+        .with_limits(EVIDENCE_READER_FRAMES)
+        .build()
+        .await
+        .map_err(|e| format!("pulsar reader client: {e}"))
+}
+
 /// V11: a random-named non-durable Reader leaves a durable control
 /// subscription's cursor unchanged and leaves no residual subscription.
 #[tokio::test]
@@ -473,16 +483,17 @@ async fn v11_body(s: &Scratch) -> Result<(), String> {
         return Err(format!("control backlog {backlog_before} != 30"));
     }
     let reader_sub = format!("penguin-reader-{}", uuid::Uuid::new_v4());
-    let mut reader = p
+    let reading = reader_client().await?;
+    let mut reader = reading
         .reader()
         .with_topic(s.topic(name))
         .with_subscription(&reader_sub)
         .with_consumer_name("penguin-p0")
-        .with_options(
+        .with_options(capped_reader(
             ConsumerOptions::default()
                 .with_initial_position(InitialPosition::Earliest)
                 .durable(false),
-        )
+        ))
         .into_reader::<Vec<u8>>()
         .await
         .map_err(|e| e.to_string())?;
@@ -1227,7 +1238,7 @@ async fn produce_tombstones(p: &Pulsar<TokioExecutor>, s: &Scratch, name: &str) 
     .map_err(|_| "tombstone produce timed out".to_string())
     .and_then(|r| r);
     let cli = produce_cli(s, "bin/pulsar-client", name, &["-m", "", "-k", "k-2"]).await;
-    json!({ "vendored": res.as_ref().map(|v| v.clone()).unwrap_or_else(|e| json!({ "error": e })),
+    json!({ "vendored": res.clone().unwrap_or_else(|e| json!({ "error": e })),
             "vendoredOk": res.is_ok(),
             "nullValueSettableInVendored": false,
             "nullValueReason": "vendored pulsar::producer::Message has no null_value field; only an empty payload can be sent",
@@ -2122,4 +2133,35 @@ fn docker_host_offline() {
         docker_host_from(Some(String::new()), Some("/home/b".into())),
         "unix:///home/b/.colima/default/docker.sock"
     );
+}
+
+/// The vendored client builds a Reader only with caps, on a client that cannot create a topic
+/// (its PATCHES.md). Generous for evidence: frames up to 8 MiB.
+const EVIDENCE_READER_FRAMES: pulsar::ConnectionLimits = pulsar::ConnectionLimits {
+    max_partitions: 16,
+    max_frame_bytes: 8 * 1024 * 1024,
+};
+
+fn capped_reader(options: pulsar::ConsumerOptions) -> pulsar::ConsumerOptions {
+    const MIB: usize = 1024 * 1024;
+    pulsar::ConsumerOptions {
+        limits: Some(pulsar::consumer::ReceiveLimits {
+            flow_credit: 16,
+            max_ingress_bytes: 16 * 8 * MIB,
+            max_queue_messages: 64,
+            max_queue_bytes: 8 * MIB,
+            max_batch_messages: 1000,
+            max_decompressed_bytes: 8 * MIB,
+            decoder: std::sync::Arc::new(
+                penguin_lib::broker::adapters::pulsar::decompress::CappedDecoder,
+            ),
+            reconnect: pulsar::consumer::ReconnectPolicy {
+                max_attempts: 0,
+                min_backoff: std::time::Duration::ZERO,
+                max_backoff: std::time::Duration::ZERO,
+                stable_after: std::time::Duration::ZERO,
+            },
+        }),
+        ..options
+    }
 }

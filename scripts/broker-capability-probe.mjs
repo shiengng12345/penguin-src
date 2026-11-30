@@ -7,6 +7,26 @@ import { randomUUID } from "node:crypto";
 // business topics.
 const PREFIX = "broker-probe";
 
+// The local broker holds real business topics, so the namespace the probe
+// writes into has no default: it comes from this env var and must be a
+// `penguin-final-<tag>` scratch namespace (never public/default).
+export const NAMESPACE_ENV = "PENGUIN_TEST_PULSAR_NAMESPACE";
+const SCRATCH_NS_PREFIX = "penguin-final-";
+
+export function liveNamespace(value = process.env[NAMESPACE_ENV]) {
+  const ns = (value ?? "").trim();
+  if (!ns) throw new Error(`${NAMESPACE_ENV} is unset; set it to <tenant>/${SCRATCH_NS_PREFIX}<tag> (never public/default)`);
+  const parts = ns.split("/");
+  const safe = (s) => /^[A-Za-z0-9_-]+$/.test(s);
+  if (parts.length !== 2 || !parts.every(safe)) {
+    throw new Error(`${NAMESPACE_ENV}=${JSON.stringify(ns)} must be <tenant>/<namespace> with safe characters`);
+  }
+  if (!parts[1].startsWith(SCRATCH_NS_PREFIX) || parts[1] === SCRATCH_NS_PREFIX) {
+    throw new Error(`${NAMESPACE_ENV}=${JSON.stringify(ns)} refused: only a scratch namespace named ${SCRATCH_NS_PREFIX}<tag> may be used`);
+  }
+  return ns;
+}
+
 export function createRunScopedPrefix() {
   return `${PREFIX}-${process.pid}-${Date.now()}-${randomUUID()}`;
 }
@@ -68,8 +88,8 @@ async function createOwned(url, label, opts = {}) {
   throw new Error(`${label} was not created by this run (${status}); refusing to claim ownership`);
 }
 
-export async function probe(adminUrl, { runPrefix = createRunScopedPrefix() } = {}) {
-  const ns = "public/default";
+export async function probe(adminUrl, { runPrefix = createRunScopedPrefix(), ns: requestedNs } = {}) {
+  const ns = liveNamespace(requestedNs);
   const findings = {};
   const record = (id, ok, status, detail, extra = {}) => { findings[id] = { id, ok, status, detail, ...extra }; };
 
@@ -164,7 +184,7 @@ export async function probe(adminUrl, { runPrefix = createRunScopedPrefix() } = 
     record("V-B3", noSub.status === 404, noSub.status, "peek requires an existing subscription");
 
     // V-D3 — schema incompatibility surfaces as a 500, and success as 202.
-    const compat = await req(`${adminUrl}/admin/v2/schemas/public/default/${plain}/compatibility`, {
+    const compat = await req(`${adminUrl}/admin/v2/schemas/${ns}/${plain}/compatibility`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ type: "JSON", schema: "{}", properties: {} }),
     });

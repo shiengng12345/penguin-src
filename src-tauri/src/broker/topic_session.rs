@@ -1,8 +1,8 @@
 //! Invariant 9 gate (spec §3, §4.2, §9): a loading read is allowed only for
 //! a topic opened in *this session* through the §4.2 open rule. A session is
 //! process memory only — an app restart empties it — and the webview begins
-//! a new one on every reconnect or connection switch, which ends the older
-//! sessions of that connection. Tabs restored after any of those therefore
+//! a new one on every reconnect or connection switch, which ends the page's
+//! older sessions of that connection (never the AI's: `SessionOwner`). Tabs restored after any of those therefore
 //! hold an unknown or ended session and are refused before any HTTP request
 //! until they are activated through `broker_open_topic` again.
 //!
@@ -16,7 +16,20 @@ use crate::broker::envelope::{BrokerError, BrokerErrorCode};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+/// Who began a session. A new session ends only the same owner's older sessions of the connection, so the AI
+/// never ends the Broker page's (and the page's reconnect never ends the AI's).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SessionOwner {
+    /// The Broker page (`broker_begin_topic_session`).
+    Page,
+    /// The AI's `broker_begin_topic_session`.
+    Ai,
+    /// One AI call's own session (`broker_topic_tail` without a session): ends nothing; the call ends it (`end`).
+    Call,
+}
+
 struct Session {
+    owner: SessionOwner,
     connection_id: String,
     config_version: i64,
     /// Opened full name → what this session knows about it.
@@ -94,15 +107,24 @@ impl TopicSessionRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Starts a session for the connection's current config version and
-    /// ends every other session of that connection.
+    /// Starts a Broker page session for the connection's current config
+    /// version and ends the page's other sessions of that connection.
     pub fn begin(&self, connection_id: &str, config_version: i64) -> String {
+        self.begin_for(SessionOwner::Page, connection_id, config_version)
+    }
+
+    /// Starts a session of `owner`; ends that owner's other sessions of the
+    /// connection (a `Call` session ends none).
+    pub fn begin_for(&self, owner: SessionOwner, connection_id: &str, config_version: i64) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let mut sessions = self.lock();
-        sessions.retain(|_, session| session.connection_id != connection_id);
+        if owner != SessionOwner::Call {
+            sessions.retain(|_, session| session.connection_id != connection_id || session.owner != owner);
+        }
         sessions.insert(
             id.clone(),
             Session {
+                owner,
                 connection_id: connection_id.to_string(),
                 config_version,
                 opened: HashMap::new(),
@@ -213,9 +235,19 @@ impl TopicSessionRegistry {
         }
     }
 
+    /// Ends one session (its opened topics with it).
+    pub fn end(&self, session_id: &str) {
+        self.lock().remove(session_id);
+    }
+
     pub fn end_connection(&self, connection_id: &str) {
         self.lock()
             .retain(|_, session| session.connection_id != connection_id);
+    }
+
+    /// The connection a live session belongs to; `None` once it ended (or never was).
+    pub fn connection_of(&self, session_id: &str) -> Option<String> {
+        self.lock().get(session_id).map(|session| session.connection_id.clone())
     }
 
     pub fn opened(&self, session_id: &str) -> Vec<String> {
@@ -307,6 +339,26 @@ mod tests {
         let error = registry.mark_opened(&first, "c1", 3, T, false).unwrap_err();
         assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
         assert!(error.message.starts_with("Stale topic session"));
+    }
+
+    #[test]
+    fn the_ai_never_ends_the_pages_session_and_a_call_session_ends_nothing() {
+        let registry = TopicSessionRegistry::new();
+        let page = registry.begin("c1", 3);
+        registry.mark_opened(&page, "c1", 3, T, false).unwrap();
+        let ai = registry.begin_for(SessionOwner::Ai, "c1", 3);
+        let call = registry.begin_for(SessionOwner::Call, "c1", 3);
+        assert!(registry.is_opened(&page, "c1", 3, T), "the AI's sessions leave the page's open tab alone");
+        assert!(registry.has_session(&ai, "c1", 3), "a call session ends nothing");
+        registry.end(&call);
+        assert!(!registry.has_session(&call, "c1", 3));
+        let ai_again = registry.begin_for(SessionOwner::Ai, "c1", 3);
+        assert!(!registry.has_session(&ai, "c1", 3), "the AI's new session ends its own older one");
+        assert!(registry.has_session(&ai_again, "c1", 3) && registry.is_opened(&page, "c1", 3, T));
+        let page_again = registry.begin("c1", 3);
+        assert!(!registry.has_session(&page, "c1", 3) && registry.has_session(&ai_again, "c1", 3), "the page's reconnect ends only its own");
+        registry.end_connection("c1");
+        assert!(!registry.has_session(&ai_again, "c1", 3) && !registry.has_session(&page_again, "c1", 3));
     }
 
     #[test]

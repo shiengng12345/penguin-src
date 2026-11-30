@@ -1,0 +1,67 @@
+/* A legacy module (only REST now) inside the workbench
+   frame: everything it inherits is put back to what it had at the app's root, so its inside looks exactly as before.
+   The workbench's own rules all stop at .penguin-legacy (`:not(.penguin-legacy *)`); this covers what inherits. */
+.penguin-legacy {
+  /* Tailwind's defaults for the keys the workbench changes (tokens.css): legacyTheme.test.ts holds these to
+     node_modules/tailwindcss/theme.css. */
+  --font-sans: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: calc(1.25 / 0.875);
+  --text-base: 1rem;
+  --text-base--line-height: calc(1.5 / 1);
+  --text-lg: 1.125rem;
+  --text-lg--line-height: calc(1.75 / 1.125);
+  --text-xl: 1.25rem;
+  --text-xl--line-height: calc(1.75 / 1.25);
+  /* What <html> (Tailwind's preflight) and <body> (index.css) gave every module. */
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  tab-size: 4;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-feature-settings: normal;
+  font-variation-settings: normal;
+  font-synthesis: initial;
+  text-rendering: auto;
+  -webkit-tap-highlight-color: transparent;
+  /* The frame sets its own color-scheme; Penguin never set one, so native controls keep the UA default. */
+  color-scheme: normal;
+  color: var(--color-foreground);
+  background-color: var(--color-background);
+}
+
+/* Penguin's dark palette is its :root default (index.css @theme): a dark workbench container and a dark legacy module
+   state it again, so neither depends on what <html> carries. The other themes have their own [data-theme] rule in
+   index.css, which matches the container's and the wrapper's data-theme directly. legacyTheme.test.ts holds these to
+   index.css. */
+.pg-workbench[data-theme="dark"],
+.penguin-legacy[data-theme="dark"] {
+  --color-background: oklch(0.145 0 0);
+  --color-foreground: oklch(0.985 0 0);
+  --color-card: oklch(0.17 0 0);
+  --color-card-foreground: oklch(0.985 0 0);
+  --color-popover: oklch(0.17 0 0);
+  --color-popover-foreground: oklch(0.985 0 0);
+  --color-primary: oklch(0.7 0.15 220);
+  --color-primary-foreground: oklch(0.145 0 0);
+  --color-secondary: oklch(0.25 0 0);
+  --color-secondary-foreground: oklch(0.985 0 0);
+  --color-muted: oklch(0.25 0 0);
+  --color-muted-foreground: oklch(0.65 0 0);
+  --color-accent: oklch(0.25 0 0);
+  --color-accent-foreground: oklch(0.985 0 0);
+  --color-destructive: oklch(0.55 0.2 27);
+  --color-destructive-foreground: oklch(0.985 0 0);
+  --color-border: oklch(0.3 0 0);
+  --color-input: oklch(0.3 0 0);
+  --color-ring: oklch(0.7 0.15 220);
+  --color-success: oklch(0.7 0.2 145);
+  --color-warning: oklch(0.75 0.15 85);
+  /* Dark editors use the fallbacks baked into json-editor.tsx and codeEditorBase.ts: Penguin's old dark JSON colours. */
+  --syntax-property: initial;
+  --syntax-string: initial;
+  --syntax-number: initial;
+  --syntax-bool: initial;
+  --syntax-null: initial;
+  --syntax-punct: initial;
+}

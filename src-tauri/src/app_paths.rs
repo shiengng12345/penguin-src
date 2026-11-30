@@ -7,18 +7,6 @@ use std::path::PathBuf;
 mod owned_child;
 pub(crate) use owned_child::child_command;
 
-#[path = "owned_lark.rs"]
-mod owned_lark;
-
-#[tauri::command]
-pub(crate) async fn owned_lark_command(
-    operation: owned_lark::Operation,
-    url: String,
-    markdown: Option<String>,
-) -> Result<owned_lark::Output, String> {
-    owned_lark::run(operation, url, markdown).await
-}
-
 #[tauri::command]
 pub(crate) fn application_child_context(
     cwd: Option<String>,
@@ -28,20 +16,19 @@ pub(crate) fn application_child_context(
 
 #[cfg(all(
     unix,
-    any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+    any(feature = "owned-fixture-db", test)
 ))]
 #[path = "owned_home_io.rs"]
 pub(crate) mod owned_io;
 
 pub(crate) fn uses_owned_home() -> bool {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     {
         cfg!(any(
-            feature = "phase-e-native-harness",
             feature = "owned-fixture-db"
         )) || std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT").is_some()
     }
-    #[cfg(not(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(not(any(feature = "owned-fixture-db", test)))]
     {
         false
     }
@@ -90,33 +77,81 @@ pub(crate) fn checked_launcher_wrapper(home: &std::path::Path, kind: LauncherKin
 }
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if uses_owned_home() {
         return owned_home_from_environment().ok();
     }
-    dirs::home_dir()
+    #[cfg(test)]
+    return Some(test_home());
+    #[cfg(not(test))]
+    return dirs::home_dir();
+}
+
+/// Test builds never see the real home: every `~/.penguin` helper resolves under a temp folder. A test that points
+/// `HOME` somewhere else (its own fixture) keeps it; the real home is swapped for a per-process temp folder.
+#[cfg(test)]
+pub(crate) fn test_home() -> PathBuf {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        if home.is_absolute() && real_home().is_some_and(|real| !home.starts_with(real)) {
+            return home;
+        }
+    }
+    static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    HOME.get_or_init(|| {
+        let home = std::env::temp_dir().join(format!("penguin-test-home-{}", std::process::id()));
+        assert_not_real_penguin(&home);
+        std::fs::create_dir_all(&home).expect("create the per-process test home");
+        home
+    })
+    .clone()
+}
+
+/// The owner's home from the password database, so changing `HOME` cannot hide it.
+#[cfg(test)]
+pub(crate) fn real_home() -> Option<PathBuf> {
+    #[cfg(unix)]
+    return unsafe {
+        let pw = libc::getpwuid(libc::geteuid());
+        (!pw.is_null() && !(*pw).pw_dir.is_null())
+            .then(|| PathBuf::from(std::ffi::CStr::from_ptr((*pw).pw_dir).to_string_lossy().into_owned()))
+    };
+    #[cfg(not(unix))]
+    return dirs::home_dir();
+}
+
+/// Panics if a test build is about to touch the owner's real `~/.penguin`.
+#[cfg(test)]
+pub(crate) fn assert_not_real_penguin(path: &std::path::Path) {
+    let home = real_home().expect("test builds must be able to find the real home to stay out of it");
+    let real = home.join(".penguin");
+    let canonical = std::fs::canonicalize(&real).unwrap_or_else(|_| real.clone());
+    assert!(
+        !path.starts_with(&real) && !path.starts_with(&canonical) && path != home,
+        "test build tried to use the real ~/.penguin: {}",
+        path.display()
+    );
 }
 
 // Startup writers share the held-home boundary in owned mode. Ordinary paths
 // retain the existing filesystem behavior.
 pub(crate) fn create_directory(path: &std::path::Path) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if uses_owned_home() { let io = owned_io::OwnedHomeIo::from_environment()?; return io.ensure_path_directory(path); }
     std::fs::create_dir_all(path).map_err(|e| e.to_string())
 }
 pub(crate) fn read_text(path: &std::path::Path) -> Result<Option<String>, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if uses_owned_home() { let io = owned_io::OwnedHomeIo::from_environment()?; return io.read_text(&io.relative(path)?); }
     match std::fs::read_to_string(path) { Ok(value) => Ok(Some(value)), Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None), Err(error) => Err(error.to_string()) }
 }
 pub(crate) fn write_owned_text(path: &std::path::Path, text: &str) -> Result<bool, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if uses_owned_home() { let io = owned_io::OwnedHomeIo::from_environment()?; io.atomic_write(&io.relative(path)?, text.as_bytes())?; return Ok(true); }
     let _ = (path, text);
     Ok(false)
 }
 pub(crate) fn executable_owned(path: &std::path::Path) -> Result<bool, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if uses_owned_home() { let io = owned_io::OwnedHomeIo::from_environment()?; io.executable(&io.relative(path)?)?; return Ok(true); }
     let _ = path;
     Ok(false)
@@ -125,19 +160,22 @@ pub(crate) fn executable_owned(path: &std::path::Path) -> Result<bool, String> {
 // Some existing CLI routes require HOME specifically, rather than dirs'
 // platform fallback. Preserve that distinction in production builds.
 pub(crate) fn home_environment() -> Option<std::ffi::OsString> {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if uses_owned_home() {
         return owned_home_from_environment()
             .ok()
             .map(PathBuf::into_os_string);
     }
-    std::env::var_os("HOME")
+    #[cfg(test)]
+    return Some(test_home().into_os_string());
+    #[cfg(not(test))]
+    return std::env::var_os("HOME");
 }
 
 // Keep production services unchanged. Owned builds still use the real secure
 // store, but can only address services derived from their checked run root.
 pub(crate) fn keychain_service(service: &str) -> Result<String, String> {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if uses_owned_home() {
         let root = std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT")
             .map(PathBuf::from)
@@ -147,7 +185,7 @@ pub(crate) fn keychain_service(service: &str) -> Result<String, String> {
     Ok(service.to_string())
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn owned_keychain_service_at(
     root: &std::path::Path,
     service: &str,
@@ -175,14 +213,14 @@ pub(crate) fn owned_keychain_service_at(
     ))
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn owned_configuration_response(
     value: Result<Option<String>, String>,
 ) -> Result<String, String> {
     value.map(|content| content.unwrap_or_else(|| "{}".to_string()))
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 fn owned_home_from_environment() -> Result<PathBuf, String> {
     let root = std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT")
         .map(PathBuf::from)
@@ -190,7 +228,7 @@ fn owned_home_from_environment() -> Result<PathBuf, String> {
     owned_home_at(&root)
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn owned_home_at(root: &std::path::Path) -> Result<PathBuf, String> {
     let database = crate::db::owned_fixture_db_path_from_root(root.to_path_buf())?;
     let root = database.parent().ok_or("fixture database has no parent")?;
@@ -257,7 +295,7 @@ pub(crate) fn configuration_candidates(
     paths
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn read_owned_configuration() -> Result<Option<String>, String> {
     let root = std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT")
         .map(PathBuf::from)
@@ -265,7 +303,7 @@ pub(crate) fn read_owned_configuration() -> Result<Option<String>, String> {
     read_owned_configuration_at(&root)
 }
 
-#[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+#[cfg(any(feature = "owned-fixture-db", test))]
 pub(crate) fn read_owned_configuration_at(
     root: &std::path::Path,
 ) -> Result<Option<String>, String> {
@@ -328,7 +366,7 @@ pub(crate) fn read_owned_configuration_at(
 
 #[cfg(all(
     unix,
-    any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+    any(feature = "owned-fixture-db", test)
 ))]
 mod owned_unix {
     use std::fs::{File, Metadata, OpenOptions};

@@ -10,8 +10,10 @@ pub(super) enum MigrationCheckpoint {
     AfterRename,
 }
 
+type MigrationCallback = Box<dyn FnMut(MigrationCheckpoint)>;
+
 thread_local! {
-    static MIGRATION_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(MigrationCheckpoint)>>> =
+    static MIGRATION_HOOK: std::cell::RefCell<Option<MigrationCallback>> =
         std::cell::RefCell::new(None);
 }
 

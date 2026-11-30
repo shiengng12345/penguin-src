@@ -116,7 +116,6 @@ test("Tauri release resources include MCP code without duplicating its native ru
   // MCP code is merged under the CLI runtime during first-run activation, so
   // the app must ship its dist tree but not a second Node + node_modules copy.
   for (const marker of [
-    "../.penguin.config.json",
     "../packages/mcp/bundle/package.json",
     "../packages/mcp/bundle/dist/**/*",
   ]) {

@@ -173,8 +173,9 @@ pub async fn build_topic_workspace(
         Some(_) => {}
     }
     // A partitioned topic's lists (non-loading) come first: with no partition
-    // listed, `partitioned-stats` would load the deleted partitions again
-    // (Phase 0 V6c), so it is never sent then.
+    // listed, `partitioned-stats` answers 200 with all-zero counters (Phase 0
+    // V6b), which would pass as a healthy, checked topic, so it is never sent
+    // then.
     let listed_partitions = if gate.partitioned {
         match find_topic_with_partitions(admin, &gate.topic).await {
             Ok((existence, _)) if !existence.exists => {

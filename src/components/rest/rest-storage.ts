@@ -1,16 +1,9 @@
-// Sprint 10 Phase 10A — REST module FE-side persistence.
-//
-// Phase 10A uses app_kv-backed JSON blobs keyed by project so we can ship
-// the UI shell + iterate fast. Phase 10B+ swaps to dedicated SQLite tables
-// + Tauri commands (rest_collections / rest_requests / etc. — backend
-// tables already exist in db.rs from T10A.1).
-//
-// Migration from blob → table happens at first-time entry to REST module
-// (DEC #198 — idempotent copy migration with version flag).
+// REST module persistence. The items live in Penguin's SQLite (src-tauri/src/rest_store), shared with
+// the AI's REST tools; ./rest-store keeps the page's synchronous copy and writes changes through. The
+// lists the page kept in app_kv before are copied in by Rust once, after a backup (rest_store::migrate).
 
-import { invoke } from "@tauri-apps/api/core";
-import { logger } from "@/lib/logger";
 import { getPersistedValue, setPersistedValue } from "@/lib/app-persistence";
+import { storeList, storeSave, type RestStoreKind } from "./rest-store";
 import type {
   RestCollection,
   RestEnvVar,
@@ -19,14 +12,12 @@ import type {
   RestRequestRecord,
 } from "./rest-types";
 
-const LOG_SCOPE = "rest-storage";
-
 const KEYS = {
-  projects: "penguin-rest-projects",
-  environments: "penguin-rest-environments",
-  collections: "penguin-rest-collections",
-  requests: "penguin-rest-requests",
-  envVars: "penguin-rest-env-vars",
+  projects: "projects",
+  environments: "environments",
+  collections: "collections",
+  requests: "requests",
+  envVars: "variables",
   migrationVersion: "penguin-rest-migration-version",
 } as const;
 
@@ -34,21 +25,12 @@ function newId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function loadList<T>(key: string): T[] {
-  const raw = getPersistedValue(key);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed as T[];
-  } catch (error) {
-    logger.warn(LOG_SCOPE, `loadList — invalid JSON for ${key}`, { error: String(error) });
-    return [];
-  }
+function loadList<T>(kind: RestStoreKind): T[] {
+  return storeList<T>(kind);
 }
 
-function saveList<T>(key: string, items: T[]): void {
-  setPersistedValue(key, JSON.stringify(items));
+function saveList<T extends { id: string }>(kind: RestStoreKind, items: T[]): void {
+  storeSave(kind, items);
 }
 
 // ---- Projects ----
@@ -102,16 +84,8 @@ export function deleteProject(payload: { id: string }): RestProject[] {
     (v) => !deletedEnvIds.has(v.scopeId) && !deletedCollectionIds.has(v.scopeId),
   );
   saveList(KEYS.envVars, envVars);
-  for (const collectionId of deletedCollectionIds) {
-    clearCollectionCookies(collectionId);
-  }
+  // Their cookies go in Rust, with the collections (rest_store::delete).
   return projects;
-}
-
-// Best-effort SQLite cookie cleanup — cookies are keyed by collection in the
-// backend store and nothing else deletes them when a collection goes away.
-function clearCollectionCookies(collectionId: string): void {
-  void invoke("rest_clear_cookies", { payload: { collectionId } }).catch(() => {});
 }
 
 // ---- Environments ----
@@ -194,10 +168,9 @@ export function deleteCollection(payload: { id: string }): RestCollection[] {
   saveList(KEYS.collections, collections);
   const requests = loadRequests().filter((r) => r.collectionId !== payload.id);
   saveList(KEYS.requests, requests);
-  // Collection-scoped vars + backend cookie rows die with the collection.
+  // Collection-scoped vars die with the collection; its cookie rows go in Rust (rest_store::delete).
   const envVars = loadEnvVars().filter((v) => v.scopeId !== payload.id);
   saveList(KEYS.envVars, envVars);
-  clearCollectionCookies(payload.id);
   return collections;
 }
 
@@ -212,7 +185,8 @@ export function createRequest(payload: { collectionId: string; name: string }): 
   const record: RestRequestRecord = {
     id: newId("req"),
     collectionId: payload.collectionId,
-    name: payload.name.trim() || "New Request",
+    // No name yet: the page shows its path (and 未命名) until one is given.
+    name: payload.name.trim(),
     method: "GET",
     url: "",
     headers: [],
@@ -276,4 +250,95 @@ export function getMigrationVersion(): number {
 
 export function setMigrationVersion(v: number): void {
   setPersistedValue(KEYS.migrationVersion, String(v));
+}
+
+// ---- Sites (Settings › 站点与环境) ----
+// A REST environment belongs to a site × environment by its name and its `site` (one without a site belongs to no
+// site and stays the REST module's own). Settings reads and edits a project's plain variables there; a secret variable
+// stays in the keychain and is only counted.
+
+export type SitedRestEnvironment = RestEnvironment & { site?: string };
+
+const sameName = (a: string | undefined, b: string | undefined): boolean =>
+  (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
+
+const restSiteOf = (env: SitedRestEnvironment): string => env.site?.trim() ?? "";
+
+/** The REST environment of one project for a site × environment, if the project has one. */
+export function restEnvironmentFor(
+  projectId: string,
+  site: string,
+  env: string,
+): SitedRestEnvironment | undefined {
+  return (loadEnvironments() as SitedRestEnvironment[]).find(
+    (one) => one.projectId === projectId && sameName(one.name, env) && restSiteOf(one) !== "" && sameName(restSiteOf(one), site),
+  );
+}
+
+export interface RestSiteVariables {
+  project: RestProject;
+  environment: SitedRestEnvironment | undefined;
+  /** Plain variables, as stored. */
+  variables: Array<{ key: string; value: string }>;
+  /** Secret variables: counted, never read here. */
+  secretCount: number;
+  /** Their names only. */
+  secretKeys: string[];
+  /** Their names with the handle a page that shows the value resolves it by (Settings › 站点与环境). */
+  secrets: Array<{ key: string; handleId: string | null }>;
+}
+
+/** Every REST project's variables for a site × environment, in project order. */
+export function restVariablesFor(site: string, env: string): RestSiteVariables[] {
+  const vars = loadEnvVars();
+  return loadProjects().map((project) => {
+    const environment = restEnvironmentFor(project.id, site, env);
+    const own = environment ? vars.filter((v) => v.scope === "env" && v.scopeId === environment.id) : [];
+    return {
+      project,
+      environment,
+      variables: own.filter((v) => !v.isSecret).map((v) => ({ key: v.key, value: v.value ?? "" })),
+      secretCount: own.filter((v) => v.isSecret).length,
+      secretKeys: own.filter((v) => v.isSecret).map((v) => v.key),
+      secrets: own.filter((v) => v.isSecret).map((v) => ({ key: v.key, handleId: v.secretHandleId ?? null })),
+    };
+  });
+}
+
+/**
+ * Saves a project's plain variables for a site × environment (the environment is made when the project has none
+ * there). Secret variables are left exactly as they are; a plain key that collides with a secret one is refused.
+ */
+export function saveRestVariables(
+  projectId: string,
+  site: string,
+  env: string,
+  next: ReadonlyArray<{ key: string; value: string }>,
+): void {
+  if (!loadProjects().some((p) => p.id === projectId)) throw new Error("REST project not found");
+  let environment = restEnvironmentFor(projectId, site, env);
+  if (!environment) {
+    environment = { ...createEnvironment({ projectId, name: env }), site };
+    saveList(KEYS.environments, (loadEnvironments() as SitedRestEnvironment[]).map((e) => (e.id === environment!.id ? environment! : e)));
+  }
+  const envId = environment.id;
+  const all = loadEnvVars();
+  const secrets = all.filter((v) => v.scope === "env" && v.scopeId === envId && v.isSecret);
+  const cleaned = next.map((v) => ({ key: v.key.trim(), value: v.value })).filter((v) => v.key !== "");
+  const keys = new Set<string>();
+  for (const v of cleaned) {
+    const k = v.key.toLowerCase();
+    if (keys.has(k)) throw new Error(`Duplicate variable ${v.key}`);
+    if (secrets.some((s) => s.key.toLowerCase() === k)) throw new Error(`${v.key} is a secret variable`);
+    keys.add(k);
+  }
+  const plainBefore = all.filter((v) => v.scope === "env" && v.scopeId === envId && !v.isSecret);
+  const now = Date.now();
+  const plain: RestEnvVar[] = cleaned.map((v) => {
+    const before = plainBefore.find((b) => b.key.toLowerCase() === v.key.toLowerCase());
+    return before
+      ? { ...before, key: v.key, value: v.value, updatedAt: before.value === v.value && before.key === v.key ? before.updatedAt : now }
+      : { id: newId("var"), scope: "env", scopeId: envId, key: v.key, value: v.value, isSecret: false, secretHandleId: null, updatedAt: now };
+  });
+  saveList(KEYS.envVars, [...all.filter((v) => !(v.scope === "env" && v.scopeId === envId && !v.isSecret)), ...plain]);
 }

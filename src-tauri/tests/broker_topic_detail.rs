@@ -33,18 +33,22 @@ use penguin_lib::broker::internal_stats::parse_internal_stats;
 use penguin_lib::broker::stats::parse_topic_stats;
 use penguin_lib::broker::store;
 
+mod pulsar_ns;
+use pulsar_ns::live_ns;
+
 const ADMIN: &str = "http://localhost:8080";
 static FIXTURE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn fixture_topic() -> TopicRef {
+    let ns = live_ns();
     let sequence = FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .expect("system clock must be after the Unix epoch")
         .as_nanos();
     TopicRef {
-        tenant: "public".into(),
-        namespace: "default".into(),
+        tenant: ns.tenant,
+        namespace: ns.name,
         topic: format!(
             "broker-phase-a-detail-{}-{nonce}-{sequence}",
             std::process::id()
@@ -56,15 +60,14 @@ fn fixture_topic() -> TopicRef {
 async fn create_fixture() -> TopicRef {
     let topic = fixture_topic();
     let short = &topic.topic;
+    let ns = format!("{}/{}", topic.tenant, topic.namespace);
     let subscription = format!(
         "detail-sub-{}",
         FIXTURE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     );
     let http = reqwest::Client::new();
     let created = http
-        .put(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{short}"
-        ))
+        .put(format!("{ADMIN}/admin/v2/persistent/{ns}/{short}"))
         .send()
         .await
         .expect("fixture topic create request");
@@ -76,7 +79,7 @@ async fn create_fixture() -> TopicRef {
 
     let subscribed = http
         .put(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{short}/subscription/{subscription}"
+            "{ADMIN}/admin/v2/persistent/{ns}/{short}/subscription/{subscription}"
         ))
         .header("Content-Type", "application/json")
         .body(r#"{"ledgerId":-1,"entryId":-1}"#)
@@ -93,10 +96,11 @@ async fn create_fixture() -> TopicRef {
 
 async fn cleanup_fixture(topic: &TopicRef) {
     let short = &topic.topic;
+    let ns = format!("{}/{}", topic.tenant, topic.namespace);
     let http = reqwest::Client::new();
     let subscriptions: Vec<String> = http
         .get(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{short}/subscriptions"
+            "{ADMIN}/admin/v2/persistent/{ns}/{short}/subscriptions"
         ))
         .send()
         .await
@@ -107,7 +111,7 @@ async fn cleanup_fixture(topic: &TopicRef) {
     for subscription in subscriptions {
         let deleted = http
             .delete(format!(
-                "{ADMIN}/admin/v2/persistent/public/default/{short}/subscription/{subscription}"
+                "{ADMIN}/admin/v2/persistent/{ns}/{short}/subscription/{subscription}"
             ))
             .send()
             .await
@@ -119,9 +123,7 @@ async fn cleanup_fixture(topic: &TopicRef) {
         );
     }
     let deleted = http
-        .delete(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{short}"
-        ))
+        .delete(format!("{ADMIN}/admin/v2/persistent/{ns}/{short}"))
         .send()
         .await
         .expect("fixture topic delete request");
@@ -131,7 +133,7 @@ async fn cleanup_fixture(topic: &TopicRef) {
         deleted.status()
     );
     let topics: Vec<String> = http
-        .get(format!("{ADMIN}/admin/v2/persistent/public/default"))
+        .get(format!("{ADMIN}/admin/v2/persistent/{ns}"))
         .send()
         .await
         .expect("fixture topic residue request")
@@ -308,9 +310,10 @@ async fn build_topic_detail_wires_stats_internal_and_anomalies_for_a_run_scoped_
 /// a nonexistent persistent topic's stats.
 #[tokio::test]
 async fn build_topic_detail_on_a_nonexistent_topic_is_a_clean_error() {
+    let ns = live_ns();
     let topic_ref = TopicRef {
-        tenant: "public".into(),
-        namespace: "default".into(),
+        tenant: ns.tenant,
+        namespace: ns.name,
         topic: "broker-probe-topic-detail-does-not-exist".into(),
         persistent: true,
     };
@@ -353,6 +356,7 @@ fn open_scratch(path: &std::path::Path) -> rusqlite::Connection {
 }
 
 fn seed_connection(conn: &rusqlite::Connection, id: &str) {
+    let ns = live_ns();
     let row = store::ConnectionRow {
         id: id.into(),
         kind: "pulsar".into(),
@@ -364,8 +368,8 @@ fn seed_connection(conn: &rusqlite::Connection, id: &str) {
         broker_url: "pulsar://localhost:6650".into(),
         auth_type: "none".into(),
         secret_handle_id: None,
-        default_tenant: "public".into(),
-        default_namespace: "default".into(),
+        default_tenant: ns.tenant,
+        default_namespace: ns.name,
         read_only: true,
         tls_verify: true,
         tls_ca_path: None,
@@ -450,7 +454,7 @@ async fn topic_detail_never_writes_a_cache_row() {
 /// data of any kind.
 #[tokio::test]
 async fn overview_only_ever_caches_the_topic_list_never_stats() {
-    if reqwest::get(format!("{ADMIN}/admin/v2/persistent/public/default"))
+    if reqwest::get(format!("{ADMIN}/admin/v2/tenants"))
         .await
         .is_err()
     {

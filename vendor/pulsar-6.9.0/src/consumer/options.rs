@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    consumer::initial_position::InitialPosition,
+    consumer::{initial_position::InitialPosition, limits::ReceiveLimits},
     message::proto::{MessageIdData, Schema},
 };
 
@@ -33,6 +33,8 @@ pub struct ConsumerOptions {
     /// }
     /// ```
     pub initial_position: InitialPosition,
+    /// Penguin patch: a Reader's caps. `None` is a `Consumer` behaving as upstream.
+    pub limits: Option<ReceiveLimits>,
 }
 
 impl ConsumerOptions {

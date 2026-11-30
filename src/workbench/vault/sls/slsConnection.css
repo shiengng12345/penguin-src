@@ -1,0 +1,104 @@
+/* The SLS connection page as the owner's mock draws it (docs/upgrade/sls-connection-mock-2026-11-30.html): a moving
+   scene, the two ways as illustrated tiles, the detail card, the log address. Colours are the layered theme's tokens,
+   so every theme (dark too) reads it; reduced motion keeps every state and drops the movement. Scoped under .pg-slsc. */
+.pg-slsc {
+  --slsc-blue: var(--pg-ly-info); --slsc-blue-soft: var(--pg-ly-info-soft);
+  --slsc-ok: var(--color-success); --slsc-gold: var(--pg-ly-gold);
+  --slsc-sheet: var(--pg-ly-sheet); --slsc-line: var(--pg-ly-line); --slsc-ink: var(--color-foreground); --slsc-sub: var(--color-muted-foreground);
+  display: flex; flex-direction: column; gap: 12px;
+}
+.pg-slsc-scene {
+  position: relative; overflow: hidden; border: 1px solid var(--slsc-line); border-radius: var(--radius-card); padding: 22px 22px 18px;
+  background: linear-gradient(160deg, color-mix(in oklab, var(--slsc-blue) 9%, var(--slsc-sheet)), var(--slsc-sheet) 55%, color-mix(in oklab, var(--color-primary) 9%, var(--slsc-sheet)));
+  box-shadow: var(--pg-ly-shadow);
+}
+.pg-slsc-scene svg.pg-slsc-flow { display: block; width: 100%; height: auto; max-height: 180px; margin-top: 6px; }
+.pg-slsc-scene .ink { fill: var(--slsc-ink); }
+.pg-slsc-scene .sub { fill: var(--slsc-sub); }
+.pg-slsc-scene .card { fill: var(--slsc-sheet); stroke: var(--slsc-line); }
+.pg-slsc .blue { fill: var(--slsc-blue); } .pg-slsc .blue-line { stroke: var(--slsc-blue); }
+.pg-slsc .blue-soft { fill: var(--slsc-blue-soft); }
+.pg-slsc .ok { fill: var(--slsc-ok); } .pg-slsc .ok-line { stroke: var(--slsc-ok); }
+.pg-slsc .gold-line { stroke: var(--slsc-gold); }
+.pg-slsc .white { fill: #fff; } .pg-slsc .white-line { stroke: #fff; }
+.pg-slsc .bar-bad { fill: var(--pg-ly-log-bar-bad); } .pg-slsc .bar-warn { fill: var(--pg-ly-log-bar-warn); }
+.pg-slsc .off { fill: var(--slsc-line); }
+.pg-slsc-dash { stroke-dasharray: 6 8; }
+.pg-slsc-dash[data-off] { stroke: var(--slsc-line); }
+
+.pg-slsc-label { font-size: 11.5px; font-weight: 650; letter-spacing: .06em; color: var(--slsc-sub); margin: 10px 4px -2px; }
+.pg-slsc-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pg-slsc-tile {
+  position: relative; display: flex; align-items: center; gap: 12px; padding: 16px 40px 16px 16px; text-align: left; cursor: pointer;
+  border: 1.5px solid var(--slsc-line); border-radius: var(--radius-card); background: var(--slsc-sheet);
+}
+.pg-slsc-tile[aria-checked="true"] {
+  border-color: var(--color-primary); background: linear-gradient(180deg, var(--pg-ly-accent-soft), var(--slsc-sheet));
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.pg-slsc-tile .art { flex: none; filter: drop-shadow(0 4px 8px rgb(0 0 0 / 8%)); }
+.pg-slsc-tile .art .key-ring { fill: var(--pg-ly-well); }
+.pg-slsc-rec { position: absolute; top: 12px; right: 12px; border-radius: var(--radius-round); padding: 1px 8px; font-size: 11px; font-weight: 700; color: var(--color-primary-foreground); background: var(--color-primary); }
+.pg-slsc-radio { position: absolute; bottom: 14px; right: 14px; width: 18px; height: 18px; border-radius: var(--radius-round); border: 2px solid var(--slsc-line); }
+.pg-slsc-tile[aria-checked="true"] .pg-slsc-radio { border: 5px solid var(--color-primary); }
+
+.pg-slsc-card { overflow: hidden; border: 1px solid var(--slsc-line); border-radius: var(--radius-card); background: var(--slsc-sheet); box-shadow: var(--pg-ly-shadow); }
+.pg-slsc-kv { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pg-slsc-kv > div { min-width: 0; padding: 16px 18px; border-right: 1px solid var(--slsc-line); }
+.pg-slsc-kv > div:last-child { border-right: 0; }
+.pg-slsc-k { font-size: 11.5px; font-weight: 650; letter-spacing: .04em; color: var(--slsc-sub); }
+.pg-slsc-v { margin-top: 4px; font-size: 15px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-slsc-s { font-size: 12px; color: var(--slsc-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pg-slsc-ring { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.pg-slsc-ring svg { width: 38px; height: 38px; flex: none; transform: rotate(-90deg); }
+.pg-slsc-ring .track { stroke: var(--pg-ly-well); }
+.pg-slsc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--slsc-line); background: var(--pg-ly-well); }
+.pg-slsc-warn { margin: 4px 0 0; border-radius: var(--radius-card); padding: 10px 12px; font-size: 12.5px; background: var(--pg-ly-warn-soft); color: var(--pg-ly-warn-ink); }
+.pg-slsc-addr { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 50px; padding: 8px 16px; border: 1px solid var(--slsc-line); border-radius: var(--radius-card); background: var(--slsc-sheet); font-size: 13px; }
+.pg-slsc-addr .k { width: 70px; flex: none; font-size: 11.5px; font-weight: 650; letter-spacing: .04em; color: var(--slsc-sub); }
+
+@media (max-width: 767px) {
+  .pg-slsc-tiles { grid-template-columns: 1fr; }
+  .pg-slsc-scene { padding: 16px 14px 12px; }
+}
+@media (max-width: 560px) {
+  .pg-slsc-kv { grid-template-columns: 1fr; }
+  .pg-slsc-kv > div { border-right: 0; border-bottom: 1px solid var(--slsc-line); }
+  .pg-slsc-kv > div:last-child { border-bottom: 0; }
+}
+
+@keyframes pg-slsc-dash { to { stroke-dashoffset: -28; } }
+@keyframes pg-slsc-pkt { 0% { transform: translateX(0); opacity: 0; } 10% { opacity: 1; } 90% { opacity: 1; } 100% { transform: translateX(var(--d)); opacity: 0; } }
+@keyframes pg-slsc-bob { 50% { transform: translateY(-5px); } }
+@keyframes pg-slsc-spark { 50% { transform: scale(1.25); opacity: .6; } }
+@keyframes pg-slsc-rise { from { transform: translateY(16px) scale(.97); opacity: .001; } }
+@keyframes pg-slsc-pop { 0% { transform: scale(.5); } 60% { transform: scale(1.2); } }
+@keyframes pg-slsc-wig { 0%, 90%, 100% { transform: rotate(0); } 93% { transform: rotate(-8deg); } 96% { transform: rotate(8deg); } }
+@keyframes pg-slsc-sweep { from { stroke-dashoffset: 94.2; } }
+@keyframes pg-slsc-swing { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes pg-slsc-shine { 50% { transform: scale(1.12); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pg-slsc-dash:not([data-off]) { animation: pg-slsc-dash 1.2s linear infinite; }
+  .pg-slsc-pkt { opacity: 0; animation: pg-slsc-pkt 2.4s ease-in-out infinite; }
+  .pg-slsc-bob { animation: pg-slsc-bob 2.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  .pg-slsc-spark { animation: pg-slsc-spark 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+  /* The page arrives card by card. */
+  .pg-slsc > * { animation: pg-slsc-rise .6s cubic-bezier(.2, 1.35, .4, 1) both; }
+  .pg-slsc > :nth-child(2) { animation-delay: .08s; } .pg-slsc > :nth-child(3) { animation-delay: .16s; }
+  .pg-slsc > :nth-child(4) { animation-delay: .24s; } .pg-slsc > :nth-child(5) { animation-delay: .32s; }
+  .pg-slsc > :nth-child(6) { animation-delay: .4s; }
+  .pg-slsc-tile { transition: transform .25s var(--pg-motion-spring), border-color .2s, box-shadow .2s, background .2s; }
+  .pg-slsc-tile:hover { transform: translateY(-3px); }
+  .pg-slsc-tile[aria-checked="true"] .pg-slsc-radio { animation: pg-slsc-pop .35s var(--pg-motion-spring); }
+  .pg-slsc-rec { animation: pg-slsc-wig 3s ease-in-out infinite; }
+  .pg-slsc-ring .arc { animation: pg-slsc-sweep 1.4s .5s cubic-bezier(.2, 1, .4, 1) both; }
+  .pg-slsc .art .badge { transform-origin: 36px 14px; animation: pg-slsc-swing 3.2s ease-in-out infinite; }
+  .pg-slsc .art .shield { transform-origin: 52px 52px; animation: pg-slsc-shine 2.4s ease-in-out infinite; }
+  .pg-slsc-tile:not([aria-checked="true"]) .art .badge, .pg-slsc-tile:not([aria-checked="true"]) .art .shield { animation-play-state: paused; }
+  .pg-slsc .art .key { transform-origin: 27px 30px; transition: transform .5s var(--pg-motion-spring); }
+  .pg-slsc-tile:hover .art .key, .pg-slsc-tile[aria-checked="true"] .art .key { transform: rotate(-25deg); }
+  .pg-slsc-lift { transition: transform .15s, box-shadow .15s; }
+  .pg-slsc-lift:hover { transform: translateY(-1px); }
+  .pg-slsc-lift.pri:hover { box-shadow: 0 6px 16px color-mix(in srgb, var(--color-primary) 35%, transparent); }
+}

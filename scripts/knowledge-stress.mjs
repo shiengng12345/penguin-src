@@ -634,7 +634,9 @@ async function runReadWorkers({ scopes, profile, accumulator, resources, dbPath,
   const completedWorkers = new Set();
   const workerIntervals = new Map();
   const quotas = Array.from({ length: workerCount }, (_, workerId) => baseQuota + (workerId < remainder ? 1 : 0));
-  const startupTimeoutMs = Math.max(2_000, Math.min(30_000, profile.durationSeconds * 1_000 + 3_000));
+  // Startup is a liveness bound, not part of the measured window: forking and opening the store on a loaded
+  // machine takes seconds no matter how short the window is, and the window only opens once every worker is ready.
+  const startupTimeoutMs = 30_000;
   const durationMs = profile.durationSeconds * 1_000;
   let startAt = null;
   let settled = false;

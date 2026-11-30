@@ -68,7 +68,9 @@
 //! warranting the same treatment: counters (`storageSize`, `backlogSize`,
 //! `msgInCounter`, subscription/consumer `unackedMessages`/`msgBacklog`,
 //! `availablePermits`) are unsigned or plain counts with no documented
-//! negative-sentinel convention — a real `0` is a real zero — and
+//! negative-sentinel convention — a real `0` is a real zero (but Pulsar does
+//! report a negative `unackedMessages` after an accounting slip: read signed,
+//! it is unknown, see `stats.rs`) — and
 //! rates/throughput are computed non-negative doubles with no sentinel.
 
 use serde::{Deserialize, Serialize};

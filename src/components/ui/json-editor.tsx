@@ -1,5 +1,5 @@
 import { useRef, useEffect, memo } from "react";
-import { EditorView, keymap, placeholder as cmPlaceholder, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from "@codemirror/view";
+import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection } from "@codemirror/view";
 import { EditorState, Compartment } from "@codemirror/state";
 import { json, jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
@@ -10,6 +10,7 @@ import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { tags } from "@lezer/highlight";
 import { isLightAppTheme } from "@/lib/theme";
 import type { FieldInfo } from "@/lib/store";
+import { editorCspNonce } from "@/lib/csp-nonce";
 
 const themeCompartment = new Compartment();
 
@@ -101,10 +102,6 @@ function buildTheme(isDark: boolean) {
       },
       ".cm-lintPoint-error::after": {
         borderBottomColor: "var(--color-destructive)",
-      },
-      ".cm-placeholder": {
-        color: "var(--color-muted-foreground)",
-        fontStyle: "italic",
       },
     },
     { dark: isDark }
@@ -260,7 +257,6 @@ function buildJsonCompletions(fields: FieldInfo[]) {
 interface JsonEditorProps {
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
   fields?: FieldInfo[];
   // Read-only mode for displaying a response body / preview. Same
   // syntax highlighting + theme as the editable form, just non-
@@ -272,7 +268,6 @@ interface JsonEditorProps {
 export const JsonEditor = memo(function JsonEditor({
   value,
   onChange,
-  placeholder = '{"key": "value"}',
   fields,
   readOnly = false,
 }: JsonEditorProps) {
@@ -291,6 +286,7 @@ export const JsonEditor = memo(function JsonEditor({
     const state = EditorState.create({
       doc: value,
       extensions: [
+        editorCspNonce(),
         ...(readOnly
           ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
           : []),
@@ -317,7 +313,6 @@ export const JsonEditor = memo(function JsonEditor({
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         syntaxHighlighting(syntaxColors),
         themeCompartment.of(buildTheme(isDark)),
-        cmPlaceholder(placeholder),
         EditorView.domEventHandlers({
           keydown(e, view) {
             if ((e.metaKey || e.ctrlKey) && e.key === "f") {

@@ -1,7 +1,6 @@
 //! Per-connection Admin REST concurrency budget (spec §6.1: "Bounded
 //! concurrency is enforced in Rust (4 in-flight Admin requests per
-//! connection)"). The webview's polling slots (`src/lib/broker-polling.ts`)
-//! bound IPC calls; one IPC call can issue several HTTP requests, so the real
+//! connection)"). One IPC call can issue several HTTP requests, so the real
 //! bound must live where the HTTP requests are made. One semaphore per
 //! connection id for the process lifetime; Phase 2's message read shares it.
 

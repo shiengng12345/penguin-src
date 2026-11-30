@@ -144,6 +144,8 @@ export interface RestRequestRecord {
   auth?: RestAuth;
   timeoutMs?: number;
   followRedirects: boolean;
+  /** Starred: listed under 收藏. */
+  favorite?: boolean;
   createdAt: number;
   updatedAt: number;
 }

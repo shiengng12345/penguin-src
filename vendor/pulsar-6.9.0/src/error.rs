@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use crate::{message::proto::ServerError, producer::SendFuture};
+use crate::{consumer::EntryRefusal, message::proto::ServerError, producer::SendFuture};
 
 #[derive(Debug)]
 pub enum Error {
@@ -84,6 +84,14 @@ impl std::error::Error for Error {
     }
 }
 
+/// Penguin patch: why a [`crate::ConnectionGuard`] refused a target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardRefusal {
+    pub reason: String,
+    /// Set when this host is not on the caller's allow-list, so adding it is the way out.
+    pub untrusted_host: Option<String>,
+}
+
 #[derive(Debug)]
 pub enum ConnectionError {
     Io(io::Error),
@@ -118,9 +126,55 @@ pub enum ConnectionError {
     NotFound,
     Canceled,
     Shutdown,
+    /// Penguin patch: a [`crate::ConnectionGuard`] refused the target before
+    /// any socket was opened. Never retried.
+    GuardRefused(GuardRefusal),
+    /// Penguin patch: the broker declared a frame above the limit. It was not
+    /// buffered, and the connection closes. Never retried while connecting.
+    FrameTooLarge { limit: u64 },
+    /// Penguin patch: the broker sent a Reader more than its permits allow. The connection
+    /// closes, since holding the frames is what the cap forbids.
+    IngressOverrun,
+    /// Penguin patch: the client may not create topics, and this broker does not say it
+    /// can look a topic up without creating it. Nothing was asked of it.
+    CannotPreventTopicCreation,
 }
 
 impl ConnectionError {
+    /// Penguin patch: a copy, for each caller asking why a connection closed. An I/O
+    /// error keeps its kind and text. A TLS or DNS-name error keeps only its text: they
+    /// fail a connection attempt and never close an open connection.
+    fn duplicate(&self) -> ConnectionError {
+        match self {
+            ConnectionError::Io(e) => ConnectionError::Io(io::Error::new(e.kind(), e.to_string())),
+            ConnectionError::SlowDown => ConnectionError::SlowDown,
+            ConnectionError::Disconnected => ConnectionError::Disconnected,
+            ConnectionError::PulsarError(kind, text) => {
+                ConnectionError::PulsarError(*kind, text.clone())
+            }
+            ConnectionError::Unexpected(text) => ConnectionError::Unexpected(text.clone()),
+            ConnectionError::Decoding(text) => ConnectionError::Decoding(text.clone()),
+            ConnectionError::Encoding(text) => ConnectionError::Encoding(text.clone()),
+            ConnectionError::SocketAddr(text) => ConnectionError::SocketAddr(text.clone()),
+            ConnectionError::UnexpectedResponse(text) => {
+                ConnectionError::UnexpectedResponse(text.clone())
+            }
+            ConnectionError::Authentication(e) => ConnectionError::Authentication(e.clone()),
+            ConnectionError::NotFound => ConnectionError::NotFound,
+            ConnectionError::Canceled => ConnectionError::Canceled,
+            ConnectionError::Shutdown => ConnectionError::Shutdown,
+            ConnectionError::GuardRefused(reason) => ConnectionError::GuardRefused(reason.clone()),
+            ConnectionError::FrameTooLarge { limit } => {
+                ConnectionError::FrameTooLarge { limit: *limit }
+            }
+            ConnectionError::IngressOverrun => ConnectionError::IngressOverrun,
+            ConnectionError::CannotPreventTopicCreation => {
+                ConnectionError::CannotPreventTopicCreation
+            }
+            other => ConnectionError::Unexpected(other.to_string()),
+        }
+    }
+
     pub fn establish_retryable(&self) -> bool {
         match self {
             ConnectionError::Io(e) => {
@@ -229,6 +283,18 @@ impl fmt::Display for ConnectionError {
             ConnectionError::NotFound => write!(f, "error looking up URL"),
             ConnectionError::Canceled => write!(f, "canceled request"),
             ConnectionError::Shutdown => write!(f, "The connection was shut down"),
+            ConnectionError::GuardRefused(refusal) => {
+                write!(f, "Connection refused: {}", refusal.reason)
+            }
+            ConnectionError::FrameTooLarge { limit } => {
+                write!(f, "the broker declared a frame above the limit of {limit} bytes")
+            }
+            ConnectionError::IngressOverrun => {
+                write!(f, "the broker sent more than this reader granted")
+            }
+            ConnectionError::CannotPreventTopicCreation => {
+                write!(f, "the broker cannot look a topic up without creating it")
+            }
         }
     }
 }
@@ -251,6 +317,16 @@ pub enum ConsumerError {
     ChannelFull,
     Closed,
     BuildError,
+    /// Penguin patch, Reader only: one entry could not be delivered; the next will be.
+    EntryRefused(EntryRefusal),
+    /// Penguin patch, Reader only: the connection was lost and is back. The reader starts
+    /// again at its initial position, so messages may have been missed.
+    Reconnected(Box<Error>),
+    /// Penguin patch, Reader only: the last item, saying why the stream ends.
+    Terminated(Box<Error>),
+    /// Penguin patch: `into_reader` will not build a Reader that could hold without bound
+    /// or create a topic. Nothing was asked of the broker.
+    ReaderRefused(&'static str),
 }
 
 impl From<ConnectionError> for ConsumerError {
@@ -294,6 +370,12 @@ impl fmt::Display for ConsumerError {
                 "cannot send message to the consumer engine: the channel is closed"
             ),
             ConsumerError::BuildError => write!(f, "Error while building the consumer."),
+            ConsumerError::EntryRefused(refusal) => write!(f, "{refusal}"),
+            ConsumerError::Reconnected(reason) => {
+                write!(f, "reconnected after {reason}; messages may have been missed")
+            }
+            ConsumerError::Terminated(reason) => write!(f, "the reader stopped: {reason}"),
+            ConsumerError::ReaderRefused(why) => write!(f, "no reader was built: {why}"),
         }
     }
 }
@@ -426,6 +508,9 @@ pub enum ServiceDiscoveryError {
     Canceled,
     Shutdown,
     Dummy,
+    /// Penguin patch: the topic reports more partitions than the limit. Names only
+    /// the limit: the count is the broker's number.
+    TooManyPartitions { limit: u32 },
 }
 
 impl From<ConnectionError> for ServiceDiscoveryError {
@@ -448,6 +533,9 @@ impl fmt::Display for ServiceDiscoveryError {
             ServiceDiscoveryError::Canceled => write!(f, "canceled request"),
             ServiceDiscoveryError::Shutdown => write!(f, "service discovery engine not responding"),
             ServiceDiscoveryError::Dummy => write!(f, "placeholder error"),
+            ServiceDiscoveryError::TooManyPartitions { limit } => {
+                write!(f, "the topic has more partitions than the limit of {limit}")
+            }
         }
     }
 }
@@ -555,18 +643,21 @@ impl SharedError {
         self.error_set.load(Ordering::Relaxed)
     }
 
+    /// Penguin patch: why the connection closed, for everyone attached to it. Upstream
+    /// took the error out and marked the connection valid again, so of several consumers
+    /// on one connection only the first learned the reason and the rest saw a bare
+    /// disconnect, which they retry.
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    pub fn remove(&self) -> Option<ConnectionError> {
-        let mut lock = self.error.lock().unwrap();
-        let error = lock.take();
-        self.error_set.store(false, Ordering::Release);
-        error
+    pub fn reason(&self) -> Option<ConnectionError> {
+        self.error.lock().unwrap().as_ref().map(ConnectionError::duplicate)
     }
 
+    /// Penguin patch: the first error is the reason and it stays. Upstream kept the last,
+    /// and every request pending on a closing connection then reports `Disconnected`.
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
     pub fn set(&self, error: ConnectionError) {
         let mut lock = self.error.lock().unwrap();
-        *lock = Some(error);
+        lock.get_or_insert(error);
         self.error_set.store(true, Ordering::Release);
     }
 }

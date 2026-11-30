@@ -1,0 +1,579 @@
+{
+ "msgRateIn": 0,
+ "msgThroughputIn": 0,
+ "msgRateOut": 0,
+ "msgThroughputOut": 0,
+ "bytesInCounter": 21162,
+ "msgInCounter": 400,
+ "systemTopicBytesInCounter": 0,
+ "bytesOutCounter": 13889,
+ "msgOutCounter": 262,
+ "bytesOutInternalCounter": 0,
+ "averageMsgSize": 0,
+ "msgChunkPublished": false,
+ "storageSize": 21162,
+ "backlogSize": 21162,
+ "backlogQuotaLimitSize": 10737418240,
+ "backlogQuotaLimitTime": -1,
+ "oldestBacklogMessageAgeSeconds": -1,
+ "publishRateLimitedTimes": 0,
+ "earliestMsgPublishTimeInBacklogs": 0,
+ "offloadedStorageSize": 0,
+ "lastOffloadLedgerId": 0,
+ "lastOffloadSuccessTimeStamp": 0,
+ "lastOffloadFailureTimeStamp": 0,
+ "ongoingTxnCount": 0,
+ "abortedTxnCount": 0,
+ "committedTxnCount": 0,
+ "publishers": [
+  {
+   "accessMode": "Shared",
+   "msgRateIn": 0,
+   "msgThroughputIn": 0,
+   "averageMsgSize": 0,
+   "chunkedMessageRate": 0,
+   "producerId": 17,
+   "supportsPartialProducer": false,
+   "producerName": "standalone-535-17",
+   "address": "/127.0.0.1:35458",
+   "connectedSince": "2026-11-27T05:03:49.588755741Z",
+   "clientVersion": "Pulsar-Java-v4.2.4",
+   "metadata": {}
+  }
+ ],
+ "waitingPublishers": 0,
+ "subscriptions": {
+  "ks": {
+   "msgRateOut": 0,
+   "msgThroughputOut": 0,
+   "bytesOutCounter": 13889,
+   "msgOutCounter": 262,
+   "msgRateRedeliver": 0,
+   "messageAckRate": 0,
+   "chunkedMessageRate": 0,
+   "msgBacklog": 140,
+   "backlogSize": 21162,
+   "earliestMsgPublishTimeInBacklog": 0,
+   "msgBacklogNoDelayed": 140,
+   "blockedSubscriptionOnUnackedMsgs": false,
+   "msgDelayed": 0,
+   "msgInReplay": 138,
+   "unackedMessages": 2,
+   "type": "Key_Shared",
+   "msgRateExpired": 0,
+   "msgExpired": 0,
+   "totalMsgExpired": 0,
+   "lastExpireTimestamp": 0,
+   "lastConsumedFlowTimestamp": 1795755829621,
+   "lastConsumedTimestamp": 1795755829645,
+   "lastAckedTimestamp": 1795755829675,
+   "lastMarkDeleteAdvancedTimestamp": 0,
+   "consumers": [
+    {
+     "msgRateOut": 0,
+     "msgThroughputOut": 0,
+     "bytesOutCounter": 100,
+     "msgOutCounter": 2,
+     "msgRateRedeliver": 0,
+     "messageAckRate": 0,
+     "chunkedMessageRate": 0,
+     "consumerName": "slow",
+     "availablePermits": 0,
+     "unackedMessages": 2,
+     "avgMessagesPerEntry": 1,
+     "blockedConsumerOnUnackedMsgs": false,
+     "drainingHashesCount": 0,
+     "drainingHashesClearedTotal": 0,
+     "drainingHashesUnackedMessages": 0,
+     "drainingHashes": [],
+     "address": "/127.0.0.1:35428",
+     "connectedSince": "2026-11-27T05:03:48.747453712Z",
+     "clientVersion": "Pulsar-Java-v4.2.4",
+     "lastAckedTimestamp": 0,
+     "lastConsumedTimestamp": 1795755829624,
+     "firstMessagesSentTimestamp": 1795755829619,
+     "lastConsumedFlowTimestamp": 1795755829621,
+     "firstConsumedFlowTimestamp": 1795755828769,
+     "keyHashRangeArrays": [
+      [
+       1,
+       428
+      ],
+      [
+       493,
+       1947
+      ],
+      [
+       2569,
+       3179
+      ],
+      [
+       3793,
+       5082
+      ],
+      [
+       5137,
+       6315
+      ],
+      [
+       6471,
+       6877
+      ],
+      [
+       6917,
+       7529
+      ],
+      [
+       8018,
+       8389
+      ],
+      [
+       9162,
+       9214
+      ],
+      [
+       9907,
+       10339
+      ],
+      [
+       11644,
+       13161
+      ],
+      [
+       14059,
+       14552
+      ],
+      [
+       15704,
+       15981
+      ],
+      [
+       16426,
+       17857
+      ],
+      [
+       18183,
+       18884
+      ],
+      [
+       18996,
+       19180
+      ],
+      [
+       20023,
+       20664
+      ],
+      [
+       21033,
+       21149
+      ],
+      [
+       21462,
+       21663
+      ],
+      [
+       22280,
+       22822
+      ],
+      [
+       23022,
+       23269
+      ],
+      [
+       23551,
+       23616
+      ],
+      [
+       23903,
+       25659
+      ],
+      [
+       27393,
+       28971
+      ],
+      [
+       28980,
+       29296
+      ],
+      [
+       29908,
+       31153
+      ],
+      [
+       31431,
+       33003
+      ],
+      [
+       33035,
+       33445
+      ],
+      [
+       34583,
+       34697
+      ],
+      [
+       35716,
+       36624
+      ],
+      [
+       36730,
+       37789
+      ],
+      [
+       38481,
+       38596
+      ],
+      [
+       39082,
+       40057
+      ],
+      [
+       40993,
+       41077
+      ],
+      [
+       41771,
+       41843
+      ],
+      [
+       42030,
+       45618
+      ],
+      [
+       47331,
+       47340
+      ],
+      [
+       47631,
+       47931
+      ],
+      [
+       49449,
+       49618
+      ],
+      [
+       49678,
+       52141
+      ],
+      [
+       52328,
+       52907
+      ],
+      [
+       53578,
+       53749
+      ],
+      [
+       55007,
+       55450
+      ],
+      [
+       56169,
+       56497
+      ],
+      [
+       56620,
+       56628
+      ],
+      [
+       57618,
+       57643
+      ],
+      [
+       59328,
+       59506
+      ],
+      [
+       59599,
+       59605
+      ],
+      [
+       61417,
+       63360
+      ],
+      [
+       64337,
+       64483
+      ],
+      [
+       65318,
+       65535
+      ]
+     ],
+     "metadata": {},
+     "lastAckedTime": "1970-01-01T00:00:00Z",
+     "lastConsumedTime": "2026-11-27T05:03:49.624Z"
+    },
+    {
+     "msgRateOut": 0,
+     "msgThroughputOut": 0,
+     "bytesOutCounter": 13789,
+     "msgOutCounter": 260,
+     "msgRateRedeliver": 0,
+     "messageAckRate": 0,
+     "chunkedMessageRate": 0,
+     "consumerName": "fast",
+     "availablePermits": 740,
+     "unackedMessages": 0,
+     "avgMessagesPerEntry": 1,
+     "blockedConsumerOnUnackedMsgs": false,
+     "drainingHashesCount": 0,
+     "drainingHashesClearedTotal": 0,
+     "drainingHashesUnackedMessages": 0,
+     "drainingHashes": [],
+     "address": "/127.0.0.1:35442",
+     "connectedSince": "2026-11-27T05:03:48.774325065Z",
+     "clientVersion": "Pulsar-Java-v4.2.4",
+     "lastAckedTimestamp": 1795755829675,
+     "lastConsumedTimestamp": 1795755829645,
+     "firstMessagesSentTimestamp": 1795755829624,
+     "lastConsumedFlowTimestamp": 1795755828776,
+     "firstConsumedFlowTimestamp": 1795755828776,
+     "keyHashRangeArrays": [
+      [
+       429,
+       492
+      ],
+      [
+       1948,
+       2568
+      ],
+      [
+       3180,
+       3792
+      ],
+      [
+       5083,
+       5136
+      ],
+      [
+       6316,
+       6470
+      ],
+      [
+       6878,
+       6916
+      ],
+      [
+       7530,
+       8017
+      ],
+      [
+       8390,
+       9161
+      ],
+      [
+       9215,
+       9906
+      ],
+      [
+       10340,
+       11643
+      ],
+      [
+       13162,
+       14058
+      ],
+      [
+       14553,
+       15703
+      ],
+      [
+       15982,
+       16425
+      ],
+      [
+       17858,
+       18182
+      ],
+      [
+       18885,
+       18995
+      ],
+      [
+       19181,
+       20022
+      ],
+      [
+       20665,
+       21032
+      ],
+      [
+       21150,
+       21461
+      ],
+      [
+       21664,
+       22279
+      ],
+      [
+       22823,
+       23021
+      ],
+      [
+       23270,
+       23550
+      ],
+      [
+       23617,
+       23902
+      ],
+      [
+       25660,
+       27392
+      ],
+      [
+       28972,
+       28979
+      ],
+      [
+       29297,
+       29907
+      ],
+      [
+       31154,
+       31430
+      ],
+      [
+       33004,
+       33034
+      ],
+      [
+       33446,
+       34582
+      ],
+      [
+       34698,
+       35715
+      ],
+      [
+       36625,
+       36729
+      ],
+      [
+       37790,
+       38480
+      ],
+      [
+       38597,
+       39081
+      ],
+      [
+       40058,
+       40992
+      ],
+      [
+       41078,
+       41770
+      ],
+      [
+       41844,
+       42029
+      ],
+      [
+       45619,
+       47330
+      ],
+      [
+       47341,
+       47630
+      ],
+      [
+       47932,
+       49448
+      ],
+      [
+       49619,
+       49677
+      ],
+      [
+       52142,
+       52327
+      ],
+      [
+       52908,
+       53577
+      ],
+      [
+       53750,
+       55006
+      ],
+      [
+       55451,
+       56168
+      ],
+      [
+       56498,
+       56619
+      ],
+      [
+       56629,
+       57617
+      ],
+      [
+       57644,
+       59327
+      ],
+      [
+       59507,
+       59598
+      ],
+      [
+       59606,
+       61416
+      ],
+      [
+       63361,
+       64336
+      ],
+      [
+       64484,
+       65317
+      ]
+     ],
+     "metadata": {},
+     "lastAckedTime": "2026-11-27T05:03:49.675Z",
+     "lastConsumedTime": "2026-11-27T05:03:49.645Z"
+    }
+   ],
+   "isDurable": true,
+   "isReplicated": false,
+   "allowOutOfOrderDelivery": false,
+   "keySharedMode": "AUTO_SPLIT",
+   "consumersAfterMarkDeletePosition": {},
+   "drainingHashesCount": 0,
+   "drainingHashesClearedTotal": 0,
+   "drainingHashesUnackedMessages": 0,
+   "nonContiguousDeletedMessagesRanges": 80,
+   "nonContiguousDeletedMessagesRangesSerializedSize": 71,
+   "delayedMessageIndexSizeInBytes": 0,
+   "subscriptionProperties": {},
+   "filterProcessedMsgCount": 0,
+   "filterAcceptedMsgCount": 0,
+   "filterRejectedMsgCount": 0,
+   "filterRescheduledMsgCount": 0,
+   "dispatchThrottledMsgEventsBySubscriptionLimit": 0,
+   "dispatchThrottledBytesEventsBySubscriptionLimit": 0,
+   "dispatchThrottledMsgEventsByTopicLimit": 0,
+   "dispatchThrottledBytesEventsByTopicLimit": 0,
+   "dispatchThrottledMsgEventsByBrokerLimit": 0,
+   "dispatchThrottledBytesEventsByBrokerLimit": 0,
+   "durable": true,
+   "replicated": false
+  }
+ },
+ "replication": {},
+ "deduplicationStatus": "Disabled",
+ "nonContiguousDeletedMessagesRanges": 80,
+ "nonContiguousDeletedMessagesRangesSerializedSize": 71,
+ "delayedMessageIndexSizeInBytes": 0,
+ "compaction": {
+  "lastCompactionRemovedEventCount": 0,
+  "lastCompactionSucceedTimestamp": 0,
+  "lastCompactionFailedTimestamp": 0,
+  "lastCompactionDurationTimeInMills": 0
+ },
+ "ownerBroker": "localhost:8080",
+ "topicCreationTimeStamp": 1795755828743,
+ "lastPublishTimeStamp": 1795755829626
+}

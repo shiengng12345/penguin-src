@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { planTargetQueries } from "../packages/mcp/dist/log-query-planner.js";
 import { validateInvestigationRequest } from "../packages/mcp/dist/log-investigation-contract.js";
-import { INITIAL_SLS_TARGETS } from "../packages/mcp/dist/sls-target-registry.js";
+import { SLS_TARGETS as INITIAL_SLS_TARGETS } from "./sls-targets-fixture.mjs";
 
 const base = { question: "investigate", scope: "targets", targetIds: ["fpms-uat"], timeRange: { from: "2026-07-01T00:00:00Z", to: "2026-07-01T01:00:00Z", timezone: "UTC" }, clues: { traceIds: ["abc-123"] } };
 

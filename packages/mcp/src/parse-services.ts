@@ -62,7 +62,7 @@ export function parseServicesForPackage(
           .map((n) => `@snsoft/${n}`)
           .join(", ")}.`
       : ` No @snsoft packages installed for ${protocol} yet — try install_package.`;
-    throw new Error(`Package ${packageName} not installed for ${protocol}.${hint}`);
+    throw Object.assign(new Error(`Package ${packageName} not installed for ${protocol}.${hint}`), { code: "NOT_FOUND" });
   }
 
   const cacheKey = `${protocol}:${packageName}`;

@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { rs } from "./rest.strings";
 import { Plus, X, GripVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -29,19 +30,8 @@ const TYPE_OPTIONS: { value: RestBodyValueType; label: string }[] = [
 // on hover, primary ring on focus.
 const FIELD_CLS =
   "h-7 min-w-0 rounded-md border border-input bg-transparent px-2 font-mono text-xs text-foreground " +
-  "placeholder:text-muted-foreground/40 transition-colors hover:bg-accent/50 " +
+  "transition-colors hover:bg-accent/50 " +
   "focus:border-primary/60 focus:outline-none focus:ring-1 focus:ring-primary/20";
-
-function valuePlaceholder(type: RestBodyValueType): string {
-  switch (type) {
-    case "number": return "0";
-    case "boolean": return "true / false";
-    case "null": return "(null)";
-    case "object": return '{"k": "v"}';
-    case "array": return "[1, 2, 3]";
-    default: return "value";
-  }
-}
 
 export function RestKeyValueBody({
   fields,
@@ -96,6 +86,14 @@ export function RestKeyValueBody({
     <div className="flex flex-col">
       {fields.length > 0 && (
         <div ref={containerRef} className="flex flex-col gap-0.5 pt-1">
+          {/* The columns are named once, above them: nothing is written inside an empty box. */}
+          <div aria-hidden="true" className="flex items-center gap-2 px-3 text-[10px] text-muted-foreground">
+            <span className="w-[calc(0.875rem*2+0.5rem)] shrink-0" />
+            <span className="flex-1">{rs("kv.field_name")}</span>
+            <span className="w-24 shrink-0">{rs("kv.type")}</span>
+            <span className="flex-[2]">{rs("common.value")}</span>
+            <span className="w-5 shrink-0" />
+          </div>
           {fields.map((f, i) => (
             <div
               key={f.id}
@@ -108,7 +106,7 @@ export function RestKeyValueBody({
             >
               <span
                 onPointerDown={startDrag(i)}
-                title="拖动排序"
+                title={rs("kv.drag_to_sort")}
                 className="shrink-0 touch-none cursor-grab text-muted-foreground/40 hover:text-muted-foreground active:cursor-grabbing"
               >
                 <GripVertical className="h-3.5 w-3.5" />
@@ -122,7 +120,7 @@ export function RestKeyValueBody({
               <input
                 value={f.key}
                 onChange={(e) => update(i, { key: e.target.value })}
-                placeholder="variableName"
+                aria-label={rs("kv.field_name")}
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
@@ -137,7 +135,7 @@ export function RestKeyValueBody({
               <input
                 value={f.type === "null" ? "" : f.value}
                 onChange={(e) => update(i, { value: e.target.value })}
-                placeholder={valuePlaceholder(f.type)}
+                aria-label={rs("common.value")}
                 disabled={f.type === "null"}
                 autoCorrect="off"
                 autoCapitalize="off"
@@ -147,7 +145,7 @@ export function RestKeyValueBody({
               <button
                 onClick={() => remove(i)}
                 className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity hover:bg-destructive/10 group-hover:opacity-100"
-                title="Remove field"
+                title={rs("kv.remove_field")}
               >
                 <X className="h-3 w-3 text-muted-foreground" />
               </button>
@@ -158,7 +156,7 @@ export function RestKeyValueBody({
       <div className="px-3 py-1.5">
         <Button variant="ghost" size="sm" className="h-5 px-1.5 text-[10px]" onClick={add}>
           <Plus className="mr-1 h-3 w-3" />
-          Add field
+          {rs("kv.add_field")}
         </Button>
       </div>
     </div>

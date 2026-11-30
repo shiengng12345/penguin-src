@@ -1,0 +1,148 @@
+/* The layered look (Settings and the Vault module): navigation, the canvas a page lies on, and the cards raised from
+   it are three surfaces a glance tells apart. In the flat palette, background and card differ by 2% of lightness and
+   read as one layer. The surfaces are set per theme: mixed from the palette they would sit as close as before.
+   Approved by the owner on 2026-11-24 (docs/upgrade/settings-redesign/prototype.html, variant A). */
+@layer properties, legacy, theme, base, components, utilities;
+
+.pg-layered {
+  --pg-ly-nav: #0d0d0f; --pg-ly-tree: #111113; --pg-ly-canvas: #151517; --pg-ly-sheet: #1f1f23; --pg-ly-well: #27272c;
+  --pg-ly-line: #34343a; --pg-ly-line-soft: #2b2b30;
+  --pg-ly-info: #8cc4d8; --pg-ly-info-soft: #1e3640; --pg-ly-violet: #c3a8ef; --pg-ly-violet-soft: #31264a; --pg-ly-gold: #f2b33d;
+  --pg-ly-code: #0e0e10; --pg-ly-code-ink: #e6e6ea;
+  /* The lines of a chart (Grafana in Ops), told apart in each theme; the grid behind them. */
+  --pg-ly-series-1: #6fd39a; --pg-ly-series-2: #b994f0; --pg-ly-series-3: #6fb2ec; --pg-ly-series-4: #f0b45e; --pg-ly-series-5: #ee8a9b; --pg-ly-series-6: #67d1cc;
+  --pg-ly-grid: rgb(255 255 255 / 7%);
+  --pg-ly-shadow: 0 0 0 1px rgb(255 255 255 / 4%), 0 12px 28px -14px rgb(0 0 0 / 70%);
+  --pg-ly-shadow-pop: 0 0 0 1px rgb(255 255 255 / 8%), 0 22px 44px -14px rgb(0 0 0 / 80%);
+  /* Tints of the palette's own status colours, on a card. */
+  --pg-ly-ok-soft: color-mix(in oklab, var(--color-success) 16%, var(--pg-ly-sheet));
+  --pg-ly-ok-ink: color-mix(in oklab, var(--color-success) 82%, var(--color-foreground));
+  --pg-ly-warn-ink: color-mix(in oklab, var(--color-warning) 76%, var(--color-foreground));
+  --pg-ly-warn-soft: color-mix(in oklab, var(--color-warning) 20%, var(--pg-ly-sheet));
+  --pg-ly-bad-soft: color-mix(in oklab, var(--color-destructive) 14%, var(--pg-ly-sheet));
+  --pg-ly-accent-ink: color-mix(in oklab, var(--color-primary) 72%, var(--color-foreground));
+  --pg-ly-accent-soft: color-mix(in oklab, var(--color-primary) 16%, var(--pg-ly-sheet));
+  /* The log viewer's colours (sls-colour B, approved 2026-11-29): levels, HTTP statuses, value kinds, chip kinds, the
+     histogram's error / warning / other layers. Each at least 4.5:1 on its card (measured, docs/upgrade/final/shots-sls-colour-2026-11-29). */
+  --pg-ly-log-info: #6cb6ff; --pg-ly-log-warn: #e3b341; --pg-ly-log-bad: #ff7b72; --pg-ly-log-ok: #56d364;
+  --pg-ly-log-num: #d2a8ff; --pg-ly-log-ip: #5fd0c8; --pg-ly-log-time: #a5b4c8; --pg-ly-log-str: #b5cea8; --pg-ly-log-path: #9cdcfe;
+  --pg-ly-log-trace: #f2a0c8; --pg-ly-log-ns: #8fd19e; --pg-ly-log-image: #d9c08c;
+  --pg-ly-log-bar-bad: #e5534b; --pg-ly-log-bar-warn: #d29922; --pg-ly-log-bar-rest: #4c6a8a;
+  /* The kit's pieces inside take the layered surfaces (cards, menus, lines, the soft fill of a hover). */
+  --color-card: var(--pg-ly-sheet); --color-popover: var(--pg-ly-sheet); --color-border: var(--pg-ly-line); --color-input: var(--pg-ly-line);
+  --color-muted: var(--pg-ly-well); --color-accent: var(--pg-ly-well);
+  --pg-shadow-card: var(--pg-ly-shadow); --pg-shadow-pop: var(--pg-ly-shadow-pop); --radius-card: 14px;
+}
+[data-theme="light"] .pg-layered, .pg-layered[data-theme="light"], [data-theme="penguin"] .pg-layered, .pg-layered[data-theme="penguin"] {
+  /* The same log colours, deep enough for a white or cream card. */
+  --pg-ly-log-info: #0a5fc2; --pg-ly-log-warn: #8a5800; --pg-ly-log-bad: #c0262d; --pg-ly-log-ok: #176f32;
+  --pg-ly-log-num: #7b3fc4; --pg-ly-log-ip: #0a6f68; --pg-ly-log-time: #4b5b70; --pg-ly-log-str: #3d6b2a; --pg-ly-log-path: #0b65a0;
+  --pg-ly-log-trace: #a8326e; --pg-ly-log-ns: #2a6e3e; --pg-ly-log-image: #7a5c14;
+  --pg-ly-log-bar-bad: #d1242f; --pg-ly-log-bar-warn: #e0a320; --pg-ly-log-bar-rest: #9db3cc;
+}
+[data-theme="light"] .pg-layered, .pg-layered[data-theme="light"] {
+  --pg-ly-series-1: #2f9e62; --pg-ly-series-2: #8a5cd0; --pg-ly-series-3: #2f7fc4; --pg-ly-series-4: #d08a1e; --pg-ly-series-5: #d0506a; --pg-ly-series-6: #1f9e98;
+  --pg-ly-grid: rgb(60 45 20 / 8%);
+  --pg-ly-nav: #e4e7ec; --pg-ly-tree: #e9ecf0; --pg-ly-canvas: #eef0f3; --pg-ly-sheet: #ffffff; --pg-ly-well: #f4f5f7;
+  --pg-ly-line: #dde1e7; --pg-ly-line-soft: #eceef2;
+  --pg-ly-info: #2c6a80; --pg-ly-info-soft: #e3eef2; --pg-ly-violet: #6b4a99; --pg-ly-violet-soft: #eee6f6;
+  --pg-ly-code: #23262b; --pg-ly-code-ink: #e8eaee;
+  --pg-ly-shadow: 0 1px 0 rgb(20 30 50 / 4%), 0 1px 3px rgb(20 30 50 / 7%), 0 12px 28px -16px rgb(20 30 50 / 26%);
+  --pg-ly-shadow-pop: 0 2px 8px rgb(20 30 50 / 12%), 0 22px 44px -14px rgb(20 30 50 / 30%);
+}
+[data-theme="penguin"] .pg-layered, .pg-layered[data-theme="penguin"] {
+  --pg-ly-series-1: #2f9e62; --pg-ly-series-2: #8a5cd0; --pg-ly-series-3: #2f7fc4; --pg-ly-series-4: #d08a1e; --pg-ly-series-5: #d0506a; --pg-ly-series-6: #1f9e98;
+  --pg-ly-grid: rgb(60 45 20 / 8%);
+  --pg-ly-nav: #e8dac6; --pg-ly-tree: #ece0cf; --pg-ly-canvas: #f0e5d6; --pg-ly-sheet: #fffdfa; --pg-ly-well: #f8f1e7;
+  --pg-ly-line: #e4d8c7; --pg-ly-line-soft: #f0e7da;
+  --pg-ly-info: #2c6a80; --pg-ly-info-soft: #e3eef2; --pg-ly-violet: #6b4a99; --pg-ly-violet-soft: #eee6f6;
+  --pg-ly-code: #2b2623; --pg-ly-code-ink: #efe3d2;
+  --pg-ly-shadow: 0 1px 0 rgb(120 80 30 / 5%), 0 1px 3px rgb(120 80 30 / 7%), 0 12px 28px -16px rgb(120 80 30 / 28%);
+  --pg-ly-shadow-pop: 0 2px 8px rgb(70 45 15 / 12%), 0 22px 44px -14px rgb(70 45 15 / 32%);
+}
+
+/* The three surfaces. */
+.pg-ly-nav { background: var(--pg-ly-nav); }
+.pg-ly-tree { background: var(--pg-ly-tree); }
+/* The canvas, with the faint snow of the mascot's world. */
+.pg-ly-canvas { background-color: var(--pg-ly-canvas); background-image: radial-gradient(color-mix(in srgb, var(--pg-ly-sheet) 60%, transparent) 1.2px, transparent 1.5px); background-size: 22px 22px; }
+.pg-ly-sheet { background: var(--pg-ly-sheet); border: 1px solid var(--pg-ly-line); border-radius: var(--radius-card); box-shadow: var(--pg-ly-shadow); }
+.pg-ly-well { background: var(--pg-ly-well); }
+.pg-ly-rule { border-color: var(--pg-ly-line-soft); }
+.pg-ly-raised { background: var(--pg-ly-sheet); box-shadow: var(--pg-ly-shadow); }
+/* A rounded display face for titles and numbers, as round as the mascot (the system's own; Geist elsewhere). */
+.pg-ly-display { font-family: ui-rounded, 'SF Pro Rounded', var(--font-sans); }
+
+/* A value that is code or an address, on a dark slab. */
+.pg-ly-code { background: var(--pg-ly-code); color: var(--pg-ly-code-ink); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; white-space: pre; overflow: auto; }
+
+/* A line between two things that are connected; it flows while the connection is live. */
+.pg-ly-wire { height: 2px; background-image: repeating-linear-gradient(90deg, var(--color-success) 0 7px, transparent 7px 15px); background-size: 15px 2px; }
+.pg-ly-wire[data-state="off"] { background-image: repeating-linear-gradient(90deg, var(--pg-ly-line) 0 7px, transparent 7px 15px); }
+/* A way that is there but not in use right now: drawn in a quiet colour, not moving. */
+.pg-ly-wire[data-state="still"] { background-image: repeating-linear-gradient(90deg, color-mix(in oklab, var(--color-muted-foreground) 55%, transparent) 0 7px, transparent 7px 15px); }
+/* Rings around a status that is checked again and again; still (and faint) where motion is reduced. */
+.pg-ly-ring { position: absolute; inset: 20px; border-radius: var(--radius-round); border: 2px solid currentColor; opacity: 0.2; }
+.pg-ly-ring[data-n="2"] { transform: scale(1.3); opacity: 0.1; }
+.pg-ly-ring[data-n="3"] { display: none; }
+.pg-ly-beacon { position: relative; }
+/* The time until the next check. */
+.pg-ly-count { transform: rotate(-90deg); }
+.pg-ly-count circle { fill: none; stroke-width: 3; stroke: var(--pg-ly-line); }
+.pg-ly-count circle + circle { stroke: var(--color-success); stroke-dasharray: 44; }
+
+@keyframes pg-ly-ping { 0% { transform: scale(0.8); opacity: 0.7; } 70%, 100% { transform: scale(2.7); opacity: 0; } }
+@keyframes pg-ly-flow { to { background-position: 15px 0; } }
+@keyframes pg-ly-radar { 0% { transform: scale(0.6); opacity: 0.55; } 100% { transform: scale(1.45); opacity: 0; } }
+@keyframes pg-ly-counting { from { stroke-dashoffset: 44; } to { stroke-dashoffset: 0; } }
+@keyframes pg-ly-open { from { opacity: 0; transform: translateY(-8px); } }
+@keyframes pg-ly-page { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pg-ly-chip { from { opacity: 0; transform: scale(0.7); } }
+@keyframes pg-ly-grow { from { transform: scaleY(0); } }
+@keyframes pg-ly-bob { 50% { transform: translateY(-5px); } }
+@keyframes pg-ly-arrive { from { opacity: 0; transform: translateY(-16px); background: var(--pg-ly-accent-soft); } }
+@keyframes pg-ly-shake { 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+/* An import landing: the settings file flies along the wire into the penguin, which takes it in. */
+@keyframes pg-ly-fly { 0% { left: 0; opacity: 0; transform: translate(-50%, -50%) scale(0.8); } 15% { opacity: 1; transform: translate(-50%, -110%) scale(1); } 85% { left: 100%; opacity: 1; transform: translate(-50%, -70%) scale(0.75); } 100% { left: 100%; opacity: 0; transform: translate(-30%, -40%) scale(0.3); } }
+@keyframes pg-ly-gulp { 0%, 100% { transform: none; } 35% { transform: scale(1.18, 0.86); } 65% { transform: scale(0.94, 1.1) translateY(-6px); } }
+.pg-ly-fly { opacity: 0; }
+@keyframes pg-ly-spark { 0% { transform: scale(0) rotate(-40deg); opacity: 0; } 45% { transform: scale(1.25) rotate(12deg); opacity: 1; } 80% { transform: scale(1); opacity: 1; } 100% { transform: scale(0.6); opacity: 0; } }
+
+/* Motion here says one of two things: this status is live, or this is what your click did. Nothing fades in on first
+   paint. Reduced motion keeps every state and drops the movement. */
+@media (prefers-reduced-motion: no-preference) {
+  .pg-ly-beacon::after { content: ""; position: absolute; inset: -1px; border-radius: var(--radius-round); border: 2px solid currentColor; opacity: 0; animation: pg-ly-ping 2.6s ease-out infinite; }
+  .pg-ly-wire:not([data-state]) { animation: pg-ly-flow 0.7s linear infinite; }
+  .pg-ly-ring[data-live] { display: block; opacity: 0; transform: none; animation: pg-ly-radar 3s ease-out infinite; }
+  .pg-ly-ring[data-live][data-n="2"] { animation-delay: 1s; }
+  .pg-ly-ring[data-live][data-n="3"] { animation-delay: 2s; }
+  .pg-ly-count[data-live] circle + circle { animation: pg-ly-counting var(--pg-ly-every, 5s) linear infinite; }
+  .pg-ly-open { animation: pg-ly-open 0.22s ease-out; }
+  .pg-ly-page { animation: pg-ly-page 0.2s ease-out; }
+  .pg-ly-chip { animation: pg-ly-chip 0.22s cubic-bezier(0.3, 1.4, 0.5, 1); }
+  .pg-ly-grow { transform-origin: bottom; animation: pg-ly-grow 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.25) both; }
+  .pg-ly-bob { animation: pg-ly-bob 4.5s ease-in-out infinite; }
+  .pg-ly-arrive { animation: pg-ly-arrive 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
+  .pg-ly-shake { animation: pg-ly-shake 0.5s; }
+  .pg-ly-spark { animation: pg-ly-spark 0.9s cubic-bezier(0.2, 1.5, 0.4, 1) forwards; }
+  .pg-ly-fly { animation: pg-ly-fly 1.1s cubic-bezier(0.5, 0, 0.3, 1) 0.3s both; }
+  .pg-ly-gulp { transform-origin: 50% 90%; animation: pg-ly-gulp 0.5s ease 1.35s; }
+  /* Each row of what landed, one after another once the penguin has it (`--i`: the row). */
+  .pg-ly-tick { animation: pg-ly-chip 0.3s cubic-bezier(0.3, 1.4, 0.5, 1) both; animation-delay: calc(1.5s + var(--i, 0) * 110ms); }
+  .pg-ly-lift { transition: transform 0.16s, box-shadow 0.16s, background-color 0.16s; }
+  .pg-ly-lift:hover { transform: translateY(-2px); box-shadow: var(--pg-ly-shadow); }
+  .pg-ly-press { transition: transform 0.08s; }
+  .pg-ly-press:active { transform: scale(0.96); }
+  .pg-ly-slide { transition: transform 0.26s cubic-bezier(0.3, 1.3, 0.5, 1), width 0.2s, height 0.2s; }
+}
+
+/* A log chip's tint and edge, from its kind's colour (sls/slsColour.tsx CHIP). */
+.pg-layered {
+  --pg-ly-log-ip-soft: color-mix(in srgb, var(--pg-ly-log-ip) 13%, var(--pg-ly-sheet)); --pg-ly-log-ip-line: color-mix(in srgb, var(--pg-ly-log-ip) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-path-soft: color-mix(in srgb, var(--pg-ly-log-path) 13%, var(--pg-ly-sheet)); --pg-ly-log-path-line: color-mix(in srgb, var(--pg-ly-log-path) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-time-soft: color-mix(in srgb, var(--pg-ly-log-time) 13%, var(--pg-ly-sheet)); --pg-ly-log-time-line: color-mix(in srgb, var(--pg-ly-log-time) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-num-soft: color-mix(in srgb, var(--pg-ly-log-num) 13%, var(--pg-ly-sheet)); --pg-ly-log-num-line: color-mix(in srgb, var(--pg-ly-log-num) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-ns-soft: color-mix(in srgb, var(--pg-ly-log-ns) 13%, var(--pg-ly-sheet)); --pg-ly-log-ns-line: color-mix(in srgb, var(--pg-ly-log-ns) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-image-soft: color-mix(in srgb, var(--pg-ly-log-image) 13%, var(--pg-ly-sheet)); --pg-ly-log-image-line: color-mix(in srgb, var(--pg-ly-log-image) 38%, var(--pg-ly-sheet));
+  --pg-ly-log-trace-soft: color-mix(in srgb, var(--pg-ly-log-trace) 13%, var(--pg-ly-sheet)); --pg-ly-log-trace-line: color-mix(in srgb, var(--pg-ly-log-trace) 38%, var(--pg-ly-sheet));
+}

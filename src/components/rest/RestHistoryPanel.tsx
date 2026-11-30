@@ -4,6 +4,7 @@
 // method / URL / status / elapsed. Click an entry to load it into a new
 // tab. Backed by the app_kv-stored list in rest-history.ts.
 
+import { rs } from "./rest.strings";
 import { useEffect, useRef, useState } from "react";
 import { Clock, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -93,7 +94,7 @@ export function RestHistoryPanel({ open, onClose, onReplay }: RestHistoryPanelPr
         <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">
           <h2 id="rest-history-title" className="flex items-center gap-2 text-sm font-semibold">
             <Clock className="h-4 w-4 text-muted-foreground" />
-            REST Request History
+            {rs("history.title")}
             {entries.length > 0 && (
               <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-normal text-muted-foreground">
                 {entries.length}
@@ -109,17 +110,17 @@ export function RestHistoryPanel({ open, onClose, onReplay }: RestHistoryPanelPr
                 onClick={() => setShowClearConfirm(true)}
               >
                 <Trash2 className="mr-1 h-3 w-3" />
-                Clear all
+                {rs("history.clear_all")}
               </Button>
             )}
             {showClearConfirm && (
               <>
-                <span className="text-[11px] text-muted-foreground">Sure?</span>
+                <span className="text-[11px] text-muted-foreground">{rs("history.sure")}</span>
                 <Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={handleClearAll}>
-                  Yes, clear
+                  {rs("history.yes_clear")}
                 </Button>
                 <Button size="sm" variant="ghost" className="h-7 text-[11px]" onClick={() => setShowClearConfirm(false)}>
-                  Cancel
+                  {rs("common.cancel")}
                 </Button>
               </>
             )}
@@ -127,7 +128,7 @@ export function RestHistoryPanel({ open, onClose, onReplay }: RestHistoryPanelPr
               type="button"
               onClick={onClose}
               className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-              aria-label="Close"
+              aria-label={rs("common.close")}
             >
               <X className="h-4 w-4" />
             </button>
@@ -137,7 +138,7 @@ export function RestHistoryPanel({ open, onClose, onReplay }: RestHistoryPanelPr
         <div className="flex flex-1 min-h-0 flex-col overflow-y-auto">
           {entries.length === 0 ? (
             <div className="flex flex-1 items-center justify-center p-6 text-center text-xs text-muted-foreground">
-              No requests yet. Send a request and it&apos;ll appear here for replay.
+              {rs("history.empty")}
             </div>
           ) : (
             entries.map((entry) => <HistoryRow key={entry.id} entry={entry} onReplay={onReplay} onDelete={handleDelete} onClose={onClose} />)
@@ -172,7 +173,7 @@ function HistoryRow({
         {entry.snapshot.method}
       </span>
       <div className="min-w-0 flex-1">
-        <p className="truncate font-mono text-xs">{entry.snapshot.url || "(no URL)"}</p>
+        <p className="truncate font-mono text-xs">{entry.snapshot.url || rs("history.no_url")}</p>
         <p className="truncate text-[10px] text-muted-foreground">
           {entry.requestName} · {formatRelative(entry.timestamp)}
         </p>
@@ -196,8 +197,8 @@ function HistoryRow({
             e.stopPropagation();
             onDelete(entry.id);
           }}
-          aria-label="Delete entry"
-          title="Delete"
+          aria-label={rs("history.delete_entry")}
+          title={rs("common.delete")}
         >
           <Trash2 className="h-3 w-3" />
         </button>

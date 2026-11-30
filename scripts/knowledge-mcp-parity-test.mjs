@@ -2,7 +2,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { CAPABILITIES, capabilityHash, listMcpRegistrations, listCliRegistrations } from "../packages/knowledge-contracts/dist/index.js";
-import { KNOWLEDGE_TOOL_DEFS, MCP_LISTED_TOOL_DEFS } from "../packages/mcp/dist/knowledge-tool-defs.js";
+import { CODE_KNOWLEDGE_OFF, CODE_KNOWLEDGE_TOOLS_ENABLED, KNOWLEDGE_TOOL_DEFS, MCP_LISTED_TOOL_DEFS, listedKnowledgeTools } from "../packages/mcp/dist/knowledge-tool-defs.js";
 import { defaultProcessPaths, extractCliJson as extractCliJsonOutput, McpSession, mcpStructured, normalizeForParity, parseJson, processEnv, runCli } from "./knowledge-process-utils.mjs";
 import { chmodSync, copyFileSync, cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -290,6 +290,8 @@ const registrations = new Map(listMcpRegistrations().map((registration) => [regi
 const tools = new Map(KNOWLEDGE_TOOL_DEFS.map((tool) => [tool.name, tool]));
 const missingRegistrations = [...canonical.keys()].filter((id) => !registrations.has(id));
 const expectedToolNames = new Set(MCP_LISTED_TOOL_DEFS.map((tool) => tool.name));
+// What the server lists right now: MCP_LISTED_TOOL_DEFS with code knowledge on, nothing while it is off.
+const servedToolNames = new Set(listedKnowledgeTools().map((tool) => tool.name));
 const expectedToolIds = new Set(CAPABILITIES.map((capability) => capability.id));
 const toolIds = new Set(KNOWLEDGE_TOOL_DEFS.map((tool) => tool["x-penguin-capability-id"]).filter(Boolean));
 const missingTools = [...expectedToolNames].filter((name) => !tools.has(name));
@@ -330,7 +332,8 @@ const cliEndpointJson = extractCliJson(cliEndpoint);
 record("cli-endpoints-process", cliEndpoint, cliEndpoint.exitCode === 0 && Boolean(cliEndpointJson?.items?.[0]?.nodeId));
 const cliNodeId = cliEndpointJson?.items?.[0]?.nodeId ?? null;
 const session = new McpSession({ command: mcpWrapper, cwd: root, env, label: "parity-mcp", timeoutMs: 60_000 });
-try {
+// Labelled so the checks can stop early while code knowledge is off; `finally` still closes the session.
+mcpChecks: try {
   const initialized = await session.initialize();
   const instructions = parseJson(initialized?.result?.instructions ?? "");
   record("mcp-initialize-process", { response: initialized, instructions, ...session.evidence() }, Boolean(initialized?.result?.serverInfo)
@@ -344,18 +347,18 @@ try {
   const listedTools = listedResponse?.result?.tools;
   const actualKnowledgeTools = Array.isArray(listedTools) ? listedTools.filter((tool) => tool["x-penguin-capability-id"]) : [];
   const listedByName = new Map((Array.isArray(listedTools) ? listedTools : []).map((tool) => [tool.name, tool]));
-  const actualToolNames = new Set([...listedByName.keys()].filter((name) => expectedToolNames.has(name)));
+  const actualToolNames = new Set([...listedByName.keys()].filter((name) => tools.has(name)));
   const actualToolIds = new Set(actualKnowledgeTools.map((tool) => tool["x-penguin-capability-id"]));
-  const missingListedTools = [...expectedToolNames].filter((name) => !actualToolNames.has(name));
-  const extraListedTools = [...actualToolNames].filter((name) => !expectedToolNames.has(name));
-  const expectedListedToolIds = new Set(MCP_LISTED_TOOL_DEFS.map((tool) => tool["x-penguin-capability-id"]).filter(Boolean));
+  const missingListedTools = [...servedToolNames].filter((name) => !actualToolNames.has(name));
+  const extraListedTools = [...actualToolNames].filter((name) => !servedToolNames.has(name));
+  const expectedListedToolIds = new Set(listedKnowledgeTools().map((tool) => tool["x-penguin-capability-id"]).filter(Boolean));
   const missingListedToolIds = [...expectedListedToolIds].filter((id) => !actualToolIds.has(id));
   const extraListedToolIds = [...actualToolIds].filter((id) => !expectedListedToolIds.has(id));
   const duplicateListedToolNames = [...actualToolNames]
     .filter((name) => actualKnowledgeTools.filter((tool) => tool.name === name).length > 1);
   const duplicateListedToolIds = [...actualToolIds]
     .filter((id) => actualKnowledgeTools.filter((tool) => tool["x-penguin-capability-id"] === id).length > 1);
-  const toolMismatches = MCP_LISTED_TOOL_DEFS.filter((tool) => {
+  const toolMismatches = listedKnowledgeTools().filter((tool) => {
     const actual = listedByName.get(tool.name);
     return actual && JSON.stringify(toolProjection(actual)) !== JSON.stringify(toolProjection(tool));
   }).map((tool) => tool.name);
@@ -367,7 +370,22 @@ try {
     && duplicateListedToolNames.length === 0
     && duplicateListedToolIds.length === 0
     && toolMismatches.length === 0,
-  `listed canonical=${actualKnowledgeTools.length}, expected=${MCP_LISTED_TOOL_DEFS.length}, missing=${missingListedTools.join(",")}, extra=${extraListedTools.join(",")}, mismatches=${toolMismatches.join(",")}`);
+  `listed canonical=${actualKnowledgeTools.length}, expected=${servedToolNames.size}, missing=${missingListedTools.join(",")}, extra=${extraListedTools.join(",")}, mismatches=${toolMismatches.join(",")}`);
+
+  if (!CODE_KNOWLEDGE_TOOLS_ENABLED) {
+    // Owner 2026-11-27 ("关掉先"): the MCP server offers AI clients no code knowledge, so there is no MCP side to
+    // compare with the CLI. What holds instead: each tool the parity checks below call is refused with
+    // CODE_KNOWLEDGE_OFF. Turning CODE_KNOWLEDGE_TOOLS_ENABLED back on runs every check below again.
+    for (const name of ["knowledge_capabilities", "knowledge_endpoints", "knowledge_flow"]) {
+      const response = await session.callTool(name, {});
+      const error = mcpStructured(response)?.error;
+      record(`mcp-${name}-turned-off`, { response, ...session.evidence() }, response?.result?.isError === true
+        && error?.code === CODE_KNOWLEDGE_OFF.code
+        && error?.message_zh === CODE_KNOWLEDGE_OFF.message_zh
+        && error?.message_en === CODE_KNOWLEDGE_OFF.message_en, `${name} must be refused with ${CODE_KNOWLEDGE_OFF.code}`);
+    }
+    break mcpChecks;
+  }
 
   const capabilitiesResponse = await session.callTool("knowledge_capabilities", {});
   const mcpCapabilities = mcpStructured(capabilitiesResponse);

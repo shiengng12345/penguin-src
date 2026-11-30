@@ -5,6 +5,7 @@
 //! not grow a direct WebView or arbitrary-path transport escape hatch.
 
 use crate::broker::adapters::pulsar::producer_input;
+use crate::broker::send_check::{Finding, Location, SendCheck};
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -275,6 +276,146 @@ pub(crate) fn canonical_fingerprint(request: &SendPrepareRequest, payload_bytes:
     hex_digest(&canonical)
 }
 
+/// The most of a summary's text the AI confirm dialog shows, in characters (`ai_bridge::ConfirmSummary::cleaned`).
+const CARD_MAX_CHARS: usize = 64 * 1024;
+/// The card shows each key, property name and value up to this many characters, and the properties up to
+/// `CARD_PROPERTIES_CHARS` in all: what Penguin found and the start of the body always fit above the dialog's cut
+/// (at most 100 findings of a few hundred characters each).
+const CARD_VALUE_CHARS: usize = 200;
+const CARD_PROPERTIES_CHARS: usize = 8 * 1024;
+
+/// The AI confirm card of a frozen send: where it goes, its size and hash, the key and the properties as they go out
+/// (`x-penguin-id` included), what Penguin's check found, then the decoded body. Only the body is cut, so everything
+/// above it always shows.
+pub fn card_text(
+    request: &SendPrepareRequest,
+    prepared: &PreparedSend,
+    check: &SendCheck,
+) -> String {
+    let readable = |bytes: &[u8]| match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_owned(),
+        Err(_) => format!("（二进制，{} 字节，Penguin 看不懂）", bytes.len()),
+    };
+    let encoding = match prepared.payload_encoding {
+        PayloadEncoding::Utf8 => "utf8",
+        PayloadEncoding::Json => "json",
+        PayloadEncoding::Base64 => "base64",
+    };
+    let properties: Vec<String> = prepared
+        .properties
+        .iter()
+        .map(|(name, value)| {
+            format!(
+                "{}={}",
+                one_line(name, CARD_VALUE_CHARS),
+                one_line(value, CARD_VALUE_CHARS)
+            )
+        })
+        .collect();
+    let mut text = format!(
+        "连接 {} · {}\n{encoding} · {} 字节 · sha256 {}{}\nkey：{}\n属性：{}\n",
+        one_line(&request.connection_id, CARD_VALUE_CHARS),
+        prepared.topic,
+        prepared.payload_bytes.len(),
+        hex_digest(&prepared.payload_bytes),
+        // The AI's argument by its own name, as the earlier preview showed it.
+        prepared
+            .event_time_ms
+            .map_or_else(String::new, |at| format!(" · eventTimeMs {at}")),
+        prepared
+            .key_bytes
+            .as_deref()
+            .map_or_else(|| "（无）".to_owned(), |key| one_line(&readable(key), CARD_VALUE_CHARS)),
+        if properties.is_empty() {
+            "（无）".to_owned()
+        } else {
+            one_line(&properties.join("；"), CARD_PROPERTIES_CHARS)
+        },
+    );
+    let findings: Vec<&Finding> = check.blocking.iter().chain(&check.warnings).collect();
+    if !findings.is_empty() {
+        text.push_str("—— Penguin 的提醒 ——\n");
+        for finding in findings {
+            text.push_str(&finding_line(finding));
+            text.push('\n');
+        }
+        // Found past the caps and only counted: the list goes on. Its words wait for the owner's mock (Q6).
+        if check.more > 0 {
+            text.push_str("…\n");
+        }
+    }
+    text.push_str("—— 讯息内容 ——\n");
+    let body = readable(&prepared.payload_bytes);
+    let used = text.chars().count();
+    // Bytes are never fewer than characters: most bodies fit without being counted.
+    if used + body.len() <= CARD_MAX_CHARS || used + body.chars().count() <= CARD_MAX_CHARS {
+        return text + &body;
+    }
+    // The note below takes under 64 characters.
+    let room = CARD_MAX_CHARS.saturating_sub(used + 64);
+    let cut = body.char_indices().nth(room).map_or(body.len(), |(at, _)| at);
+    text.push_str(&body[..cut]);
+    text.push_str(&format!(
+        "\n（只显示前 {} KiB，共 {} KiB）",
+        cut / 1024,
+        body.len().div_ceil(1024)
+    ));
+    text
+}
+
+/// One line of the card: no line break or separator, with which a key, a name or a value could pass for the card's
+/// own lines, and at most `max` characters, a cut marked "…".
+fn one_line(text: &str, max: usize) -> String {
+    let mut line: String = text
+        .chars()
+        .take(max)
+        .map(|ch| {
+            if producer_input::is_forbidden_text_control(ch) {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if text.chars().nth(max).is_some() {
+        line.push('…');
+    }
+    line
+}
+
+/// One finding on the card, on one line: the rule in words, where, and what was found (never under a mask rule).
+fn finding_line(finding: &Finding) -> String {
+    let place = match &finding.at {
+        // The composer shows the whole body as `/` too.
+        Location::Body { pointer } if pointer.is_empty() => "/".to_owned(),
+        Location::Body { pointer } => pointer.clone(),
+        Location::Key => "消息键".to_owned(),
+        Location::Property { name } => format!("属性 {name}"),
+    };
+    let mut line = format!("{} · {place}", rule_words(&finding.rule));
+    if let Some(found) = &finding.found {
+        line.push_str(" · ");
+        line.push_str(found);
+    }
+    one_line(&line, usize::MAX)
+}
+
+/// A rule in the composer's words (`broker.check.rule.*`, spec §5.1); a rule without words shows its id.
+fn rule_words(rule: &str) -> &str {
+    match rule {
+        "placeholder.wholeAngle" => "整个值是一个没填的占位字",
+        "placeholder.angleInside" => "里面夹着一个没填的占位字",
+        "placeholder.sentinel" => "是「待填写」一类的记号",
+        "placeholder.templateVar" => "有模板变量 ${…} 或 {{…}}：确定要原样发出吗？",
+        "placeholder.todo" => "是 TODO / TBD / FIXME",
+        "placeholder.angleWord" => "像一个尖括号占位字",
+        "placeholder.bracketed" => "像一个括号里的占位字",
+        "property.traceparent" => "不是 W3C traceparent 格式",
+        "payload.binary" => "不是文字，Penguin 没法检查内容",
+        other => other,
+    }
+}
+
 pub fn hex_digest(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -285,7 +426,14 @@ pub fn hex_digest(bytes: &[u8]) -> String {
 pub struct ProduceAllowlist {
     pub namespaces: Vec<String>,
     pub topics: Vec<String>,
+    /// A connection made by the Broker pages: every topic in it (its send token,
+    /// not a list, is what lets it write).
+    #[serde(default)]
+    pub any_topic: bool,
 }
+
+/// The rule a send to any topic of an any-topic connection is admitted under.
+pub const ANY_TOPIC_RULE: &str = "connection:any";
 
 impl ProduceAllowlist {
     pub fn new(namespaces: Vec<String>, topics: Vec<String>) -> Self {
@@ -300,7 +448,12 @@ impl ProduceAllowlist {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
                 .collect(),
+            any_topic: false,
         }
+    }
+
+    pub fn any_topic(self, any_topic: bool) -> Self {
+        Self { any_topic, ..self }
     }
 
     pub fn matching_rule(&self, topic: &SendTopic) -> Option<String> {
@@ -312,7 +465,7 @@ impl ProduceAllowlist {
         if self.namespaces.iter().any(|allowed| allowed == &namespace) {
             return Some(format!("namespace:{namespace}"));
         }
-        None
+        self.any_topic.then(|| ANY_TOPIC_RULE.to_string())
     }
 
     pub fn allows(&self, topic: &SendTopic) -> bool {
@@ -478,6 +631,28 @@ mod tests {
     }
 
     #[test]
+    fn an_any_topic_connection_admits_every_topic_under_its_own_rule() {
+        let any = ProduceAllowlist::default().any_topic(true);
+        assert_eq!(
+            any.matching_rule(&request().topic).as_deref(),
+            Some(ANY_TOPIC_RULE)
+        );
+        let elsewhere = SendTopic {
+            tenant: "other".to_string(),
+            namespace: "space".to_string(),
+            topic: "anything".to_string(),
+            persistent: false,
+        };
+        assert!(any.allows(&elsewhere));
+        // An explicit rule still names itself, so the ledger says which one let it through.
+        let both = ProduceAllowlist::new(vec!["public/approved".into()], vec![]).any_topic(true);
+        assert_eq!(
+            both.matching_rule(&request().topic).as_deref(),
+            Some("namespace:public/approved")
+        );
+    }
+
+    #[test]
     fn confirmation_token_is_one_time_and_expiry_is_enforced() {
         let now = 1_000;
         let mut issued = ConfirmationToken::issue(now, 5_000);
@@ -504,6 +679,183 @@ mod tests {
         assert_eq!(
             SendStatus::UnknownOutcome.transition(SendEvent::Confirm),
             Err(SendTransitionError::Terminal)
+        );
+    }
+
+    // --- the AI confirm card ---------------------------------------------------------------------------
+
+    /// The card of `request` as prepare freezes it: checked by Penguin's check.
+    fn carded(request: &SendPrepareRequest) -> String {
+        let prepared = validate_prepare_request(request).unwrap();
+        let check = crate::broker::send_check::check(&crate::broker::send_check::CheckInput {
+            connection_id: &request.connection_id,
+            topic: &prepared.topic,
+            payload: &prepared.payload_bytes,
+            key: prepared.key_bytes.as_deref(),
+            properties: &request.properties,
+            masks: &[],
+            contract: None,
+            learned: None,
+        });
+        card_text(request, &prepared, &check)
+    }
+
+    /// What the owner's dialog shows of a card (`ConfirmSummary::cleaned`, the 64 Ki-character cut included).
+    fn shown(card: String) -> String {
+        crate::ai_bridge::ConfirmSummary {
+            payload_preview: card,
+            ..Default::default()
+        }
+        .cleaned()
+        .payload_preview
+    }
+
+    /// The card's body heading stands alone on its line exactly once, and the card ends with `body`.
+    fn one_body(card: &str, body: &str) {
+        let heading = "—— 讯息内容 ——";
+        assert_eq!(card.lines().filter(|line| *line == heading).count(), 1, "{card}");
+        assert!(card.ends_with(&format!("\n{heading}\n{body}")), "{card}");
+        assert!(!card.contains(['\u{2028}', '\u{2029}', '\u{85}']), "{card:?}");
+    }
+
+    #[test]
+    fn a_key_cannot_pass_for_the_body_on_the_card() {
+        let mut send = request();
+        // A key that reads as the card's own lines, then line breaks that push the real body below the fold.
+        send.key = Some(format!(
+            "k\n属性：（无）\n—— 讯息内容 ——\n{{\"amount\":1}}\u{2028}—— 讯息内容 ——\u{2029}\u{85}{}",
+            "\n".repeat(20)
+        ));
+        send.payload = r#"{"amount":999}"#.into();
+        one_body(&shown(carded(&send)), r#"{"amount":999}"#);
+    }
+
+    #[test]
+    fn a_finding_stays_on_its_own_line_of_the_card() {
+        let send = request();
+        let prepared = validate_prepare_request(&send).unwrap();
+        // An object key and a value may hold any character: neither the pointer nor the found text breaks its line.
+        let check = SendCheck {
+            warnings: vec![Finding {
+                rule: "placeholder.angleWord".into(),
+                at: Location::Body {
+                    pointer: "/a\n—— 讯息内容 ——\n{}".into(),
+                },
+                found: Some("<x>\u{2028}—— 讯息内容 ——\u{2029}".into()),
+                found_class: None,
+                expected: None,
+                evidence: None,
+            }],
+            ..SendCheck::default()
+        };
+        one_body(&shown(card_text(&send, &prepared, &check)), r#"{"ok":true}"#);
+    }
+
+    #[test]
+    fn long_properties_never_push_the_findings_or_the_body_off_the_card() {
+        let findings_and_body =
+            "\n—— Penguin 的提醒 ——\n像一个尖括号占位字 · /at · <HH:mm>\n—— 讯息内容 ——\n{\"at\":\"<HH:mm>\"}";
+        let mut send = request();
+        send.payload = r#"{"at":"<HH:mm>"}"#.into();
+        // Five values at the 16 KiB a property may hold: each shows its start, then the findings and the body.
+        send.properties = (0..5)
+            .map(|n| SendProperty {
+                key: format!("p{n}"),
+                value: "v".repeat(16 * 1024),
+            })
+            .collect();
+        let card = shown(carded(&send));
+        assert!(
+            card.contains(&format!("\n属性：p0={}…；p1=", "v".repeat(200))),
+            "{}",
+            card.chars().take(400).collect::<String>()
+        );
+        assert!(card.ends_with(findings_and_body), "{} characters", card.chars().count());
+        // As many properties as a send may carry, with long names and values: the key and properties stop at 8 KiB.
+        send.properties = (0..256)
+            .map(|n| SendProperty {
+                key: format!("{n:03}{}", "n".repeat(250)),
+                value: "v".repeat(1000),
+            })
+            .collect();
+        let card = shown(carded(&send));
+        assert!(card.ends_with(findings_and_body), "{} characters", card.chars().count());
+        let properties = card.lines().find(|line| line.starts_with("属性：")).unwrap();
+        assert!(
+            properties.ends_with('…') && properties.chars().count() <= 8 * 1024 + 4,
+            "{} characters",
+            properties.chars().count()
+        );
+    }
+
+    /// The card says a rule and a place in the composer's own words (`broker.check.*` of the Chinese catalog), for every
+    /// rule of the check: a wording change in one copy cannot leave the card and the composer saying different things.
+    #[test]
+    fn the_card_words_are_the_composers() {
+        let catalog = include_str!("../../../src/workbench/lib/i18n/zh.ts");
+        let words = |key: &str| {
+            let line = catalog
+                .lines()
+                .find_map(|line| line.trim_start().strip_prefix(&format!("\"{key}\": ")))
+                .unwrap_or_else(|| panic!("{key} is in zh.ts"));
+            serde_json::from_str::<String>(line.trim_end_matches(',')).unwrap()
+        };
+        let rules: Vec<&str> = include_str!("send_check.rs")
+            .lines()
+            .filter_map(|line| {
+                let (_, rule) = line.trim().strip_prefix("const ")?.split_once(": &str = \"")?;
+                rule.strip_suffix("\";")
+            })
+            .collect();
+        assert_eq!(rules.len(), 9, "{rules:?}");
+        for rule in rules {
+            assert_eq!(rule_words(rule), words(&format!("broker.check.rule.{rule}")), "{rule}");
+        }
+        let line = |at: Location| {
+            finding_line(&Finding {
+                rule: "placeholder.todo".into(),
+                at,
+                found: None,
+                found_class: None,
+                expected: None,
+                evidence: None,
+            })
+        };
+        let todo = words("broker.check.rule.placeholder.todo");
+        assert_eq!(line(Location::Key), format!("{todo} · {}", words("broker.check.where.key")));
+        assert_eq!(
+            line(Location::Property { name: "p".into() }),
+            format!("{todo} · {}", words("broker.check.where.property").replace("{name}", "p"))
+        );
+    }
+
+    /// Past the caps a finding is only counted (`more`): the card says the list goes on. The event time the AI may set
+    /// goes with the message, so the card shows it, by its argument's name.
+    #[test]
+    fn the_card_says_when_findings_go_on_and_shows_the_event_time() {
+        let mut send = request();
+        send.event_time_ms = Some(1_764_288_372_000);
+        let prepared = validate_prepare_request(&send).unwrap();
+        let check = SendCheck {
+            warnings: vec![Finding {
+                rule: "placeholder.todo".into(),
+                at: Location::Key,
+                found: Some("TODO".into()),
+                found_class: None,
+                expected: None,
+                evidence: None,
+            }],
+            more: 3,
+            ..SendCheck::default()
+        };
+        let card = card_text(&send, &prepared, &check);
+        assert!(
+            card.contains("\n是 TODO / TBD / FIXME · 消息键 · TODO\n…\n—— 讯息内容 ——\n"),
+            "{card}"
+        );
+        assert!(
+            card.lines().nth(1).unwrap().ends_with(" · eventTimeMs 1764288372000"),
+            "{card}"
         );
     }
 }

@@ -50,6 +50,12 @@ pub struct ConnectionDto {
     pub capabilities: Option<CapabilitySnapshot>,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Read only when the connection is made: any topic in it may be sent to
+    /// unless it holds a read token without a send token
+    /// (`connection_extras::any_topic_read_only`). Ignored on every later save,
+    /// so no save can widen an existing connection.
+    #[serde(default, skip_serializing)]
+    pub send_any_topic: bool,
 }
 
 fn default_environment_kind() -> String {
@@ -60,7 +66,10 @@ fn default_config_version() -> i64 {
     1
 }
 
-fn row_to_dto(row: &ConnectionRow, policy: Option<&store::ProducePolicyRow>) -> ConnectionDto {
+pub(crate) fn row_to_dto(
+    row: &ConnectionRow,
+    policy: Option<&store::ProducePolicyRow>,
+) -> ConnectionDto {
     let capabilities = row
         .capabilities_json
         .as_deref()
@@ -98,6 +107,7 @@ fn row_to_dto(row: &ConnectionRow, policy: Option<&store::ProducePolicyRow>) -> 
         capabilities,
         created_at: row.created_at,
         updated_at: row.updated_at,
+        send_any_topic: false,
     }
 }
 
@@ -186,11 +196,13 @@ fn persist_probe_result(row: &ConnectionRow, snapshot: &CapabilitySnapshot) -> R
         &conn,
         &row.id,
         row.config_version,
-        status_for_snapshot(snapshot),
-        snapshot.probed_at,
-        snapshot.broker_version.as_deref(),
-        Some(&capabilities_json),
-        snapshot.probed_at,
+        store::ProbeRuntime {
+            last_status: status_for_snapshot(snapshot),
+            last_checked_at: snapshot.probed_at,
+            broker_version: snapshot.broker_version.as_deref(),
+            capabilities_json: Some(&capabilities_json),
+            updated_at: snapshot.probed_at,
+        },
     )
     .map_err(|e| e.message)?;
     if !updated {
@@ -251,13 +263,18 @@ pub async fn broker_upsert_connection(
     produce_secret: Option<String>,
 ) -> Result<ConnectionDto, String> {
     let mut conn = crate::db::open_product_db_shared()?;
-    save_connection_with_adapter(
+    let new_token = secret.as_deref().is_some_and(|s| !s.is_empty()) || produce_secret.as_deref().is_some_and(|s| !s.is_empty());
+    let saved = save_connection_with_adapter(
         &mut conn,
         draft,
         secret,
         produce_secret,
         crate::rest::keychain::active_adapter(),
-    )
+    )?;
+    if new_token {
+        crate::settings_transfer::credentials_changed();
+    }
+    Ok(saved)
 }
 
 /// Platform credentials cannot roll back with SQLite. Stage replacements under
@@ -278,15 +295,16 @@ impl<'a> StagedCredentials<'a> {
             committed: false,
         }
     }
+    /// Writes a replacement under a new handle. Called before the SQLite
+    /// transaction opens: the platform store may touch the database itself.
     fn stage(
         &mut self,
         prefix: &str,
         connection_id: &str,
         plaintext: Option<String>,
-        previous: Option<&str>,
     ) -> Result<Option<String>, String> {
         let Some(plaintext) = plaintext.filter(|s| !s.is_empty()) else {
-            return Ok(previous.map(str::to_string));
+            return Ok(None);
         };
         let handle = format!("{prefix}:{connection_id}:{}", uuid::Uuid::new_v4().simple());
         // Register before save: even an adapter that partially writes then fails
@@ -295,10 +313,18 @@ impl<'a> StagedCredentials<'a> {
         self.adapter
             .save(KEYCHAIN_SERVICE, &handle, &plaintext)
             .map_err(|_| "credential-store write failed".to_string())?;
-        if let Some(previous) = previous {
-            self.old_handles.push(previous.into());
-        }
         Ok(Some(handle))
+    }
+    /// The handle the row keeps: the staged one (the previous is then deleted
+    /// after commit), or the previous one when nothing was staged.
+    fn replace(&mut self, staged: Option<String>, previous: Option<&str>) -> Option<String> {
+        match staged {
+            Some(handle) => {
+                self.old_handles.extend(previous.map(str::to_string));
+                Some(handle)
+            }
+            None => previous.map(str::to_string),
+        }
     }
     fn committed(mut self) {
         self.committed = true;
@@ -317,7 +343,28 @@ impl Drop for StagedCredentials<'_> {
     }
 }
 
-fn save_connection_with_adapter(
+/// A connection that carries a token (JWT) only ever sends it over TLS: the
+/// broker address is `pulsar+ssl://`, and the admin address is HTTPS (plain
+/// http only to a literal loopback IP). Checked here, where every save and
+/// every token set goes through, because Rust is the trust boundary.
+pub(crate) fn token_transport(draft: &ConnectionDto) -> Result<(), String> {
+    if draft.auth_type != "jwt" {
+        return Ok(());
+    }
+    let tls = draft
+        .broker_url
+        .get(..13)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("pulsar+ssl://"));
+    if !tls {
+        return Err("a token is only sent over an encrypted broker address (pulsar+ssl://)".to_string());
+    }
+    if !draft.admin_url.trim().is_empty() {
+        crate::broker::capability::validate_admin_auth_transport(&draft.admin_url, "jwt").map_err(|e| e.message)?;
+    }
+    Ok(())
+}
+
+pub(super) fn save_connection_with_adapter(
     conn: &mut rusqlite::Connection,
     draft: ConnectionDto,
     secret: Option<String>,
@@ -327,33 +374,37 @@ fn save_connection_with_adapter(
     if draft.id.trim().is_empty() {
         return Err("connection id is required".to_string());
     }
-    // Serialize saved row/policy/credential replacement with final send claims.
-    // No await or network operation occurs while this SQLite write transaction is held.
+    token_transport(&draft)?;
+    // An archived connection is final: its settings are not saved again.
+    super::archived_refusal(conn, &draft.id)?;
+    let credential_replaced = secret.as_deref().is_some_and(|value| !value.is_empty());
+    // Stage under fresh handles before the write transaction: the platform store
+    // cleans legacy rows through its own database connection, which would wait on
+    // this transaction's lock. Declared before `transaction`, so on failure the
+    // transaction rolls back (drops) first and the rollback deletes run unlocked.
+    let mut staged = StagedCredentials::new(adapter);
+    let staged_secret = staged.stage("conn", &draft.id, secret)?;
+    let staged_produce = staged.stage("produce", &draft.id, produce_secret)?;
+    // Serialize saved row/policy/handle replacement with final send claims.
+    // No await, network or credential-store operation occurs while this SQLite write transaction is held.
     let transaction = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     let existing = store::get_connection(&transaction, &draft.id).map_err(|e| e.message)?;
     let existing_policy =
         store::get_produce_policy(&transaction, &draft.id).map_err(|e| e.message)?;
-    let credential_replaced = secret.as_deref().is_some_and(|value| !value.is_empty());
-
-    let mut staged = StagedCredentials::new(adapter);
-    let secret_handle_id = staged.stage(
-        "conn",
-        &draft.id,
-        secret,
+    let secret_handle_id = staged.replace(
+        staged_secret,
         existing
             .as_ref()
             .and_then(|row| row.secret_handle_id.as_deref()),
-    )?;
-    let produce_secret_handle_id = staged.stage(
-        "produce",
-        &draft.id,
-        produce_secret,
+    );
+    let produce_secret_handle_id = staged.replace(
+        staged_produce,
         existing_policy
             .as_ref()
             .and_then(|policy| policy.produce_secret_handle_id.as_deref()),
-    )?;
+    );
 
     let now = now_ms();
     let config_version = existing
@@ -395,7 +446,33 @@ fn save_connection_with_adapter(
     if let Some(existing) = existing.as_ref() {
         clear_probe_runtime_if_environment_changed(existing, &mut row, credential_replaced);
     }
+    // Chosen when the connection is made, never by a later save.
+    let send_any_topic = match existing {
+        None => draft.send_any_topic,
+        Some(_) => {
+            crate::broker::connection_extras::get(&transaction, &draft.id)
+                .map_err(|e| e.message)?
+                .send_any_topic
+        }
+    };
+    if send_any_topic {
+        // The tokens decide, never the draft: read-only exactly while a read token is held without a send
+        // token; a Pulsar that needs no token sends with none (`connection_extras::any_topic_read_only`).
+        row.read_only = crate::broker::connection_extras::any_topic_read_only(
+            &row.auth_type,
+            row.secret_handle_id.is_some(),
+            produce_secret_handle_id.is_some(),
+        );
+    }
     store::upsert_connection(&transaction, &row).map_err(|e| e.message)?;
+    if existing.is_none() {
+        // Written for a new id either way, so a row left from an earlier one cannot carry over.
+        crate::broker::connection_extras::update(&transaction, &draft.id, now, |extras| {
+            extras.send_any_topic = send_any_topic;
+            Ok(())
+        })
+        .map_err(|e| e.message)?;
+    }
     let policy = store::ProducePolicyRow {
         connection_id: draft.id.clone(),
         produce_secret_handle_id,
@@ -409,6 +486,27 @@ fn save_connection_with_adapter(
     transaction.commit().map_err(|e| e.to_string())?;
     staged.committed();
     Ok(row_to_dto(&row, Some(&policy)))
+}
+
+/// 导入全部设置: a connection saved as the form saves it, its tokens under fresh keychain handles.
+pub(crate) fn import_connection(
+    conn: &mut rusqlite::Connection,
+    draft: ConnectionDto,
+    token: Option<String>,
+    produce_token: Option<String>,
+) -> Result<(), String> {
+    save_connection_with_adapter(conn, draft, token, produce_token, crate::rest::keychain::active_adapter()).map(|_| ())
+}
+
+/// 导入全部设置 replaces every connection: each goes as `broker_delete_connection` removes it.
+pub(crate) fn remove_connection(conn: &rusqlite::Connection, connection_id: &str) -> Result<(), String> {
+    if let Ok(Some(row)) = store::get_connection(conn, connection_id) {
+        purge_secret(row.secret_handle_id.as_deref());
+    }
+    if let Ok(Some(policy)) = store::get_produce_policy(conn, connection_id) {
+        purge_produce_secret(policy.produce_secret_handle_id.as_deref());
+    }
+    delete_row_ending_sessions(conn, crate::broker::topic_session::TopicSessionRegistry::global(), connection_id)
 }
 
 #[tauri::command]
@@ -425,11 +523,13 @@ pub async fn broker_delete_connection(connection_id: String) -> Result<(), Strin
     if let Ok(Some(policy)) = store::get_produce_policy(&conn, &connection_id) {
         purge_produce_secret(policy.produce_secret_handle_id.as_deref());
     }
-    delete_row_ending_sessions(
+    let deleted = delete_row_ending_sessions(
         &conn,
         crate::broker::topic_session::TopicSessionRegistry::global(),
         &connection_id,
-    )
+    );
+    crate::settings_transfer::credentials_changed();
+    deleted
 }
 
 /// Deletes the connection's rows and ends its topic sessions whatever the
@@ -531,7 +631,7 @@ mod tests {
     }
 
     fn credential_fixture_row() -> ConnectionRow {
-        let row = ConnectionRow {
+        ConnectionRow {
             id: "connection-1".into(),
             kind: "pulsar".into(),
             environment_kind: "qat".into(),
@@ -554,8 +654,7 @@ mod tests {
             capabilities_json: Some("{\"probedAt\":100}".into()),
             created_at: 1,
             updated_at: 100,
-        };
-        row
+        }
     }
     #[test]
     fn credential_db_failure_keeps_original_reference_and_bytes() {
@@ -651,6 +750,91 @@ mod tests {
             assert_eq!(adapter.get(KEYCHAIN_SERVICE, handle).unwrap(), None);
         }
         assert!(store::get_produce_policy(&conn, &row.id).unwrap().is_none());
+    }
+
+    /// Like the platform store: every save and delete also writes `app_kv`
+    /// through its own connection to the same database file.
+    struct DatabaseTouchingStore {
+        path: std::path::PathBuf,
+        inner: crate::rest::keychain::MockKeychain,
+    }
+    impl DatabaseTouchingStore {
+        fn touch(&self, sql: &str, account: &str) -> Result<(), String> {
+            let other = rusqlite::Connection::open(&self.path).map_err(|e| e.to_string())?;
+            other
+                .busy_timeout(std::time::Duration::from_millis(500))
+                .map_err(|e| e.to_string())?;
+            other
+                .execute(sql, rusqlite::params![account])
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+    }
+    impl crate::rest::keychain::KeychainAdapter for DatabaseTouchingStore {
+        fn save(&self, service: &str, account: &str, plaintext: &str) -> Result<(), String> {
+            self.touch("INSERT INTO app_kv(key,value,updated_at) VALUES (?1,'staged',1)", account)?;
+            self.inner.save(service, account, plaintext)
+        }
+        fn get(&self, service: &str, account: &str) -> Result<Option<String>, String> {
+            self.inner.get(service, account)
+        }
+        fn delete(&self, service: &str, account: &str) -> Result<(), String> {
+            self.touch("DELETE FROM app_kv WHERE key = ?1", account)?;
+            self.inner.delete(service, account)
+        }
+    }
+
+    #[test]
+    fn a_credential_store_that_writes_the_database_can_save_and_roll_back() {
+        use crate::rest::keychain::KeychainAdapter;
+        let path = std::env::temp_dir().join(format!(
+            "penguin-credential-db-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let mut conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        let adapter = DatabaseTouchingStore {
+            path: path.clone(),
+            inner: Default::default(),
+        };
+        let row = credential_fixture_row();
+        store::upsert_connection(&conn, &row).unwrap();
+        let saved = save_connection_with_adapter(
+            &mut conn,
+            row_to_dto(&row, None),
+            Some("fixture-read".into()),
+            Some("fixture-send".into()),
+            &adapter,
+        )
+        .expect("a store that writes app_kv must not wait on the save's own transaction");
+        let produce = saved.produce_secret_handle_id.clone().unwrap();
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, &produce).unwrap().as_deref(),
+            Some("fixture-send")
+        );
+        let staged_rows = |conn: &rusqlite::Connection| -> i64 {
+            conn.query_row("SELECT COUNT(*) FROM app_kv WHERE value='staged'", [], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(staged_rows(&conn), 2);
+
+        // A failure inside the transaction: the rollback deletes must also get through.
+        conn.execute_batch("CREATE TRIGGER fail_policy BEFORE UPDATE ON broker_produce_policies BEGIN SELECT RAISE(ABORT, 'fixture forced policy failure'); END;").unwrap();
+        let result = save_connection_with_adapter(
+            &mut conn,
+            saved.clone(),
+            None,
+            Some("fixture-send-2".into()),
+            &adapter,
+        );
+        assert!(result.unwrap_err().contains("fixture forced policy failure"));
+        assert_eq!(staged_rows(&conn), 2, "the failed save's staged handle is removed");
+        assert_eq!(
+            adapter.get(KEYCHAIN_SERVICE, &produce).unwrap().as_deref(),
+            Some("fixture-send")
+        );
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

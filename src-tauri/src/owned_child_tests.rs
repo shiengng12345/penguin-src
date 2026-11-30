@@ -161,94 +161,9 @@ fn owned_full_startup_installs_real_runtime_and_clients_then_reaps_worker() {
         let seed = format!(r#"import {{ Ledger }} from {}; const p={{dbPath:process.env.HOME+'/.penguin/knowledge/knowledge.db',ledgerPath:process.env.HOME+'/.penguin/knowledge/ledger.jsonl'}}; const event=Ledger.open(p.ledgerPath).ledger.append({{type:'node_alias_added',origin:'system',method:'EXTRACTED',actor:{{type:'system',id:'synthetic'}},target:{{node_id:'collector-node'}},payload:{{alias_key:'collector:startup',alias_type:'qualified_name',reason:'test'}}}}); process.stdout.write(JSON.stringify({{expectedLedgerSeq:event.seq}})+'\n');"#, serde_json::to_string(&format!("file://{}",core.display())).unwrap());
         let seed = crate::app_paths::child_command(generation.join("node")).unwrap().args(["--input-type=module", "-e", &seed]).output().unwrap();
         assert!(seed.status.success(), "seed: {}", String::from_utf8_lossy(&seed.stderr));
-        #[cfg(feature="phase-e-native-harness")]
-        let independently_seeded:serde_json::Value=serde_json::from_slice(&seed.stdout).unwrap();
         let worker = super::ResidentQueryWorker::spawn_invocation(super::CliInvocation { node: generation.join("node"), cli: generation.join("penguin.mjs"), wasm_dir: Some(generation.join("wasm")), self_contained:true }).unwrap();
         let pid = worker.child.lock().unwrap().id();
         assert!(!worker.is_dead());
-        #[cfg(feature="phase-e-native-harness")]
-        {
-            let mut original=serde_json::json!({});
-            let measured=worker.measurement_request("phase-e-warmup-real-retained-child",&std::sync::atomic::AtomicBool::new(false),&mut original);
-            eprintln!("OWNED_RESIDENT_REQUEST_OUTCOME result={measured:?} original={original}");measured.unwrap();
-            use base64::Engine;
-            let decode=|value:&serde_json::Value|base64::engine::general_purpose::STANDARD.decode(value.as_str().unwrap()).unwrap();
-            let request=decode(&original["requestBytesBase64"]);let response=decode(&original["responseBytesBase64"]);
-            let request_frame:serde_json::Value=serde_json::from_slice(&request).unwrap();let response_frame:serde_json::Value=serde_json::from_slice(&response).unwrap();
-            assert_eq!(request_frame["input"]["args"],serde_json::json!(["status","--json"]));
-            assert_eq!(response_frame["id"],request_frame["id"]);assert_eq!(response_frame["ok"],true);assert!(response_frame.get("result").is_some());
-            assert_eq!(original["originalStdoutLines"][0]["bytesBase64"],original["responseBytesBase64"]);
-            assert_eq!(original["writeOutcome"],"flushed");assert_eq!(original["readOutcome"],"matched");assert_eq!(original["outputTruncated"],false);
-            assert_eq!(worker.child.lock().unwrap().id(),pid,"probe cannot replace retained original child");
-            assert!(worker.measurement_capture.lock().unwrap().is_none());assert!(worker.pending.lock().unwrap().is_empty());
-            eprintln!("OWNED_RESIDENT_ORIGINAL {}",original);
-            // Keep a fresh actually read unsupported-stats response, including
-            // its original JSONL bytes, rather than recreating the prior error.
-            let failed_id="phase-e-warmup-observed-stats-error";
-            *worker.measurement_capture.lock().unwrap()=Some(super::phase_e_warmup::Capture{id:failed_id.into(),..Default::default()});
-            let failed=worker.request("knowledge.cli",serde_json::json!({"args":["stats","--json"]}),Some(failed_id.into()));
-            let failed_raw=worker.measurement_capture.lock().unwrap().take().unwrap();
-            assert!(failed.as_ref().err().unwrap().contains("CAPABILITY_NOT_IMPLEMENTED"));assert_eq!(failed_raw.lines.len(),1);assert!(failed_raw.error.is_some());
-            eprintln!("OWNED_RESIDENT_ACTUAL_STATS_FAILURE result={failed:?} originalLines={}",serde_json::json!(failed_raw.lines));
-            // Exercise the original native controller and guarded report sink
-            // with the same retained real worker. Startup labels below are
-            // explicitly synthetic scheduling evidence, not normal-App proof.
-            use std::os::unix::fs::{MetadataExt,PermissionsExt};
-            use std::io::Write;
-            let reference=|path:&Path|{let m=fs::metadata(path).unwrap();serde_json::json!({"path":path,"sha256":hash(path),"bytes":m.len(),"identity":{"dev":m.dev().to_string(),"ino":m.ino().to_string(),"uid":m.uid().to_string(),"mode":m.mode(),"nlink":m.nlink(),"bytes":m.len().to_string(),"mtimeNs":(m.mtime() as i128*1000000000+m.mtime_nsec() as i128).to_string(),"ctimeNs":(m.ctime() as i128*1000000000+m.ctime_nsec() as i128).to_string()}})};
-            let report_path=std::env::temp_dir().join(format!("resident-native-original-{}.jsonl",std::process::id()));
-            fs::write(&report_path,b"").unwrap();fs::set_permissions(&report_path,fs::Permissions::from_mode(0o600)).unwrap();
-            std::env::set_var("BROKER_PHASE_E_NATIVE_REPORT_FILE",&report_path);std::env::set_var("BROKER_PHASE_E_NATIVE_REPORT_NONCE","resident-native-original");
-            io.atomic_write(".owned-warmup-request.json",b"").unwrap();
-            let context:serde_json::Value=serde_json::from_str(&io.node_storage_context().unwrap()).unwrap();
-            let config=serde_json::json!({"schemaVersion":"phase-e-resident-control-v1","fixtureRoot":context["root"],"fixtureNonce":"real-worker-owned-fixture","reportNonce":"resident-native-original","storageContext":context,"creator":{"pid":std::process::id(),"uid":unsafe{libc::geteuid()}},"requestFile":reference(&home.join(".owned-warmup-request.json")),"reportFile":reference(&report_path),"executable":reference(&std::env::current_exe().unwrap()),"expectedLedgerSeq":independently_seeded["expectedLedgerSeq"],"sourceAssets":[reference(&cli.join("penguin.mjs")),reference(&cli.join("node")),reference(&mcp.join("dist/index.js"))],"sourceModelManifest":null});
-            io.atomic_write(".owned-warmup-control.json",serde_json::to_vec(&config).unwrap().as_slice()).unwrap();std::env::set_var("BROKER_PHASE_E_NATIVE_WARMUP_CONTROL_FILE",home.join(".owned-warmup-control.json"));
-            let native_root=super::watch_identity(std::process::id()).unwrap();let at=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-            let trigger=serde_json::json!({"schemaVersion":"phase-e-resident-trigger-v1","id":"phase-e-warmup-actual-controller","fixtureNonce":"real-worker-owned-fixture","reportNonce":"resident-native-original","rootIdentity":{"pid":native_root.pid,"uid":native_root.uid,"startSeconds":native_root.start_seconds,"startMicroseconds":native_root.start_micros,"executablePath":native_root.executable},"completedObservedAtMs":at,"completedObservedAtMonotonicNs":"1","requestedAtMs":at,"requestedAtMonotonicNs":"2"});
-            // Real controller rejection paths retain native-produced failures.
-            // Each restart here is test-only; QueryRuntimeState owns one
-            // controller for the entire normal-App measurement lifetime.
-            for attack in ["startup-incomplete","wrong-nonce","wrong-root","wrong-order","wrong-monotonic","missing-field"] {
-                let mut invalid=trigger.clone();
-                match attack {
-                    "wrong-nonce"=>invalid["fixtureNonce"]=serde_json::json!("wrong"),
-                    "wrong-root"=>invalid["rootIdentity"]["pid"]=serde_json::json!(std::process::id()+1),
-                    "wrong-order"=>invalid["completedObservedAtMs"]=serde_json::json!(at+1000),
-                    "wrong-monotonic"=>invalid["requestedAtMonotonicNs"]=serde_json::json!("0"),
-                    "missing-field"=>{invalid.as_object_mut().unwrap().remove("id");},
-                    _=>{}
-                }
-                let rejected=super::phase_e_warmup::start(worker.clone()).unwrap().unwrap();
-                let mut request=fs::OpenOptions::new().write(true).open(home.join(".owned-warmup-request.json")).unwrap();request.write_all(format!("{}\n",invalid).as_bytes()).unwrap();request.sync_all().unwrap();drop(request);
-                let deadline=std::time::Instant::now()+std::time::Duration::from_secs(2);
-                let failure=loop{let raw=fs::read(&report_path).unwrap();if raw.ends_with(b"\n"){break serde_json::from_slice::<serde_json::Value>(&raw).unwrap();}assert!(std::time::Instant::now()<deadline,"native controller rejection must settle");std::thread::sleep(std::time::Duration::from_millis(10));};
-                drop(rejected);assert_eq!(failure["status"],"blocked");assert!(failure.get("requestBytesBase64").is_none());assert!(worker.pending.lock().unwrap().is_empty());assert_eq!(worker.child.lock().unwrap().id(),pid);eprintln!("OWNED_RESIDENT_NATIVE_REJECT attack={attack} original={failure}");
-                fs::write(home.join(".owned-warmup-request.json"),b"").unwrap();fs::write(&report_path,b"").unwrap();
-                if attack=="startup-incomplete" {for name in ["migrate_legacy_pengvi_dir","capture_user_path","checkpoint_product_db","start_package_watcher","sync_knowledge_runtime_on_startup","prewarm","install_cli_command","sync_stable_mcp_server_on_startup","restore_watch_autostart"]{crate::startup::task(name,||Ok(())).unwrap();}}
-            }
-            let controller=super::phase_e_warmup::start(worker.clone()).unwrap().unwrap();
-            // Update the held original leaf, never atomic-replace the mailbox.
-            let mut request=fs::OpenOptions::new().write(true).open(home.join(".owned-warmup-request.json")).unwrap();request.write_all(format!("{}\n",trigger).as_bytes()).unwrap();request.sync_all().unwrap();drop(request);
-            let deadline=std::time::Instant::now()+std::time::Duration::from_secs(15);let native=loop{let raw=fs::read(&report_path).unwrap();if raw.ends_with(b"\n"){break serde_json::from_slice::<serde_json::Value>(&raw).unwrap();}assert!(std::time::Instant::now()<deadline,"original native producer did not complete");std::thread::sleep(std::time::Duration::from_millis(10));};
-            assert_eq!(native["status"],"pass","{native}");assert_eq!(native["workerIdentity"]["pid"],pid);assert_eq!(native["requestId"],trigger["id"]);assert_eq!(native["originalStdoutLines"][0]["bytesBase64"],native["responseBytesBase64"]);assert_eq!(native["controllerOutcome"],"completed");
-            eprintln!("OWNED_RESIDENT_NATIVE_SINK_BYTES {}",base64::engine::general_purpose::STANDARD.encode(fs::read(&report_path).unwrap()));
-            drop(controller);assert_eq!(worker.child.lock().unwrap().id(),pid);assert!(worker.measurement_capture.lock().unwrap().is_none());assert!(worker.pending.lock().unwrap().is_empty());
-            let module=generation.join("node_modules/better-sqlite3/build/Release/better_sqlite3.node");let readback=serde_json::json!({"schemaVersion":"phase-e-resident-readback-input-v1","fixtureRoot":context["root"],"fixtureNonce":"real-worker-owned-fixture","reportNonce":"resident-native-original","rootIdentity":context["rootIdentity"],"homeIdentity":context["homeIdentity"],"rootPid":std::process::id(),"expectedLedgerSeq":independently_seeded["expectedLedgerSeq"],"databasePath":home.join(".penguin/knowledge/knowledge.db"),"nativeModule":reference(&module)});
-            io.atomic_write(".owned-readback.json",serde_json::to_vec(&readback).unwrap().as_slice()).unwrap();
-            let result=crate::app_paths::child_command(generation.join("node")).unwrap().arg(repo.join("scripts/broker-phase-e-resident-readback.mjs")).arg(home.join(".owned-readback.json")).output().unwrap();
-            assert!(result.status.success(),"actual bundled readonly readback: {}",String::from_utf8_lossy(&result.stderr));let result:serde_json::Value=serde_json::from_slice(&result.stdout).unwrap();assert_eq!(result["expectedLedgerSeq"],independently_seeded["expectedLedgerSeq"]);assert_eq!(result["connectionsClosed"],true);assert_eq!(result["alias"]["alias_key"],"collector:startup");
-            eprintln!("OWNED_RESIDENT_NATIVE_ORIGINAL {}",native);eprintln!("OWNED_RESIDENT_READONLY_ORIGINAL {}",result);
-            // Independently seeded seq remains fixed. A higher claim cannot
-            // make the readonly observer replay or fabricate a passing alias.
-            let mut gap=readback.clone();gap["expectedLedgerSeq"]=serde_json::json!(independently_seeded["expectedLedgerSeq"].as_u64().unwrap()+1000);
-            io.atomic_write(".owned-readback.json",serde_json::to_vec(&gap).unwrap().as_slice()).unwrap();
-            let rejected=crate::app_paths::child_command(generation.join("node")).unwrap().arg(repo.join("scripts/broker-phase-e-resident-readback.mjs")).arg(home.join(".owned-readback.json")).output().unwrap();assert!(!rejected.status.success());assert!(String::from_utf8_lossy(&rejected.stderr).contains("replay sequence"));eprintln!("OWNED_RESIDENT_READONLY_GAP exit={:?} stdout={} stderr={}",rejected.status.code(),String::from_utf8_lossy(&rejected.stdout),String::from_utf8_lossy(&rejected.stderr));
-            // Actual waiting controller cancellation joins before returning,
-            // keeping the same retained child alive until its owner drops it.
-            fs::write(home.join(".owned-warmup-request.json"),b"").unwrap();fs::write(&report_path,b"").unwrap();
-            let waiting=super::phase_e_warmup::start(worker.clone()).unwrap().unwrap();let stopped=std::time::Instant::now();drop(waiting);assert!(stopped.elapsed()<std::time::Duration::from_secs(1));let cancelled:serde_json::Value=serde_json::from_slice(&fs::read(&report_path).unwrap()).unwrap();assert_eq!(cancelled["status"],"blocked");assert_eq!(cancelled["controllerOutcome"],"cancelled");assert!(!worker.is_dead());eprintln!("OWNED_RESIDENT_CONTROLLER_CANCELLED {}",cancelled);
-            fs::remove_file(&report_path).unwrap();std::env::remove_var("BROKER_PHASE_E_NATIVE_WARMUP_CONTROL_FILE");
-        }
         let db = rusqlite::Connection::open(home.join(".penguin/knowledge/knowledge.db")).unwrap();
         assert_eq!(db.query_row("SELECT COUNT(*) FROM events", [], |r| r.get::<_,i64>(0)).unwrap(), initial_events + 1);
         drop(db); drop(worker);
@@ -443,7 +358,7 @@ fn owned_full_startup_persisted_pid_never_authorizes_signalling_unowned_child() 
         let lease_path = super::watch_lease_path(&super::watch_lease_dir().unwrap(), &root).unwrap();
         let mut child = crate::app_paths::child_command("/bin/sleep").unwrap().arg("30").spawn().unwrap();
         let pid = child.id();
-        let result = (|| {
+        let result = || {
             let registry = super::WatchRegistry::default();
             let mut lease = super::WatchLease { lease_token:None, repo_id:"unowned-negative".into(), root_path:root, child_pid:pid, owner_pid:std::process::id(), child_identity:None, owner_identity:None };
             io.atomic_write(&io.relative(&lease_path).unwrap(), &serde_json::to_vec(&lease).unwrap()).unwrap();
@@ -454,7 +369,7 @@ fn owned_full_startup_persisted_pid_never_authorizes_signalling_unowned_child() 
             io.atomic_write(&io.relative(&lease_path).unwrap(), &serde_json::to_vec(&lease).unwrap()).unwrap();
             registry.stop("unowned-negative");
             assert!(child.try_wait().unwrap().is_none(), "wrong start identity must never authorize a signal");
-        });
+        };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(result));
         child.kill().unwrap(); child.wait().unwrap();
         assert!(!super::process_is_alive(pid));
@@ -809,18 +724,20 @@ fn owned_full_startup_config_copy_and_autostart_boundaries_preserve_canaries() {
         let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&protected).unwrap();
         file.write_all(b"protected-config").unwrap(); drop(file);
         let identity = fs::symlink_metadata(&protected).unwrap();
-        let tools = vec!["knowledge_capabilities".to_string(), "knowledge_context".to_string()];
+        let tools = vec!["knowledge_capabilities".to_string(), "knowledge_context".to_string(), "mcp_health".to_string()];
         for relative in [".claude.json", "Library/Application Support/Claude/claude_desktop_config.json", ".codex/config.toml"] {
             let path = home.join(relative);
             let merge = || {
                 if relative.ends_with("toml") { crate::mcp::write_codex_mcp_config_at(&path, Path::new("/synthetic/node"), Path::new("/synthetic/mcp"), &tools) }
                 else { crate::mcp::write_claude_desktop_mcp_config_at(&path, Path::new("/synthetic/node"), Path::new("/synthetic/mcp")) }
             };
+            // Refused by the guard under test, not by the required-tool check that runs first.
+            let refused = |case: &str| { let error = merge().err().unwrap_or_else(|| panic!("{relative}: {case} accepted")); assert!(!error.contains("missing required Penguin tools"), "{relative}: {case}: {error}"); };
             io.atomic_write(relative, b"{ broken config").unwrap();
-            assert!(merge().is_err()); assert_eq!(io.read(relative).unwrap().unwrap(), b"{ broken config");
+            refused("broken config"); assert_eq!(io.read(relative).unwrap().unwrap(), b"{ broken config");
             io.remove_file(relative).unwrap();
-            std::os::unix::fs::symlink(&protected, &path).unwrap(); assert!(merge().is_err()); fs::remove_file(&path).unwrap();
-            fs::hard_link(&protected, &path).unwrap(); assert!(merge().is_err()); fs::remove_file(&path).unwrap();
+            std::os::unix::fs::symlink(&protected, &path).unwrap(); refused("symlink"); fs::remove_file(&path).unwrap();
+            fs::hard_link(&protected, &path).unwrap(); refused("hard link"); fs::remove_file(&path).unwrap();
         }
         let source = io.ensure_dir("assets/copy-source").unwrap();
         io.atomic_write_mode("assets/copy-source/node", b"synthetic-executable", 0o700).unwrap();

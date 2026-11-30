@@ -1,0 +1,173 @@
+/* Motion tokens and the kit's few animations.
+   Keyframes hold only the start: when an animation ends, or never runs, the element is its plain, visible self.
+   All of it sits in the no-preference block, so reduced motion changes state directly. */
+:root {
+  --pg-motion-menu: 100ms;
+  --pg-motion-page: 120ms; /* page content, messages, notification */
+  --pg-motion-dialog: 140ms;
+  --pg-motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --pg-motion-distance: 4px;
+  /* Ops' vocabulary (src/workbench/vault/motion.ts says when each is used). */
+  --pg-motion-settle: cubic-bezier(0.2, 1.2, 0.35, 1); /* a springy settle: sheets, cards, rows, a tab's content */
+  --pg-motion-spring: cubic-bezier(0.2, 1.6, 0.4, 1); /* a small thing popping in */
+  --pg-motion-sheet: 320ms;
+  --pg-motion-item: 280ms; /* one row rising */
+  --pg-motion-stagger: 24ms; /* between rows; the 12th row and after share the last delay */
+  --pg-motion-swap: 240ms; /* content that replaced other content: a tab, a selection, a system, a place */
+  --pg-motion-outcome: 520ms; /* an action's end: a settle pulse, or a shake */
+  --pg-motion-out: 110ms; /* a popup closing */
+}
+
+@keyframes pg-fade { from { opacity: 0; } }
+/* A second name for the same fade: switching names restarts it without a remount. */
+@keyframes pg-fade-again { from { opacity: 0; } }
+@keyframes pg-rise { from { opacity: 0; transform: translateY(var(--pg-motion-distance)); } }
+
+/* The gates (the SASE gate now, the Lark login gate next) move alike: option B「活泼」(owner 2026-11-28). The page fades in
+   and its column rises; leaving, it fades off the app, which is usable already, after the card's green settle when the
+   intranet answered (`--pg-gate-hold`). The penguin bobs (4 s), its sparkle glints (5 s), and it hops when let in.
+   The SASE gate's own: a stepped line toward Rust's next round (`--pg-round-steps`, 10 a second: it looks the same as a
+   smooth one and redraws the blur behind it far less) and the intranet dot's breath while that round runs.
+   A window out of sight moves nothing; what runs waits until it is shown again. */
+.pg-gate-round, .pg-gate-glint { display: none; }
+.pg-gate-leave { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pg-route-a { animation: pg-fade var(--pg-motion-page) var(--pg-motion-ease); }
+  .pg-route-b { animation: pg-fade-again var(--pg-motion-page) var(--pg-motion-ease); }
+  .pg-scrim-in { animation: pg-fade var(--pg-motion-dialog) var(--pg-motion-ease); }
+  .pg-dialog-in { animation: pg-rise var(--pg-motion-dialog) var(--pg-motion-ease); }
+  .pg-pop-in { animation: pg-fade var(--pg-motion-menu) var(--pg-motion-ease); }
+  .pg-message-in { animation: pg-fade var(--pg-motion-page) var(--pg-motion-ease); }
+  .pg-toast { animation: pg-toast-in 160ms var(--pg-motion-ease); }
+  .pg-drawer-in { animation: pg-drawer-in var(--pg-motion-dialog) var(--pg-motion-ease); }
+  .pg-sheet-in { animation: pg-sheet-in var(--pg-motion-sheet) var(--pg-motion-settle); }
+  /* Argo CD's map: a card new on a re-read fades in as it rises (uncovered as what it pushed slides off it), a pod pops
+     in, each in turn with the others new with it; a pod gone shrinks away; a wire drawn anew fades in as the cards near
+     their places; one an action works on carries a moving light. */
+  .pg-card-in { animation: pg-fade var(--pg-motion-sheet) var(--pg-motion-ease) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-card-rise var(--pg-motion-sheet) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards; }
+  .pg-pod-in { animation: pg-pod-pop var(--pg-motion-sheet) var(--pg-motion-spring) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards; }
+  .pg-pod-out { animation: pg-pod-out var(--pg-motion-out) var(--pg-motion-ease) forwards; }
+  .pg-wire-in { animation: pg-fade var(--pg-motion-item) var(--pg-motion-ease) calc(var(--pg-motion-sheet) / 2) backwards; }
+  /* A wire's old route (its card moved) fades out over the very span its new one fades in: the two cross. */
+  .pg-wire-out { animation: pg-sls-fade-out var(--pg-motion-item) var(--pg-motion-ease) calc(var(--pg-motion-sheet) / 2) forwards; }
+  /* A state's old colour, laid over its new one, fades out: the two crossfade. */
+  .pg-fade-out { animation: pg-sls-fade-out var(--pg-motion-swap) var(--pg-motion-ease) forwards; }
+  .pg-working::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(100deg, transparent 30%, color-mix(in oklab, var(--pg-sweep, var(--color-primary)) 22%, transparent) 50%, transparent 70%); animation: pg-sweep 1.3s linear infinite; }
+  /* A pod the search found throws a few rings, then stays outlined (the outline is drawn without motion). */
+  .pg-pod-match { animation: pg-pod-pop 320ms var(--pg-motion-spring), pg-beacon 1.4s ease-out 320ms 3; }
+  /* The card the find lands on: its ring closes in from wide and faint, once. */
+  .pg-card-current { animation: pg-current-in var(--pg-motion-sheet) var(--pg-motion-settle); }
+
+  /* A list's rows, on first sight and when the list is replaced, rise one after another (the delay is capped). */
+  .pg-rise-item { animation: pg-item-rise var(--pg-motion-item) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards; }
+  /* A row that appeared on a refresh pops in; a status mark whose state changed pulses once. */
+  .pg-item-new { animation: pg-item-pop 360ms var(--pg-motion-spring); }
+  .pg-dot-flash { animation: pg-dot-flash 640ms var(--pg-motion-ease); }
+  /* What replaced other content (a tab's, a selection's, a system's): a crossfade with a small rise. */
+  .pg-swap-in { animation: pg-swap-in var(--pg-motion-swap) var(--pg-motion-settle); }
+  /* An action's end, on the thing it worked on: a settle, or a shake. */
+  .pg-done { animation: pg-done var(--pg-motion-outcome) var(--pg-motion-settle); }
+  .pg-fail { animation: pg-shake var(--pg-motion-outcome) var(--pg-motion-ease); }
+  /* On something that keeps its entrance class the end runs beside the entrance, so taking the end off does not replay it. */
+  .pg-card-in.pg-done { animation: pg-fade var(--pg-motion-sheet) var(--pg-motion-ease) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-card-rise var(--pg-motion-sheet) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-done var(--pg-motion-outcome) var(--pg-motion-settle); }
+  .pg-card-in.pg-fail { animation: pg-fade var(--pg-motion-sheet) var(--pg-motion-ease) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-card-rise var(--pg-motion-sheet) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-shake var(--pg-motion-outcome) var(--pg-motion-ease); }
+  .pg-swap-in.pg-done { animation: pg-swap-in var(--pg-motion-swap) var(--pg-motion-settle), pg-done var(--pg-motion-outcome) var(--pg-motion-settle); }
+  .pg-swap-in.pg-fail { animation: pg-swap-in var(--pg-motion-swap) var(--pg-motion-settle), pg-shake var(--pg-motion-outcome) var(--pg-motion-ease); }
+  /* The same for a list's row or a map's card that ends an action while its rise or pop is still on. */
+  .pg-rise-item.pg-done { animation: pg-item-rise var(--pg-motion-item) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-done var(--pg-motion-outcome) var(--pg-motion-settle); }
+  .pg-rise-item.pg-fail { animation: pg-item-rise var(--pg-motion-item) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards, pg-shake var(--pg-motion-outcome) var(--pg-motion-ease); }
+  .pg-item-new.pg-done { animation: pg-item-pop 360ms var(--pg-motion-spring), pg-done var(--pg-motion-outcome) var(--pg-motion-settle); }
+  .pg-item-new.pg-fail { animation: pg-item-pop 360ms var(--pg-motion-spring), pg-shake var(--pg-motion-outcome) var(--pg-motion-ease); }
+  /* A number that changed rolls in from below. */
+  .pg-tick { display: inline-block; animation: pg-tick 260ms var(--pg-motion-settle); }
+  /* A popup that closes fades and shrinks a little toward where it came from. */
+  /* Doubled: it must win over whatever opened the popup (pg-ly-open, pg-sheet-in), whichever sheet loads last. */
+  .pg-leave.pg-leave { animation: pg-leave var(--pg-motion-out) var(--pg-motion-ease) forwards; }
+  /* SLS logs: the bars of a new search grow from the baseline, left to right (`--pg-i`: the bar's step of a row's 12). */
+  .pg-sls-bar-in { transform-origin: bottom; animation: pg-sls-grow var(--pg-motion-item) var(--pg-motion-settle) calc(var(--pg-i, 0) * var(--pg-motion-stagger)) backwards; }
+  /* A swap on a container that can hold a popup (a pane, an app's detail, a tab's body): a crossfade only, since a
+     moving transform would make it the containing block of a position:fixed popup inside it. */
+  .pg-swap-fade { animation: pg-fade var(--pg-motion-swap) var(--pg-motion-ease); }
+  /* Ops' wait for what a page needs before it shows: unseen when the answer comes within a moment, then faded in. */
+  .pg-ops-wait { animation: pg-fade var(--pg-motion-swap) var(--pg-motion-ease) 150ms backwards; }
+  /* SLS logs: a popup frame holding position:fixed parts (the ⌘K finder) closes with a fade only, so they stay put.
+     Argo CD's map: the wire to a version leaving fades with it. */
+  .pg-sls-fade-out { animation: pg-sls-fade-out var(--pg-motion-out) var(--pg-motion-ease) forwards; }
+  /* The gates (described above the block). */
+  .pg-gate-in { animation: pg-fade var(--pg-motion-swap) var(--pg-motion-ease); }
+  .pg-gate-in > .pg-gate-sheet { animation: pg-sheet-in var(--pg-motion-sheet) var(--pg-motion-settle); }
+  .pg-gate-leave { animation: pg-sls-fade-out 280ms var(--pg-motion-ease) var(--pg-gate-hold, 0ms) forwards; }
+  .pg-gate-leave > .pg-gate-sheet { animation: pg-leave 280ms var(--pg-motion-ease) var(--pg-gate-hold, 0ms) forwards; }
+  .pg-gate-idle { transform-origin: 50% 100%; animation: pg-gate-bob 4s ease-in-out 400ms infinite; }
+  .pg-gate-hop { transform-origin: 50% 100%; animation: pg-gate-hop 560ms var(--pg-motion-spring); }
+  /* Placed for the 150 px penguin, on its sparkle. */
+  .pg-gate-glint {
+    display: block; position: absolute; left: 123px; top: 9px; width: 22px; height: 22px; border-radius: var(--radius-round); pointer-events: none;
+    background: radial-gradient(circle, rgb(255 255 255 / 0.95) 0 18%, rgb(255 214 120 / 0.55) 40%, transparent 70%);
+    opacity: 0; animation: pg-gate-glint 5s ease-in-out 1.2s infinite;
+  }
+  .pg-gate-round {
+    display: block; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; transform-origin: left;
+    background: color-mix(in oklab, var(--color-primary) 45%, transparent);
+    animation: pg-gate-round var(--pg-round, 5s) steps(var(--pg-round-steps, 50)) both;
+  }
+  .pg-gate-breathe { animation: pg-gate-breathe 3s ease-in-out infinite; }
+  .pg-gate[data-hidden], .pg-gate[data-hidden] *, .pg-gate[data-hidden] *::after { animation-play-state: paused !important; }
+  /* What the layout moved (a card a new one pushed down, the ones under one that left closing up) slides there from
+     where it stood (`--pg-dx`/`--pg-dy`: how far that was). Two names, so a move on a move starts over. Last here: on a
+     pod's square it wins over a pop or a pulse. */
+  .pg-move-a { animation: pg-move-a var(--pg-motion-sheet) var(--pg-motion-ease); }
+  .pg-move-b { animation: pg-move-b var(--pg-motion-sheet) var(--pg-motion-ease); }
+}
+
+@keyframes pg-pod-pop { from { opacity: 0; transform: scale(0.3); } }
+@keyframes pg-pod-out { to { opacity: 0; transform: scale(0.3); } }
+@keyframes pg-card-rise { from { transform: translateY(10px) scale(0.97); } }
+@keyframes pg-move-a { from { transform: translate(var(--pg-dx, 0px), var(--pg-dy, 0px)); } }
+@keyframes pg-move-b { from { transform: translate(var(--pg-dx, 0px), var(--pg-dy, 0px)); } }
+@keyframes pg-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes pg-current-in { from { box-shadow: 0 0 0 1px transparent, 0 0 0 14px color-mix(in oklab, var(--color-primary) 0%, transparent); } }
+@keyframes pg-beacon { 0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-primary) 70%, transparent); } 100% { box-shadow: 0 0 0 7px transparent; } }
+@keyframes pg-item-rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pg-item-pop { from { opacity: 0; transform: scale(0.94); } }
+@keyframes pg-dot-flash { 35% { transform: scale(1.7); } }
+@keyframes pg-swap-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes pg-done { 0% { transform: scale(0.96); } 45% { transform: scale(1.04); } }
+@keyframes pg-shake { 15%, 55% { transform: translateX(-4px); } 35%, 75% { transform: translateX(4px); } }
+@keyframes pg-tick { from { opacity: 0; transform: translateY(45%); } }
+@keyframes pg-leave { to { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+/* Found by the find: every match a lighter accent border; the one it is on the full accent border and a soft ring
+   (SLS's current match, on a card), with or without motion. */
+.pg-card-match { border-color: color-mix(in oklab, var(--color-primary) 55%, transparent) !important; }
+.pg-card-current { border-color: var(--color-primary) !important; box-shadow: 0 0 0 1px var(--color-primary), 0 0 0 5px color-mix(in oklab, var(--color-primary) 22%, transparent); }
+.pg-pod-match { outline: 2px solid var(--color-primary); outline-offset: 1.5px; }
+.pg-working { border-color: color-mix(in oklab, var(--color-primary) 60%, transparent); }
+/* On a button the moving light is the colour of its words, so it shows on a filled one too. */
+.pg-ink { --pg-sweep: currentColor; }
+/* An action's end is drawn as a ring for a moment, with or without motion: green when it went through, red when not. */
+.pg-done { box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-success) 55%, transparent); }
+.pg-fail { box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-destructive) 60%, transparent); }
+.pg-leave { pointer-events: none; }
+/* A page kept out of sight does not animate: whatever runs there waits until it is shown again. */
+.pg-workbench [data-pane][data-shown="false"] *:not(.penguin-legacy *), .pg-workbench [data-pane][data-shown="false"] *:not(.penguin-legacy *)::after { animation-play-state: paused !important; }
+
+/* A centred sheet (details, forms) rises a little and settles, so it is seen arriving, never just there. */
+@keyframes pg-sheet-in { from { opacity: 0; transform: translateY(14px) scale(0.95); } }
+
+/* A side panel slides in from the right edge. */
+@keyframes pg-drawer-in { from { opacity: 0; transform: translateX(16px); } }
+
+@keyframes pg-toast-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes pg-sls-grow { from { transform: scaleY(0); } }
+@keyframes pg-sls-fade-out { to { opacity: 0; } }
+
+@keyframes pg-gate-bob { 50% { transform: translateY(-3px) scale(1.012); } }
+@keyframes pg-gate-hop { 0% { transform: scale(1.04, 0.94); } 40% { transform: translateY(-12px) scale(0.98, 1.03); } 70% { transform: translateY(0) scale(1.03, 0.97); } }
+@keyframes pg-gate-glint { 0%, 78%, 100% { opacity: 0; transform: scale(0.4) rotate(0deg); } 86% { opacity: 1; transform: scale(1) rotate(45deg); } }
+@keyframes pg-gate-round { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes pg-gate-breathe { 50% { opacity: 0.35; transform: scale(0.8); } }

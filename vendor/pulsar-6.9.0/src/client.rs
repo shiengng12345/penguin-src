@@ -181,6 +181,10 @@ impl<Exe: Executor> Pulsar<Exe> {
         tls_options: Option<TlsOptions>,
         outbound_channel_size: Option<usize>,
         executor: Exe,
+        connection_guard: Option<Arc<dyn crate::connection::ConnectionGuard>>,
+        limits: crate::connection_manager::ConnectionLimits,
+        create_missing_topics: bool,
+        route_memory: Option<Arc<dyn crate::connection::RouteMemory>>,
     ) -> Result<Self, Error> {
         let url: String = url.into();
         let executor = Arc::new(executor);
@@ -194,6 +198,10 @@ impl<Exe: Executor> Pulsar<Exe> {
             tls_options,
             outbound_channel_size,
             executor.clone(),
+            connection_guard,
+            limits,
+            create_missing_topics,
+            route_memory,
         )
         .await?;
         let manager = Arc::new(manager);
@@ -257,6 +265,10 @@ impl<Exe: Executor> Pulsar<Exe> {
             tls_options: None,
             outbound_channel_size: None,
             executor,
+            connection_guard: None,
+            limits: Default::default(),
+            create_missing_topics: true,
+            route_memory: None,
         }
     }
 
@@ -492,9 +504,43 @@ pub struct PulsarBuilder<Exe: Executor> {
     tls_options: Option<TlsOptions>,
     outbound_channel_size: Option<usize>,
     executor: Exe,
+    connection_guard: Option<Arc<dyn crate::connection::ConnectionGuard>>,
+    limits: crate::connection_manager::ConnectionLimits,
+    create_missing_topics: bool,
+    route_memory: Option<Arc<dyn crate::connection::RouteMemory>>,
 }
 
 impl<Exe: Executor> PulsarBuilder<Exe> {
+    /// Penguin patch: which brokers this client reaches through the service address is kept in
+    /// `memory`, shared with every client given the same one. Without it the client remembers
+    /// only its own last broker.
+    pub fn with_route_memory(mut self, memory: Arc<dyn crate::connection::RouteMemory>) -> Self {
+        self.route_memory = Some(memory);
+        self
+    }
+
+    /// Penguin patch: this client never makes a topic exist. A missing topic is
+    /// `TopicNotFound`, and a broker that cannot promise that is not asked.
+    pub fn never_create_topics(mut self) -> Self {
+        self.create_missing_topics = false;
+        self
+    }
+
+    /// Penguin patch: how much a broker may make this client hold.
+    pub fn with_limits(mut self, limits: crate::connection_manager::ConnectionLimits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Penguin patch: every connection this client opens is checked first.
+    pub fn with_connection_guard(
+        mut self,
+        guard: Arc<dyn crate::connection::ConnectionGuard>,
+    ) -> Self {
+        self.connection_guard = Some(guard);
+        self
+    }
+
     /// Authentication parameters (JWT, Biscuit, etc)
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
     pub fn with_auth(self, auth: Authentication) -> Self {
@@ -606,6 +652,10 @@ impl<Exe: Executor> PulsarBuilder<Exe> {
             tls_options,
             outbound_channel_size,
             executor,
+            connection_guard,
+            limits,
+            create_missing_topics,
+            route_memory,
         } = self;
 
         let pulsar = Pulsar::new(
@@ -616,6 +666,10 @@ impl<Exe: Executor> PulsarBuilder<Exe> {
             tls_options,
             outbound_channel_size,
             executor,
+            connection_guard,
+            limits,
+            create_missing_topics,
+            route_memory,
         )
         .await?;
 

@@ -229,7 +229,7 @@ fn owned_text_rejects_writes_after_cleanup() {
     });
 }
 
-#[cfg(not(any(feature = "owned-fixture-db", feature = "phase-e-native-harness")))]
+#[cfg(not(feature = "owned-fixture-db"))]
 #[test]
 fn normal_text_uses_product_backend_and_preserves_failure() {
     in_fixture(
@@ -255,7 +255,7 @@ fn normal_text_uses_product_backend_and_preserves_failure() {
     );
 }
 
-#[cfg(any(feature = "owned-fixture-db", feature = "phase-e-native-harness"))]
+#[cfg(feature = "owned-fixture-db")]
 #[test]
 fn fixture_text_stays_owned_without_a_root_and_rejects_general_backend() {
     in_fixture(

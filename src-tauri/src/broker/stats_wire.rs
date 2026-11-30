@@ -80,8 +80,9 @@ pub(super) struct RawPublisherStats {
 pub(super) struct RawSubscriptionStats {
     #[serde(default)]
     pub(super) msg_backlog: Option<u64>,
+    // Signed on the wire: Pulsar logs a negative unacked count and still reports it (`stats.rs` reads it as unknown).
     #[serde(default)]
-    pub(super) unacked_messages: Option<u64>,
+    pub(super) unacked_messages: Option<i64>,
     #[serde(default)]
     pub(super) msg_rate_out: Option<f64>,
     #[serde(default, rename = "type")]
@@ -106,7 +107,7 @@ pub(super) struct RawConsumerStats {
     #[serde(default)]
     pub(super) available_permits: Option<i64>,
     #[serde(default)]
-    pub(super) unacked_messages: Option<u64>,
+    pub(super) unacked_messages: Option<i64>,
     #[serde(default)]
     pub(super) last_acked_timestamp: Option<i64>,
     #[serde(default)]

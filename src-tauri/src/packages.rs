@@ -9,7 +9,7 @@ use tauri::Emitter;
 
 #[cfg(all(
     unix,
-    any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+    any(feature = "owned-fixture-db", test)
 ))]
 #[path = "owned_packages.rs"]
 mod owned;
@@ -20,7 +20,7 @@ pub(crate) mod owned_legacy_migration_tests;
 
 macro_rules! owned_dispatch {
     ($command:ident($($argument:expr),* $(,)?)) => {
-        #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+        #[cfg(any(feature = "owned-fixture-db", test))]
         if crate::app_paths::uses_owned_home() {
             #[cfg(unix)]
             return owned::$command($($argument),*);
@@ -56,7 +56,7 @@ pub(crate) fn penguin_packages_dir(protocol: &str) -> Result<PathBuf, String> {
 // preserves inodes (so npm's cached extraction symlinks stay valid). Failures
 // are logged but never fatal — worst case the user reinstalls a few packages.
 pub(crate) fn migrate_legacy_pengvi_dir() {
-    #[cfg(any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test))]
+    #[cfg(any(feature = "owned-fixture-db", test))]
     if crate::app_paths::uses_owned_home() {
         #[cfg(unix)]
         if let Err(error) = crate::startup::task("migrate_legacy_pengvi_dir", owned::migrate_legacy_pengvi_dir) {
@@ -422,7 +422,7 @@ impl PackageWatcher {
 impl Drop for PackageWatcher { fn drop(&mut self) { self.stop(); } }
 
 fn package_watch_roots() -> Result<Vec<PathBuf>, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
         let mut roots = Vec::new();
@@ -454,7 +454,8 @@ pub(crate) fn checked_package_watcher(changed: impl Fn() + Send + 'static) -> Re
 }
 
 fn spawn_package_watcher(roots: Vec<PathBuf>, changed: impl Fn() + Send + 'static) -> Result<PackageWatcher, String> {
-    #[cfg(unix)]
+    // Read only by the owned-home check below.
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     let identities = roots.iter().map(|path| {
         use std::os::unix::fs::MetadataExt;
         let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -478,7 +479,7 @@ fn spawn_package_watcher(roots: Vec<PathBuf>, changed: impl Fn() + Send + 'stati
                 Ok(Ok(_)) => {},
                 Ok(Err(error)) => { eprintln!("package watcher event error: {error}"); break; },
                 Err(RecvTimeoutError::Timeout) if pending && last_event.elapsed() >= debounce => {
-                    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+                    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
                     if crate::app_paths::uses_owned_home() {
                         let safe = (|| {
                             use std::os::unix::fs::MetadataExt;
@@ -616,5 +617,48 @@ mod tests {
         mirror_npmrc(&global, &local);
 
         assert!(!local.exists());
+    }
+
+    // Timing probe for the Client's package-list (re)open: every open runs this command once per protocol.
+    // `cargo test --lib list_installed_packages_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "timing probe; prints numbers, asserts nothing about speed"]
+    fn list_installed_packages_timing() {
+        const PACKAGES: usize = 45;
+        let filler = |label: &str, kb: usize| format!("// {label}\n{}", "x".repeat(kb * 1024));
+        for protocol in ["grpc", "sdk"] {
+            let base = penguin_packages_dir(protocol).unwrap();
+            let _ = fs::remove_dir_all(&base);
+            let mut deps = serde_json::Map::new();
+            for i in 0..PACKAGES {
+                let name = format!("@snsoft/pkg{i}-{protocol}");
+                deps.insert(name.clone(), "1.0.0".into());
+                let dist = base.join("node_modules").join(&name).join("dist");
+                fs::create_dir_all(dist.join("protos/api")).unwrap();
+                fs::create_dir_all(dist.join("interfaces")).unwrap();
+                fs::write(dist.parent().unwrap().join("package.json"), r#"{"name":"x","version":"1.2.3"}"#).unwrap();
+                fs::write(dist.join("bundle.js"), filler("bundle", 200)).unwrap();
+                for f in 0..4 {
+                    fs::write(dist.join(format!("protos/api/svc{f}.proto")), filler("proto", 4)).unwrap();
+                    fs::write(dist.join(format!("svc{f}_pb.d.ts")), filler("pb", 12)).unwrap();
+                    fs::write(dist.join(format!("svc{f}_connect.d.ts")), filler("connect", 2)).unwrap();
+                    fs::write(dist.join(format!("interfaces/req{f}.d.ts")), filler("iface", 3)).unwrap();
+                }
+            }
+            fs::write(base.join("package.json"), serde_json::json!({"dependencies": deps}).to_string()).unwrap();
+            let mut runs: Vec<Duration> = (0..9)
+                .map(|_| {
+                    let start = Instant::now();
+                    let listed = list_installed_packages(protocol.into()).unwrap();
+                    assert_eq!(listed.len(), PACKAGES);
+                    start.elapsed()
+                })
+                .collect();
+            let first = runs[0];
+            runs[1..].sort();
+            let bytes: usize = list_installed_packages(protocol.into()).unwrap().iter().flat_map(|p| &p.protos).map(|f| f.content.len()).sum();
+            println!("{protocol}: {PACKAGES} packages, {} KB of files returned; first {first:?}, re-open median {:?}", bytes / 1024, runs[5]);
+            fs::remove_dir_all(&base).unwrap();
+        }
     }
 }

@@ -112,16 +112,18 @@ async fn read_one(config: &BinaryClientConfig, topic: &str) -> Result<RawMessage
             name: "token".into(),
             data: config.token.clone().ok_or("token missing")?.into_bytes(),
         })
+        .never_create_topics()
+        .with_limits(EVIDENCE_READER_FRAMES)
         .build()
         .await
         .map_err(|e| e.to_string())?;
     let mut reader = pulsar
         .reader()
         .with_topic(topic)
-        .with_options(ConsumerOptions {
+        .with_options(capped_reader(ConsumerOptions {
             initial_position: InitialPosition::Earliest,
             ..Default::default()
-        })
+        }))
         .into_reader::<Vec<u8>>()
         .await
         .map_err(|e| e.to_string())?;
@@ -1005,6 +1007,7 @@ async fn protocol_peer(
                                     server_version: "phase-a-fake".into(),
                                     protocol_version: Some(21),
                                     max_message_size: Some(5 * 1024 * 1024),
+                                    feature_flags: None,
                                 }),
                                 ..Default::default()
                             },
@@ -1159,6 +1162,7 @@ async fn simultaneous_shared_peer() -> (
                                         server_version: "phase-a-shared".into(),
                                         protocol_version: Some(21),
                                         max_message_size: Some(5 * 1024 * 1024),
+                                        feature_flags: None,
                                     }),
                                     ..Default::default()
                                 },
@@ -1470,4 +1474,35 @@ async fn shipped_binary_producer_cancellation_does_not_resend_after_send() {
     );
 
     server.abort();
+}
+
+/// The vendored client builds a Reader only with caps, on a client that cannot create a topic
+/// (its PATCHES.md). Generous for evidence: frames up to 8 MiB.
+const EVIDENCE_READER_FRAMES: pulsar::ConnectionLimits = pulsar::ConnectionLimits {
+    max_partitions: 16,
+    max_frame_bytes: 8 * 1024 * 1024,
+};
+
+fn capped_reader(options: pulsar::ConsumerOptions) -> pulsar::ConsumerOptions {
+    const MIB: usize = 1024 * 1024;
+    pulsar::ConsumerOptions {
+        limits: Some(pulsar::consumer::ReceiveLimits {
+            flow_credit: 16,
+            max_ingress_bytes: 16 * 8 * MIB,
+            max_queue_messages: 64,
+            max_queue_bytes: 8 * MIB,
+            max_batch_messages: 1000,
+            max_decompressed_bytes: 8 * MIB,
+            decoder: std::sync::Arc::new(
+                penguin_lib::broker::adapters::pulsar::decompress::CappedDecoder,
+            ),
+            reconnect: pulsar::consumer::ReconnectPolicy {
+                max_attempts: 0,
+                min_backoff: std::time::Duration::ZERO,
+                max_backoff: std::time::Duration::ZERO,
+                stable_after: std::time::Duration::ZERO,
+            },
+        }),
+        ..options
+    }
 }

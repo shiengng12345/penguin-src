@@ -35,7 +35,12 @@ mod connection;
 mod connection_delete_tests;
 mod create_topic;
 mod developer;
+mod draft_check;
+mod lifecycle;
+mod messages;
+mod queue;
 mod send;
+mod sends;
 mod summaries;
 mod topic;
 mod topic_detail;
@@ -57,7 +62,12 @@ mod workspace_query;
 pub use connection::*;
 pub use create_topic::*;
 pub use developer::*;
+pub use draft_check::*;
+pub use lifecycle::*;
+pub use messages::*;
+pub use queue::*;
 pub use send::*;
+pub use sends::*;
 pub use summaries::*;
 pub use topic::*;
 pub use topic_detail::*;
@@ -68,12 +78,50 @@ pub use workspace_query::*;
 
 use crate::broker::adapters::pulsar::admin_rest::PulsarAdminRest;
 use crate::broker::envelope::BrokerError;
+
+/// How the Broker workbench's own commands refuse (lifecycle, messages): a
+/// `BrokerError` crosses IPC whole, `{code, message, retryable}`, so the page
+/// maps its code (409 for a conflict, `broker.refusal.<CODE>`, a stale
+/// session) instead of matching English text; any other failure is its sentence.
+#[derive(Debug, serde::Serialize)]
+#[serde(untagged)]
+pub enum CommandError {
+    Broker(BrokerError),
+    Other(String),
+}
+
+impl CommandError {
+    pub fn message(&self) -> &str {
+        match self {
+            CommandError::Broker(error) => &error.message,
+            CommandError::Other(message) => message,
+        }
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+impl From<BrokerError> for CommandError {
+    fn from(error: BrokerError) -> Self {
+        CommandError::Broker(error)
+    }
+}
+
+impl From<String> for CommandError {
+    fn from(message: String) -> Self {
+        CommandError::Other(message)
+    }
+}
 use crate::broker::store::{self, ConnectionRow};
 
 /// Separate keychain namespace from the REST module's `"penguin-rest"` —
 /// same adapter, distinct account space, so a broker connection id can never
 /// collide with a REST secret handle.
-const KEYCHAIN_SERVICE: &str = "penguin-broker";
+pub(crate) const KEYCHAIN_SERVICE: &str = "penguin-broker";
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -82,26 +130,56 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn load_row(connection_id: &str) -> Result<ConnectionRow, String> {
-    let conn = crate::db::open_product_db_shared()?;
-    store::get_connection(&conn, connection_id)
+/// What every read through an archived connection is refused with.
+pub(crate) const ARCHIVED_READS_NOTHING: &str = "This Pulsar is archived: it is not read and no topic of it is opened again.";
+
+/// The connection's row for anything that reads through it (a session, an
+/// open, a workspace, a listing, a connection test): an archived connection
+/// is refused here, in Rust, whatever the page does.
+pub(crate) fn load_row(connection_id: &str) -> Result<ConnectionRow, String> {
+    readable_row(&crate::db::open_product_db_shared()?, connection_id)
+}
+
+fn readable_row(conn: &rusqlite::Connection, connection_id: &str) -> Result<ConnectionRow, String> {
+    let row = stored_row(conn, connection_id)?;
+    archived_refusal(conn, connection_id)?;
+    Ok(row)
+}
+
+/// The row whatever its state: also the send path's, whose own gate
+/// (`connection_extras::sending_refusal`) words an archived connection's refusal.
+fn stored_row(conn: &rusqlite::Connection, connection_id: &str) -> Result<ConnectionRow, String> {
+    store::get_connection(conn, connection_id)
         .map_err(|e| e.message)?
         .ok_or_else(|| format!("no broker connection found for id {connection_id:?}"))
+}
+
+pub(crate) fn archived_refusal(conn: &rusqlite::Connection, connection_id: &str) -> Result<(), String> {
+    let extras = crate::broker::connection_extras::get(conn, connection_id).map_err(|e| e.message)?;
+    if extras.archived_at.is_some() {
+        return Err(ARCHIVED_READS_NOTHING.to_string());
+    }
+    Ok(())
 }
 
 /// Resolves a keychain handle to plaintext, for use inside this process
 /// only. The caller must never place the returned value in anything that
 /// crosses IPC, a log line, or an error message.
-fn resolve_secret(secret_handle_id: Option<&str>) -> Result<Option<String>, String> {
+pub(crate) fn resolve_secret(secret_handle_id: Option<&str>) -> Result<Option<String>, String> {
     let Some(handle) = secret_handle_id else {
         return Ok(None);
     };
     crate::rest::keychain::active_adapter()
         .get(KEYCHAIN_SERVICE, handle)
-        .map_err(|e| format!("keychain read failed: {e}"))?
+        .map_err(|e| format!("reading the stored token failed: {e}"))?
         .map(Some)
-        .ok_or_else(|| format!("keychain entry missing for handle {handle:?}"))
+        .ok_or_else(|| format!("no stored token for handle {handle:?}"))
 }
+
+/// The admin URL of every adapter `admin_for_row` built: tests count clients here, since hyper's pool may open a spare
+/// TCP connection under load (an idle connection is returned to the pool by a spawned task).
+#[cfg(test)]
+pub(crate) static ADMIN_CLIENTS_BUILT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Builds the Admin adapter for a stored connection, sharing that
 /// connection's Rust-enforced four-request budget.
@@ -109,6 +187,8 @@ pub(crate) fn admin_for_row(
     row: &ConnectionRow,
     token: Option<String>,
 ) -> Result<PulsarAdminRest, BrokerError> {
+    #[cfg(test)]
+    ADMIN_CLIENTS_BUILT.lock().unwrap().push(row.admin_url.clone());
     Ok(PulsarAdminRest::new_with_ca(
         row.admin_url.clone(),
         row.timeout_ms as u64,

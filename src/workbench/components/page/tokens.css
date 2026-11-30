@@ -1,0 +1,67 @@
+/* The workbench's one token set: radius, type and the tokens drawn from Penguin's palettes. Geist is bundled in public/fonts. */
+@font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+
+/* Keys only the workbench uses: registered globally, they add utilities (rounded-control, ...) and change nothing else. */
+@theme static {
+  --radius-tiny: 4px;      /* checkboxes */
+  --radius-tip: 6px;       /* badges, tiles, tooltips, code */
+  --radius-control: 8px;   /* buttons, inputs, menu rows, sidebar rows, table frames */
+  --radius-card: 8px;      /* cards, dialogs, menus, toasts */
+  --radius-round: 999px;   /* avatars, dots, switches, counts */
+}
+
+/* Keys Penguin's own pages share (font, text scale): their workbench values hold only inside the workbench, so
+   text-sm in a legacy module keeps Tailwind's size (legacy.css puts the defaults back under .penguin-legacy). */
+.pg-workbench {
+  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The type scale: compact, base 13. */
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+  --text-lg: 1rem;
+  --text-lg--line-height: 1.375rem;
+  --text-xl: 1.125rem;
+  --text-xl--line-height: 1.5rem;
+}
+
+/* Colours are Penguin's own: the container's data-theme is Penguin's theme, so src/index.css's palette for it (light,
+   dark, penguin) sets every --color-* here, and picking a theme recolours every
+   module. Nothing below sets a palette colour; the workbench's own tokens are drawn from the palette. */
+:root, .pg-workbench {
+  --pg-accent: var(--color-primary); --pg-on-accent: var(--color-primary-foreground); --pg-tip: oklch(0.205 0 0);
+  --pg-shadow-card: none; --pg-shadow-pop: 0 1px 4px rgb(133 146 173 / 20%), 0 0 0 1px rgb(0 0 0 / 6%);
+  /* Surfaces with no workbench token set around them. */
+  --pg-page: var(--color-background); --pg-card: var(--color-card); --pg-soft: var(--color-muted); --pg-ink: var(--color-foreground); --pg-muted: var(--color-muted-foreground); --pg-line: var(--color-border); --pg-danger: var(--color-destructive); --pg-ok: var(--color-success); --pg-warn: var(--color-warning);
+}
+[data-theme="dark"] {
+  --pg-tip: oklch(0.269 0 0);
+  --pg-shadow-pop: 0 1px 4px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 10%);
+}
+/* The rail: Penguin's old rail, a selected module tinted with the theme's primary. */
+.pg-workbench.pg-workbench {
+  --sidebar-bg: var(--color-background);
+  --sidebar-line: var(--color-border);
+  --sidebar-strong: var(--color-foreground);
+  --sidebar-text: var(--color-foreground);
+  --sidebar-muted: var(--color-muted-foreground);
+  --sidebar-hover: var(--color-accent);
+  --sidebar-pinned: color-mix(in oklab, var(--color-primary) 15%, var(--color-background));
+  font-family: var(--font-sans);
+}
+
+/* Radius by what a thing is, inside the workbench only (a legacy module keeps its own). Classes (`rounded-card` …)
+   override these where a piece differs. */
+@layer base {
+  .pg-workbench :is(button:not([role="tab"]), input:not([type="checkbox"], [type="radio"]), select, textarea, [role="option"], [role="menuitem"], [role="menuitemradio"]):not(.penguin-legacy *) { border-radius: var(--radius-control); }
+  .pg-workbench input[type="checkbox"]:not(.penguin-legacy *) { border-radius: var(--radius-tiny); }
+  .pg-workbench :is(input[type="radio"], [data-pg-round], [data-avatar]):not(.penguin-legacy *) { border-radius: var(--radius-round); }
+  :is(.pg-card, .pg-workbench :is([role="dialog"], [role="listbox"], [role="menu"])):not(.penguin-legacy *) { border-radius: var(--radius-card); }
+  .pg-workbench :is(pre, code):not(.penguin-legacy *) { border-radius: var(--radius-tip); }
+  .pg-workbench :focus-visible:not(.penguin-legacy *) { outline-color: var(--color-ring); }
+}
+
+/* A link is the accent's, wherever the kit's underlined link is used. */
+.pg-workbench.pg-workbench a.underline:not(.penguin-legacy *) { color: var(--color-primary); }

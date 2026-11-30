@@ -1,4 +1,14 @@
+/* The cascade layers in their one order, named before anything else: CSS ranks layers by where they are first
+   named. `properties` (Tailwind's @property fallback, which zeroes utility variables in WebKit) must rank below the
+   utilities, and `legacy` too. */
+@layer properties, legacy, theme, base, components, utilities;
 @import "tailwindcss";
+/* The workbench frame (tokens, scoped preflight, kit) and the wrapper that keeps legacy modules as they were. */
+@import "./workbench/features/workbench/workbench.css";
+@import "./workbench/components/page/page.css";
+@import "./workbench/components/page/motion.css";
+@import "./workbench/components/page/layered.css";
+@import "./workbench/shell/legacy.css";
 
 /* ── Default (Dark) ── */
 @theme {
@@ -79,149 +89,10 @@
   --color-warning: oklch(0.7 0.14 80);
 }
 
-/* ── Duck ── mascot palette: warm butter-yellow canvas, cocoa ink, duck-orange
-   beak/feet, blush cheeks. Mirrors the Penguin theme (palette-only). */
-[data-theme="duck"] {
-  --color-background: oklch(0.97 0.035 95);
-  --color-foreground: oklch(0.32 0.03 70);
-  --color-card: oklch(0.99 0.02 95);
-  --color-card-foreground: oklch(0.32 0.03 70);
-  --color-popover: oklch(0.99 0.02 95);
-  --color-popover-foreground: oklch(0.32 0.03 70);
-  --color-primary: oklch(0.74 0.16 68);
-  --color-primary-foreground: oklch(0.99 0.01 95);
-  --color-secondary: oklch(0.94 0.05 95);
-  --color-secondary-foreground: oklch(0.32 0.03 70);
-  --color-muted: oklch(0.93 0.045 95);
-  --color-muted-foreground: oklch(0.52 0.03 75);
-  --color-accent: oklch(0.91 0.045 30);
-  --color-accent-foreground: oklch(0.32 0.03 70);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.86 0.05 92);
-  --color-input: oklch(0.84 0.05 92);
-  --color-ring: oklch(0.74 0.16 68);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.72 0.15 80);
-}
-
-/* ── Cat ── mascot palette: soft cream canvas, warm cocoa ink, rosy-pink
-   bow/blush accents. Mirrors the Penguin theme (palette-only). */
-[data-theme="cat"] {
-  --color-background: oklch(0.97 0.012 30);
-  --color-foreground: oklch(0.33 0.02 40);
-  --color-card: oklch(0.99 0.008 30);
-  --color-card-foreground: oklch(0.33 0.02 40);
-  --color-popover: oklch(0.99 0.008 30);
-  --color-popover-foreground: oklch(0.33 0.02 40);
-  /* Deeper rose so the white kitty + white "Send" text pop on the button. */
-  --color-primary: oklch(0.66 0.16 15);
-  --color-primary-foreground: oklch(0.99 0.01 30);
-  --color-secondary: oklch(0.94 0.03 25);
-  --color-secondary-foreground: oklch(0.33 0.02 40);
-  --color-muted: oklch(0.93 0.025 25);
-  --color-muted-foreground: oklch(0.52 0.03 30);
-  --color-accent: oklch(0.92 0.05 20);
-  --color-accent-foreground: oklch(0.33 0.02 40);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.87 0.03 25);
-  --color-input: oklch(0.85 0.03 25);
-  --color-ring: oklch(0.66 0.16 15);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.72 0.14 80);
-}
-
-/* ── Black Cat ── mascot palette: cream canvas, graphite-black ink + buttons,
-   gold bell/eye accent. Mirrors the Penguin theme (palette-only). */
-[data-theme="black-cat"] {
-  --color-background: oklch(0.96 0.01 70);
-  --color-foreground: oklch(0.27 0.012 280);
-  --color-card: oklch(0.985 0.006 75);
-  --color-card-foreground: oklch(0.27 0.012 280);
-  --color-popover: oklch(0.985 0.006 75);
-  --color-popover-foreground: oklch(0.27 0.012 280);
-  /* Amber-gold button (the cat's bell/eyes) so the black kitty on the Send
-     button pops instead of vanishing on a dark-on-dark button. */
-  --color-primary: oklch(0.66 0.14 78);
-  --color-primary-foreground: oklch(0.99 0.01 85);
-  --color-secondary: oklch(0.92 0.012 70);
-  --color-secondary-foreground: oklch(0.27 0.012 280);
-  --color-muted: oklch(0.91 0.012 70);
-  --color-muted-foreground: oklch(0.48 0.015 280);
-  --color-accent: oklch(0.85 0.12 85);
-  --color-accent-foreground: oklch(0.28 0.02 60);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.84 0.012 70);
-  --color-input: oklch(0.82 0.014 70);
-  --color-ring: oklch(0.66 0.14 78);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.72 0.14 80);
-}
-
-/* ── Hamster ── mascot palette: warm cream canvas, cocoa ink, caramel/
-   butterscotch primary, blush-pink accent. Mirrors the Penguin theme. */
-[data-theme="hamster"] {
-  --color-background: oklch(0.965 0.02 78);
-  --color-foreground: oklch(0.32 0.02 60);
-  --color-card: oklch(0.99 0.012 80);
-  --color-card-foreground: oklch(0.32 0.02 60);
-  --color-popover: oklch(0.99 0.012 80);
-  --color-popover-foreground: oklch(0.32 0.02 60);
-  --color-primary: oklch(0.68 0.11 62);
-  --color-primary-foreground: oklch(0.99 0.01 80);
-  --color-secondary: oklch(0.93 0.03 78);
-  --color-secondary-foreground: oklch(0.32 0.02 60);
-  --color-muted: oklch(0.92 0.028 78);
-  --color-muted-foreground: oklch(0.52 0.025 65);
-  --color-accent: oklch(0.91 0.045 25);
-  --color-accent-foreground: oklch(0.32 0.02 60);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.86 0.03 78);
-  --color-input: oklch(0.84 0.03 78);
-  --color-ring: oklch(0.68 0.11 62);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.72 0.14 80);
-}
-
-/* ── Rabbit ── mascot palette: soft blush-cream canvas, cocoa ink, rose-pink
-   primary, gentle pink accent. Mirrors the Penguin theme (palette-only). */
-[data-theme="rabbit"] {
-  --color-background: oklch(0.975 0.012 12);
-  --color-foreground: oklch(0.33 0.02 25);
-  --color-card: oklch(0.99 0.008 12);
-  --color-card-foreground: oklch(0.33 0.02 25);
-  --color-popover: oklch(0.99 0.008 12);
-  --color-popover-foreground: oklch(0.33 0.02 25);
-  /* Deeper rose so the pale bunny + white "Send" text pop on the button. */
-  --color-primary: oklch(0.64 0.17 12);
-  --color-primary-foreground: oklch(0.99 0.008 20);
-  --color-secondary: oklch(0.95 0.025 12);
-  --color-secondary-foreground: oklch(0.33 0.02 25);
-  --color-muted: oklch(0.94 0.022 12);
-  --color-muted-foreground: oklch(0.53 0.025 20);
-  --color-accent: oklch(0.93 0.04 12);
-  --color-accent-foreground: oklch(0.33 0.02 25);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.88 0.025 12);
-  --color-input: oklch(0.86 0.025 12);
-  --color-ring: oklch(0.64 0.17 12);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.72 0.14 80);
-}
-
 /* Editor syntax palette for light themes — deep hues readable on pale
    backgrounds. Dark themes use the fallbacks baked into json-editor.tsx. */
 [data-theme="light"],
-[data-theme="penguin"],
-[data-theme="duck"],
-[data-theme="cat"],
-[data-theme="black-cat"],
-[data-theme="hamster"],
-[data-theme="rabbit"] {
+[data-theme="penguin"] {
   --syntax-property: oklch(0.45 0.11 245);
   --syntax-string: oklch(0.5 0.11 145);
   --syntax-number: oklch(0.55 0.16 30);
@@ -230,8 +101,11 @@
   --syntax-punct: oklch(0.5 0.02 260);
 }
 
-* {
-  border-color: var(--color-border);
+/* In the base layer: unlayered, it outranked every border-colour utility (border-primary, border-destructive …). */
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
 }
 
 html,

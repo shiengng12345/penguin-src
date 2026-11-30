@@ -1,5 +1,6 @@
 import {
   deleteAppValueFromDatabase,
+  getAppValueFromDatabase,
   loadAppValuesFromDatabase,
   setAppValueInDatabase,
 } from "./penguin-db";
@@ -55,9 +56,13 @@ export function getPersistedValue(key: string): string | null {
   return Object.prototype.hasOwnProperty.call(cache, key) ? cache[key] : null;
 }
 
-export function setPersistedValue(key: string, value: string): void {
+/** Optimistic write: the cache changes at once and the database write is queued. `onFailure` (optional) hears
+ * when that write did not reach the database; without it a failure stays silent, as before. */
+export function setPersistedValue(key: string, value: string, onFailure?: () => void): void {
   cache[key] = value;
-  enqueueWrite(key, () => setAppValueInDatabase(key, value));
+  enqueueWrite(key, async () => {
+    if (!await setAppValueInDatabase(key, value)) throw new Error(`app value ${key} not persisted`);
+  }, onFailure);
 }
 
 /** Explicit durable write for sensitive user-initiated saves. Existing optimistic
@@ -72,19 +77,34 @@ export async function setPersistedValueConfirmed(key: string, value: string): Pr
   try { await next; } finally { if (writeTails.get(key) === next) writeTails.delete(key); }
 }
 
+/** Once the writes queued for `keys` have landed. */
+export async function persistedWritesSettled(keys: readonly string[]): Promise<void> {
+  await Promise.all(keys.map((key) => writeTails.get(key)));
+}
+
+/** Reads `keys` again from the database (Rust changed them), after the writes queued for them. */
+export async function reloadPersistedValues(keys: readonly string[]): Promise<void> {
+  await persistedWritesSettled(keys);
+  const values = await Promise.all(keys.map((key) => getAppValueFromDatabase(key)));
+  keys.forEach((key, index) => {
+    const value = values[index];
+    if (value !== null && value !== undefined) cache[key] = value;
+  });
+}
+
 export function deletePersistedValue(key: string): void {
   delete cache[key];
   enqueueWrite(key, () => deleteAppValueFromDatabase(key));
 }
 
-function enqueueWrite(key: string, operation: () => Promise<unknown>): void {
+function enqueueWrite(key: string, operation: () => Promise<unknown>, onFailure?: () => void): void {
   const previous = writeTails.get(key) ?? Promise.resolve();
   const next = previous
     .catch(() => undefined)
     .then(operation)
     .then(
       () => undefined,
-      () => undefined,
+      () => { onFailure?.(); },
     );
   writeTails.set(key, next);
   void next.finally(() => {

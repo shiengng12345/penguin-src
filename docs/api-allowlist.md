@@ -21,8 +21,9 @@ The stable operation IDs are:
 | `listNonPersistentTopics` | GET | `/admin/v2/non-persistent/{tenant}/{namespace}` | none | topology |
 | `topicStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/stats` | all five safe flags explicit: `getEarliestTimeInBacklog=true` (Phase 1; `false` in the no-age fallback), the other four `false` | topic |
 | `topicInternalStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats` | none | topic |
+| `topicPartitionedInternalStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-internalStats` | none | topic |
 | `topicPartitions` | GET | `/admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | topic |
-| `topicPartitionedStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | mode-specific `perPartition=false` or `perPartition=true`; the opened-topic aggregate adds the five `/stats` flags (`getEarliestTimeInBacklog=true`, or `false` in the no-age fallback) | topic |
+| `topicPartitionedStats` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | mode-specific `perPartition=false` or `perPartition=true`, each followed by the five `/stats` flags (`getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false`: never Pulsar's REST default, which computes every subscription's backlog size on every partition); the opened-topic aggregate asks `getEarliestTimeInBacklog=true` (or `false` in the no-age fallback) | topic |
 | `latestSchema` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | none | schema |
 | `schemaVersion` | GET | `/admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | none | schema |
 | `namespaceRetention` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/retention` | none | namespace policy |
@@ -57,8 +58,8 @@ semantics, permissions, response shape, and scale budget.
 |---|---|---|---|---|---|---|---|
 | `listNonPersistentTopics` | registered | implemented | `GET /admin/v2/non-persistent/{tenant}/{namespace}` | `none` | success, empty, invalid JSON, missing-shape `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Separate non-persistent discovery; capability-gated and `external deferred`; `synthetic-unverified` |
 | `topicPartitions` | registered | implemented | `GET /admin/v2/persistent/{tenant}/{namespace}/{topic}/partitions` | `checkAllowAutoCreation=false` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB | Explicitly disables auto-creation probing in the query; `external deferred`; `synthetic-unverified` |
-| `topicPartitionedStats` (aggregate) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=false` | aggregate success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Aggregate is requested explicitly; no sum/inference from partitions; a response declaring/returning >256 partitions is rejected at parse time, never truncated; `external deferred`; `synthetic-unverified` |
-| `topicPartitionedStats` (perPartition) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=true` | per-partition success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Per-partition mode is requested explicitly; returned partition count remains observable for B2 coverage; >256 is rejected, not truncated; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (aggregate) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false` | aggregate success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Aggregate is requested explicitly; no sum/inference from partitions; a response declaring/returning >256 partitions is rejected at parse time, never truncated; `external deferred`; `synthetic-unverified` |
+| `topicPartitionedStats` (perPartition) | registered | implemented | `GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-stats` | `perPartition=true&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false` | per-partition success/empty/missing-fields/invalid JSON `synthetic-unverified` fixtures; exact request line test | 10s; 16 MiB; max 256 partitions; max concurrency 1 | Per-partition mode is requested explicitly; returned partition count remains observable for B2 coverage; >256 is rejected, not truncated; the queue view polls it (every 5 s, 3 s while a send is followed), so the per-subscription backlog size stays unasked; a partition Pulsar leaves out (it sends no `failedPartitions`) is a partial answer, not a malformed one; `external deferred`; `synthetic-unverified` |
 | `latestSchema` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Raw schema and missing version are preserved until version/shape proof; `external deferred`; `synthetic-unverified` |
 | `schemaVersion` | registered | implemented | `GET /admin/v2/schemas/{tenant}/{namespace}/{topic}/schema/{version}` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; raw-preservation test | 10s; 16 MiB | Only an explicitly requested version is sent; no default version is invented; `external deferred`; `synthetic-unverified` |
 | `namespaceRetention` | registered | implemented | `GET /admin/v2/namespaces/{tenant}/{namespace}/retention` | `none` | success, empty, missing-fields, invalid JSON `synthetic-unverified` fixtures; namespace/raw-preservation test | 10s; 16 MiB | Namespace policy is labelled as namespace-scoped, not topic-owned; `external deferred`; `synthetic-unverified` |
@@ -278,7 +279,8 @@ D0 / Stage 0 的 canonical runner 是 `scripts/broker-d0-gate.mjs`。它消费�
 | `list_topics` → `GET /admin/v2/persistent/{tenant}/{namespace}` | 返回 Persistent Topic 名称，随后由调用方做分区折叠 | 空列表是有效空结果；non-persistent discovery 由 B1 的独立 capability-gated 操作负责 |
 | `list_partitioned_topics` → `GET /admin/v2/persistent/{tenant}/{namespace}/partitioned` | 返回 namespace 级逻辑分区 Topic 名称 | 失败不能让普通 Topic 列表假装“没有分区”；需要保留失败/部分状态 |
 | `get_topic_stats` → `GET .../{topic}/stats` | 返回 Topic / Subscription / Consumer / Producer 观察数据，并携带 `StatsRequestScope` | 参数对应字段未请求时显示 `notRequested` 语义；未知字段可忽略，错误类型不能静默变成 0；Forbidden/网络失败不是空 Stats |
-| `get_topic_internal_stats` → `GET .../{topic}/internalStats` | Topic Detail 按需读取 cursor/ledger 诊断信息 | 未支持、Forbidden 或网络失败必须标为能力/请求失败；它不进入默认首页轮询 |
+| `get_topic_internal_stats` → `GET .../{topic}/internalStats` | 三个调用方（见 §2.1）：Topic 工作区按需读一次 cursor/ledger 诊断信息；消息视图按订阅取第 N 条未确认消息时每次读一次；队列视图读非分区 Topic 的订阅游标（跟踪一条已发出消息时约每 3 秒一次、每条最多 10 分钟；按下发送时立即读一次；队列视图每次打开后的第一次读也带游标，直到这次运行里有一次读数出过这个 Topic 某一个分区每条消息合多少条目，之后再打开不再读；每个 Topic 在应用这次运行里第一次被队列读时也读一次）；MCP 的 `broker_queue_snapshot`（`cursors: true`）和 `broker_message_progress` 每次调用读一次 | 未支持、Forbidden 或网络失败必须标为能力/请求失败；它不进入默认首页或列表的刷新；队列视图读不到游标时只说读不到，不推断任何进度 |
+| `get_topic_partitioned_internal_stats` → `GET .../{topic}/partitioned-internalStats` | 队列视图读分区 Topic 的订阅游标，一次请求拿到所有分区；读的时机和 MCP 调用同上一行的队列视图 | 某个分区没有游标（解析失败或 Pulsar 没返回）只影响那个分区，`cursorError` 写明是哪个分区；一个分区都读不到才是 `failed`；未支持、Forbidden 或网络失败同上一行 |
 | capability discovery → `GET {admin_url}/metrics/` | 成功只记录 `has_metrics=true` 这一信息性能力 | 任意失败只记录 `false`；不能把失败解释为 Broker 不健康，也不能把它当作 Admin API 成功 |
 
 共同规则：所有请求都受 `EndpointGuard`、URL/重定向约束、响应大小限制和统一错误映射保护；本文没有记录真实 Token、Cookie 或可复用的认证头。精确的目标环境状态码与字段形状仍需通过受控契约测试确认。
@@ -287,13 +289,17 @@ D0 / Stage 0 的 canonical runner 是 `scripts/broker-d0-gate.mjs`。它消费�
 
 ### 2.1 `internalStats`（任务本身要记录的重点）
 
-`GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats`，被 `src-tauri/src/broker/commands/topic_detail.rs:160` 在 `broker_get_topic_detail` 命令里按需调用（每次打开一个 Topic 的详情面板才发一次，参见 `src/hooks/useTopicDetail.ts` —— 没有轮询、没有自动刷新，只在选中 Topic 或用户点击 Refresh 时调用）。
+`GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/internalStats` 有三个调用方，都只读、都只对本会话已打开的 Topic：
+
+- Topic 工作区按需读取：`src-tauri/src/broker/commands/workspace_query.rs`（`request.internalStats`）和 `commands/topic_detail.rs` 的 `build_topic_detail`。只在要看 Ledger / Cursor 详情时读一次，不自动刷新。
+- 消息视图按订阅取第 N 条未确认消息（`commands/messages.rs`，`ViewRead::Peek`）：每次请求读一次。
+- 队列视图（`commands/queue.rs`）：非分区 Topic 的订阅游标从这里读（分区 Topic 改读 `partitioned-internalStats`，见文末 “Queue view” 一节）。**这是轮询**：页面在以下时候读游标：跟踪你刚发出的消息时约每 3 秒一次，每条最多跟踪 10 分钟，开始跟踪、页面重新显示、确认或重试时会立即多读一次；按下发送时立即读一次（这样证明“已确认读完”的那次“之前”是发送前一刻，而不是打开页面那一刻）；以及队列视图每次打开后的第一次读：只要这次运行里还没有一次读数出过这个 Topic 任何一个分区每条消息合多少条目，就带上游标（数出过一个分区就够了；那次读时还没收过消息的分区，在图上先按一条消息一个条目走，直到下一次带游标的读，比如按下发送或跟踪时；页面上的数字不受影响）。那次读数出每个分区收到的条目数（`entriesAddedCounter`，积压也按条目数，批量发送时一批只算一条），所以队列图从一开始就按条目走，即使这个 Topic 先被 AI 工具读过；这个比例按 Topic 记住整个运行期，之后再打开队列视图不再为它读游标，两次数过条目的读之间按 Broker 的消息计数之差（`msgInCounter`）乘这个比例来走，页面上的数字都不从这里来。凡是 Penguin 记下来的带游标的读（打开后的第一次、按下发送时那次、跟踪时的每一次，以及 MCP 带游标的调用）都会在读游标之前先读一次 stats：两次读之间算不算“确认移动了游标”、读的位置走过的条目有没有超过派发出去的条数，都从前一次读游标之前的数字算起（确认时间、过期条数、派发条数），这样一条在“读游标”和“读 stats”之间才发出、被交给消费者并确认的消息，不会被误判成“已越过，未证实读到”（按下发送时那次读和发送同时进行，最容易碰上）。代价是每次带游标的读多一次 stats（分区 Topic 是 `partitioned-stats`）。在本地 Pulsar 4.2.4 上量过（2026-11-27，单 Broker、没有流量、每个分区 2 个订阅，各 15 次和 25 次取中位数）：3 个分区时 `partitioned-stats` 约 2 ms（15 KB）、`partitioned-internalStats` 约 4 ms（5 KB）；16 个分区约 2–4 ms（66 KB）和 7–10 ms（25 KB）；64 个分区约 4–5 ms（252 KB）和 25–35 ms（99 KB）；128 个分区约 5–7 ms（501 KB）和 30–50 ms（199 KB）。所以一次按下发送多读一次游标和一次 stats，跟踪时每约 3 秒一次的读是 stats、游标、stats 三个请求。QAT 这类多 Broker 集群还要加上网络往返和分区分在不同 Broker 上的转发，没有量过。另外，每个 Topic 在应用这次运行里第一次被队列读（页面或 MCP）时顺带读一次游标，这样你发送之前 Penguin 就见过游标在哪（`queue::CursorMemory`，“已确认读完”只拿 Penguin 自己读到的游标作证据）。MCP 工具 `broker_queue_snapshot`（`cursors: true`）和 `broker_message_progress` 每次调用读一次，按需，没有最小间隔，只受每个连接最多 4 个并发 Admin 请求的限制（`admin_pool.rs`）。
 
 **为什么这不算违规、也不是遗漏：**
 
 - 这是一个合法的只读 GET，不创建、不修改任何资源。
 - `stats` 只能回答"这个订阅报告了多少积压、多少速率"；`internalStats` 才能回答"这个订阅的 Cursor 在 Ledger 里到底停在哪"。`src-tauri/src/broker/internal_stats.rs` 模块文档原话："This is what separates 'consuming slowly' from 'not consuming at all': a subscription can report a reasonable backlog in `stats` while its cursor in `internalStats` has not moved in days." 这正是规格 §7.4 诊断表格里"Backlog > 0，在线 Consumer = 0"和"连续多个采样积压增长"两行想要区分、但仅凭 `stats` 区分不了的信息。
-- 规格 §12.4（"明确不允许的操作"）把"未审核的 Internal Stats/配置转储"划在默认 Observe 之外，但同一条也留了口子："需要高级 Internal Stats 时，另建明确的只读操作、按需调用、独立负载预算与权限审核；不默认加入首页刷新。"代码符合这个口子的全部三个条件：它是独立的一次按需调用（不在首页/列表的默认刷新里）、只读、且没有被塞进任何轮询循环。
+- 规格 §12.4（"明确不允许的操作"）把"未审核的 Internal Stats/配置转储"划在默认 Observe 之外，但同一条也留了口子："需要高级 Internal Stats 时，另建明确的只读操作、按需调用、独立负载预算与权限审核；不默认加入首页刷新。"代码符合这个口子的条件：它是独立的只读调用，不在首页/列表的默认刷新里；工作区和消息视图按需各读一次；唯一的轮询是队列视图跟踪一条已发出消息的那段时间（约每 3 秒、每条最多 10 分钟，见上），MCP 则每次调用读一次。
 - 结论：不在 §12.2 表格里是因为规格写表格时把它当作"高级操作"单列在 §12.4，而不是因为它是一次未经审视的试探。本文档把它正式补进白名单，是任务本身要求做的事。
 
 ### 2.2 `/admin/v2/clusters`（`list_clusters`）——本次核对中发现的第二个分歧
@@ -380,9 +386,11 @@ read V6c did not prove non-loading is classified loading. The golden list is
 
 | Operation ID | Method | Path template | Query profile | Load class |
 |---|---|---|---|---|
-| `brokerStatsTopics` | GET | `/admin/v2/broker-stats/topics` | none | non-loading (V6c) |
-| `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to seven named keys (the seventh, `topicLevelPoliciesEnabled`, is Ruling F5), never logged, cached or exported | non-loading |
+| `brokerStatsTopics` | GET | `/admin/v2/broker-stats/topics` | none; one broker's slice per answer, so behind a load-balanced admin address it is read over new connections and merged until every active broker's slice is seen (at most 3 × the active brokers); a topic a partial merge does not list is unknown, never idle (CP UAT 2026-11-29) | non-loading (V6c) |
+| `activeBrokers` | GET | `/admin/v2/brokers/{cluster}` | none; only how many brokers are active (for the merge above), read when the connection lists exactly one cluster | non-loading |
+| `brokerRuntimeConfiguration` | GET | `/admin/v2/brokers/configuration/runtime` | none; reduced in Rust to seven named keys (the seventh, `topicLevelPoliciesEnabled`, is Ruling F5), never logged, cached or exported. The Add Pulsar check (`broker_check_draft`, `admin_rest::authorization_enabled`) reads it through its own path and keeps one key only, `authorizationEnabled`, once per typed token: readable with authorization on means that token is a superuser; a 401/403 means "not verified" | non-loading |
 | `namespaceInactiveTopicPolicies` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/inactiveTopicPolicies` | none; 200 with an empty body means unset | non-loading |
+| `namespacePermissions` | GET | `/admin/v2/namespaces/{tenant}/{namespace}/permissions` | none; read only by the Add Pulsar check (`broker_check_draft`) to see whether the send token's role may produce and the reading token's role may consume; tenant admins only, a 401/403 means "not verified" | non-loading |
 | `topicInactiveTopicPoliciesApplied` | GET | `/admin/v2/{domain}/{tenant}/{namespace}/{topic}/inactiveTopicPolicies` | `applied=true` | loading (unprobed) |
 
 ### The single write verb (B-07 superseded for create only)
@@ -417,3 +425,66 @@ says "not created":
 | any 5xx, or no status back (timeout, reset, unreadable response) | one non-loading list read: listed → `created` with the listed layout (`partitioned`, listed partition count, possibly 0); absent or unreadable → `outcomeUnknown` — "The topic may have been created; refresh the list to check." Never re-sent. |
 
 No `subscription/*/position/*` (peek) route is registered (Invariant 8).
+
+## Queue view: `topicPartitionedInternalStats` (added 2026-11-27)
+
+`GET /admin/v2/{domain}/{tenant}/{namespace}/{topic}/partitioned-internalStats`, no query, scope topic,
+load class **loading**. Reason: the Broker queue view (and the MCP tools `broker_queue_snapshot` /
+`broker_message_progress`) must say whether a subscription has really read a message you sent. The only
+evidence Pulsar gives without consuming is each subscription's cursor in every partition
+(`markDeletePosition`: everything at or before it is acknowledged, or was skipped, cleared, reset or expired
+past; `readPosition`: where its dispatcher reads next, so what lies before it has been read from storage,
+which puts it in a consumer's hands only while one is attached, the subscription is not Key_Shared and
+nothing waits for redelivery). The plain `internalStats` read gives that for one partition per request; this
+route gives every partition in one GET (a plain topic's cursors come from `internalStats`, §2.1). Both are
+read only for a topic opened in this session (Invariant 9). The page reads them on the first queue read of a
+view until a read in this run has counted the entries per message of any one of the topic's partitions (one
+`partitioned-internalStats`, or `internalStats` for a plain topic; so once per topic per run, not once per
+view; a partition that had no message at that read moves one entry per message in the picture until the next
+read with the cursors, and no number on the page changes), at once when Send is pressed (so the look a read is
+proven against is from just before the message landed), and while one of its sends is still followed: about
+every 3 seconds, at most 10 minutes per send, plus one read at once when following starts, when the view is
+shown again and on confirm or retry. A read with the cursors counts each partition's entries
+(`entriesAddedCounter`, the unit its backlog counts: a producer's batch is one entry), so a lane moves by
+entries from the first read, even when another reader (an AI tool) was the topic's first; between such reads
+it moves by the broker's message count (Δ `msgInCounter`) times the entries per message the partition last
+showed (kept per topic for the run), and no number on the page comes from that. Any queue read (page or MCP)
+also reads them once on the first read of a topic in the app's run, so Penguin has seen the cursors before
+the next send.
+The MCP tools read them on demand, once per
+call (`broker_queue_snapshot` with `cursors: true`, every `broker_message_progress`), with no minimum gap; a
+call without a `sessionId` also opens and closes the topic. Only the admin pool's 4 concurrent requests per
+connection bound them. When cursors are read they are read first and the per-partition stats right after,
+so a subscription's numbers are never older than its cursor; every read Penguin keeps that reads the cursors
+(a view's first read, the read at a press of Send, each follow read, an MCP call) also reads the stats once
+just before them, and the next window starts from those numbers (acknowledgement time, expiries, dispatch
+count), so an acknowledgement or a dispatch landing between this read's cursors and its stats counts in the
+window it moved the position in. The read at a press of Send runs while the message is sent, so it is the one
+most likely to see that. Cost: one more stats or partitioned-stats per read of the cursors. Measured on the
+local Pulsar 4.2.4 (2026-11-27; one broker, no traffic, 2 subscriptions per partition; medians of 15 and 25
+runs): `partitioned-stats` (per partition) about 2 ms / 15 KB at 3 partitions, 2-4 ms / 66 KB at 16, 4-5 ms
+/ 252 KB at 64, 5-7 ms / 501 KB at 128; `partitioned-internalStats` about 4 ms / 5 KB, 7-10 ms / 25 KB,
+25-35 ms / 99 KB and 30-50 ms / 199 KB. A press of Send therefore costs one cursor read and one stats read
+more, and a follow read (about every 3 s, at most 10 minutes per send) is stats, cursors, stats. A
+multi-broker cluster such as QAT adds the round trips and the fan-out to each partition's owner; it was not
+measured. It changes no cursor and creates nothing
+(Pulsar answers it from the managed ledgers already loaded by the open).
+
+What the cursors can and cannot prove (stated in `src-tauri/src/broker/queue.rs` and the tools' notes):
+an acknowledged position at or past a message proves a read only against Penguin's own earlier reads
+(`CursorMemory`, kept for the app's run per connection and config version; nothing a caller passes counts):
+one read saw the position behind the message, and by a later one an acknowledgement moved it
+(`lastMarkDeleteAdvancedTimestamp` went up, `totalMsgExpired` did not, `msgOutCounter` did not restart)
+while the message was in a consumer's hands (handed out at the earlier read, or read since by a read
+position that moved over no more entries than `msgOutCounter` grew). Otherwise it is `passed`: skip,
+clear-backlog and reset-cursor move the acknowledged position with no acknowledgement and the read position
+with nothing dispatched, an expiry counts itself, and a subscription created later has no earlier read
+(measured on 4.2.4: `tests/fixtures/broker/queue/skip-probe.json`). Out of reach of Pulsar's numbers, and
+said in the notes: a message already handed to a consumer, then skipped or cleared while another
+acknowledgement moves the position, reads as read; redeliveries and batched entries in the same window can
+hide a jump of the read position no longer than theirs. `delivered` needs Pulsar to report `msgInReplay` 0.
+`waiting.aheadEstimate` counts the entries between the acknowledged position and the message in the
+partition's ledgers as the cursors' read listed them (across a rollover too; none when a ledger between them
+is not listed), never more than the backlog.
+A Reader's temporary cursor and `__compaction` are never counted as subscriptions; a message id outside its
+partition's ledgers is never placed.

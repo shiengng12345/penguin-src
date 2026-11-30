@@ -26,12 +26,12 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    consumer::ConsumerOptions,
+    consumer::{limits::IngressGauge, ConsumerOptions},
     error::{AuthenticationError, ConnectionError, SharedError},
     executor::{Executor, ExecutorKind},
     message::{
         proto::{self, command_subscribe::SubType},
-        BaseCommand, Codec, Message,
+        BaseCommand, Message,
     },
     producer::{self, ProducerOptions},
     Certificate,
@@ -45,6 +45,7 @@ pub(crate) enum Register {
     Consumer {
         consumer_id: u64,
         resolver: mpsc::UnboundedSender<Message>,
+        ingress: Option<Arc<IngressGauge>>,
     },
     RemoveConsumer {
         consumer_id: u64,
@@ -91,12 +92,104 @@ impl crate::authentication::Authentication for Authentication {
     }
 }
 
+/// Penguin patch: the name TLS verifies. A URL writes an IPv6 host in brackets,
+/// which rustls rejects, so it comes from the typed address.
+pub fn tls_server_name(url: &Url) -> Option<String> {
+    match url.host()? {
+        url::Host::Ipv6(ip) => Some(ip.to_string()),
+        host => Some(host.to_string()),
+    }
+}
+
+/// Penguin patch: a failure that came before any broker answered: the name did not resolve,
+/// the address could not be dialled or timed out, the path cut the TLS handshake, or the
+/// connection dropped. Only these give way to the SNI route; a broker's own answer never does.
+/// Exported for tests.
+pub fn unreachable_before_broker(error: &ConnectionError) -> bool {
+    matches!(
+        error,
+        ConnectionError::Io(_)
+            | ConnectionError::NotFound
+            | ConnectionError::Disconnected
+            | ConnectionError::Tls(_)
+    )
+}
+
+/// Penguin patch: the address a broker may also be reached through by its TLS name, if any. Only
+/// a TLS broker a lookup named (not the service address itself, not one reached through a proxy),
+/// and only through a TLS service address. Exported for tests.
+pub fn sni_route_candidate<'a>(
+    url: &Url,
+    proxy_to_broker_url: Option<&str>,
+    route: Option<&'a Url>,
+) -> Option<&'a Url> {
+    let route = route?;
+    (url.scheme() == "pulsar+ssl"
+        && route.scheme() == "pulsar+ssl"
+        && proxy_to_broker_url.is_none()
+        && url.host_str().is_some()
+        && url.host_str() != route.host_str())
+    .then_some(route)
+}
+
+/// Penguin patch: how long a direct dial runs alone before the SNI route is dialled beside it,
+/// at most a quarter of the connection timeout (Penguin's whole budget for an operation). A
+/// path that takes the socket and never answers (a VPN with no route behind it) would otherwise
+/// hold the route back for every address the name resolves to, each for the whole connection
+/// timeout: longer than any caller waits.
+const SNI_ROUTE_HEAD_START: Duration = Duration::from_secs(2);
+
+/// Penguin patch: the direct dial's head start while the route is remembered, at most a quarter of
+/// the connection timeout. A direct path that works still wins within it, and so ends the memory;
+/// a stale memory costs at most this and one routed handshake.
+const SNI_ROUTE_REMEMBERED_HEAD_START: Duration = Duration::from_millis(250);
+
+/// Penguin patch: the service address a broker may also be dialled through by its TLS name.
+pub(crate) struct SniRoute<'a> {
+    pub(crate) url: &'a Url,
+    /// The route is remembered: it had to reach this client's last broker, or the client's
+    /// [`RouteMemory`] says so for this one. The direct attempt then keeps only the short
+    /// `SNI_ROUTE_REMEMBERED_HEAD_START` before the route is dialled beside it.
+    pub(crate) at_once: bool,
+}
+
+/// Penguin patch: brokers that had to be reached through the service address by their TLS name.
+/// `broker` is the `host:port` a lookup named (`BrokerAddress::broker_url`). Without one, a client
+/// remembers only its own last broker; clients given the same one share it.
+pub trait RouteMemory: Send + Sync + 'static {
+    /// Whether to dial the route beside the direct attempt after the short head start.
+    fn needed(&self, broker: &str) -> bool;
+    /// A connection to `broker`, a broker the route could take, was made through it or directly.
+    fn record(&self, broker: &str, via_route: bool);
+}
+
+/// Penguin patch: what a [`ConnectionGuard`] is asked about.
+pub struct ConnectTarget<'a> {
+    /// The URL being connected to. TLS verifies against this URL's host.
+    pub url: &'a Url,
+    /// The broker a proxy at `url` is asked to reach; not dialled from here.
+    pub proxy_to_broker_url: Option<&'a str>,
+    /// Exactly the addresses that will be dialled. They are not resolved again.
+    pub addresses: &'a [SocketAddr],
+    /// Whether this connection will send credentials.
+    pub authenticated: bool,
+}
+
+/// Penguin patch: decides whether a connection may be opened. It runs once per
+/// connection attempt, after resolving and before any socket exists, so it covers
+/// the configured URL, lookup redirects, advertised brokers and every reconnect.
+pub trait ConnectionGuard: Send + Sync + 'static {
+    fn check(&self, target: &ConnectTarget<'_>) -> Result<(), crate::error::GuardRefusal>;
+}
+
 pub(crate) struct Receiver<S: Stream<Item = Result<Message, ConnectionError>>> {
     inbound: Pin<Box<S>>,
     control_tx: async_channel::Sender<Message>,
     error: SharedError,
     pending_requests: BTreeMap<RequestKey, oneshot::Sender<Message>>,
     consumers: BTreeMap<u64, mpsc::UnboundedSender<Message>>,
+    /// Penguin patch: the caps of the consumers that are Readers.
+    ingress: BTreeMap<u64, Arc<IngressGauge>>,
     received_messages: BTreeMap<RequestKey, Message>,
     registrations: Pin<Box<mpsc::UnboundedReceiver<Register>>>,
     shutdown: Pin<Box<oneshot::Receiver<()>>>,
@@ -121,11 +214,69 @@ impl<S: Stream<Item = Result<Message, ConnectionError>>> Receiver<S> {
             pending_requests: BTreeMap::new(),
             received_messages: BTreeMap::new(),
             consumers: BTreeMap::new(),
+            ingress: BTreeMap::new(),
             registrations: Box::pin(registrations),
             shutdown: Box::pin(shutdown),
             ping: None,
             auth_challenge,
         }
+    }
+}
+
+/// Penguin patch: frames kept for a request nobody has registered, before the connection
+/// is closed. A reply can legitimately land here, because registrations are read only on
+/// entering `poll`; those are drained before this limit is applied, so it counts only
+/// frames that no request is waiting for. Fixed, since this client never consumes.
+const MAX_UNMATCHED_FRAMES: usize = 64;
+
+impl<S: Stream<Item = Result<Message, ConnectionError>>> Receiver<S> {
+    /// False when the client side has gone away.
+    fn drain_registrations(&mut self, cx: &mut Context<'_>) -> bool {
+        loop {
+            match self.registrations.as_mut().poll_next(cx) {
+                Poll::Ready(Some(Register::Request { key, resolver })) => {
+                    match self.received_messages.remove(&key) {
+                        Some(msg) => {
+                            let _ = resolver.send(msg);
+                        }
+                        None => {
+                            self.pending_requests.insert(key, resolver);
+                        }
+                    }
+                }
+                Poll::Ready(Some(Register::Consumer {
+                    consumer_id,
+                    resolver,
+                    ingress,
+                })) => {
+                    self.consumers.insert(consumer_id, resolver);
+                    match ingress {
+                        Some(ingress) => self.ingress.insert(consumer_id, ingress),
+                        None => self.ingress.remove(&consumer_id),
+                    };
+                }
+                Poll::Ready(Some(Register::RemoveConsumer { consumer_id })) => {
+                    self.consumers.remove(&consumer_id);
+                    self.ingress.remove(&consumer_id);
+                }
+                Poll::Ready(Some(Register::Ping { resolver })) => {
+                    self.ping = Some(resolver);
+                }
+                Poll::Ready(None) => {
+                    self.error.set(ConnectionError::Disconnected);
+                    return false;
+                }
+                Poll::Pending => return true,
+            }
+        }
+    }
+
+    /// Penguin patch: true when a Reader may not take this frame. This poll cannot wait
+    /// for room, because the connection also carries pings and every other reply.
+    fn over_ingress_limit(&self, consumer_id: u64, frame: &Message) -> bool {
+        self.ingress
+            .get(&consumer_id)
+            .is_some_and(|ingress| !ingress.admit(frame))
     }
 }
 
@@ -143,36 +294,8 @@ impl<S: Stream<Item = Result<Message, ConnectionError>>> Future for Receiver<S> 
         }
 
         //Are we worried about starvation here?
-        loop {
-            match self.registrations.as_mut().poll_next(cx) {
-                Poll::Ready(Some(Register::Request { key, resolver })) => {
-                    match self.received_messages.remove(&key) {
-                        Some(msg) => {
-                            let _ = resolver.send(msg);
-                        }
-                        None => {
-                            self.pending_requests.insert(key, resolver);
-                        }
-                    }
-                }
-                Poll::Ready(Some(Register::Consumer {
-                    consumer_id,
-                    resolver,
-                })) => {
-                    self.consumers.insert(consumer_id, resolver);
-                }
-                Poll::Ready(Some(Register::RemoveConsumer { consumer_id })) => {
-                    self.consumers.remove(&consumer_id);
-                }
-                Poll::Ready(Some(Register::Ping { resolver })) => {
-                    self.ping = Some(resolver);
-                }
-                Poll::Ready(None) => {
-                    self.error.set(ConnectionError::Disconnected);
-                    return Poll::Ready(Err(()));
-                }
-                Poll::Pending => break,
-            }
+        if !self.drain_registrations(cx) {
+            return Poll::Ready(Err(()));
         }
 
         loop {
@@ -200,14 +323,35 @@ impl<S: Stream<Item = Result<Message, ConnectionError>>> Future for Receiver<S> 
                             Some(key @ RequestKey::RequestId(_))
                             | Some(key @ RequestKey::ProducerSend { .. }) => {
                                 trace!("received this message: {:?}", msg);
-                                if let Some(resolver) = self.pending_requests.remove(&key) {
+                                let mut resolver = self.pending_requests.remove(&key);
+                                if resolver.is_none()
+                                    && self.received_messages.len() >= MAX_UNMATCHED_FRAMES
+                                {
+                                    // Penguin patch: this reply's registration, if it has
+                                    // one, was queued before its request was written.
+                                    if !self.drain_registrations(cx) {
+                                        return Poll::Ready(Err(()));
+                                    }
+                                    resolver = self.pending_requests.remove(&key);
+                                }
+                                if let Some(resolver) = resolver {
                                     // We don't care if the receiver has dropped their future
                                     let _ = resolver.send(msg);
+                                } else if self.received_messages.len() >= MAX_UNMATCHED_FRAMES {
+                                    // Same way out as a frame that cannot be decoded.
+                                    self.error.set(ConnectionError::Decoding(
+                                        "too many frames matching no request".to_string(),
+                                    ));
+                                    return Poll::Ready(Err(()));
                                 } else {
                                     self.received_messages.insert(key, msg);
                                 }
                             }
                             Some(RequestKey::Consumer { consumer_id }) => {
+                                if self.over_ingress_limit(consumer_id, &msg) {
+                                    self.error.set(ConnectionError::IngressOverrun);
+                                    return Poll::Ready(Err(()));
+                                }
                                 let _ = self
                                     .consumers
                                     .get_mut(&consumer_id)
@@ -226,6 +370,10 @@ impl<S: Stream<Item = Result<Message, ConnectionError>>> Future for Receiver<S> 
                                     // We don't care if the receiver has dropped their future
                                     let _ = resolver.send(msg);
                                 } else {
+                                    if self.over_ingress_limit(consumer_id, &msg) {
+                                        self.error.set(ConnectionError::IngressOverrun);
+                                        return Poll::Ready(Err(()));
+                                    }
                                     let res = self
                                         .consumers
                                         .get_mut(&consumer_id)
@@ -315,6 +463,8 @@ pub struct ConnectionSender<Exe: Executor> {
     error: SharedError,
     executor: Arc<Exe>,
     operation_timeout: Duration,
+    /// Penguin patch: the broker said it can look a topic up without creating it.
+    lookup_without_creation: bool,
 }
 
 impl<Exe: Executor> ConnectionSender<Exe> {
@@ -329,6 +479,7 @@ impl<Exe: Executor> ConnectionSender<Exe> {
         error: SharedError,
         executor: Arc<Exe>,
         operation_timeout: Duration,
+        lookup_without_creation: bool,
     ) -> ConnectionSender<Exe> {
         ConnectionSender {
             connection_id,
@@ -340,6 +491,7 @@ impl<Exe: Executor> ConnectionSender<Exe> {
             error,
             executor,
             operation_timeout,
+            lookup_without_creation,
         }
     }
 
@@ -428,9 +580,15 @@ impl<Exe: Executor> ConnectionSender<Exe> {
     pub async fn lookup_partitioned_topic<S: Into<String>>(
         &self,
         topic: S,
+        create_missing: bool,
     ) -> Result<proto::CommandPartitionedTopicMetadataResponse, ConnectionError> {
+        // Penguin patch: a broker that does not know the field would ignore it and,
+        // where a namespace creates partitioned topics on demand, create one.
+        if !create_missing && !self.lookup_without_creation {
+            return Err(ConnectionError::CannotPreventTopicCreation);
+        }
         let request_id = self.request_id.get();
-        let msg = messages::lookup_partitioned_topic(topic.into(), request_id);
+        let msg = messages::lookup_partitioned_topic(topic.into(), request_id, create_missing);
         self.send_message(msg, RequestKey::RequestId(request_id), |resp| {
             resp.command.partition_metadata_response
         })
@@ -518,15 +676,17 @@ impl<Exe: Executor> ConnectionSender<Exe> {
     }
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    pub async fn subscribe(
+    pub(crate) async fn subscribe(
         &self,
         resolver: mpsc::UnboundedSender<Message>,
+        ingress: Option<Arc<IngressGauge>>,
         topic: String,
         subscription: String,
         sub_type: SubType,
         consumer_id: u64,
         consumer_name: Option<String>,
         options: ConsumerOptions,
+        create_missing: bool,
     ) -> Result<proto::CommandSuccess, ConnectionError> {
         let request_id = self.request_id.get();
         let msg = messages::subscribe(
@@ -537,10 +697,12 @@ impl<Exe: Executor> ConnectionSender<Exe> {
             request_id,
             consumer_name,
             options,
+            create_missing,
         );
         match self.registrations.unbounded_send(Register::Consumer {
             consumer_id,
             resolver,
+            ingress,
         }) {
             Ok(_) => {}
             Err(_) => {
@@ -846,11 +1008,26 @@ pub struct Connection<Exe: Executor> {
     id: Uuid,
     url: Url,
     sender: ConnectionSender<Exe>,
+    /// Penguin patch: made through the SNI route rather than directly.
+    via_route: bool,
 }
 
 impl<Exe: Executor> Connection<Exe> {
+    /// Penguin patch: `sni_route` is the service address. A broker that a lookup named may be
+    /// out of this machine's reach by its own name (the name resolves to a network it has no
+    /// route to, or the path cuts or never answers the handshake), while the entry on the
+    /// service address routes by the TLS name (SNI) to every broker; Pulsar's own clients call
+    /// this the SNI proxy protocol. So the broker is dialled directly first; if that fails
+    /// before any broker answered, or has not connected within the head start (a short one while
+    /// the route is remembered), it is dialled through the service address too, by its
+    /// own name, and the first connection made is kept. Both name and verify the broker's
+    /// host, so nothing is trusted that the direct connection would not have trusted. A
+    /// broker's answer (a refused credential, a server error) outranks a failure to reach one;
+    /// one through the route is returned as soon as it comes; otherwise direct outranks the
+    /// route.
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    pub async fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn new(
         url: Url,
         auth_data: Option<Arc<Mutex<Box<dyn crate::authentication::Authentication>>>>,
         proxy_to_broker_url: Option<String>,
@@ -861,12 +1038,125 @@ impl<Exe: Executor> Connection<Exe> {
         operation_timeout: Duration,
         outbound_channel_size: usize,
         executor: Arc<Exe>,
+        guard: Option<&Arc<dyn ConnectionGuard>>,
+        max_frame_bytes: u64,
+        sni_route: Option<SniRoute<'_>>,
+    ) -> Result<Connection<Exe>, ConnectionError> {
+        let attempt = |dial_host| {
+            Self::dial(
+                url.clone(),
+                dial_host,
+                auth_data.clone(),
+                proxy_to_broker_url.clone(),
+                certificate_chain,
+                allow_insecure_connection,
+                tls_hostname_verification_enabled,
+                connection_timeout,
+                operation_timeout,
+                outbound_channel_size,
+                executor.clone(),
+                guard,
+                max_frame_bytes,
+            )
+        };
+        let direct = attempt(&url);
+        let Some(SniRoute { url: route, at_once }) = sni_route
+            .filter(|route| sni_route_candidate(&url, proxy_to_broker_url.as_deref(), Some(route.url)).is_some())
+        else {
+            return direct.await;
+        };
+        let head_start = if at_once {
+            SNI_ROUTE_REMEMBERED_HEAD_START
+        } else {
+            SNI_ROUTE_HEAD_START
+        }
+        .min(connection_timeout / 4);
+        let through_route = |mut connection: Connection<Exe>| {
+            info!("reached broker {} through {} by its TLS name", url, route);
+            connection.via_route = true;
+            Ok(connection)
+        };
+        pin_mut!(direct);
+        let delay = executor.delay(head_start);
+        pin_mut!(delay);
+        let (direct_error, routed) = match select(direct, delay).await {
+            Either::Left((Ok(connection), _)) => return Ok(connection),
+            Either::Left((Err(direct_error), _)) => {
+                if !unreachable_before_broker(&direct_error) {
+                    return Err(direct_error);
+                }
+                warn!(
+                    "could not reach broker {} directly ({:?}); trying it through {} by its TLS name",
+                    url, direct_error, route
+                );
+                let routed = attempt(route).await;
+                (direct_error, routed)
+            }
+            Either::Right(((), direct)) => {
+                warn!(
+                    "broker {} has not answered within {:?}; trying it through {} by its TLS name as well",
+                    url, head_start, route
+                );
+                let routed = attempt(route);
+                pin_mut!(routed);
+                match select(direct, routed).await {
+                    Either::Left((Ok(connection), _)) => return Ok(connection),
+                    Either::Right((Ok(connection), _)) => return through_route(connection),
+                    Either::Left((Err(direct_error), routed)) => {
+                        if !unreachable_before_broker(&direct_error) {
+                            return Err(direct_error);
+                        }
+                        let routed = routed.await;
+                        (direct_error, routed)
+                    }
+                    // A broker answered through the route: no need to wait for the direct attempt.
+                    Either::Right((Err(route_error), _)) if !unreachable_before_broker(&route_error) => {
+                        return Err(route_error)
+                    }
+                    Either::Right((Err(route_error), direct)) => match direct.await {
+                        Ok(connection) => return Ok(connection),
+                        Err(direct_error) => (direct_error, Err(route_error)),
+                    },
+                }
+            }
+        };
+        match routed {
+            Ok(connection) => through_route(connection),
+            // A broker answered through the route and none directly: its answer is the one that counts.
+            Err(route_error)
+                if unreachable_before_broker(&direct_error)
+                    && !unreachable_before_broker(&route_error) =>
+            {
+                Err(route_error)
+            }
+            Err(_) => Err(direct_error),
+        }
+    }
+
+    /// One attempt at `url`, dialling the addresses `dial_host` resolves to (the URL's own
+    /// host, or the SNI route's); TLS always names and verifies `url`'s host.
+    #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
+    #[allow(clippy::too_many_arguments)]
+    async fn dial(
+        url: Url,
+        dial_host: &Url,
+        auth_data: Option<Arc<Mutex<Box<dyn crate::authentication::Authentication>>>>,
+        proxy_to_broker_url: Option<String>,
+        certificate_chain: &[Certificate],
+        allow_insecure_connection: bool,
+        tls_hostname_verification_enabled: bool,
+        connection_timeout: Duration,
+        operation_timeout: Duration,
+        outbound_channel_size: usize,
+        executor: Arc<Exe>,
+        guard: Option<&Arc<dyn ConnectionGuard>>,
+        max_frame_bytes: u64,
     ) -> Result<Connection<Exe>, ConnectionError> {
         if url.scheme() != "pulsar" && url.scheme() != "pulsar+ssl" {
             error!("invalid scheme: {}", url.scheme());
             return Err(ConnectionError::NotFound);
         }
-        let hostname = url.host().map(|s| s.to_string());
+        let hostname = tls_server_name(&url);
 
         let tls = match url.scheme() {
             "pulsar" => false,
@@ -877,7 +1167,7 @@ impl<Exe: Executor> Connection<Exe> {
             }
         };
 
-        let u = url.clone();
+        let u = dial_host.clone();
         let addresses: Vec<SocketAddr> = match executor
             .spawn_blocking(move || {
                 u.socket_addrs(|| match u.scheme() {
@@ -901,6 +1191,17 @@ impl<Exe: Executor> Connection<Exe> {
             _ => return Err(ConnectionError::NotFound),
         };
 
+        if let Some(guard) = guard {
+            guard
+                .check(&ConnectTarget {
+                    url: &url,
+                    proxy_to_broker_url: proxy_to_broker_url.as_deref(),
+                    addresses: &addresses,
+                    authenticated: auth_data.is_some(),
+                })
+                .map_err(ConnectionError::GuardRefused)?;
+        }
+
         let id = Uuid::new_v4();
         let mut errors = vec![];
         for address in addresses {
@@ -919,6 +1220,7 @@ impl<Exe: Executor> Connection<Exe> {
                 executor.clone(),
                 operation_timeout,
                 outbound_channel_size,
+                max_frame_bytes,
             );
             let delay_f = executor.delay(connection_timeout);
 
@@ -940,7 +1242,7 @@ impl<Exe: Executor> Connection<Exe> {
                 }
             };
 
-            return Ok(Connection { id, url, sender });
+            return Ok(Connection { id, url, sender, via_route: false });
         }
 
         let mut fatal_errors = vec![];
@@ -953,11 +1255,14 @@ impl<Exe: Executor> Connection<Exe> {
             }
         }
 
-        if retryable_errors.is_empty() {
-            error!("connection error, not retryable: {:?}", fatal_errors);
-            Err(ConnectionError::Io(std::io::Error::other(
-                "fatal error when connecting to the Pulsar server",
-            )))
+        // Penguin patch: upstream turned these into one generic I/O error, so a broker
+        // refusing the credential looked like a network failure, and a refused address
+        // beside it could hide the refusal. The broker's answer outranks both, and an
+        // address that could not be dialled at all (an IPv6 loopback with IPv6 off).
+        fatal_errors.sort_by_key(unreachable_before_broker);
+        if let Some(fatal) = fatal_errors.into_iter().next() {
+            error!("connection error, not retryable: {:?}", fatal);
+            Err(fatal)
         } else {
             warn!("retry establish connection on: {:?}", retryable_errors);
             Err(retryable_errors.into_iter().next().unwrap())
@@ -996,6 +1301,7 @@ impl<Exe: Executor> Connection<Exe> {
         executor: Arc<Exe>,
         operation_timeout: Duration,
         outbound_channel_size: usize,
+        max_frame_bytes: u64,
     ) -> Result<ConnectionSender<Exe>, ConnectionError> {
         match executor.kind() {
             #[cfg(feature = "tokio-runtime")]
@@ -1016,7 +1322,7 @@ impl<Exe: Executor> Connection<Exe> {
                     let stream = cx
                         .connect(&hostname, stream)
                         .await
-                        .map(|stream| tokio_util::codec::Framed::new(stream, Codec))?;
+                        .map(|stream| tokio_util::codec::Framed::new(stream, crate::message::LimitedCodec { max_frame_bytes }))?;
 
                     Connection::connect(
                         connection_id,
@@ -1031,7 +1337,7 @@ impl<Exe: Executor> Connection<Exe> {
                 } else {
                     let stream = tokio::net::TcpStream::connect(&address)
                         .await
-                        .map(|stream| tokio_util::codec::Framed::new(stream, Codec))?;
+                        .map(|stream| tokio_util::codec::Framed::new(stream, crate::message::LimitedCodec { max_frame_bytes }))?;
 
                     Connection::connect(
                         connection_id,
@@ -1073,7 +1379,7 @@ impl<Exe: Executor> Connection<Exe> {
                             stream,
                         )
                         .await
-                        .map(|stream| tokio_util::codec::Framed::new(stream, Codec))?;
+                        .map(|stream| tokio_util::codec::Framed::new(stream, crate::message::LimitedCodec { max_frame_bytes }))?;
 
                     Connection::connect(
                         connection_id,
@@ -1088,7 +1394,7 @@ impl<Exe: Executor> Connection<Exe> {
                 } else {
                     let stream = tokio::net::TcpStream::connect(&address)
                         .await
-                        .map(|stream| tokio_util::codec::Framed::new(stream, Codec))?;
+                        .map(|stream| tokio_util::codec::Framed::new(stream, crate::message::LimitedCodec { max_frame_bytes }))?;
 
                     Connection::connect(
                         connection_id,
@@ -1125,7 +1431,7 @@ impl<Exe: Executor> Connection<Exe> {
                     let stream = connector
                         .connect(&hostname, stream)
                         .await
-                        .map(|stream| asynchronous_codec::Framed::new(stream, Codec))?;
+                        .map(|stream| asynchronous_codec::Framed::new(stream, crate::message::Codec))?;
 
                     Connection::connect(
                         connection_id,
@@ -1140,7 +1446,7 @@ impl<Exe: Executor> Connection<Exe> {
                 } else {
                     let stream = async_std::net::TcpStream::connect(&address)
                         .await
-                        .map(|stream| asynchronous_codec::Framed::new(stream, Codec))?;
+                        .map(|stream| asynchronous_codec::Framed::new(stream, crate::message::Codec))?;
 
                     Connection::connect(
                         connection_id,
@@ -1183,7 +1489,7 @@ impl<Exe: Executor> Connection<Exe> {
                             stream,
                         )
                         .await
-                        .map(|stream| asynchronous_codec::Framed::new(stream, Codec))?;
+                        .map(|stream| asynchronous_codec::Framed::new(stream, crate::message::Codec))?;
 
                     Connection::connect(
                         connection_id,
@@ -1198,7 +1504,7 @@ impl<Exe: Executor> Connection<Exe> {
                 } else {
                     let stream = async_std::net::TcpStream::connect(&address)
                         .await
-                        .map(|stream| asynchronous_codec::Framed::new(stream, Codec))?;
+                        .map(|stream| asynchronous_codec::Framed::new(stream, crate::message::Codec))?;
 
                     Connection::connect(
                         connection_id,
@@ -1240,15 +1546,11 @@ impl<Exe: Executor> Connection<Exe> {
     {
         let auth_data = Self::prepare_auth_data(auth.clone()).await?;
         stream
-            .send({
-                let msg = messages::connect(auth_data, proxy_to_broker_url);
-                trace!("connection message: {:?}", msg);
-                msg
-            })
+            .send(messages::connect(auth_data, proxy_to_broker_url))
             .await?;
 
         let msg = stream.next().await;
-        match msg {
+        let connected = match msg {
             Some(Ok(Message {
                 command:
                     proto::BaseCommand {
@@ -1273,6 +1575,9 @@ impl<Exe: Executor> Connection<Exe> {
             Some(Err(e)) => Err(e),
             None => Err(ConnectionError::Disconnected),
         }?;
+        let lookup_without_creation = connected
+            .feature_flags
+            .is_some_and(|flags| flags.supports_get_partitioned_metadata_without_auto_creation());
 
         let (mut sink, stream) = stream.split();
         // Data plane: bounded so that producer Send commands experience natural
@@ -1284,6 +1589,11 @@ impl<Exe: Executor> Connection<Exe> {
         let (registrations_tx, registrations_rx) = mpsc::unbounded();
         let error = SharedError::new();
         let (receiver_shutdown_tx, receiver_shutdown_rx) = oneshot::channel();
+        // Penguin patch: dropped when the Receiver ends for any reason: a decode
+        // failure, the broker closing, or the client shutting down. The writer holds
+        // the socket's other half, so it must stop then, even in the middle of a write
+        // to a broker that has stopped reading.
+        let (writer_stop_tx, writer_stop_rx) = oneshot::channel::<()>();
         let (auth_challenge_tx, mut auth_challenge_rx) = mpsc::unbounded();
 
         if executor
@@ -1296,7 +1606,7 @@ impl<Exe: Executor> Connection<Exe> {
                     receiver_shutdown_rx,
                     auth_challenge_tx,
                 )
-                .map(|_| ()),
+                .map(move |_| drop(writer_stop_tx)),
             ))
             .is_err()
         {
@@ -1306,11 +1616,13 @@ impl<Exe: Executor> Connection<Exe> {
 
         let err = error.clone();
         let res = executor.spawn(Box::pin(async move {
+            let mut writer_stop = writer_stop_rx.fuse();
             loop {
                 // Drain the control plane ahead of the data plane so that broker
                 // keepalive pongs and other RPCs are flushed promptly even when
                 // producer fan-in has saturated the data channel.
                 let msg = futures::select_biased! {
+                    _ = writer_stop => break,
                     msg = control_rx.recv().fuse() => match msg {
                         Ok(msg) => msg,
                         Err(_) => break,
@@ -1320,11 +1632,20 @@ impl<Exe: Executor> Connection<Exe> {
                         Err(_) => break,
                     },
                 };
-                if let Err(e) = sink.send(msg).await {
-                    err.set(e);
-                    break;
+                futures::select_biased! {
+                    _ = writer_stop => break,
+                    sent = sink.send(msg).fuse() => {
+                        if let Err(e) = sent {
+                            err.set(e);
+                            break;
+                        }
+                    }
                 }
             }
+            // Penguin patch: nothing can be sent from here on, so the connection must
+            // read as closed whatever stopped this task. A consumer that is refused a
+            // send on a connection still marked valid retries without ever yielding.
+            err.set(ConnectionError::Disconnected);
         }));
         if res.is_err() {
             error!("the executor could not spawn the Receiver future");
@@ -1367,6 +1688,7 @@ impl<Exe: Executor> Connection<Exe> {
             error,
             executor.clone(),
             operation_timeout,
+            lookup_without_creation,
         );
 
         Ok(sender)
@@ -1377,9 +1699,14 @@ impl<Exe: Executor> Connection<Exe> {
         self.id
     }
 
+    /// Penguin patch: whether this connection was made through the SNI route.
+    pub(crate) fn via_route(&self) -> bool {
+        self.via_route
+    }
+
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
     pub fn error(&self) -> Option<ConnectionError> {
-        self.sender.error.remove()
+        self.sender.error.reason()
     }
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
@@ -1633,13 +1960,19 @@ pub(crate) mod messages {
     }
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    pub fn lookup_partitioned_topic(topic: String, request_id: u64) -> Message {
+    pub fn lookup_partitioned_topic(
+        topic: String,
+        request_id: u64,
+        create_missing: bool,
+    ) -> Message {
         Message {
             command: proto::BaseCommand {
                 r#type: CommandType::PartitionedMetadata as i32,
                 partition_metadata: Some(proto::CommandPartitionedTopicMetadata {
                     topic,
                     request_id,
+                    // Penguin patch: unset is upstream's request, and the broker's default.
+                    metadata_auto_creation_enabled: (!create_missing).then_some(false),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -1702,6 +2035,7 @@ pub(crate) mod messages {
         request_id: u64,
         consumer_name: Option<String>,
         options: ConsumerOptions,
+        create_missing: bool,
     ) -> Message {
         Message {
             command: proto::BaseCommand {
@@ -1727,6 +2061,8 @@ pub(crate) mod messages {
                     initial_position: Some(options.initial_position.into()),
                     schema: options.schema,
                     start_message_id: options.start_message_id,
+                    // Penguin patch: unset is upstream's request, and the broker's default.
+                    force_topic_creation: (!create_missing).then_some(false),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -1932,7 +2268,7 @@ mod tests {
         )));
 
         if error.is_set() {
-            panic!("{:?}", error.remove())
+            panic!("{:?}", error.reason())
         }
 
         match tokio::time::timeout(Duration::from_secs(1), auth_challenge_rx.next()).await {

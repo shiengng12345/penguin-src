@@ -65,16 +65,20 @@
 
 use crate::broker::anomaly::{self, Anomaly, AnomalyKind, IndeterminateCheck};
 use crate::broker::envelope::{BrokerError, BrokerErrorCode, BrokerSource, ResultEnvelope};
+use crate::broker::inactive_policy::{read_policy_before_open, EffectiveInactivePolicy};
 use crate::broker::internal_stats::{self, InternalStats};
-#[cfg(test)]
-use crate::broker::observe::ObserveStatus;
-use crate::broker::observe::{ObserveFreshness, ObserveValue};
+use crate::broker::observe::{ObserveFreshness, ObserveStatus, ObserveValue};
+use crate::broker::open_rule::confirm_required;
 use crate::broker::ports::{AgeScope, BrokerAdmin, PartitionedStatsMode, TopicRef};
+use crate::broker::runtime_settings::BrokerRuntimeSettings;
 use crate::broker::stats::{self, TopicStats};
+use crate::broker::stats_snapshot::{parse_namespace_snapshot, NamespaceSnapshot};
 use crate::broker::store::ConnectionRow;
-use crate::broker::topic_folding::{PageQueryDto, TopicSummaryDto};
+use crate::broker::topic_folding::{fold_topics, partition_suffix, PageQueryDto, TopicSummaryDto};
+use crate::broker::topic_summary::{classify_row, TopicLoadState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 use super::{load_row, resolve_secret};
 
@@ -131,6 +135,12 @@ pub struct NamespacePolicyDto {
     pub scope: NamespacePolicyScope,
     pub kind: NamespacePolicyKind,
     pub raw: Value,
+    /// False when Pulsar answered empty: not set on the namespace, the broker default applies.
+    pub set: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zh: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub en: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -252,10 +262,14 @@ pub fn parse_namespace_policy(
     raw: &Value,
     kind: NamespacePolicyKind,
 ) -> Result<NamespacePolicyDto, BrokerError> {
+    let set = !raw.is_null();
     Ok(NamespacePolicyDto {
         scope: NamespacePolicyScope::Namespace,
         kind,
         raw: raw.clone(),
+        set,
+        zh: (!set).then_some("命名空间没有单独设置，用的是 broker 的默认值"),
+        en: (!set).then_some("Not set on the namespace: the broker's default applies"),
     })
 }
 
@@ -457,16 +471,20 @@ pub struct OverviewReportDto {
     pub truncated: bool,
     pub anomalies: Vec<Anomaly>,
     pub indeterminate: Vec<IndeterminateCheck>,
-    /// How many of the sampled topics' stats fetches failed (Phase A final
-    /// review, finding 1). Each failure already produces a free-text
-    /// warning ("topic \"X\": stats unavailable (...)") that a caller can
-    /// only display, never reason about — this is the determinate field a
-    /// caller (`AnomalyPanel`'s `FindingsSection`) can act on instead:
+    /// How many of the sampled topics were not read: their stats fetch
+    /// failed (Phase A final review, finding 1), or `sample_overview` left
+    /// them unread on purpose — a read could get an idle topic deleted, a
+    /// partitioned topic whose partitions were deleted has only its metadata
+    /// left, and a topic is never judged by the cached list's partitions when
+    /// the live lists could not settle them. Each one already produces a
+    /// free-text warning ("topic \"X\":
+    /// stats unavailable (...)" or "topic \"X\": not read: <reason>") that a
+    /// caller can only display, never reason about — this is the determinate
+    /// field a caller (`AnomalyPanel`'s `FindingsSection`) can act on instead:
     /// suppress the "every check ran" claim whenever this is non-zero,
     /// rather than needing to parse warning text to know a sweep was
-    /// incomplete. `0` is a real answer ("every sampled topic's stats were
-    /// readable"), not an absence — never optional, mirroring
-    /// `indeterminate` (R23).
+    /// incomplete. `0` is a real answer ("every sampled topic was read"),
+    /// not an absence — never optional, mirroring `indeterminate` (R23).
     pub topics_unavailable: usize,
 }
 
@@ -532,10 +550,10 @@ pub async fn broker_get_topic_detail(
         topic,
         persistent,
     };
-    match build_topic_detail(&admin, &topic_ref, AgeScope::Measured).await {
-        Ok(dto) => Ok(ResultEnvelope::ok(dto, BrokerSource::AdminRest)),
-        Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
-    }
+    let settings = super::stored_runtime_settings(&row);
+    // No observation asked: the plain read is `build_topic_detail`'s, unchanged.
+    let request = TopicObserveRequestDto::default();
+    Ok(read_topic_detail(&admin, &topic_ref, settings.as_ref(), &request).await)
 }
 
 #[tauri::command]
@@ -557,9 +575,165 @@ pub async fn broker_get_topic_detail_observe(
         topic,
         persistent,
     };
-    match build_topic_detail_with_observe(&admin, &topic_ref, &request).await {
-        Ok(dto) => Ok(ResultEnvelope::ok(dto, BrokerSource::AdminRest)),
-        Err(err) => Ok(ResultEnvelope::failed(err, BrokerSource::AdminRest)),
+    let settings = super::stored_runtime_settings(&row);
+    Ok(read_topic_detail(&admin, &topic_ref, settings.as_ref(), &request).await)
+}
+
+/// The read behind both detail commands: the open rule, then a plain topic's
+/// `/stats` and ledger, or a partitioned parent's stats per partition.
+async fn read_topic_detail(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+    request: &TopicObserveRequestDto,
+) -> ResultEnvelope<TopicDetailDto> {
+    let read = async {
+        let partitioned = refuse_unsafe_read(admin, topic_ref, settings).await?;
+        let detail = if partitioned {
+            partitioned_topic_detail(admin, topic_ref, request).await?
+        } else {
+            build_topic_detail_with_observe(admin, topic_ref, request).await?
+        };
+        Ok::<_, BrokerError>((detail, partitioned))
+    };
+    match read.await {
+        Ok((detail, partitioned)) => {
+            let counts = detail
+                .observe
+                .partitioned_stats
+                .value
+                .as_ref()
+                .map(|stats| (stats.returned_partition_count, stats.partition_count));
+            let mut envelope = ResultEnvelope::ok(detail, BrokerSource::AdminRest);
+            if partitioned {
+                let name = super::full_topic_name(topic_ref);
+                envelope.warnings.push(format!(
+                    "topic \"{name}\" is partitioned: \"stats\" is its partitions' aggregate and \
+                     \"observe.partitionedStats\" each partition's; its ledger detail \
+                     (\"internal\") is not read"
+                ));
+                // Pulsar leaves a partition whose read failed out of `partitions` and out of the
+                // aggregate alike (stats.rs), so the queue view's rule applies (queue.rs).
+                let answered = match counts {
+                    Some((Some(returned), Some(total))) if returned >= total => None,
+                    Some((Some(returned), Some(total))) => {
+                        Some(format!("only {returned} of {total} partitions answered"))
+                    }
+                    _ => Some("how many of its partitions answered is unknown".to_string()),
+                };
+                if let Some(answered) = answered {
+                    envelope.warnings.push(format!(
+                        "topic \"{name}\": {answered}: \"stats\" and its findings are lower bounds"
+                    ));
+                }
+            }
+            envelope
+        }
+        Err(err) => ResultEnvelope::failed(err, BrokerSource::AdminRest),
+    }
+}
+
+/// A partitioned parent has no `/stats` of its own (Pulsar answers 404
+/// "Topic not found"), so its detail reads `partitioned-stats` per partition,
+/// as the Broker page's queue view does: `stats` is the response's top level
+/// (the aggregate, without the backlog age) and `observe.partitionedStats`
+/// each partition's, whatever mode the request named. No ledger is read, so
+/// `internal` stays empty (`read_topic_detail` warns).
+async fn partitioned_topic_detail(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+    request: &TopicObserveRequestDto,
+) -> Result<TopicDetailDto, BrokerError> {
+    let raw = admin
+        .get_topic_partitioned_stats(topic_ref, PartitionedStatsMode::PerPartition)
+        .await?;
+    let stats =
+        stats::parse_topic_stats_with_scope(&raw, stats::stats_scope_for(AgeScope::NotMeasured))?;
+    let others = TopicObserveRequestDto {
+        partitioned_stats_mode: None,
+        ..request.clone()
+    };
+    let mut observe = build_topic_observations(admin, topic_ref, &others).await;
+    observe.partitioned_stats =
+        match stats::parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition) {
+            Ok(value) => known_observation(value),
+            Err(error) => malformed_observation(error),
+        };
+    Ok(TopicDetailDto {
+        topic: topic_ref.topic.clone(),
+        anomalies: anomaly::derive_anomalies(
+            &topic_ref.topic,
+            &stats,
+            OLDEST_BACKLOG_THRESHOLD_SECS,
+        ),
+        indeterminate: anomaly::derive_indeterminate_checks(&topic_ref.topic, &stats),
+        stats,
+        internal: InternalStats {
+            entries_added_counter: None,
+            number_of_entries: None,
+            last_confirmed_entry: None,
+            cursors: Vec::new(),
+            ledgers: None,
+        },
+        observe,
+    })
+}
+
+/// The open rule for `broker_get_topic_detail*`, whose reads load a topic no
+/// session opened (the AI's `broker_topic_detail*` tools call them): like
+/// `sample_overview`, they read it only when opening it would need no confirm,
+/// judged from the non-loading reads `workspace::open_topic_with` sends (both
+/// topic lists live). `Ok(partitioned)` when it may be read.
+async fn refuse_unsafe_read(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
+) -> Result<bool, BrokerError> {
+    let (existence, partitions) = super::find_topic_with_partitions(admin, topic_ref).await?;
+    let full_name = existence.full_name;
+    if !existence.exists {
+        return Err(BrokerError {
+            code: BrokerErrorCode::NotFound,
+            message: format!("topic \"{full_name}\": not in its namespace's topic lists"),
+            retryable: false,
+        });
+    }
+    // `partitioned_topic_detail`'s per-partition read is registered for persistent topics only.
+    if existence.partitioned && !topic_ref.persistent {
+        return Err(BrokerError {
+            code: BrokerErrorCode::NotSupportedHere,
+            message: format!(
+                "topic \"{full_name}\" is partitioned and non-persistent: this detail reads each \
+                 partition's stats, which Penguin does only for persistent topics. Open it with \
+                 broker_open_topic, then read it with broker_topic_workspace (pass partitioned: true)."
+            ),
+            retryable: false,
+        });
+    }
+    let (tenant, namespace) = (&topic_ref.tenant, &topic_ref.namespace);
+    let (snapshot, policy) = tokio::join!(
+        admin.get_broker_stats_topics(),
+        read_policy_before_open(admin, tenant, namespace, settings)
+    );
+    let snapshot = snapshot.and_then(|raw| parse_namespace_snapshot(&raw, tenant, namespace));
+    let physical = if existence.partitioned {
+        partitions
+    } else {
+        vec![full_name.clone()]
+    };
+    match not_read_reason(
+        &full_name,
+        existence.partitioned,
+        &physical,
+        snapshot.as_ref(),
+        &policy,
+    ) {
+        Some(message) => Err(BrokerError {
+            code: BrokerErrorCode::ReadOnlyBlocked,
+            message,
+            retryable: false,
+        }),
+        None => Ok(existence.partitioned),
     }
 }
 
@@ -621,8 +795,9 @@ pub async fn build_overview(
 
     // The topic *list* is allowed to come from the cache (it is structural,
     // not a live number) — this is the one place `broker_get_overview` may
-    // touch `broker::cache` at all. Every stats call made below this point
-    // is live; see the module doc.
+    // touch `broker::cache` at all. It only picks the topics to sample:
+    // `sample_overview` reads their partitions from the lists live, and every
+    // stats call made below this point is live; see the module doc.
     let query = PageQueryDto {
         offset: 0,
         limit: MAX_OVERVIEW_TOPICS_SAMPLED,
@@ -669,8 +844,9 @@ pub async fn build_overview(
 
     let admin = super::admin_for_row(row, token).map_err(|e| e.message)?;
 
+    let settings = super::stored_runtime_settings(row);
     let (anomalies, indeterminate, sample_warnings, topics_unavailable) =
-        sample_overview(&admin, &tenant, &namespace, &page.items).await;
+        sample_overview(&admin, &tenant, &namespace, &page.items, settings.as_ref()).await;
     warnings.extend(sample_warnings);
 
     let report = OverviewReportDto {
@@ -705,11 +881,12 @@ async fn sample_overview(
     tenant: &str,
     namespace: &str,
     items: &[TopicSummaryDto],
+    settings: Option<&ObserveValue<BrokerRuntimeSettings>>,
 ) -> (Vec<Anomaly>, Vec<IndeterminateCheck>, Vec<String>, usize) {
     let mut anomalies = Vec::new();
     let mut indeterminate = Vec::new();
     let mut warnings = Vec::new();
-    // Counted at the exact point the free-text warning below is pushed —
+    // Counted at the exact points a free-text warning below is pushed —
     // see `OverviewReportDto::topics_unavailable`'s doc.
     let mut topics_unavailable = 0usize;
 
@@ -722,7 +899,72 @@ async fn sample_overview(
         anomalies.push(anomaly);
     }
 
+    // Every topic read below loads an idle topic, and Pulsar may then delete
+    // it with its messages (Phase 0 V6b/V6c). So a topic, plain or
+    // partitioned, is read only when opening it would need no confirm (spec
+    // §4.2, as `workspace::open_topic_with` decides), from non-loading reads
+    // sent once: the snapshot, the namespace policy and both topic lists. The
+    // cached list only picks the topics: their layout comes from the lists
+    // read now, since a partition added since it was written would otherwise
+    // be loaded unseen.
+    let (snapshot, policy, all, parents) = tokio::join!(
+        admin.get_broker_stats_topics(),
+        read_policy_before_open(admin, tenant, namespace, settings),
+        admin.list_topics(tenant, namespace),
+        admin.list_partitioned_topics(tenant, namespace)
+    );
+    let snapshot = snapshot.and_then(|raw| parse_namespace_snapshot(&raw, tenant, namespace));
+    let layouts = match (&all, &parents) {
+        (Ok(all), Ok(parents)) => Ok(live_layouts(all, parents)),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+    };
+
     for item in items {
+        let name = &item.full_name;
+        let layout = match &layouts {
+            Ok(layouts) => match layouts.get(name) {
+                Some(Some(partitions)) => Ok((true, partitions.as_slice())),
+                Some(None) => Ok((false, std::slice::from_ref(name))),
+                None => Err("it is no longer in its namespace's topic lists".to_string()),
+            },
+            // Never the cached partition names (see above).
+            Err(error)
+                if item.partitions > 0
+                    || parents.as_ref().is_ok_and(|parents| parents.contains(name))
+                    || all.as_ref().is_ok_and(|all| {
+                        all.iter().any(|topic| {
+                            partition_suffix(topic).is_some_and(|(parent, _)| parent == name)
+                        })
+                    }) =>
+            {
+                Err(format!(
+                    "its partitions could not be listed now ({})",
+                    error.message
+                ))
+            }
+            // shortcut: a cached row has no partitioned flag, so a parent with no partition listed
+            // is judged plain (still loads nothing: its /stats is a 404); upgrade if the cache keeps it.
+            Err(_) => Ok((false, std::slice::from_ref(name))),
+        };
+        let (partitioned, physical) = match layout {
+            Ok(layout) => layout,
+            Err(reason) => {
+                warnings.push(format!("topic \"{name}\": not read: {reason}"));
+                topics_unavailable += 1;
+                continue;
+            }
+        };
+        if let Some(warning) = not_read_reason(
+            &item.full_name,
+            partitioned,
+            physical,
+            snapshot.as_ref(),
+            &policy,
+        ) {
+            warnings.push(warning);
+            topics_unavailable += 1;
+            continue;
+        }
         let topic_ref = TopicRef {
             tenant: item.tenant.clone(),
             namespace: item.namespace.clone(),
@@ -731,10 +973,17 @@ async fn sample_overview(
         };
         // Ruling B13: these topics were never opened, so the read never
         // asks for the backlog age (spec §6.1 "Age cost").
-        match build_topic_detail(admin, &topic_ref, AgeScope::NotMeasured).await {
-            Ok(detail) => {
-                anomalies.extend(detail.anomalies);
-                indeterminate.extend(detail.indeterminate);
+        let sampled = if partitioned {
+            partitioned_findings(admin, &topic_ref).await
+        } else {
+            build_topic_detail(admin, &topic_ref, AgeScope::NotMeasured)
+                .await
+                .map(|detail| (detail.anomalies, detail.indeterminate))
+        };
+        match sampled {
+            Ok((found, undecided)) => {
+                anomalies.extend(found);
+                indeterminate.extend(undecided);
             }
             Err(err) => {
                 // One topic's stats being unavailable does not invalidate
@@ -750,6 +999,93 @@ async fn sample_overview(
     }
 
     (anomalies, indeterminate, warnings, topics_unavailable)
+}
+
+/// Each topic in the live lists, folded once by `find_topic_with_partitions`'
+/// rule: a partitioned topic's listed partitions (none when only its metadata
+/// is left), `None` for a plain topic.
+fn live_layouts(all: &[String], parents: &[String]) -> HashMap<String, Option<Vec<String>>> {
+    let partitioned: HashSet<&str> = parents.iter().map(String::as_str).collect();
+    fold_topics(all, parents)
+        .into_iter()
+        .map(|row| {
+            let layout = partitioned
+                .contains(row.full_name.as_str())
+                .then_some(row.partition_names);
+            (row.full_name, layout)
+        })
+        .collect()
+}
+
+/// Why a topic no session opened must be left unread (opening it would need a
+/// confirm, or its partitions were all deleted), or `None` when a read is
+/// safe. The reason is `classify_row`'s sentence for its load state and,
+/// unless only partitioned metadata is left, why Pulsar may delete it once a
+/// read loads it.
+fn not_read_reason(
+    full_name: &str,
+    partitioned: bool,
+    physical: &[String],
+    snapshot: Result<&NamespaceSnapshot, &BrokerError>,
+    policy: &ObserveValue<EffectiveInactivePolicy>,
+) -> Option<String> {
+    let (load, _, reasons) = classify_row(partitioned, physical, snapshot);
+    // Opening a topic whose partitions were all deleted needs no confirm, but
+    // it is not read: its `partitioned-stats` answers 200 with all-zero
+    // counters (Phase 0 V6b), which would pass as a healthy, checked topic.
+    if load != TopicLoadState::PartitionsDeleted && !confirm_required(load, policy) {
+        return None;
+    }
+    // `classify_row` keeps the load state's sentence under one of these keys.
+    let state = reasons
+        .get("partitions")
+        .or_else(|| reasons.get("metrics"))
+        .map_or("", String::as_str);
+    if load == TopicLoadState::PartitionsDeleted {
+        return Some(format!("topic \"{full_name}\": not read: {state}"));
+    }
+    let risk = match (policy.status, policy.value.as_ref()) {
+        (ObserveStatus::Known, Some(known)) if known.deletes => {
+            "its inactive-topic policy deletes inactive topics".to_string()
+        }
+        // `confirm_required` asks only when a topic-level policy may differ.
+        (ObserveStatus::Known, Some(_)) => {
+            "its own inactive-topic policy, unread before open, may delete inactive topics"
+                .to_string()
+        }
+        _ => format!(
+            "its inactive-topic policy is unknown ({})",
+            policy.reason.as_deref().unwrap_or("no reason reported")
+        ),
+    };
+    // `broker_open_topic` answers confirmRequired for exactly these topics.
+    Some(format!(
+        "topic \"{full_name}\": not read: {state} Pulsar may delete it once a read loads it: \
+         {risk}; open it with broker_open_idle_topic (the owner confirms; in a session from \
+         broker_begin_topic_session), then read it with broker_topic_workspace"
+    ))
+}
+
+/// A partitioned topic's parent has no `/stats` of its own (Pulsar answers
+/// 404 "Topic not found"), so the overview reads the `partitioned-stats`
+/// aggregate the opened-topic workspace reads (`workspace_query.rs`), with no
+/// per-partition ledger read. The read loads every listed partition (Phase 0
+/// V6c), so `sample_overview` sends it only for a topic with partitions listed
+/// whose open needs no confirm; a metadata-only topic is not read, as its
+/// all-zero aggregate (V6b) would pass as a healthy, checked topic.
+async fn partitioned_findings(
+    admin: &dyn BrokerAdmin,
+    topic_ref: &TopicRef,
+) -> Result<(Vec<Anomaly>, Vec<IndeterminateCheck>), BrokerError> {
+    let raw = admin
+        .get_partitioned_stats_aggregate_scoped(topic_ref, AgeScope::NotMeasured)
+        .await?;
+    let parsed =
+        stats::parse_topic_stats_with_scope(&raw, stats::stats_scope_for(AgeScope::NotMeasured))?;
+    Ok((
+        anomaly::derive_anomalies(&topic_ref.topic, &parsed, OLDEST_BACKLOG_THRESHOLD_SECS),
+        anomaly::derive_indeterminate_checks(&topic_ref.topic, &parsed),
+    ))
 }
 
 #[cfg(test)]

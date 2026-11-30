@@ -34,7 +34,6 @@ export interface PenguinConfig {
   grpc?: ProtocolSection;
   "grpc-web"?: ProtocolSection;
   sdk?: ProtocolSection;
-  sls?: { targets?: SlsTargetConfig[] };
 }
 
 export function configPath(): string | null {

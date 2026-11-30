@@ -30,8 +30,11 @@ struct DirectoryChain {
 }
 
 #[cfg(test)]
+type EnumerationHook = Box<dyn FnMut(&str)>;
+
+#[cfg(test)]
 thread_local! {
-    static RUNTIME_ENUMERATION_HOOK: std::cell::RefCell<Option<Box<dyn FnMut(&str)>>> = std::cell::RefCell::new(None);
+    static RUNTIME_ENUMERATION_HOOK: std::cell::RefCell<Option<EnumerationHook>> = std::cell::RefCell::new(None);
 }
 
 #[cfg(test)]
@@ -247,7 +250,7 @@ fn check_named(parent: &File, value: &str, opened: &File) -> Result<(), String> 
     let metadata = opened.metadata().map_err(|error| error.to_string())?;
     if named.st_mode & libc::S_IFMT == libc::S_IFLNK
         || named.st_dev as u64 != metadata.dev()
-        || named.st_ino as u64 != metadata.ino()
+        || named.st_ino != metadata.ino()
     {
         return Err("owned descendant changed its named identity".into());
     }
@@ -788,7 +791,7 @@ impl OwnedHomeIo {
             if manifest["buildId"].as_str() != Some(leaf.as_str()) || manifest["ready"] != true { return Err("owned generation manifest mismatch during cleanup".into()); }
             candidates.push((metadata.modified().map_err(|e| e.to_string())?, relative));
         }
-        candidates.sort_by(|left, right| right.0.cmp(&left.0));
+        candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.0));
         for (index, (modified, relative)) in candidates.into_iter().enumerate() {
             if index < 2 || std::time::SystemTime::now().duration_since(modified).unwrap_or_default().as_secs() <= 14 * 24 * 60 * 60 { continue; }
             // Any checked lease conservatively retains the generation. PID

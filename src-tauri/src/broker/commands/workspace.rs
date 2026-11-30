@@ -20,13 +20,18 @@ use crate::broker::topic_session::{not_opened_error, stale_session_error, TopicS
 use crate::broker::topic_summary::classify_row;
 
 /// Starts a new topic session for the connection's current configuration
-/// and ends every older session of that connection. The webview calls this
+/// and ends the page's older sessions of that connection. The webview calls this
 /// whenever the active connection identity (id, config version,
 /// fingerprint) changes — a reconnect or a connection switch.
 #[tauri::command]
 pub async fn broker_begin_topic_session(connection_id: String) -> Result<String, String> {
+    begin_topic_session_for(connection_id, crate::broker::topic_session::SessionOwner::Page).await
+}
+
+/// The command's work for any owner (the AI tools begin `Ai` / `Call` sessions, which never end the page's).
+pub async fn begin_topic_session_for(connection_id: String, owner: crate::broker::topic_session::SessionOwner) -> Result<String, String> {
     let row = load_row(&connection_id)?;
-    Ok(TopicSessionRegistry::global().begin(&row.id, row.config_version))
+    Ok(TopicSessionRegistry::global().begin_for(owner, &row.id, row.config_version))
 }
 
 /// Closing a tab stops its workspace refresh: later reads for it are refused.
@@ -64,16 +69,19 @@ pub async fn open_topic_with(
         return Err(stale_session_error());
     }
     let topic = &request.topic;
-    let (existence, partition_names) = find_topic_with_partitions(admin, topic).await?;
+    // All non-loading and independent: side by side (the two lists in turn, as long as the snapshot's own two steps),
+    // four requests at most, the connection's whole pool. A topic that turns out missing wasted the other two.
+    let (found, snapshot_raw, policy) = tokio::join!(
+        find_topic_with_partitions(admin, topic),
+        admin.get_broker_stats_topics(),
+        read_policy_before_open(admin, &topic.tenant, &topic.namespace, settings)
+    );
+    let (existence, partition_names) = found?;
     if !existence.exists {
         return Ok(OpenTopicResultDto::NotFound {
             full_name: existence.full_name,
         });
     }
-    let (snapshot_raw, policy) = tokio::join!(
-        admin.get_broker_stats_topics(),
-        read_policy_before_open(admin, &topic.tenant, &topic.namespace, settings)
-    );
     let snapshot = snapshot_raw
         .and_then(|raw| parse_namespace_snapshot(&raw, &topic.tenant, &topic.namespace));
     let physical = if existence.partitioned {

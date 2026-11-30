@@ -2,72 +2,57 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-const SECTION_URL = new URL(
-  "../src/components/settings/RegistryAuthSection.tsx",
+// The package registry card lives in the Settings section itself (Client › 请求与套件): the old
+// components/settings/RegistryAuthSection.tsx went with the redesign of 2026-11-25.
+const SETTINGS_SECTION_URL = new URL(
+  "../src/workbench/settings/sections/ModuleSections.tsx",
   import.meta.url,
 );
-const SETTINGS_DIALOG_URL = new URL(
-  "../src/components/settings/SettingsDialog.tsx",
-  import.meta.url,
-);
 
-test("RegistryAuthSection 组件文件存在并导出锁定组件", async () => {
-  const source = await readFile(SECTION_URL, "utf8");
-  assert.match(source, /export function RegistryAuthSection\(\)/);
+test("the registry card is part of Client › 请求与套件, and the old component is gone", async () => {
+  const source = await readFile(SETTINGS_SECTION_URL, "utf8");
+  assert.match(source, /function RegistryCard\(\): ReactElement/);
+  assert.match(source, /<RegistryCard \/>/);
+  assert.doesNotMatch(source, /RegistryAuthSection/);
+  await assert.rejects(readFile(new URL("../src/components/settings/RegistryAuthSection.tsx", import.meta.url), "utf8"));
 });
 
-test("RegistryAuthSection 挂载时读取 registry 状态", async () => {
-  const source = await readFile(SECTION_URL, "utf8");
-  assert.match(source, /invoke<ConfiguredStatus>\(\s*READ_STATUS_COMMAND\s*\)/);
-  assert.match(source, /read_registry_npmrc_status/);
+test("the registry card reads the registry status when it opens", async () => {
+  const source = await readFile(SETTINGS_SECTION_URL, "utf8");
+  assert.match(source, /invoke<RegistryStatus>\('read_registry_npmrc_status'\)/);
 });
 
-test("RegistryAuthSection 保存时写入 registry URL + 凭证", async () => {
-  const source = await readFile(SECTION_URL, "utf8");
-  assert.match(
-    source,
-    /invoke<WriteRegistryNpmrcResult>\(\s*WRITE_NPMRC_COMMAND,\s*\{\s*registryUrl:\s*trimmedUrl,\s*username,\s*password,?\s*\}\s*\)/,
-  );
-  assert.match(source, /write_registry_npmrc/);
+test("the registry card saves the address and the credentials together", async () => {
+  const source = await readFile(SETTINGS_SECTION_URL, "utf8");
+  assert.match(source, /invoke\('write_registry_npmrc', \{ registryUrl: draft\.url\.trim\(\), username: draft\.username, password: draft\.password \}\)/);
 });
 
-test("RegistryAuthSection 暴露 Registry URL 字段", async () => {
-  const source = await readFile(SECTION_URL, "utf8");
-  assert.match(source, /const \[registryUrl, setRegistryUrl\] = useState/);
-  assert.match(source, /handleRegistryUrlChange/);
-  assert.match(source, /REGISTRY_URL_LABEL/);
+test("the registry card has an address field, with no text filled in or hinted", async () => {
+  const source = await readFile(SETTINGS_SECTION_URL, "utf8");
+  const card = source.slice(source.indexOf("function RegistryCard"), source.indexOf("export function ClientRequestsSection"));
+  assert.match(card, /s\('registry\.address'\)/);
+  // The product names no registry: nothing preset, no placeholder.
+  assert.doesNotMatch(card, /placeholder=/);
+  assert.doesNotMatch(card, /https?:\/\/[a-z]/);
 });
 
-test("RegistryAuthSection 状态类型包含 registry_url 字段", async () => {
-  const source = await readFile(SECTION_URL, "utf8");
-  assert.match(
-    source,
-    /type ConfiguredStatus = \{[^}]*registry_url:\s*string\s*\|\s*null[^}]*\}/,
-  );
+test("the registry status carries the address, the user name and the password as stored", async () => {
+  const source = await readFile(SETTINGS_SECTION_URL, "utf8");
+  assert.match(source, /interface RegistryStatus \{[^}]*registry_url:\s*string\s*\|\s*null[^}]*password:\s*string\s*\|\s*null[^}]*\}/);
 });
 
-test("SettingsDialog mounts RegistryAuthSection", async () => {
-  const source = await readFile(SETTINGS_DIALOG_URL, "utf8");
-  assert.match(source, /import\s*\{\s*RegistryAuthSection\s*\}/);
-  assert.match(source, /<RegistryAuthSection\s*\/>/);
-});
-
-test("SettingsDialog no longer hosts Developer Mode (moved to hidden Cmd+A+D modal)", async () => {
-  const source = await readFile(SETTINGS_DIALOG_URL, "utf8");
-  // Developer Mode is now a standalone modal opened only by the hold
-  // gesture in App.tsx — Settings must not import or render it.
+test("Settings hosts no Developer Mode", async () => {
+  const source = (await Promise.all(["../src/workbench/settings/SettingsPage.tsx", "../src/workbench/settings/sections/GeneralSections.tsx", "../src/workbench/settings/sections/ModuleSections.tsx"]
+    .map((path) => readFile(new URL(path, import.meta.url), "utf8")))).join("\n");
+  // There is no Developer Mode any more: everyone sees the same Settings.
   assert.doesNotMatch(source, /DeveloperModeSection/);
   assert.doesNotMatch(source, /DeveloperModeModal/);
 });
 
-test("App wires the Cmd+G hold gesture to the Developer Mode modal", async () => {
+test("App has no Developer Mode: no hidden Cmd+G gesture, no unlock modal", async () => {
   const app = await readFile(
     new URL("../src/App.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(app, /DeveloperModeModal/);
-  // 3-second hold timer + the combo (g while ⌘ held).
-  assert.match(app, /setDevModalOpen\(true\)/);
-  assert.match(app, /down\.has\("g"\)/);
-  assert.match(app, /3000/);
+  assert.doesNotMatch(app, /DeveloperModeModal|setDevModalOpen|down\.has\("g"\)/);
 });

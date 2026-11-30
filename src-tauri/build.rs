@@ -3,8 +3,7 @@ fn main() {
     // broker parser graph from lib.rs. Declare it to rustc so normal builds
     // do not emit an "unexpected cfg" warning for the intentional gate.
     println!("cargo::rustc-check-cfg=cfg(fuzzing)");
-    let owned = std::env::var_os("CARGO_FEATURE_OWNED_FIXTURE_DB").is_some()
-        || std::env::var_os("CARGO_FEATURE_PHASE_E_NATIVE_HARNESS").is_some();
+    let owned = std::env::var_os("CARGO_FEATURE_OWNED_FIXTURE_DB").is_some();
     if owned {
         // Extra shell aliases are compiled into explicit fixture builds only.
         // Keeping them outside capabilities/ prevents Tauri's default scan
@@ -17,7 +16,15 @@ fn main() {
             std::fs::remove_dir_all(&destination).expect("remove stale fixture capabilities");
         }
         std::fs::create_dir_all(&destination).expect("create fixture capability directory");
-        for directory in ["capabilities", "fixture-capabilities"] {
+        // packaged-e2e builds also load the WebDriver plugin's capability.
+        let packaged_e2e = std::env::var_os("CARGO_FEATURE_PACKAGED_E2E").is_some();
+        println!("cargo:rerun-if-changed=e2e-capabilities");
+        let directories: &[&str] = if packaged_e2e {
+            &["capabilities", "fixture-capabilities", "e2e-capabilities"]
+        } else {
+            &["capabilities", "fixture-capabilities"]
+        };
+        for directory in directories {
             for entry in std::fs::read_dir(directory).expect("read capability directory") {
                 let entry = entry.expect("read capability entry");
                 assert!(

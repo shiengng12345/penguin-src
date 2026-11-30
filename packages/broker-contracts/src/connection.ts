@@ -11,6 +11,7 @@ export type BrokerEnvironmentKind =
   | "fixture"
   | "development"
   | "qat"
+  | "uat"
   | "staging"
   | "production"
   | "external"
@@ -62,4 +63,11 @@ export interface BrokerConnection {
 export type BrokerConnectionDraft = Omit<
   BrokerConnection,
   "id" | "environmentFingerprint" | "configVersion" | "lastStatus" | "lastCheckedAt" | "brokerVersion" | "capabilities" | "createdAt" | "updatedAt"
-> & { secret?: string; produceSecret?: string };
+> & {
+  secret?: string;
+  produceSecret?: string;
+  /** Read only when the connection is made (the Broker pages set it): any topic in it may be
+   *  sent to while it holds a send token, and it is read-only without one. Ignored on every
+   *  later save, so an existing connection keeps its allowlist. */
+  sendAnyTopic?: boolean;
+};

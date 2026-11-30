@@ -21,18 +21,22 @@ use penguin_lib::broker::stats::parse_topic_stats;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod pulsar_ns;
+use pulsar_ns::live_ns;
+
 const ADMIN: &str = "http://localhost:8080";
 static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn fixture_topic() -> TopicRef {
+    let ns = live_ns();
     let sequence = FIXTURE_COUNTER.fetch_add(1, Ordering::Relaxed);
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock must be after the Unix epoch")
         .as_nanos();
     TopicRef {
-        tenant: "public".into(),
-        namespace: "default".into(),
+        tenant: ns.tenant,
+        namespace: ns.name,
         topic: format!(
             "broker-phase-a-e2e-{}-{nonce}-{sequence}",
             std::process::id()
@@ -45,8 +49,8 @@ async fn create_fixture(topic: &TopicRef) {
     let http = reqwest::Client::new();
     let created = http
         .put(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{}",
-            topic.topic
+            "{ADMIN}/admin/v2/persistent/{}/{}/{}",
+            topic.tenant, topic.namespace, topic.topic
         ))
         .send()
         .await
@@ -62,8 +66,8 @@ async fn create_fixture(topic: &TopicRef) {
     );
     let subscribed = http
         .put(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{}/subscription/{subscription}",
-            topic.topic
+            "{ADMIN}/admin/v2/persistent/{}/{}/{}/subscription/{subscription}",
+            topic.tenant, topic.namespace, topic.topic
         ))
         .header("Content-Type", "application/json")
         .body(r#"{"ledgerId":-1,"entryId":-1}"#)
@@ -81,8 +85,8 @@ async fn cleanup_fixture(topic: &TopicRef) {
     let http = reqwest::Client::new();
     let subscriptions: Vec<String> = http
         .get(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{}/subscriptions",
-            topic.topic
+            "{ADMIN}/admin/v2/persistent/{}/{}/{}/subscriptions",
+            topic.tenant, topic.namespace, topic.topic
         ))
         .send()
         .await
@@ -93,8 +97,8 @@ async fn cleanup_fixture(topic: &TopicRef) {
     for subscription in subscriptions {
         let deleted = http
             .delete(format!(
-                "{ADMIN}/admin/v2/persistent/public/default/{}/subscription/{subscription}",
-                topic.topic
+                "{ADMIN}/admin/v2/persistent/{}/{}/{}/subscription/{subscription}",
+                topic.tenant, topic.namespace, topic.topic
             ))
             .send()
             .await
@@ -107,8 +111,8 @@ async fn cleanup_fixture(topic: &TopicRef) {
     }
     let deleted = http
         .delete(format!(
-            "{ADMIN}/admin/v2/persistent/public/default/{}",
-            topic.topic
+            "{ADMIN}/admin/v2/persistent/{}/{}/{}",
+            topic.tenant, topic.namespace, topic.topic
         ))
         .send()
         .await
@@ -119,7 +123,10 @@ async fn cleanup_fixture(topic: &TopicRef) {
         deleted.status()
     );
     let topics: Vec<String> = http
-        .get(format!("{ADMIN}/admin/v2/persistent/public/default"))
+        .get(format!(
+            "{ADMIN}/admin/v2/persistent/{}/{}",
+            topic.tenant, topic.namespace
+        ))
         .send()
         .await
         .expect("fixture topic residue request")
@@ -143,13 +150,17 @@ async fn the_console_path_works_against_the_real_broker() {
 
     // 1. tenants -> namespaces -> topics, the tree's own path
     let tenants = admin.list_tenants().await.expect("tenants");
-    assert!(tenants.contains(&"public".to_string()));
+    assert!(tenants.contains(&topic.tenant));
 
-    let namespaces = admin.list_namespaces("public").await.expect("namespaces");
-    assert!(namespaces.iter().any(|n| n == "public/default"));
+    let namespaces = admin
+        .list_namespaces(&topic.tenant)
+        .await
+        .expect("namespaces");
+    let full = format!("{}/{}", topic.tenant, topic.namespace);
+    assert!(namespaces.contains(&full));
 
     let topics = admin
-        .list_topics("public", "default")
+        .list_topics(&topic.tenant, &topic.namespace)
         .await
         .expect("topics");
     assert!(topics

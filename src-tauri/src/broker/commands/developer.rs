@@ -23,7 +23,7 @@ use tauri_plugin_dialog::DialogExt;
 use unicode_normalization::UnicodeNormalization;
 
 const MAX_DIAGNOSTIC_DEFAULT_NAME_CHARS: usize = 255;
-const MAX_DIAGNOSTIC_DOCUMENT_BYTES: usize = 1 * 1024 * 1024;
+const MAX_DIAGNOSTIC_DOCUMENT_BYTES: usize = 1024 * 1024;
 const MAX_DIAGNOSTIC_DOCUMENT_DEPTH: usize = 32;
 const MAX_DIAGNOSTIC_DOCUMENT_NODES: usize = 10_000;
 const MAX_DIAGNOSTIC_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
@@ -1384,8 +1384,7 @@ mod tests {
 
     #[test]
     fn raw_diagnostic_document_node_count_is_bounded_before_value_parse() {
-        let values = std::iter::repeat("0")
-            .take(MAX_DIAGNOSTIC_DOCUMENT_NODES)
+        let values = std::iter::repeat_n("0", MAX_DIAGNOSTIC_DOCUMENT_NODES)
             .collect::<Vec<_>>()
             .join(",");
         let raw = format!(r#"{{"items":[{values}],"unterminated"#);

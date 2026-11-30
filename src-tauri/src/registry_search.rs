@@ -442,7 +442,7 @@ async fn nexus_crawl(
                 entry.push(v);
             }
         }
-        if let (Some(ref app), false) = (app.as_ref(), page_new_names.is_empty()) {
+        if let (Some(app), false) = (app.as_ref(), page_new_names.is_empty()) {
             let _ = app.emit(DISCOVERED_EVENT, &page_new_names);
         }
         token = parsed.continuation_token;
@@ -541,6 +541,11 @@ static NPM_SEARCH_UNSUPPORTED: std::sync::atomic::AtomicBool =
 pub(crate) async fn registry_search_packages(
     app: tauri::AppHandle,
 ) -> Result<Vec<RegistryPackage>, String> {
+    search_packages(Some(&app)).await
+}
+
+/// The command's whole search. `app` only streams ENRICHED progress events to the window; the AI tool passes none.
+pub(crate) async fn search_packages(app: Option<&tauri::AppHandle>) -> Result<Vec<RegistryPackage>, String> {
     use std::sync::atomic::Ordering;
     eprintln!("INFO registry_search_packages - entry");
     let (registry_url, auth_b64) = crate::registry::read_registry_connection()
@@ -550,18 +555,18 @@ pub(crate) async fn registry_search_packages(
 
     // 快路径：按已知客户端包名直连 packument——最快也最新（packument 不像搜索
     // 索引会滞后），并发拉取 + 逐批流式 ENRICHED，秒级出最新版本。
-    let mut list = fetch_known_client_packages(&client, &registry_url, &auth, Some(&app)).await;
+    let mut list = fetch_known_client_packages(&client, &registry_url, &auth, app).await;
 
     // 兜底：直连一个都没拿到（endpoint 形态异常，或包名 casing 整体变化）→ 回退
     // 到原来的全量爬取 + 白名单过滤 + packument 补全。
     if list.is_empty() {
         eprintln!("WARN registry_search_packages - 直连 packument 无结果，回退全量爬取");
         let result = if NPM_SEARCH_UNSUPPORTED.load(Ordering::Relaxed) {
-            nexus_search_all(&client, &registry_url, &auth, Some(&app)).await
+            nexus_search_all(&client, &registry_url, &auth, app).await
         } else {
             // Nexus REST 能拿到全版本列表，是正常路径；npm search 只作为 Nexus
             // 不可用时的 fallback，避免正常刷新被慢 fallback 拖住。
-            match nexus_search_all(&client, &registry_url, &auth, Some(&app)).await {
+            match nexus_search_all(&client, &registry_url, &auth, app).await {
                 Ok(l) if !l.is_empty() => Ok(l),
                 other => {
                     match &other {
@@ -588,7 +593,7 @@ pub(crate) async fn registry_search_packages(
         };
         let mut crawled = result?;
         crawled.retain(|p| is_allowed_client_package(&p.name));
-        enrich_recent_packuments(&client, &registry_url, &auth, &mut crawled, Some(&app)).await;
+        enrich_recent_packuments(&client, &registry_url, &auth, &mut crawled, app).await;
         list = crawled;
     }
 
@@ -705,7 +710,7 @@ fn names_for_round(
     resolved: &std::collections::HashSet<String>,
     round: usize,
 ) -> Vec<String> {
-    if resolved.is_empty() || round % FULL_PROBE_EVERY == 0 {
+    if resolved.is_empty() || round.is_multiple_of(FULL_PROBE_EVERY) {
         return candidates;
     }
     candidates

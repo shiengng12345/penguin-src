@@ -49,6 +49,22 @@ export interface MetadataEntry {
   enabled: boolean;
 }
 
+/** One header as it went over the wire. */
+export interface WireHeader {
+  name: string;
+  value: string;
+}
+
+/** What one call put on the wire and got back, header for header (the Client's 「请求详情」). `request` is in send
+ *  order; transport headers the client library adds itself are included where they are known. */
+export interface WireRecord {
+  method?: string;
+  url?: string;
+  request: WireHeader[];
+  response: WireHeader[];
+  trailers: WireHeader[];
+}
+
 export interface ResponseState {
   status: string;
   statusCode: number;
@@ -60,6 +76,11 @@ export interface ResponseState {
   // large bodies) — the full response lives in request history. Machine-
   // readable on purpose: consumers must never have to sniff prose markers.
   bodyTruncated?: boolean;
+  // Native gRPC: the request carried an HMAC signature (signed, never verified:
+  // only the receiver verifies).
+  signed?: boolean;
+  // The headers sent and received, when the call reached the wire.
+  wire?: WireRecord;
 }
 
 export interface ConnectMessageType {

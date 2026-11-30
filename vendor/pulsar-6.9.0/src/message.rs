@@ -220,6 +220,51 @@ impl Message {
 /// tokio and async-std codec for Pulsar messages
 pub struct Codec;
 
+/// Penguin patch: [`Codec`], refusing a frame by its declared size as soon as the
+/// four length bytes arrive, so nothing is buffered for it.
+#[cfg(any(
+    feature = "tokio-runtime",
+    feature = "tokio-rustls-runtime-aws-lc-rs",
+    feature = "tokio-rustls-runtime-ring"
+))]
+pub struct LimitedCodec {
+    pub max_frame_bytes: u64,
+}
+
+#[cfg(any(
+    feature = "tokio-runtime",
+    feature = "tokio-rustls-runtime-aws-lc-rs",
+    feature = "tokio-rustls-runtime-ring"
+))]
+impl tokio_util::codec::Encoder<Message> for LimitedCodec {
+    type Error = ConnectionError;
+
+    fn encode(&mut self, item: Message, dst: &mut BytesMut) -> Result<(), ConnectionError> {
+        tokio_util::codec::Encoder::encode(&mut Codec, item, dst)
+    }
+}
+
+#[cfg(any(
+    feature = "tokio-runtime",
+    feature = "tokio-rustls-runtime-aws-lc-rs",
+    feature = "tokio-rustls-runtime-ring"
+))]
+impl tokio_util::codec::Decoder for LimitedCodec {
+    type Item = Message;
+    type Error = ConnectionError;
+
+    fn decode(&mut self, src: &mut BytesMut) -> Result<Option<Message>, ConnectionError> {
+        if let Some(length) = src.first_chunk::<4>() {
+            if u64::from(u32::from_be_bytes(*length)) > self.max_frame_bytes {
+                return Err(ConnectionError::FrameTooLarge {
+                    limit: self.max_frame_bytes,
+                });
+            }
+        }
+        tokio_util::codec::Decoder::decode(&mut Codec, src)
+    }
+}
+
 #[cfg(any(
     feature = "tokio-runtime",
     feature = "tokio-rustls-runtime-aws-lc-rs",
@@ -294,19 +339,11 @@ impl tokio_util::codec::Decoder for Codec {
             if src.len() >= message_size {
                 let msg = {
                     let (buf, command_frame) =
-                        command_frame(&src[..message_size]).map_err(|err| {
-                            ConnectionError::Decoding(format!(
-                                "Error decoding command frame: {err:?}"
-                            ))
-                        })?;
+                        command_frame(&src[..message_size]).map_err(|err| parse_failure("command frame", err))?;
                     let command = BaseCommand::decode(command_frame.command)?;
 
                     let payload = if !buf.is_empty() {
-                        let (buf, payload_frame) = payload_frame(buf).map_err(|err| {
-                            ConnectionError::Decoding(format!(
-                                "Error decoding payload frame: {err:?}"
-                            ))
-                        })?;
+                        let (buf, payload_frame) = payload_frame(buf).map_err(|err| parse_failure("payload frame", err))?;
 
                         let metadata = Metadata::decode(payload_frame.metadata)?;
 
@@ -421,19 +458,11 @@ impl asynchronous_codec::Decoder for Codec {
             if src.len() >= message_size {
                 let msg = {
                     let (buf, command_frame) =
-                        command_frame(&src[..message_size]).map_err(|err| {
-                            ConnectionError::Decoding(format!(
-                                "Error decoding command frame: {err:?}"
-                            ))
-                        })?;
+                        command_frame(&src[..message_size]).map_err(|err| parse_failure("command frame", err))?;
                     let command = BaseCommand::decode(command_frame.command)?;
 
                     let payload = if !buf.is_empty() {
-                        let (buf, payload_frame) = payload_frame(buf).map_err(|err| {
-                            ConnectionError::Decoding(format!(
-                                "Error decoding payload frame: {err:?}"
-                            ))
-                        })?;
+                        let (buf, payload_frame) = payload_frame(buf).map_err(|err| parse_failure("payload frame", err))?;
 
                         let metadata = Metadata::decode(payload_frame.metadata)?;
 
@@ -474,12 +503,20 @@ impl asynchronous_codec::Decoder for Codec {
 }
 
 /// message payload
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Payload {
     /// message metadata added by Pulsar
     pub metadata: Metadata,
     /// raw message data
     pub data: Vec<u8>,
+}
+
+impl Payload {
+    /// Penguin patch: what a Reader's byte caps count. The metadata counts because a
+    /// broker chooses its size too.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.data.len() + self.metadata.encoded_len()
+    }
 }
 
 struct CommandFrame<'a> {
@@ -564,11 +601,25 @@ pub(crate) fn parse_batched_message(
     count: u32,
     payload: &[u8],
 ) -> Result<Vec<BatchedMessage>, ConnectionError> {
-    let (_, result) =
-        nom::multi::count(batched_message, count as usize)(payload).map_err(|err| {
-            ConnectionError::Decoding(format!("Error decoding batched messages: {err:?}"))
-        })?;
+    let (_, result) = nom::multi::count(batched_message, count as usize)(payload)
+        .map_err(|err| parse_failure("batched messages", err))?;
     Ok(result)
+}
+
+/// Penguin patch: upstream formatted the nom error with Debug, which prints the input it
+/// stopped at. For a batch that is the message bodies, and the error is logged when the
+/// consumer polls it. Only what kind of failure it was is kept.
+fn parse_failure(what: &str, error: nom::Err<nom::error::Error<&[u8]>>) -> ConnectionError {
+    let kind = match error {
+        nom::Err::Incomplete(_) => "it is truncated".to_string(),
+        nom::Err::Error(error) | nom::Err::Failure(error) => format!("{:?}", error.code),
+    };
+    ConnectionError::Decoding(format!("Error decoding {what}: {kind}"))
+}
+
+/// Penguin patch: whether `payload` is exactly one batch member, and so not a plain message.
+pub(crate) fn is_single_batch_frame(payload: &[u8]) -> bool {
+    matches!(batched_message(payload), Ok((rest, _)) if rest.is_empty())
 }
 
 impl BatchedMessage {
@@ -580,9 +631,73 @@ impl BatchedMessage {
     }
 }
 
+// Penguin patch: `Message` is logged at trace level, so its Debug must not print
+// message bodies or property values.
+impl std::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Payload")
+            .field("data_bytes", &self.data.len())
+            .field("properties", &self.metadata.properties.len())
+            .finish_non_exhaustive()
+    }
+}
+
 pub mod proto {
     #![allow(clippy::all)]
     include!(concat!(env!("OUT_DIR"), "/pulsar.proto.rs"));
+
+    // Penguin patch: hand-written Debug for the types `build.rs` lists. A token
+    // is reversible, so these show only whether a credential is present.
+    fn presence<T>(value: &Option<T>) -> &'static str {
+        if value.is_some() {
+            "<redacted>"
+        } else {
+            "<none>"
+        }
+    }
+
+    impl std::fmt::Debug for CommandConnect {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("CommandConnect")
+                .field("client_version", &self.client_version)
+                .field("auth_method_name", &self.auth_method_name)
+                .field("auth_data", &presence(&self.auth_data))
+                .field("protocol_version", &self.protocol_version)
+                .field("proxy_to_broker_url", &self.proxy_to_broker_url)
+                .field("original_auth_data", &presence(&self.original_auth_data))
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl std::fmt::Debug for AuthData {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("AuthData")
+                .field("auth_method_name", &self.auth_method_name)
+                .field("auth_data", &presence(&self.auth_data))
+                .finish()
+        }
+    }
+
+    impl std::fmt::Debug for CommandLookupTopic {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("CommandLookupTopic")
+                .field("topic", &self.topic)
+                .field("request_id", &self.request_id)
+                .field("authoritative", &self.authoritative)
+                .field("original_auth_data", &presence(&self.original_auth_data))
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl std::fmt::Debug for CommandPartitionedTopicMetadata {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("CommandPartitionedTopicMetadata")
+                .field("topic", &self.topic)
+                .field("request_id", &self.request_id)
+                .field("original_auth_data", &presence(&self.original_auth_data))
+                .finish_non_exhaustive()
+        }
+    }
 
     //trait implementations used in Consumer::unacked_messages
     impl Eq for MessageIdData {}
@@ -612,9 +727,12 @@ impl From<prost::EncodeError> for ConnectionError {
 }
 
 impl From<prost::DecodeError> for ConnectionError {
+    /// Penguin patch: upstream kept the error's text, and prost can put a number read
+    /// from the input into it ("invalid key value: N"). The input here is a command or a
+    /// message's metadata, whose property values are content.
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
-    fn from(e: prost::DecodeError) -> Self {
-        ConnectionError::Decoding(e.to_string())
+    fn from(_: prost::DecodeError) -> Self {
+        ConnectionError::Decoding("a frame's protobuf does not decode".to_string())
     }
 }
 

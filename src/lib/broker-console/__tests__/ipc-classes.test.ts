@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import libRs from "../../../../src-tauri/src/lib.rs?raw";
 import { BROKER_IPC_LOAD_CLASS, ipcLoadClass } from "../ipc-classes";
 
-const registered = [...libRs.matchAll(/broker::commands::(broker_[a-z_]+)/g)].map((m) => m[1]);
+const registered = [...libRs.matchAll(/broker::(?:commands|live)::(broker_[a-z_]+)/g)].map((m) => m[1]);
 
 describe("IPC load classes", () => {
   it("classifies every registered broker command", () => {

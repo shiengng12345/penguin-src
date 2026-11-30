@@ -16,13 +16,16 @@ use crate::broker::observe::{
 };
 #[cfg(test)]
 use crate::broker::ports::encode_rest_path_segment;
-use crate::broker::ports::{BrokerAdmin, PartitionedStatsMode, TopicRef};
+use crate::broker::ports::{BrokerAdmin, EntryResponse, PartitionedStatsMode, TopicRef};
 use crate::broker::security::{redact, EndpointGuard};
 #[cfg(test)]
 use crate::broker::stats::TOPIC_STATS_REQUEST_SCOPE;
 
 pub struct PulsarAdminRest {
     client: reqwest::Client,
+    /// The same client with no connection reuse: each request a new TCP connection, so a load balancer in front
+    /// of several brokers spreads them (the merged `broker-stats/topics` read).
+    fresh: reqwest::Client,
     base: String,
     token: Option<String>,
     guard: EndpointGuard,
@@ -103,6 +106,15 @@ impl PulsarAdminRest {
                 retryable: false,
             });
         }
+        let pem = match tls_ca_path {
+            Some(path) => Some(std::fs::read(path).map_err(|_| BrokerError {
+                code: BrokerErrorCode::TlsError,
+                message: "configured CA could not be loaded".to_string(),
+                retryable: false,
+            })?),
+            None => None,
+        };
+        let build = |reuse: bool| -> Result<reqwest::Client, BrokerError> {
         let mut builder = reqwest::Client::builder()
             .timeout(std::time::Duration::from_millis(
                 effective_admin_timeout_ms(timeout_ms),
@@ -116,23 +128,25 @@ impl PulsarAdminRest {
             // exists to prevent. Do not re-enable redirects without giving
             // the guard a way to see and approve the target first.
             .redirect(reqwest::redirect::Policy::none());
-        if let Some(path) = tls_ca_path {
-            let pem = std::fs::read(path).map_err(|_| BrokerError {
-                code: BrokerErrorCode::TlsError,
-                message: "configured CA could not be loaded".to_string(),
-                retryable: false,
-            })?;
-            let certificate = reqwest::Certificate::from_pem(&pem).map_err(|_| BrokerError {
+        if let Some(pem) = &pem {
+            let certificate = reqwest::Certificate::from_pem(pem).map_err(|_| BrokerError {
                 code: BrokerErrorCode::TlsError,
                 message: "configured CA is not valid PEM".to_string(),
                 retryable: false,
             })?;
             builder = builder.add_root_certificate(certificate);
         }
-        let client = builder.build().map_err(|e| map_reqwest_error(&e))?;
+        if !reuse {
+            builder = builder.pool_max_idle_per_host(0);
+        }
+        builder.build().map_err(|e| map_reqwest_error(&e))
+        };
+        let client = build(true)?;
+        let fresh = build(false)?;
         let guard = EndpointGuard::new(&admin_url)?;
         Ok(Self {
             client,
+            fresh,
             base: admin_url.trim_end_matches('/').to_string(),
             token,
             guard,
@@ -190,6 +204,30 @@ impl PulsarAdminRest {
         (&self.client, &self.base, self.token.as_deref(), &self.guard)
     }
 
+    /// Whether the broker checks permissions at all (`authorizationEnabled`).
+    /// Only that one key is kept; the rest of the runtime configuration,
+    /// secrets among it, is dropped here. Superuser-only on a secured broker.
+    pub(crate) async fn authorization_enabled(&self) -> Result<Option<bool>, BrokerError> {
+        let raw: serde_json::Value = self
+            .get_json(AdminRequest::broker_runtime_configuration()?)
+            .await?;
+        Ok(match raw.get("authorizationEnabled") {
+            Some(serde_json::Value::Bool(value)) => Some(*value),
+            Some(serde_json::Value::String(text)) => text.trim().parse().ok(),
+            _ => None,
+        })
+    }
+
+    /// A namespace's grants: role -> actions ("produce", "consume", ...).
+    pub(crate) async fn namespace_permissions(
+        &self,
+        tenant: &str,
+        namespace: &str,
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, BrokerError> {
+        self.get_json(AdminRequest::namespace_permissions(tenant, namespace)?)
+            .await
+    }
+
     #[cfg(test)]
     fn with_test_response_body_limit(mut self, limit: u64) -> Self {
         self.response_body_limit_bytes = limit;
@@ -215,6 +253,11 @@ impl PulsarAdminRest {
     /// so there is exactly one place that builds a URL and exactly one place
     /// that decides whether it may be sent.
     async fn get_raw(&self, request: &AdminRequest) -> Result<String, BrokerError> {
+        self.get_raw_on(&self.client, request).await
+    }
+
+    /// `get_raw` through `client` (`fresh` for a request that must not reuse a connection).
+    async fn get_raw_on(&self, client: &reqwest::Client, request: &AdminRequest) -> Result<String, BrokerError> {
         // The registry also holds the create-topic PUT, which only
         // `admin_write` may send; never downgrade it to a GET here.
         if request.spec().method != AdminHttpMethod::Get {
@@ -229,7 +272,7 @@ impl PulsarAdminRest {
         let url = format!("{}{}", self.base, path);
         self.guard.check(&url)?;
 
-        let mut req = self.client.get(&url);
+        let mut req = client.get(&url);
         if let Some(token) = &self.token {
             req = req.bearer_auth(token);
         }
@@ -346,6 +389,81 @@ impl PulsarAdminRest {
         Ok(body)
     }
 
+    /// A message entry read (examinemessage, ledger entry): the same guard,
+    /// permit and refusal of redirects as `get_raw`, but the body is bytes and
+    /// the statuses that answer "no such message" or "not here" (204, 404,
+    /// 405, 412) come back as they are, for the caller to word. Any other
+    /// failure, a 500 included, is the usual mapped error: a broker failure is
+    /// never shown as an empty result. A body past the registered limit is cut there and
+    /// marked `capped`, never buffered whole.
+    pub(crate) async fn get_entry(
+        &self,
+        request: &AdminRequest,
+    ) -> Result<EntryResponse, BrokerError> {
+        if request.spec().method != AdminHttpMethod::Get {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: "only registered GET operations use the read path".to_string(),
+                retryable: false,
+            });
+        }
+        let _permit = self.acquire_admin_permit().await?;
+        let path = request.path_and_query();
+        let url = format!("{}{}", self.base, path);
+        self.guard.check(&url)?;
+        let mut req = self.client.get(&url);
+        if let Some(token) = &self.token {
+            req = req.bearer_auth(token);
+        }
+        let mut res = req.send().await.map_err(|e| map_reqwest_error(&e))?;
+        let status = res.status().as_u16();
+        if (300..400).contains(&status) {
+            return Err(BrokerError {
+                code: BrokerErrorCode::ReadOnlyBlocked,
+                message: format!(
+                    "endpoint refused: server responded with status {status} for {path}; this module does not follow redirects"
+                ),
+                retryable: false,
+            });
+        }
+        let answered = is_success(status) || matches!(status, 404 | 405 | 412);
+        let headers = res
+            .headers()
+            .iter()
+            .filter(|(name, _)| name.as_str().starts_with("x-pulsar-"))
+            .filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.as_str().to_string(), value.to_string()))
+            })
+            .collect();
+        let limit = self.response_body_limit_bytes as usize;
+        let mut body = Vec::new();
+        let mut capped = None;
+        while let Some(chunk) = res.chunk().await.map_err(|e| map_reqwest_error(&e))? {
+            let room = limit.saturating_sub(body.len());
+            if chunk.len() > room {
+                body.extend_from_slice(&chunk[..room]);
+                capped = Some(limit as u64);
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        if !answered {
+            let reason = String::from_utf8(body)
+                .ok()
+                .and_then(|text| Self::extract_reason(&text));
+            return Err(map_http_error(status, reason.as_deref(), &path));
+        }
+        Ok(EntryResponse {
+            status,
+            headers,
+            body,
+            capped,
+        })
+    }
+
     /// Like `get_json`, but a 2xx with an empty (or whitespace) body is an
     /// explicit "unset" (`None`), as Pulsar's policy endpoints answer.
     async fn get_optional_json(
@@ -412,6 +530,50 @@ impl PulsarAdminRest {
 
 #[async_trait::async_trait]
 impl BrokerAdmin for PulsarAdminRest {
+    async fn examine_message(
+        &self,
+        topic: &TopicRef,
+        latest: bool,
+        position: u32,
+    ) -> Result<EntryResponse, BrokerError> {
+        self.get_entry(&AdminRequest::topic_examine_message(
+            topic, latest, position,
+        )?)
+        .await
+    }
+
+    async fn get_ledger_entry(
+        &self,
+        topic: &TopicRef,
+        ledger_id: u64,
+        entry_id: u64,
+    ) -> Result<EntryResponse, BrokerError> {
+        self.get_entry(&AdminRequest::topic_ledger_entry(
+            topic, ledger_id, entry_id,
+        )?)
+        .await
+    }
+
+    async fn get_last_message_id(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_last_message_id(topic)?)
+            .await
+    }
+
+    async fn get_message_id_by_timestamp(
+        &self,
+        topic: &TopicRef,
+        timestamp_ms: u64,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_message_id_by_timestamp(
+            topic,
+            timestamp_ms,
+        )?)
+        .await
+    }
+
     async fn broker_version(&self) -> Result<String, BrokerError> {
         // This endpoint returns a bare string on success, not JSON — but its
         // error path is handled by the same `get_raw` every other endpoint
@@ -502,6 +664,14 @@ impl BrokerAdmin for PulsarAdminRest {
             .await
     }
 
+    async fn get_topic_partitioned_internal_stats(
+        &self,
+        topic: &TopicRef,
+    ) -> Result<serde_json::Value, BrokerError> {
+        self.get_json(AdminRequest::topic_partitioned_internal_stats(topic)?)
+            .await
+    }
+
     async fn get_topic_partition_metadata(
         &self,
         topic: &TopicRef,
@@ -551,7 +721,49 @@ impl BrokerAdmin for PulsarAdminRest {
     }
 
     async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
-        self.get_json(AdminRequest::broker_stats_topics()?).await
+        // How many brokers there are, read beside the first answer; unknown (several clusters, or the list
+        // unreadable): one answer, as before.
+        let brokers = async {
+            match self.list_clusters().await {
+                Ok(clusters) if clusters.len() == 1 => match self.get_json::<Vec<String>>(AdminRequest::active_brokers(&clusters[0])?).await {
+                    Ok(brokers) => Ok(brokers.len()),
+                    Err(_) => Ok(1),
+                },
+                _ => Ok::<usize, BrokerError>(1),
+            }
+        };
+        let (first, active) = tokio::join!(self.get_json::<serde_json::Value>(AdminRequest::broker_stats_topics()?), brokers);
+        let (first, active) = (first?, active?);
+        if active <= 1 {
+            return Ok(first);
+        }
+        let mut merged = BrokerStatsMerge::default();
+        merged.add(first);
+        // Each new connection may reach another broker; at most 3 tries per broker, within 10 s, one for each broker
+        // not yet seen at a time. A failed extra read ends the merge: what was read is kept, marked partial (never an
+        // error where one answer was had).
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut tries = 0;
+        while merged.seen() < active && tries < active * 3 {
+            let round = (active - merged.seen()).min(active * 3 - tries);
+            tries += round;
+            let request = AdminRequest::broker_stats_topics()?;
+            let answers = futures::future::join_all(
+                (0..round).map(|_| tokio::time::timeout_at(deadline, self.get_raw_on(&self.fresh, &request))),
+            )
+            .await;
+            let mut failed = false;
+            for answer in answers {
+                match answer.ok().and_then(Result::ok).and_then(|body| serde_json::from_str(&body).ok()) {
+                    Some(raw) => merged.add(raw),
+                    None => failed = true,
+                }
+            }
+            if failed {
+                break;
+            }
+        }
+        Ok(merged.finish(active))
     }
 
     async fn get_broker_runtime_settings(
@@ -568,8 +780,11 @@ impl BrokerAdmin for PulsarAdminRest {
         tenant: &str,
         namespace: &str,
     ) -> Result<serde_json::Value, BrokerError> {
-        self.get_json(AdminRequest::namespace_retention(tenant, namespace)?)
-            .await
+        // Empty body: not set on the namespace (the broker default applies), not a malformed answer.
+        Ok(self
+            .get_optional_json(AdminRequest::namespace_retention(tenant, namespace)?)
+            .await?
+            .unwrap_or(serde_json::Value::Null))
     }
 
     async fn get_namespace_message_ttl(
@@ -577,8 +792,11 @@ impl BrokerAdmin for PulsarAdminRest {
         tenant: &str,
         namespace: &str,
     ) -> Result<serde_json::Value, BrokerError> {
-        self.get_json(AdminRequest::namespace_message_ttl(tenant, namespace)?)
-            .await
+        // Empty body: not set on the namespace (the broker default applies), not a malformed answer.
+        Ok(self
+            .get_optional_json(AdminRequest::namespace_message_ttl(tenant, namespace)?)
+            .await?
+            .unwrap_or(serde_json::Value::Null))
     }
 
     async fn get_namespace_backlog_quota_map(
@@ -590,6 +808,66 @@ impl BrokerAdmin for PulsarAdminRest {
             tenant, namespace,
         )?)
         .await
+    }
+}
+
+/// Several brokers' `broker-stats/topics` answers as one: each broker owns its own bundles, so an answer is told
+/// apart by the bundles it lists; a topic already listed in another bundle (a bundle that moved between two
+/// snapshots) is kept once.
+#[derive(Default)]
+struct BrokerStatsMerge {
+    root: serde_json::Map<String, serde_json::Value>,
+    /// One bundle set per broker seen: answers whose bundles overlap are the same broker (a broker that loaded or
+    /// unloaded a bundle between two answers is not a second one).
+    brokers: Vec<std::collections::BTreeSet<String>>,
+    /// A broker owning no bundle at all (counted once: empty answers cannot be told apart).
+    bare: bool,
+}
+
+impl BrokerStatsMerge {
+    fn add(&mut self, raw: serde_json::Value) {
+        let serde_json::Value::Object(answer) = raw else { return };
+        let bundles: std::collections::BTreeSet<String> = answer.iter().flat_map(|(ns, b)| b.as_object().into_iter().flat_map(|b| b.keys()).map(move |k| format!("{ns}/{k}"))).collect();
+        if bundles.is_empty() {
+            self.bare = true;
+        } else {
+            let (mut same, other): (Vec<_>, Vec<_>) = std::mem::take(&mut self.brokers).into_iter().partition(|b| !b.is_disjoint(&bundles));
+            let mut one = bundles;
+            for b in same.drain(..) {
+                one.extend(b);
+            }
+            self.brokers = other;
+            self.brokers.push(one);
+        }
+        for (ns, bundles) in answer {
+            let serde_json::Value::Object(bundles) = bundles else { continue };
+            let listed: std::collections::BTreeSet<String> = self.root.get(&ns).and_then(|b| b.as_object()).into_iter().flatten().flat_map(|(_, d)| d.as_object().into_iter().flatten().flat_map(|(_, t)| t.as_object().into_iter().flatten().map(|(name, _)| name.clone()))).collect();
+            let target = self.root.entry(ns).or_insert_with(|| serde_json::json!({}));
+            for (bundle, domains) in bundles {
+                let serde_json::Value::Object(domains) = domains else { continue };
+                for (domain, topics) in domains {
+                    let serde_json::Value::Object(topics) = topics else { continue };
+                    for (name, stats) in topics {
+                        if listed.contains(&name) {
+                            continue;
+                        }
+                        target[&bundle][&domain][&name] = stats;
+                    }
+                }
+            }
+        }
+    }
+
+    fn seen(&self) -> usize {
+        self.brokers.len() + usize::from(self.bare)
+    }
+
+    fn finish(mut self, active: usize) -> serde_json::Value {
+        let seen = self.seen().min(active);
+        if seen < active {
+            self.root.insert(crate::broker::stats_snapshot::BROKERS_SEEN_KEY.into(), serde_json::json!({ "seen": seen, "active": active }));
+        }
+        serde_json::Value::Object(self.root)
     }
 }
 

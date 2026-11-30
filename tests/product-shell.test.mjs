@@ -5,66 +5,10 @@ import { test } from "node:test";
 
 test("app starts directly in request workspace without a Packages home page", async () => {
   const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  const tabBarSource = await readFile(new URL("../src/components/layout/TabBar.tsx", import.meta.url), "utf8");
 
   assert.doesNotMatch(appSource, /PackagesHome/);
   assert.doesNotMatch(appSource, /homeActive/);
   assert.doesNotMatch(appSource, /onHomeClick/);
-  assert.doesNotMatch(tabBarSource, /Packages/);
-  assert.doesNotMatch(tabBarSource, /homeActive/);
-  assert.doesNotMatch(tabBarSource, /onHomeClick/);
-});
-
-test("app always renders request chrome for the active request tab", async () => {
-  const appSource = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-
-  // Allow prop renames / reordering — what matters is UrlBar is mounted,
-  // not whether it currently passes `resolvedUrl` by that exact name.
-  assert.match(appSource, /<UrlBar\b[^>]*\/>/);
-  // The load-bearing assertion: chrome must NOT be wrapped in
-  // `activeTab ? (...)` — that was the bug where switching to an empty
-  // workspace blanked the entire request panel.
-  assert.doesNotMatch(appSource, /activeTab \? \(/);
-  assert.match(appSource, /<RequestPanel \/>/);
-  assert.match(appSource, /<ResponsePanel \/>/);
-});
-
-test("request sidebar switches horizontally between packages and collections", async () => {
-  const sidebarSource = await readFile(new URL("../src/components/layout/Sidebar.tsx", import.meta.url), "utf8");
-
-  assert.match(sidebarSource, /savedRequests/);
-  assert.match(sidebarSource, /Collections/);
-  assert.match(sidebarSource, /const \[sidebarView, setSidebarView\]/);
-  assert.match(sidebarSource, /sidebarView === "packages"/);
-  assert.match(sidebarSource, /sidebarView === "collections"/);
-  assert.match(sidebarSource, /aria-pressed=\{sidebarView === "packages"\}/);
-  assert.match(sidebarSource, /aria-pressed=\{sidebarView === "collections"\}/);
-  assert.match(sidebarSource, /openSavedRequest/);
-  assert.doesNotMatch(sidebarSource, /ChevronsDownUp/);
-  assert.doesNotMatch(sidebarSource, /\{collectionsSection\}/);
-});
-
-test("request sidebar tabs use a quiet underline selected state", async () => {
-  const sidebarSource = await readFile(new URL("../src/components/layout/Sidebar.tsx", import.meta.url), "utf8");
-
-  // Active-tab style uses an underline (border-b) tinted with primary,
-  // plus primary text. Looking for the tokens individually instead of
-  // a packed substring tolerates Prettier/Tailwind class reordering.
-  assert.match(sidebarSource, /\bborder-b-2\b/);
-  assert.match(sidebarSource, /\bborder-primary\b/);
-  assert.match(sidebarSource, /\btext-primary\b/);
-  // The "quiet, not loud" design rule — guards against regression to
-  // the prior filled-pill style. KEEP THESE TWO NEGATIVES VERBATIM.
-  assert.doesNotMatch(sidebarSource, /bg-primary\/15/);
-  assert.doesNotMatch(sidebarSource, /border-primary\/60 bg-primary/);
-});
-
-test("request sidebar does not duplicate method search", async () => {
-  const sidebarSource = await readFile(new URL("../src/components/layout/Sidebar.tsx", import.meta.url), "utf8");
-
-  assert.doesNotMatch(sidebarSource, /Search methods\.\.\./);
-  assert.doesNotMatch(sidebarSource, /searchQuery/);
-  assert.doesNotMatch(sidebarSource, /filteredPackages/);
 });
 
 test("desktop persistence has SQLite commands for app state and saved requests", async () => {
@@ -198,20 +142,10 @@ test("running app sanitizes already-open hidden REST tabs", async () => {
   assert.match(appSource, /sanitizeHiddenRestTabs\(\);/);
 });
 
-test("first-run copy does not advertise legacy hidden REST-protocol mode", async () => {
-  // REST is now a first-class module with its own MainSidebar icon, so
-  // the ShortcutCheatSheet legitimately references it. This guard is
-  // scoped to onboarding flows so first-time gRPC users aren't pointed
-  // at the legacy hidden-REST-protocol tab kind (sanitizeHiddenRestTabs
-  // prunes it).
-  const visibleCopyFiles = [
-    "../src/components/onboarding/Welcome.tsx",
-    "../src/components/onboarding/Tutorial.tsx",
-    "../src/components/onboarding/InteractiveTutorial.tsx",
-  ];
-
-  for (const file of visibleCopyFiles) {
-    const source = await readFile(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(source, /REST/, file);
-  }
+test("the old step-by-step tutorial and first-run screen are gone", async () => {
+  // Their targets (data-tour=…) do not exist in the workbench; the one-screen what's-new page replaced them.
+  const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /InteractiveTutorial|onboarding\/Welcome|onboarding\/Tutorial/);
+  const store = await readFile(new URL("../src/lib/store.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(store, /showTutorial|TUTORIAL_KEY/);
 });

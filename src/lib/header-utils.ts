@@ -1,5 +1,5 @@
 // Header sanitisation shared by the live send path and the "copy as curl"
-// exporters in RequestPanel. Kept dependency-free so it is trivially unit
+// exporters. Kept dependency-free so it is trivially unit
 // testable (see tests/request-headers.test.mjs).
 
 // An Authorization header carries no usable credential when its value is empty
@@ -18,3 +18,9 @@ export function isEmptyAuthHeader(key: string, value: string): boolean {
   const trimmed = value.trim();
   return trimmed === "" || /^(bearer|basic|digest)$/i.test(trimmed);
 }
+
+// Any `{{VAR}}` template that survived interpolation: the active environment is
+// missing the variable. Sending such a header would leak template syntax to
+// the server (e.g. a literal `x-env-tag: {{X_ENV_TAG}}` breaks routing), so the
+// send paths drop it. Shared by the Client workbench's send paths.
+export const UNRESOLVED_TEMPLATE_PATTERN = /\{\{\s*\w+\s*\}\}/;

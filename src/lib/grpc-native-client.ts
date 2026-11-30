@@ -7,7 +7,7 @@ import { callGrpcNative as coreCallGrpcNative } from "@penguin/core";
 import type { GrpcNativeCallParams, SidecarRunner } from "@penguin/core";
 import type { ResponseState } from "@penguin/core";
 import { ensurePackagesDir } from "./package-manager";
-import { NODE_PATH_SETUP, runNodeScript } from "./sidecar";
+import { NODE_PATH_SETUP, runNodeScript, type RunNodeScriptOptions } from "./sidecar";
 import { getOwnedChildContext, ownedChildCommand } from "./owned-child";
 
 let depsInstalled = false;
@@ -63,11 +63,14 @@ async function ensureGrpcDeps(): Promise<void> {
 }
 
 export async function callGrpcNative(
-  params: GrpcNativeCallParams,
+  params: Omit<GrpcNativeCallParams, "signing">,
   signal?: AbortSignal,
+  signing?: RunNodeScriptOptions["signing"],
 ): Promise<ResponseState> {
   await ensureGrpcDeps();
   // Bind the abort signal via closure: aborting kills the node process.
-  const runner: SidecarRunner = (script) => runNodeScript(script, signal);
+  // Desktop never sends code: Rust runs its embedded copy of the script.
+  // A signing key never passes through here: `signing` names it, Rust reads it.
+  const runner: SidecarRunner = (_script, input, kind) => runNodeScript(kind, input, signal, signing ? { signing } : {});
   return coreCallGrpcNative(params, runner);
 }

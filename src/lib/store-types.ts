@@ -1,4 +1,3 @@
-import type { VaultProject } from "@/components/vault/types";
 import type {
   ProtoService as CoreProtoService,
   ProtoMethod as CoreProtoMethod,
@@ -57,6 +56,10 @@ export interface Environment {
   name: string;
   color: string;
   variables: EnvVariable[];
+  /** The site it belongs to (Settings › 站点与环境); none: no site, and the Client does not list it. */
+  site?: string;
+  /** The code it keeps on its site (src/workbench/client/penguinEnvironments.ts `keepCodes`). */
+  code?: string;
 }
 
 export const ENV_COLORS = [
@@ -253,14 +256,10 @@ export interface AppState {
   setInstallerOpen: (open: boolean) => void;
   installerPrefill: string;
   setInstallerPrefill: (value: string) => void;
-  // Registry auto-refresh preference (admin/super-admin only). Shared between
+  // Registry auto-refresh preference. Shared between
   // the installer toggle and the app-level background poller.
   installerAutoRefresh: boolean;
   setInstallerAutoRefresh: (value: boolean) => void;
-  // Wiki "Indexed repositories" auto-refresh preference — see
-  // APP_VALUE_KEYS.wikiAutoRefresh.
-  wikiAutoRefresh: boolean;
-  setWikiAutoRefresh: (value: boolean) => void;
   installLog: string[];
   addInstallLog: (line: string) => void;
   clearInstallLog: () => void;
@@ -268,48 +267,10 @@ export interface AppState {
   searchPrefill: string;
   setSearchPrefill: (value: string) => void;
 
-  showTutorial: boolean;
-  setShowTutorial: (show: boolean) => void;
 
   userName: string;
   setUserName: (name: string) => void;
 
-  // Developer Mode — see useDeveloperMode() contract
-  devModeEnabled: boolean;
-  setDevModeEnabled: (value: boolean) => void;
-  hasValidToken: boolean;
-  setHasValidToken: (value: boolean) => void;
-  // Sprint 3 — superadmin tier. NOT persisted; always recomputed at boot via
-  // initializeDevModeOnAppStart after the in-memory token is loaded.
-  isSuperAdmin: boolean;
-  setIsSuperAdmin: (value: boolean) => void;
-  // Set to true once `initializeDevModeOnAppStart` finishes (token load
-  // resolved OR dev mode was off). Consumers that gate UI on
-  // hasValidToken / isSuperAdmin must wait for this — otherwise the
-  // window between mount and token-load looks identical to "user has no
-  // access", and kick-out effects fire on a still-loading state.
-  devModeHydrated: boolean;
-  setDevModeHydrated: (value: boolean) => void;
-
-  // Vault — projects state owned here, loaded/persisted via vault-storage.ts
-  vaultProjects: VaultProject[];
-  setVaultProjects: (projects: VaultProject[]) => void;
-  vaultLarkUrl: string | null;
-  setVaultLarkUrl: (url: string | null) => void;
-  vaultLastSyncedAt: number | null;
-  setVaultLastSyncedAt: (timestamp: number | null) => void;
-  // Sprint 3 — dirty flag for local CRUD edits. NOT persisted: every cold
-  // boot starts clean because either Sync or Push must reconcile against Lark.
-  vaultIsDirty: boolean;
-  setVaultIsDirty: (value: boolean) => void;
-  // Session-only UI selection — keeps the user's spot in the Vault
-  // module across module switches (when VaultPage unmounts and remounts
-  // its local useState would otherwise reset to the first project +
-  // default env). Not persisted to disk; a fresh app boot resets.
-  vaultSelectedProjectId: string | null;
-  setVaultSelectedProjectId: (id: string | null) => void;
-  vaultSelectedEnvId: string;
-  setVaultSelectedEnvId: (id: string) => void;
   // Paginated window over the request_history table — NOT the full archive.
   history: HistoryEntry[];
   historyTotal: number;

@@ -4,6 +4,7 @@ use futures::channel::mpsc::{self, UnboundedReceiver};
 
 use crate::{
     connection::Connection,
+    consumer::limits::IngressGauge,
     error::{ConnectionError, ConsumerError},
     message::Message,
     proto, BrokerAddress, ConsumerOptions, Error, Executor, ProducerOptions, Pulsar, SubType,
@@ -86,6 +87,7 @@ pub async fn retry_subscribe_consumer<Exe: Executor>(
     consumer_name: &Option<String>,
     options: &ConsumerOptions,
     batch_size: u32,
+    ingress: Option<Arc<IngressGauge>>,
 ) -> Result<UnboundedReceiver<Message>, Error> {
     *connection = client.manager.get_connection(&addr).await?;
     let (resolver, messages) = mpsc::unbounded();
@@ -102,12 +104,14 @@ pub async fn retry_subscribe_consumer<Exe: Executor>(
             .sender()
             .subscribe(
                 resolver.clone(),
+                ingress.clone(),
                 topic.to_owned(),
                 subscription.to_owned(),
                 sub_type,
                 consumer_id,
                 consumer_name.clone(),
                 options.clone(),
+                client.manager.create_missing_topics,
             )
             .await
         {

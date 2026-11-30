@@ -284,6 +284,14 @@ async function diagnose() {
     }
     const capabilities = capabilityResponse ? mcpStructured(capabilityResponse) : null;
     record.knowledge_capabilities = { ...requestEvidence(capabilityResponse, capabilityError), structured: redact(capabilities) };
+    // Code knowledge turned off for AI clients (CODE_KNOWLEDGE_TOOLS_ENABLED) refuses knowledge_capabilities: that is the
+    // switch, not a failed negotiation. The contract hash still comes from mcp_health.
+    if (capabilities?.error?.code === "CODE_KNOWLEDGE_OFF") {
+      record.knowledge_capabilities.skipped = "code knowledge is turned off for AI clients (CODE_KNOWLEDGE_OFF): the capability check was skipped";
+      record.capabilityHash = health.contract?.capabilityHash ?? null;
+      record.failureClass = "NONE";
+      return record;
+    }
     if (capabilityError || capabilityResponse?.result?.isError === true || !capabilities?.capabilityHash) {
       record.failureClass = isTimeout(capabilityError) ? "CAPABILITY_TIMEOUT" : "CAPABILITY_NEGOTIATION_FAILED";
       return record;

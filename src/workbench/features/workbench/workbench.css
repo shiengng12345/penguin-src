@@ -1,0 +1,151 @@
+/* The workbench: Penguin's Tailwind v4 setup, with the workbench's own token set (tokens.css). It is a part
+   of the app's one stylesheet (src/index.css): that file names the cascade layers first and loads Tailwind once.
+   Everything here is scoped to .pg-workbench, and nothing reaches into a .penguin-legacy module: those keep
+   Penguin's own look (legacy.css puts the inherited values back). */
+@import "../../components/page/tokens.css";
+
+/* The workbench's dark mode follows its container's data-theme; Tailwind's own `dark:` keeps following the system
+   for the legacy modules, as before. */
+@custom-variant pg-dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Keys only the workbench uses. The workbench's colours are set on its container (tokens.css), never on :root. */
+@theme {
+  /* The accent on a surface that is dark in both themes (the package installer). */
+  --color-primary-on-dark: oklch(0.922 0 0);
+  /* One row height for the bottom bars (sidebar footer, Send bar), so they line up. */
+  --spacing-client-bar: 3rem;
+  /* One height for the top blocks (sidebar header + Packages tabs, the URL bar's two rows), so their bottom lines meet. */
+  --spacing-client-head: 3.125rem;
+  /* One height for the first row under them (the packages tab row, the request's Headers row), so those lines meet too. */
+  --spacing-client-section: 2.5rem;
+}
+
+/* The workbench's colours are Penguin's palettes (src/index.css), matched by the container's data-theme. */
+.pg-workbench {
+  /* The request bar's real height (WorkbenchFrame measures it; it wraps on a narrow window): the left header follows it. */
+  --pg-client-bar-h: var(--spacing-client-head);
+}
+
+/* Tailwind's preflight, as the workbench had it: scoped, and the parts of the app-wide preflight it never had are
+   put back to the engine's own (`revert`), so a workbench page renders as it was built. */
+@layer base {
+  .pg-workbench :not(.penguin-legacy, .penguin-legacy *),
+  .pg-workbench :not(.penguin-legacy, .penguin-legacy *)::before,
+  .pg-workbench :not(.penguin-legacy, .penguin-legacy *)::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid;
+  }
+  .pg-workbench :is(h1, h2, h3, h4, h5, h6):not(.penguin-legacy *) { font-size: inherit; font-weight: inherit; }
+  .pg-workbench :is(ol, ul, menu):not(.penguin-legacy *) { list-style: none; }
+  .pg-workbench :is(img, svg, video, canvas):not(.penguin-legacy *) { display: block; vertical-align: middle; }
+  .pg-workbench :is(img, video):not(.penguin-legacy *) { max-width: 100%; height: auto; }
+  .pg-workbench :is(button, input, select, optgroup, textarea):not(.penguin-legacy *) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    opacity: 1;
+  }
+  .pg-workbench :is(button, [role="button"]):not(.penguin-legacy *) { cursor: pointer; }
+  .pg-workbench :disabled:not(.penguin-legacy *) { cursor: default; }
+  .pg-workbench :not(.penguin-legacy *)::placeholder { opacity: 1; color: color-mix(in oklab, currentcolor 50%, transparent); }
+  .pg-workbench textarea:not(.penguin-legacy *) { resize: vertical; }
+  .pg-workbench :is(code, kbd, samp, pre):not(.penguin-legacy *) { font-family: var(--font-mono); font-size: 1em; }
+  .pg-workbench summary:not(.penguin-legacy *) { display: list-item; }
+  /* The app-wide preflight's extras, which the workbench never had. */
+  .pg-workbench a:not(.penguin-legacy *) { color: revert; text-decoration: revert; }
+  .pg-workbench :is(button, input, select, optgroup, textarea):not(.penguin-legacy *) { font-feature-settings: revert; font-variation-settings: revert; border-radius: revert; }
+  .pg-workbench :is(button, input:where([type="button"], [type="reset"], [type="submit"])):not(.penguin-legacy *) { appearance: revert; }
+  .pg-workbench hr:not(.penguin-legacy *) { height: revert; color: revert; border-top-width: revert; }
+  .pg-workbench :is(b, strong):not(.penguin-legacy *) { font-weight: revert; }
+  .pg-workbench small:not(.penguin-legacy *) { font-size: revert; }
+  .pg-workbench :is(sub, sup):not(.penguin-legacy *) { font-size: revert; line-height: revert; position: revert; vertical-align: revert; top: revert; bottom: revert; }
+  .pg-workbench table:not(.penguin-legacy *) { text-indent: revert; border-color: revert; border-collapse: revert; }
+  .pg-workbench progress:not(.penguin-legacy *) { vertical-align: revert; }
+  .pg-workbench :is(audio, iframe, embed, object):not(.penguin-legacy *) { display: revert; vertical-align: revert; }
+}
+
+/* Penguin's default border colour for everything in the workbench. In the base layer, so a border
+   colour a page states (state classes: border-destructive, border-ring, border-primary, success,
+   warning, aria-[invalid=true]:...) wins over it; unlayered, it outranked every border utility. */
+@layer base {
+  .pg-workbench,
+  .pg-workbench :not(.penguin-legacy, .penguin-legacy *) {
+    border-color: var(--color-border);
+  }
+}
+
+/* The frame's inherited values: what the workbench's own root had (no app-wide preflight on <html>). */
+.pg-workbench {
+  font-family: var(--font-sans);
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  line-height: normal;
+  tab-size: 8;
+  font-feature-settings: normal;
+  font-variation-settings: normal;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: auto;
+  -webkit-tap-highlight-color: initial;
+}
+
+.pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar { width: 6px; height: 6px; }
+.pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-track { background: transparent; }
+.pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-thumb { background: var(--color-muted); border-radius: var(--radius-tiny); }
+.pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-thumb:hover { background: var(--color-muted-foreground); }
+
+/* Plain form controls in drawers and dialogs get Penguin's Input / outline
+   Button look (ui/input.tsx, ui/button.tsx); utilities still win. */
+@layer components {
+  .pg-form label:has(> span + :is(input, select, textarea)) { display: flex; flex-direction: column; gap: 0.25rem; font-size: 11px; color: var(--color-muted-foreground); }
+  .pg-form :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):not([class]) {
+    height: 2rem;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--color-input);
+    border-radius: var(--radius-control);
+    background: transparent;
+    padding: 0 0.625rem;
+    font-size: 0.75rem;
+    color: var(--color-foreground);
+  }
+  .pg-form textarea:not([class]) { height: auto; padding: 0.5rem 0.625rem; }
+  .pg-form :is(input, select, textarea):not([class]):focus-visible { outline: none; box-shadow: 0 0 0 1px var(--color-ring); }
+  .pg-form button:not([class]) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    height: 1.75rem;
+    width: fit-content;
+    border: 1px solid var(--color-input);
+    border-radius: var(--radius-control);
+    padding: 0 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: background-color 150ms;
+  }
+  .pg-form button:not([class]):hover { background: var(--color-accent); color: var(--color-accent-foreground); }
+  .pg-form button:not([class]):disabled { opacity: 0.5; pointer-events: none; }
+}
+
+/* A variable with no value here: it shakes when a send is refused for it. */
+@keyframes pg-variable-attention {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-3px); }
+  40%, 80% { transform: translateX(3px); }
+}
+.pg-variable-attention {
+  animation: pg-variable-attention 400ms ease-in-out 2;
+  background: color-mix(in oklab, var(--color-destructive) 18%, transparent);
+  color: var(--color-destructive);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pg-variable-attention { animation: none; }
+}
+
+.pg-body-variable-tip { padding: 6px 10px; font-size: 12px; font-weight: 500; color: #fff; background: var(--pg-tip); border-radius: var(--radius-tip); }

@@ -1,0 +1,14 @@
+/* The first-run sheet's last page, 只提供工具 (docs/upgrade/welcome-extra-pages-mock-2026-11-30.html): the penguin bobs
+   in a soft circle, its dashed orbit turns slowly, the chips round it float up and down, the tick pops.
+   All of it sits in the no-preference block, so reduced motion shows the still picture. */
+@keyframes pg-tools-bob { 50% { transform: translateY(-5px); } }
+@keyframes pg-tools-float { 50% { transform: translateY(-6px); } }
+@keyframes pg-tools-spin { to { transform: rotate(360deg); } }
+@keyframes pg-tick-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.15); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pg-tools-bob { animation: pg-tools-bob 2.6s ease-in-out infinite; }
+  .pg-tools-float { animation: pg-tools-float 4s ease-in-out infinite; }
+  .pg-tools-orbit { transform-origin: 150px 140px; animation: pg-tools-spin 40s linear infinite; }
+  .pg-tick-pop { animation: pg-tick-pop 320ms var(--pg-motion-spring); }
+}

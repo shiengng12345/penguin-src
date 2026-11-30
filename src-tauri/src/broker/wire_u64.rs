@@ -30,14 +30,27 @@
 //!
 //! Mirrored in TypeScript as `string | null` (never `number | null`) on the
 //! corresponding fields in `packages/broker-contracts/src/topic-detail.ts`;
-//! `src/components/broker/broker-value.ts`'s `formatBigCounter` renders the
-//! string with digit-grouping, never via `Number(...)` or `parseInt`.
+//! the UI renders the string as is, never via `Number(...)` or `parseInt`.
 
 use serde::Serializer;
 
 /// Serializes `Some(n)` as the quoted decimal string `"n"`; `None` as JSON
 /// `null`. See the module doc for why this exists and what it must never do.
 pub(super) fn serialize<S>(value: &Option<u64>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    match value {
+        Some(v) => serializer.serialize_some(&v.to_string()),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// The same for a counter Pulsar keeps as a signed Java `long` that is negative in normal use: a cursor's
+/// `messagesConsumedCounter` starts at minus its backlog when the cursor is recovered (a broker restart, a topic
+/// loaded again), so that `entriesAddedCounter - messagesConsumedCounter` is the backlog. `Some(n)` is the quoted
+/// decimal string (`"-83"`), `None` is JSON `null`.
+pub(super) fn serialize_i64<S>(value: &Option<i64>, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
 {
@@ -65,6 +78,19 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json, r#"{"value":"18446744073709551615"}"#);
+    }
+
+    #[derive(Serialize)]
+    struct Signed {
+        #[serde(serialize_with = "serialize_i64")]
+        value: Option<i64>,
+    }
+
+    #[test]
+    fn a_negative_counter_serialises_as_a_quoted_decimal_string() {
+        assert_eq!(serde_json::to_string(&Signed { value: Some(-83) }).unwrap(), r#"{"value":"-83"}"#);
+        assert_eq!(serde_json::to_string(&Signed { value: Some(i64::MAX) }).unwrap(), r#"{"value":"9223372036854775807"}"#);
+        assert_eq!(serde_json::to_string(&Signed { value: None }).unwrap(), r#"{"value":null}"#);
     }
 
     #[test]

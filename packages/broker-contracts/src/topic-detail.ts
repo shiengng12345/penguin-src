@@ -173,8 +173,7 @@ export interface PublisherStats {
  *  `stats_tests.rs`.
  *
  *  Which `TopicStats`/`SubscriptionStats` fields each flag governs is
- *  itself a mapping that must be code, not a comment (ruling R38) — see
- *  `SCOPE_FLAG_FOR_FIELD` in `src/components/broker/broker-value.ts`.
+ *  itself a mapping that must be code, not a comment (ruling R38).
  *  Deliberately not a list of strings on this response for a panel to match
  *  against: that is the exact defect the Overview panel was fixed for (a
  *  free-text warning a panel can only display, never reason about).
@@ -221,8 +220,7 @@ export interface StatsRequestScope {
  *  no error. They are therefore `string | null` here, never `number | null`:
  *  `null` is the same withheld-field sentinel every other optional field on
  *  this contract uses, and a present value is the exact decimal digits Rust
- *  parsed, meant to be rendered (via `formatBigCounter` in
- *  `src/components/broker/broker-value.ts`), never passed through
+ *  parsed, meant to be rendered as is, never passed through
  *  `Number(...)`/`parseInt`/arithmetic. */
 export interface TopicStats {
   msgRateIn: number | null;
@@ -293,6 +291,10 @@ export interface NamespacePolicyDto {
   scope: NamespacePolicyScope;
   kind: NamespacePolicyKind;
   raw: JsonValue;
+  /** False when Pulsar answered empty: not set on the namespace, the broker default applies. */
+  set: boolean;
+  zh?: string;
+  en?: string;
 }
 
 /** Mirrors Rust `TopicObserveDto`: each B1 section carries availability and

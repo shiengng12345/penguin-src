@@ -15,6 +15,7 @@ use crate::{
     consumer::{
         batched_message_iterator::BatchedMessageIterator,
         data::{DeadLetterPolicy, EngineEvent, EngineMessage},
+        limits::{EntryRefusal, ReaderPath},
         options::ConsumerOptions,
     },
     error::{ConnectionError, ConsumerError},
@@ -31,6 +32,9 @@ use crate::{
 
 const SYSTEM_PROPERTY_REAL_TOPIC: &str = "REAL_TOPIC";
 const SYSTEM_PROPERTY_ORIGIN_MESSAGE_ID: &str = "ORIGIN_MESSAGE_ID";
+/// Penguin patch: how often a Reader with a full queue looks again. The caller's read is
+/// the only thing that frees room, and a caller that keeps up never gets here.
+const QUEUE_FULL_POLL: Duration = Duration::from_millis(50);
 
 pub struct ConsumerEngine<Exe: Executor> {
     client: Pulsar<Exe>,
@@ -51,6 +55,10 @@ pub struct ConsumerEngine<Exe: Executor> {
     unacked_messages: HashMap<MessageIdData, Instant>,
     dead_letter_policy: Option<DeadLetterPolicy>,
     options: ConsumerOptions,
+    /// Penguin patch: `Some` for a Reader; a `Consumer` behaves as upstream.
+    reader: Option<ReaderPath>,
+    /// Penguin patch: the broker closed a Reader's subscription on a healthy connection.
+    closed_by_broker: bool,
 }
 
 impl<Exe: Executor> ConsumerEngine<Exe> {
@@ -70,6 +78,7 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
         unacked_message_redelivery_delay: Option<Duration>,
         dead_letter_policy: Option<DeadLetterPolicy>,
         options: ConsumerOptions,
+        reader: Option<ReaderPath>,
     ) -> ConsumerEngine<Exe> {
         let (event_tx, event_rx) = mpsc::unbounded();
         ConsumerEngine {
@@ -91,6 +100,8 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
             unacked_messages: HashMap::new(),
             dead_letter_policy,
             options,
+            reader,
+            closed_by_broker: false,
         }
     }
 
@@ -133,12 +144,16 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                         self.connection.id(),
                         err
                     );
-                    self.reconnect().await?;
+                    self.recover(err.into()).await?;
                 }
+            }
+            if std::mem::take(&mut self.closed_by_broker) {
+                self.recover(ConnectionError::Disconnected.into()).await?;
             }
 
             if let Some(messages_rx) = self.messages_rx.take() {
-                self.register_source(messages_rx, |msg| EngineEvent::Message(msg))
+                let generation = self.subscription_generation();
+                self.register_source(messages_rx, move |msg| EngineEvent::Message(msg, generation))
                     .map_err(|_| {
                         Error::Custom(String::from("Error registering messages_rx source"))
                     })?;
@@ -179,7 +194,9 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                     .sender()
                     .send_flow(
                         self.id,
-                        (self.batch_size as i64 - self.remaining_messages) as u32,
+                        // Penguin patch: the count is broker data, so it cannot be cast.
+                        u32::try_from(self.batch_size as i64 - self.remaining_messages)
+                            .unwrap_or(u32::MAX),
                     )
                     .await
                 {
@@ -214,7 +231,15 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                     // ```
                     debug!("consumer engine: timeout (1s)");
                 }
-                Ok(Some(EngineEvent::Message(msg))) => {
+                Ok(Some(EngineEvent::Message(_, generation)))
+                    if generation != self.subscription_generation() =>
+                {
+                    // Penguin patch: a frame of a subscription already replaced. Its
+                    // permit died with that subscription; counting it would over-grant
+                    // the new one. The gap report that follows covers the lost message.
+                    debug!("consumer engine: dropped a frame of a replaced subscription");
+                }
+                Ok(Some(EngineEvent::Message(msg, _))) => {
                     debug!("consumer engine: received message, {:?}", msg);
                     let out = self.handle_message_opt(msg).await;
                     if let Some(res) = out {
@@ -246,6 +271,9 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                 None
             }
             Some(message) => {
+                if let Some(reader) = &self.reader {
+                    reader.ingress.release(&message);
+                }
                 self.remaining_messages -= message
                     .payload
                     .as_ref()
@@ -256,7 +284,9 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                         );
                         payload.metadata.num_messages_in_batch
                     })
-                    .unwrap_or(1) as i64;
+                    .unwrap_or(1)
+                    // Penguin patch: a negative count would add credit and stop the flow.
+                    .max(1) as i64;
 
                 match self.process_message(message).await {
                     // Continue
@@ -418,7 +448,11 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
                     self.debug_format()
                 );
 
-                self.reconnect().await?;
+                if self.reader.is_some() {
+                    self.closed_by_broker = true;
+                } else {
+                    self.reconnect().await?;
+                }
             }
             unexpected => {
                 let r#type = proto::base_command::Type::try_from(unexpected.command.r#type)
@@ -439,6 +473,7 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
         message: CommandMessage,
         mut payload: Payload,
     ) -> Result<(), Error> {
+        payload = self.decode_for_reader(payload).await?;
         let compression = match payload.metadata.compression {
             None => proto::CompressionType::None,
             Some(compression) => proto::CompressionType::try_from(compression).map_err(|err| {
@@ -535,10 +570,18 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
             }
         };
 
-        let payloads = if payload.metadata.num_messages_in_batch.is_some() {
-            BatchedMessageIterator::new(message.message_id, payload)?.collect()
+        let is_batch = match &self.reader {
+            Some(reader) => reader
+                .is_batch(&payload)
+                .map_err(ConsumerError::EntryRefused)?,
+            None => payload.metadata.num_messages_in_batch.is_some(),
+        };
+        // Penguin patch: not collected. Each member clones the entry's metadata, which the
+        // broker sizes, and only the queue's caps keep that bounded, one member at a time.
+        let payloads: Box<dyn Iterator<Item = (MessageIdData, Payload)> + Send> = if is_batch {
+            Box::new(BatchedMessageIterator::new(message.message_id, payload)?)
         } else {
-            vec![(message.message_id, payload)]
+            Box::new(std::iter::once((message.message_id, payload)))
         };
         for (message_id, payload) in payloads {
             match (message.redelivery_count, &self.dead_letter_policy) {
@@ -607,6 +650,7 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
         message_id: MessageIdData,
         payload: Payload,
     ) -> Result<(), Error> {
+        self.wait_for_queue_bytes(payload.held_bytes()).await?;
         let now = Instant::now();
         self.tx
             .send(Ok((message_id.clone(), payload)))
@@ -619,6 +663,81 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
             self.unacked_messages.insert(message_id, now + duration);
         }
         Ok(())
+    }
+
+    /// Penguin patch: decompression is CPU work on input the broker sizes, so a compressed
+    /// entry is decoded on a blocking thread, not on the runtime its connection shares.
+    async fn decode_for_reader(&self, payload: Payload) -> Result<Payload, Error> {
+        let Some(reader) = &self.reader else {
+            return Ok(payload);
+        };
+        let decode = reader.decoder();
+        let decoded = if payload.metadata.compression.is_some() {
+            let decoding = self.client.executor.spawn_blocking(move || decode(payload));
+            decoding.await.unwrap_or(Err(EntryRefusal::DecoderFailed))
+        } else {
+            decode(payload)
+        };
+        decoded.map_err(|refusal| ConsumerError::EntryRefused(refusal).into())
+    }
+
+    /// Penguin patch: only a Reader moves on to a new generation.
+    fn subscription_generation(&self) -> u64 {
+        self.reader.as_ref().map_or(0, ReaderPath::generation)
+    }
+
+    /// Penguin patch: a Reader's queue is capped in bytes as well as by its channel. No
+    /// permit is granted while this waits, so the broker stops at its credit.
+    async fn wait_for_queue_bytes(&self, bytes: usize) -> Result<(), Error> {
+        let Some(reader) = &self.reader else {
+            return Ok(());
+        };
+        while !reader.queue_bytes.try_reserve(bytes) {
+            if self.tx.is_closed() {
+                return Err(ConsumerError::Closed.into());
+            }
+            self.client.executor.delay(QUEUE_FULL_POLL).await;
+        }
+        Ok(())
+    }
+
+    /// Penguin patch: gets a Reader a new subscription after `reason` and reports the
+    /// gap, or returns why it cannot. A `Consumer` reconnects at once, as upstream.
+    async fn recover(&mut self, mut reason: Error) -> Result<(), Error> {
+        let Some(reader) = &mut self.reader else {
+            return self.reconnect().await;
+        };
+        reader.connection_lost();
+        loop {
+            let delay = self
+                .reader
+                .as_mut()
+                .and_then(|reader| reader.next_reconnect_delay(&reason));
+            let Some(delay) = delay else {
+                return Err(reason);
+            };
+            self.client.executor.delay(delay).await;
+            match self.reconnect().await {
+                Ok(()) => break,
+                Err(error) => reason = error,
+            }
+        }
+        let gap = ConsumerError::Reconnected(Box::new(reason));
+        self.tx
+            .send(Err(gap.into()))
+            .await
+            .map_err(|_| ConsumerError::Closed.into())
+    }
+
+    /// Penguin patch: the last thing a Reader's engine does, so a stream that ends says
+    /// why. A `Consumer` ends silently, as upstream.
+    pub(crate) async fn report_reader_end(&mut self, result: Result<(), Error>) {
+        if let (Some(_), Err(reason)) = (&self.reader, result) {
+            let end = ConsumerError::Terminated(Box::new(reason));
+            if self.tx.send(Err(end.into())).await.is_err() {
+                debug!("the reader stopped after its caller went away");
+            }
+        }
     }
 
     #[cfg_attr(feature = "telemetry", tracing::instrument(skip_all))]
@@ -636,6 +755,7 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
         }
         // should have logged "rx terminated" by now
 
+        let ingress = self.reader.as_mut().map(ReaderPath::start_subscription);
         let broker_address = self.client.lookup_topic(&self.topic).await?;
 
         let messages = retry_subscribe_consumer(
@@ -649,6 +769,7 @@ impl<Exe: Executor> ConsumerEngine<Exe> {
             &self.name,
             &self.options,
             self.batch_size,
+            ingress,
         )
         .await?;
 

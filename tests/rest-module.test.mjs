@@ -92,7 +92,6 @@ test("REST FE module — files exist with expected exports", async () => {
 
   await loadSource("../src/components/rest/RestSidebar.tsx");
   await loadSource("../src/components/rest/RestCollectionsTree.tsx");
-  await loadSource("../src/components/rest/RestWorkspaceTabs.tsx");
   await loadSource("../src/components/rest/RestRequestEditor.tsx");
 
   // Sidebar must have inline CRUD for projects + envs (DEC #185 + user feedback 10A.8).
@@ -106,7 +105,7 @@ test("REST FE module — files exist with expected exports", async () => {
 });
 
 test("RestRequestEditor uses client-module-style section layout (Headers + Body)", async () => {
-  // Simplified layout — matching gRPC client RequestPanel.
+  // Simplified layout — matching the Client's request panel.
   // Sections: Headers (compact table) + Body (JsonEditor, JSON only).
   const editor = await loadSource("../src/components/rest/RestRequestEditor.tsx");
   assert.match(editor, /Headers/);
@@ -151,24 +150,6 @@ test("RestRequestEditor — request/response split is fixed 50/50, NOT draggable
   assert.ok(rightPane, "right pane (w-1/2 + bg-card/10) not found");
 });
 
-test("RestWorkspaceTabs supports multi-tab open/close", async () => {
-  const tabs = await loadSource("../src/components/rest/RestWorkspaceTabs.tsx");
-  assert.match(tabs, /export function RestWorkspaceTabs/);
-  // Prop signature — locks the callback shapes and active-id type so a
-  // refactor that drops the id arg (or makes active a different
-  // identifier) fails this test.
-  assert.match(tabs, /onClose:\s*\(id:\s*string\)\s*=>\s*void/);
-  assert.match(tabs, /onSelect:\s*\(id:\s*string\)\s*=>\s*void/);
-  assert.match(tabs, /activeTabId:\s*string\s*\|\s*null/);
-  // Wiring — onSelect fires from the tab body click, onClose fires
-  // from a separate inner element (with stopPropagation so it doesn't
-  // also trigger select). Catches accidental removal of the X.
-  assert.match(tabs, /onClick=\{\(\) => onSelect\(tab\.id\)\}/);
-  assert.match(tabs, /e\.stopPropagation\(\)/);
-  assert.match(tabs, /onClose\(tab\.id\)/);
-  assert.match(tabs, /title="Close tab"/);
-});
-
 test("REST FE — RestRequestEditor wires Send button to Tauri command", async () => {
   const editor = await loadSource("../src/components/rest/RestRequestEditor.tsx");
   assert.match(editor, /invoke<RestResponse>\("rest_send_request"/);
@@ -177,40 +158,22 @@ test("REST FE — RestRequestEditor wires Send button to Tauri command", async (
   assert.match(editor, /Sending/);
 });
 
-test("MainSidebar — REST open to all users (requires: \"none\")", async () => {
-  const sidebar = await loadSource("../src/components/layout/MainSidebar.tsx");
-  // MainModule type union still includes "rest".
-  assert.match(sidebar, /"client"\s*\|\s*"rest"\s*\|\s*"vault"\s*\|\s*"docs"/);
-  // Item entry: REST now requires: "none" (open to all).
-  // source: { kind: "rest", ... requires: "none" }
-  assert.match(sidebar, /kind:\s*"rest"[\s\S]*?requires:\s*"none"/);
-  // REST nav renders a mascot image tile (not a lucide Globe icon).
-  assert.match(sidebar, /kind:\s*"rest",[\s\S]*?img:\s*"\/nav\/rest\.png"/);
-  // Anti-regression: REST's own requires field must NOT be token or super-admin.
-  // Match the full REST entry without crossing to the next kind: line.
-  assert.doesNotMatch(sidebar, /kind:\s*"rest",[^}]*?requires:\s*"token"/);
-  assert.doesNotMatch(sidebar, /kind:\s*"rest",[^}]*?requires:\s*"super-admin"/);
+test("Modules (src/workbench/shell/modules.ts) — REST is on the rail for everyone, with its mascot tile", async () => {
+  const modules = await loadSource("../src/workbench/shell/modules.ts");
+  assert.match(modules, /export type MainModule = 'client' \| 'broker' \| 'rest' \| 'vault' \| 'settings'/);
+  assert.match(modules, /RAIL_ORDER[^=]*= \['client', 'broker', 'rest', 'vault'\]/);
+  // No gate tiers at all any more (Dev Mode is gone).
+  assert.doesNotMatch(modules, /requires:|super-admin|token/);
+  // REST's rail tile is the theme's mascot image (the old rail's look), not a lucide icon.
+  const shell = await loadSource("../src/workbench/shell/PenguinWorkbench.tsx");
+  assert.match(shell, /base=\{`\/nav\/\$\{module\}\.png`\}/);
 });
 
-test("App.tsx — REST module routed + open to all users (no token required)", async () => {
+test("App.tsx — REST module routed for everyone (no token required)", async () => {
   const app = await loadSource("../src/App.tsx");
-  // restOpen state.
-  assert.match(app, /\[restOpen,\s*setRestOpen\]/);
-  // canAccessRest is now always true — REST open to everyone.
-  assert.match(app, /canAccessRest\s*=\s*true/);
-  // Routed RestPage.
-  assert.match(app, /restOpen\s*\?\s*\(\s*<RestPage/);
-  // Active module enum includes "rest".
-  assert.match(app, /restOpen[\s\S]*?\?\s*"rest"/);
-});
-
-test("MainSidebar props — REST open to all, Docs still super-admin", async () => {
-  // REST is now open to all (requires: "none"). isSuperAdmin still gates Docs.
-  // (The Database + Browser modules were removed, so the gate collapsed to
-  // canAccessDocs alone.)
-  const app = await loadSource("../src/App.tsx");
-  assert.match(app, /hasValidToken=\{canAccessVault\}/);
-  assert.match(app, /isSuperAdmin=\{canAccessDocs\}/);
+  assert.match(app, /useState<MainModule>\(loadInitialActiveModule\)/);
+  assert.match(app, /<LegacyModule module=\{activeModule\}>\s*<RestPage onClose=\{selectApiClient\} \/>/);
+  assert.doesNotMatch(app, /canAccess|hasValidToken|isSuperAdmin/);
 });
 
 test("REST module — context-aware keyboard shortcuts wired (shortcut audit fix)", async () => {
@@ -231,7 +194,8 @@ test("REST module — context-aware keyboard shortcuts wired (shortcut audit fix
   //    Cmd+S / Cmd+F on activeModule and dispatches REST_* events for rest.
   const app = await loadSource("../src/App.tsx");
   assert.match(app, /const isRest = activeModule === "rest"/);
-  assert.match(app, /const isClient = activeModule === "client"/);
+  // The Client workbench handles its own shortcuts: App's dispatcher steps aside while it shows.
+  assert.match(app, /if \(activeModule === "client"\) return;/);
   assert.match(app, /REST_NEW_REQUEST_EVENT/);
   assert.match(app, /REST_CLOSE_TAB_EVENT/);
   assert.match(app, /REST_SEND_REQUEST_EVENT/);
@@ -262,21 +226,27 @@ test("REST module — context-aware keyboard shortcuts wired (shortcut audit fix
   assert.match(sidebar, /searchInputRef\?:/);
   assert.match(sidebar, /ref=\{props\.searchInputRef\}/);
 
-  // 6. Cheat sheet is module-aware — REST users see REST shortcuts, not gRPC.
+  // 6. Cheat sheet is module-aware — REST users see REST shortcuts, and no Client key is listed (the Client's
+  //    page has its own sheet, clientShortcuts.ts).
   const cheat = await loadSource("../src/components/shortcuts/ShortcutCheatSheet.tsx");
   assert.match(cheat, /REST_SHORTCUTS/);
-  assert.match(cheat, /CLIENT_SHORTCUTS/);
+  assert.doesNotMatch(cheat, /CLIENT_SHORTCUTS|gRPC/);
   assert.match(cheat, /activeModule\?: MainModule/);
 });
 
 test("REST storage — keys mirror Pengvi persistence-keys naming convention", async () => {
   const storage = await loadSource("../src/components/rest/rest-storage.ts");
-  // Keys use "penguin-rest-*" namespace.
-  assert.match(storage, /"penguin-rest-projects"/);
-  assert.match(storage, /"penguin-rest-environments"/);
-  assert.match(storage, /"penguin-rest-collections"/);
-  assert.match(storage, /"penguin-rest-requests"/);
-  assert.match(storage, /"penguin-rest-env-vars"/);
+  // The items moved to the Rust store (rest_store); the "penguin-rest-*" app_kv lists it copies from on first run
+  // are named there, every one of them, history included.
+  const store = await loadSource("../src-tauri/src/rest_store/mod.rs");
+  for (const key of ["projects", "environments", "collections", "requests", "env-vars", "history"]) {
+    assert.match(store, new RegExp(`"penguin-rest-${key}"`));
+  }
+  assert.match(store, /fn migrate\(/);
+  assert.match(store, /write_backup/);
+  // The page writes through the store, never to those app_kv keys again.
+  assert.doesNotMatch(storage, /"penguin-rest-(projects|environments|collections|requests|env-vars)"/);
+  assert.match(storage, /storeSave\(kind, items\)/);
   // Migration version key (DEC #198).
   assert.match(storage, /"penguin-rest-migration-version"/);
 });
@@ -294,76 +264,53 @@ test("rest-events.ts — exact event string constants (silent-break guard)", asy
   assert.match(events, /export const REST_FOCUS_URL_EVENT\s*=\s*"penguin:rest-focus-url"/);
 });
 
-test("App.tsx — shortcut cases branch by module (isClient vs isRest)", async () => {
+test("App.tsx — shortcut cases branch by module (the Client workbench owns its own; REST dispatches events)", async () => {
   // Locks the per-case module branching so removing a guard surfaces in CI
-  // instead of as a silent UX regression (e.g. Cmd+F opening gRPC search in
-  // REST mode, Cmd+R reloading the webview, Cmd+S installing a gRPC pkg).
+  // instead of as a silent UX regression. The Client is the workbench's own
+  // page (src/workbench/client): App's dispatcher returns before the switch
+  // while it shows, so no Client shortcut fires twice.
   const app = await loadSource("../src/App.tsx");
-  // Cmd+F: gRPC opens CommandSearch; REST dispatches focus-search event.
-  assert.match(
-    app,
-    /case "f":[\s\S]{0,400}?if \(isClient\)[\s\S]{0,200}?setSearchOpen[\s\S]{0,200}?else if \(isRest\)[\s\S]{0,200}?REST_FOCUS_SEARCH_EVENT/,
-  );
-  // Cmd+N: gRPC opens NewRequestDialog; REST dispatches new-request event.
-  assert.match(
-    app,
-    /case "n":[\s\S]{0,400}?if \(isClient\)[\s\S]{0,200}?setNewRequestOpen\(true\)[\s\S]{0,200}?else if \(isRest\)[\s\S]{0,200}?REST_NEW_REQUEST_EVENT/,
-  );
+  const handler = app.slice(app.indexOf("const onKeyDown = (e: KeyboardEvent) => {"), app.indexOf('document.addEventListener("keydown", onKeyDown);'));
+  assert.match(handler, /if \(activeModule === "client"\) return;[\s\S]*switch \(e\.key\.toLowerCase\(\)\)/);
+  // ⌘, (Settings) is the one key that answers in the Client too: it comes before the Client's return.
+  assert.match(handler, /if \(e\.key === ","\) \{[\s\S]*?openSettingsPage\(\);[\s\S]*?if \(activeModule === "client"\) return;/);
+  // None of the old Client's actions are dispatched from here any more.
+  for (const gone of ["setSearchOpen", "setNewRequestOpen", "setHistoryOpen", "setSavedOpen", "setDocOpen", "setProtoViewerOpen", "handleCycleProtocol", "setInstallerOpen", "penguin:send-request", "penguin:save-request", "isClient"]) {
+    assert.doesNotMatch(handler, new RegExp(gone), gone);
+  }
+  // Cmd+F: REST dispatches focus-search event.
+  assert.match(handler, /case "f":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_FOCUS_SEARCH_EVENT/);
+  // Cmd+N: REST dispatches new-request event.
+  assert.match(handler, /case "n":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_NEW_REQUEST_EVENT/);
   // Cmd+W: REST dispatches close-tab event inside the isRest branch.
-  assert.match(
-    app,
-    /case "w":[\s\S]{0,500}?else if \(isRest\)[\s\S]{0,200}?REST_CLOSE_TAB_EVENT/,
-  );
-  // Cmd+R: REST/Vault/Docs all guard with !isClient + preventDefault to stop
-  // the Tauri webview from reloading and destroying unsaved state.
-  assert.match(
-    app,
-    /case "r":[\s\S]{0,300}?if \(!isClient\)[\s\S]{0,200}?e\.preventDefault\(\)[\s\S]{0,100}?break;/,
-  );
-  // Cmd+S: REST dispatches save-request rather than opening gRPC pkg install.
-  assert.match(
-    app,
-    /case "s":[\s\S]{0,400}?if \(isRest\)[\s\S]{0,200}?REST_SAVE_REQUEST_EVENT/,
-  );
-  // Cmd+Enter: REST dispatches send-request specifically inside isRest branch.
-  assert.match(
-    app,
-    /case "enter":[\s\S]{0,500}?else if \(isRest\)[\s\S]{0,200}?REST_SEND_REQUEST_EVENT/,
-  );
+  assert.match(handler, /case "w":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_CLOSE_TAB_EVENT/);
+  // Cmd+R: everywhere but the Client, preventDefault stops the Tauri webview
+  // from reloading and destroying unsaved state.
+  assert.match(handler, /case "r":[\s\S]{0,200}?e\.preventDefault\(\)[\s\S]{0,100}?break;/);
+  // Cmd+S: REST dispatches save-request.
+  assert.match(handler, /case "s":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_SAVE_REQUEST_EVENT/);
+  // Cmd+Enter: REST dispatches send-request inside the isRest branch.
+  assert.match(handler, /case "enter":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_SEND_REQUEST_EVENT/);
   // Cmd+L: REST-only shortcut, dispatches focus-url inside isRest branch.
-  assert.match(
-    app,
-    /case "l":[\s\S]{0,300}?if \(isRest\)[\s\S]{0,200}?REST_FOCUS_URL_EVENT/,
-  );
+  assert.match(handler, /case "l":[\s\S]{0,300}?if \(isRest\)[\s\S]{0,200}?REST_FOCUS_URL_EVENT/);
   // Cmd+T: REST-only alias of Cmd+N, guarded by isRest.
-  assert.match(
-    app,
-    /case "t":[\s\S]{0,300}?if \(isRest\)[\s\S]{0,200}?REST_NEW_REQUEST_EVENT/,
-  );
+  assert.match(handler, /case "t":[\s\S]{0,300}?if \(isRest\)[\s\S]{0,200}?REST_NEW_REQUEST_EVENT/);
 });
 
-test("App.tsx — gRPC-only shortcuts are gated by isClient", async () => {
-  // Cmd+E/H/O/D/P all open gRPC client UI and must not fire in REST/Vault/Docs.
+test("App.tsx — the old Client's shortcuts (E/O/D/P) are not dispatched from App any more", async () => {
+  // ⌘E/O/D/P were the old gRPC client's; the Client workbench answers them itself.
   const app = await loadSource("../src/App.tsx");
-  assert.match(app, /case "e":[\s\S]{0,200}?if \(isClient\)/);
-  assert.match(app, /case "h":[\s\S]{0,200}?if \(isClient\)/);
-  assert.match(app, /case "o":[\s\S]{0,200}?if \(isClient\)/);
-  assert.match(app, /case "d":[\s\S]{0,200}?if \(isClient\)/);
-  assert.match(app, /case "p":[\s\S]{0,200}?if \(isClient\)/);
+  const handler = app.slice(app.indexOf("const onKeyDown = (e: KeyboardEvent) => {"), app.indexOf('document.addEventListener("keydown", onKeyDown);'));
+  for (const key of ["e", "o", "d", "p"]) assert.doesNotMatch(handler, new RegExp(`case "${key}":`), key);
 });
 
 test("App.tsx — keydown useEffect deps include activeModule", async () => {
-  // If activeModule is missing from deps, isRest/isClient never re-evaluate
-  // after module switching and shortcuts fire for the wrong module.
-  // Asserts each dep INDIVIDUALLY — React treats dep arrays as an
-  // unordered set, so locking the exact order is brittle.
+  // If activeModule is missing from deps, isRest never re-evaluates after
+  // module switching and shortcuts fire for the wrong module.
   const app = await loadSource("../src/App.tsx");
-  const depsMatch = app.match(/\},\s*\[([^\]]+)\]\);\s*\/\/[^\n]*keydown|\},\s*\[([^\]]*activeModule[^\]]*)\]\);/);
+  const depsMatch = app.match(/\},\s*\[([^\]]*activeModule[^\]]*)\]\);/);
   assert.ok(depsMatch, "keydown useEffect dep array must include activeModule");
-  const deps = (depsMatch[1] ?? depsMatch[2]) || "";
-  assert.match(deps, /\bactiveModule\b/);
-  assert.match(deps, /\bactiveTab\b/);
-  assert.match(deps, /\bupdateActiveTab\b/);
+  assert.match(depsMatch[1], /\bactiveModule\b/);
 });
 
 test("App.tsx — renders ShortcutCheatSheet with activeModule prop", async () => {
@@ -392,7 +339,9 @@ test("RestRequestEditor — refs (url, request) + Save UX flash feedback", async
   // handleSend must read from the ref, not closure `request`.
   assert.match(editor, /const req = requestRef\.current/);
   // Save button visually toggles to "Saved" for 1200ms after Cmd+S.
-  assert.match(editor, /savedFlash \? "Saved" : "Save"/);
+  assert.match(editor, /savedFlash \? rs\("editor\.saved"\) : rs\("editor\.save"\)/);
+  const enCatalog = await loadSource("../src/workbench/lib/i18n/en.ts");
+  assert.match(enCatalog, /"rest\.editor\.saved": "Saved"/);
   assert.match(editor, /setTimeout\([^,]+,\s*1200\)/);
 });
 
@@ -425,14 +374,17 @@ test("RestSidebar — InlineEditRow trims + truthy-checks before committing new 
   assert.match(sidebar, /if \(name\.trim\(\)\)\s*props\.onNewProject\(name\.trim\(\)\)/);
 });
 
-test("ShortcutCheatSheet — module-aware sections (UNIVERSAL + REST + CLIENT)", async () => {
+test("ShortcutCheatSheet — module-aware sections (UNIVERSAL + REST; no Client keys)", async () => {
   const cheat = await loadSource("../src/components/shortcuts/ShortcutCheatSheet.tsx");
   // MainModule type import locks the activeModule prop contract.
   assert.match(cheat, /import type \{[^}]*MainModule[^}]*\}/);
-  // Three typed arrays must exist so the cheat sheet can compose its sections.
+  // The typed arrays the cheat sheet composes its sections from. The old Client's keys are gone: they do
+  // nothing now, and the Client shows its own sheet.
   assert.match(cheat, /const UNIVERSAL:\s*ShortcutCategory\[\]/);
   assert.match(cheat, /const REST_SHORTCUTS:\s*ShortcutCategory\[\]/);
-  assert.match(cheat, /const CLIENT_SHORTCUTS:\s*ShortcutCategory\[\]/);
+  assert.doesNotMatch(cheat, /CLIENT_SHORTCUTS/);
+  // Any other module shows the Universal block only.
+  assert.match(cheat, /default:[\s\S]{0,120}?return \[\];/);
   // moduleSections switch routes "rest" → REST_SHORTCUTS (otherwise REST falls
   // through to gRPC defaults).
   assert.match(cheat, /case "rest":[\s\S]{0,200}?return REST_SHORTCUTS/);
@@ -474,7 +426,8 @@ test("RestNewRequestDialog — inline project create (no sidebar trip required)"
   // The dead-end "Select or create a project in the sidebar first." text is
   // gone; replaced by the inline "Project name" input + Create button.
   assert.doesNotMatch(dialog, /Select or create a project in the sidebar first/);
-  assert.match(dialog, /You don&apos;t have any projects yet/);
+  assert.match(dialog, /rs\("new_req\.no_projects"\)/);
+  assert.match(await loadSource("../src/workbench/lib/i18n/en.ts"), /"rest\.new_req\.no_projects": "You don't have any projects yet/);
 
   // RestPage must supply the callback that flips selectedProjectId so the
   // dialog can re-render with hasProject=true and cascade into collection-create.
@@ -505,11 +458,12 @@ test("RestNewRequestDialog — 7-verb method grid, prop contract, and capture-ph
 
   // 3. Inline "+ New collection..." entry — sentinel value in the picker.
   assert.match(dialog, /CREATE_SENTINEL\s*=\s*"__create__"/);
-  assert.match(dialog, /\+ New collection\.\.\./);
+  assert.match(dialog, /rs\("common\.new_collection_option"\)/);
+  assert.match(await loadSource("../src/workbench/lib/i18n/en.ts"), /"rest\.common\.new_collection_option": "\+ New collection\.\.\."/);
 
   // 4. Empty-project state now offers inline project-create instead of a
   //    dead-end hint (per user feedback "I cannot direct create here??").
-  assert.match(dialog, /You don&apos;t have any projects yet/);
+  assert.match(dialog, /rs\("new_req\.no_projects"\)/);
 
   // 5. Escape handler uses capture-phase + stopPropagation so it doesn't bubble
   //    up to RestPage's outer Escape (which would close the whole REST module).
@@ -561,10 +515,11 @@ test("RestAuthorizationPanel — 4 auth modes wired with secret-handle storage (
   const panel = await loadSource("../src/components/rest/RestAuthorizationPanel.tsx");
   assert.match(panel, /export function RestAuthorizationPanel\(/);
 
-  // All 4 auth modes listed in the picker.
+  // All 4 auth modes listed in the picker (labels from the catalogs, rest.auth.mode.*).
   for (const mode of ["none", "bearer", "basic", "api-key"]) {
-    assert.match(panel, new RegExp(`value:\\s*"${mode}"`));
+    assert.match(panel, new RegExp(`const MODES: AuthMode\\[\\] = \\[[^\\]]*"${mode}"`));
   }
+  assert.match(panel, /options=\{MODES\.map\(/);
 
   // Mode-specific subforms exist.
   assert.match(panel, /function BearerForm\(/);
@@ -708,7 +663,7 @@ test("RestRequestEditor — Cancel button + Esc abort + Copy curl wiring", async
   assert.match(editor, /bumpRestSendVersion\(request\.id\)/);
 
   // Cancel button replaces Send while in-flight.
-  assert.match(editor, /sending \?[\s\S]{0,500}?onClick=\{handleCancel\}[\s\S]{0,200}?Cancel/);
+  assert.match(editor, /sending \?[\s\S]{0,500}?onClick=\{handleCancel\}[\s\S]{0,200}?rs\("common\.cancel"\)/);
 
   // Esc when sending → cancel (capture-phase + stopPropagation so
   // RestPage's outer Esc — which closes the whole module — doesn't
@@ -818,9 +773,11 @@ test("rest-history — append/load/clear contract + 200-entry cap (Phase 10C)", 
   assert.match(src, /export function appendHistory\(/);
   assert.match(src, /export function loadHistory\(\)/);
   assert.match(src, /export function clearHistory\(\)/);
-  // Cap at 200 — trim from the end so oldest fall off.
+  // Cap: the size chosen in Settings (100/200/500/1000), else 200 — trim from the end so oldest fall off.
   assert.match(src, /MAX_ENTRIES = 200/);
-  assert.match(src, /\.slice\(0, MAX_ENTRIES\)/);
+  assert.match(src, /REST_HISTORY_SIZES = \[100, 200, 500, 1000\] as const/);
+  assert.match(src, /includes\(chosen\) \? chosen : MAX_ENTRIES/);
+  assert.match(src, /\.slice\(0, restHistoryMax\(\)\)/);
   // Snapshot must carry the auth field (handles only — no plaintext).
   assert.match(src, /auth\?\: RestAuth/);
 });
@@ -837,11 +794,11 @@ test("RestHistoryPanel — modal with replay + clear + capture-phase Esc (Phase 
   assert.match(panel, /e\.stopPropagation/);
 });
 
-test("App.tsx — ⌘+H module-aware (REST opens history modal, gRPC opens history panel)", async () => {
+test("App.tsx — ⌘+H module-aware (REST opens its history modal)", async () => {
   const app = await loadSource("../src/App.tsx");
   assert.match(
     app,
-    /case "h":[\s\S]{0,400}?if \(isClient\)[\s\S]{0,200}?setHistoryOpen[\s\S]{0,200}?else if \(isRest\)[\s\S]{0,200}?REST_OPEN_HISTORY_EVENT/,
+    /case "h":[\s\S]{0,200}?if \(isRest\)[\s\S]{0,200}?REST_OPEN_HISTORY_EVENT/,
   );
   // Event const added.
   const events = await loadSource("../src/lib/rest-events.ts");
@@ -870,24 +827,7 @@ test("commands.rs — Set-Cookie auto-parse + collection-scoped persistence (Pha
   assert.match(cmds, /strip_prefix\("domain="\)/);
 });
 
-test("RestCookiesPanel — list/clear/add/delete UI backed by rest-keychain helpers", async () => {
-  const panel = await loadSource("../src/components/rest/RestCookiesPanel.tsx");
-  assert.match(panel, /export function RestCookiesPanel\(/);
-  // Imports include the new saveCookie + deleteCookie helpers (Phase 10D
-  // manual cookie CRUD).
-  assert.match(panel, /import \{[\s\S]{0,200}?clearCookies[\s\S]{0,200}?\} from "\.\/rest-keychain"/);
-  assert.match(panel, /\bsaveCookie\b/);
-  assert.match(panel, /\bdeleteCookie\b/);
-  // UI affordances: Add row + Refresh button + Clear all + per-row delete.
-  assert.match(panel, /onClick=\{\(\) => setAddingDraft\(/);
-  assert.match(panel, /Refresh/);
-  assert.match(panel, /Clear all/);
-  assert.match(panel, /handleDelete/);
-  assert.match(panel, /No cookies yet/);
-  // Expiry parser supports relative offsets + ISO date + never/session.
-  assert.match(panel, /function parseExpiry\(/);
-  assert.match(panel, /never \| 1d \| 2026-12-31/);
-
+test("REST cookie commands — save and delete are registered and keyed per collection", async () => {
   // Rust commands registered.
   const lib = await loadSource("../src-tauri/src/lib.rs");
   assert.match(lib, /rest::commands::rest_save_cookie/);
@@ -903,9 +843,8 @@ test("RestCookiesPanel — list/clear/add/delete UI backed by rest-keychain help
   assert.match(store, /pub fn delete_cookie\(/);
   assert.match(store, /synthetic_id = format!\("\{\}::\{\}::\{\}", collection_id, domain, name\)/);
 
-  // Editor no longer mounts Cookies panel (simplified layout — Headers + Body only).
-  const editor = await loadSource("../src/components/rest/RestRequestEditor.tsx");
-  assert.doesNotMatch(editor, /RestCookiesPanel/);
+  // The old cookies panel is gone (simplified layout — Headers + Body only).
+  await assert.rejects(loadSource("../src/components/rest/RestCookiesPanel.tsx"));
 });
 
 test("jsonpath-mini — supports $.x / [n] / [-n] / [*] for back-compat consumers", async () => {
@@ -930,7 +869,7 @@ test("jsonpath-mini — supports $.x / [n] / [-n] / [*] for back-compat consumer
   assert.doesNotMatch(editor, /jsonPathUsesWildcard/);
   // Truncation cap stays (large response bodies still get clipped).
   assert.match(editor, /RESPONSE_DISPLAY_CAP/);
-  assert.match(editor, /Show full/);
+  assert.match(editor, /rs\("editor\.show_full"\)/);
 });
 
 test("rest-curl-builder — Copy fetch button + buildFetchSnippet helper removed (post-Phase-10D cleanup)", async () => {
@@ -977,7 +916,8 @@ test("Phase 10D review fixes — must-fix invariants locked (post-adversarial-re
   assert.match(page, /handleIdForAuth/);
   assert.match(page, /stripAuthHandle/);
   assert.match(page, /resolveSecretMasked\(\{ id: handleId \}\)/);
-  assert.match(page, /Stored credentials for this request are no longer/);
+  assert.match(page, /rs\("page\.replay_credentials_gone"\)/);
+  assert.match(await loadSource("../src/workbench/lib/i18n/en.ts"), /"rest\.page\.replay_credentials_gone": "Stored credentials for this request are no longer/);
 
   // Import button was removed from the header per user request; the
   // cURL import flow itself is still reachable via the ⌘+Shift+I
@@ -1038,10 +978,10 @@ test("RestCurlImportDialog — module-aware ⌘+Shift+I opens REST-shaped curl i
   assert.match(events, /export const REST_OPEN_CURL_IMPORT_EVENT/);
 
   const app = await loadSource("../src/App.tsx");
-  // ⌘+Shift+I in REST → dispatch event, else open the legacy gRPC dialog.
+  // ⌘+Shift+I in REST → dispatch event (the Client workbench has its own cURL import).
   assert.match(
     app,
-    /case "i":[\s\S]{0,300}?if \(e\.shiftKey\)[\s\S]{0,200}?if \(isRest\)[\s\S]{0,100}?REST_OPEN_CURL_IMPORT_EVENT[\s\S]{0,200}?else setCurlImportOpen/,
+    /case "i":[\s\S]{0,300}?if \(e\.shiftKey\)[\s\S]{0,200}?if \(isRest\)[\s\S]{0,100}?REST_OPEN_CURL_IMPORT_EVENT/,
   );
 
   const page = await loadSource("../src/components/rest/RestPage.tsx");
@@ -1052,27 +992,32 @@ test("RestCurlImportDialog — module-aware ⌘+Shift+I opens REST-shaped curl i
   assert.match(page, /handleImportFromCurl/);
 });
 
-test("keychain.rs — active_adapter defaults to the platform secure store", async () => {
-  // Phase A follows the product specification: desktop credentials must use
-  // the system secure credential store. A development build may prompt for
-  // access, but avoiding that prompt must never reintroduce plaintext SQLite
-  // storage.
+test("keychain.rs — the app's credentials are kept in Penguin's own store; the platform keychain stays for the AI-permission key", async () => {
+  // The owner's decision of 2026-11-24 ("直接放在sqlite，我决定的我approve的"): credentials are kept in Penguin's own
+  // SQLite store on this machine (src-tauri/src/secret_store.rs), and shown in full on the owner's pages. The one
+  // thing that stays in the platform keychain is the key that seals the AI permission table.
   const src = await loadSource("../src-tauri/src/rest/keychain.rs");
 
+  // The platform keychain adapter is still there (the AI-permission key uses it, and the one-time move reads it).
   assert.match(src, /pub struct SystemKeychain;/);
   assert.match(src, /impl KeychainAdapter for SystemKeychain/);
   assert.match(src, /keyring::Entry::new\(/);
 
-  // active_adapter() defaults to SystemKeychain.
-  assert.match(
-    src,
-    /pub fn active_adapter\(\)[\s\S]{0,300}?Box::new\(SystemKeychain::new\(\)\)/,
-  );
+  // active_adapter() is the app's own store in the product build (test builds use the in-memory mock).
+  assert.match(src, /#\[cfg\(not\(test\)\)\]\s*fn default_adapter\(\)[^{]*\{\s*Box::new\(crate::secret_store::SecretStore::product\(\)\)/);
+  assert.match(src, /#\[cfg\(test\)\]\s*fn default_adapter\(\)[^{]*\{\s*Box::new\(MockKeychain::new\(\)\)/);
+  assert.match(src, /pub fn active_adapter\(\)[\s\S]{0,200}?get_or_init\(default_adapter\)/);
 
-  // Anti-regression: no production SQLite implementation and no plaintext
-  // fallback for unsupported targets.
-  assert.doesNotMatch(src, /pub struct SqliteKeychain/);
-  assert.match(src, /plaintext fallback is disabled/);
+  // The store is one file of its own, readable by this user only.
+  const store = await loadSource("../src-tauri/src/secret_store.rs");
+  assert.match(store, /impl KeychainAdapter for SecretStore/);
+  assert.match(store, /secrets\.sqlite3/);
+  assert.match(store, /crate::db::(private_file|keep_private)/);
+
+  // The AI permission table's key does not move: it is read from the platform keychain directly.
+  const integrity = await loadSource("../src-tauri/src/ai_bridge/integrity.rs");
+  assert.match(integrity, /SystemKeychain::new\(\)/);
+  assert.doesNotMatch(integrity, /active_adapter\(\)/);
 
   // Cargo explicitly enables native backends for supported desktop targets.
   const cargo = await loadSource("../src-tauri/Cargo.toml");
@@ -1165,7 +1110,7 @@ test("REST URL bar — paste-curl auto-detect populates fields + promotes secret
   assert.match(editor, /text\.trim\(\)\.toLowerCase\(\)\.startsWith\("curl"\)/);
   assert.match(editor, /applyCurlToRequest\(text, request\.collectionId\)/);
   // Falls back to raw URL paste if parse fails — don't lose the user's text.
-  assert.match(editor, /Couldn't parse curl[\s\S]{0,400}?patch\(\{ url: text \}\)/);
+  assert.match(editor, /rs\("editor\.curl_not_read"\)[\s\S]{0,400}?patch\(\{ url: text \}\)/);
 
   // Helper exports the high-level wrapper + the secret-promotion path.
   assert.match(apply, /export async function applyCurlToRequest\(/);

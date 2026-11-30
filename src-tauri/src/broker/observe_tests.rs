@@ -1004,3 +1004,63 @@ fn create_requests_build_exact_put_paths_and_reject_get() {
         None
     );
 }
+
+#[test]
+fn message_reads_build_exact_gets_and_the_examine_query_is_held_to_its_one_form() {
+    let examine = AdminRequest::topic_examine_message(&topic(), false, 3).unwrap();
+    assert_eq!(
+        examine.path_and_query(),
+        "/admin/v2/persistent/public/default/orders/examinemessage?initialPosition=earliest&messagePosition=3"
+    );
+    assert_eq!(
+        AdminRequest::topic_examine_message(&topic(), true, 1).unwrap().path_and_query(),
+        "/admin/v2/persistent/public/default/orders/examinemessage?initialPosition=latest&messagePosition=1"
+    );
+    let entry = AdminRequest::topic_ledger_entry(&topic(), 118, 7).unwrap();
+    assert_eq!(
+        entry.path_and_query(),
+        "/admin/v2/persistent/public/default/orders/ledger/118/entry/7"
+    );
+    for request in [&examine, &entry] {
+        assert_eq!(
+            classify_request_target("GET", &request.path_and_query()),
+            Some(request.operation())
+        );
+        assert_eq!(request.operation().load_class(), TopicLoadClass::Loading);
+    }
+    let path = "/admin/v2/persistent/public/default/orders/examinemessage";
+    for query in [
+        "",
+        "initialPosition=earliest",
+        "initialPosition=middle&messagePosition=1",
+        "initialPosition=earliest&messagePosition=0",
+        "initialPosition=earliest&messagePosition=01",
+        "initialPosition=earliest&messagePosition=100001",
+        "messagePosition=1&initialPosition=earliest",
+        "initialPosition=earliest&messagePosition=1&x=1",
+    ] {
+        assert!(
+            validate_registered_request(
+                AdminOperationId::TopicExamineMessage,
+                AdminHttpMethod::Get,
+                path,
+                query
+            )
+            .is_err(),
+            "query {query:?} must be rejected"
+        );
+    }
+    assert!(AdminRequest::topic_examine_message(
+        &topic_named("public", "default", "np", false),
+        false,
+        1
+    )
+    .is_err());
+    assert_eq!(
+        classify_request_target(
+            "GET",
+            "/admin/v2/persistent/public/default/orders/ledger/x/entry/7"
+        ),
+        None
+    );
+}

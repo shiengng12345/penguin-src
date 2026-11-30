@@ -1,0 +1,2853 @@
+{
+  "_doc": "Shared golden cases: run by grafanaParity.test.ts (TypeScript, the Grafana page) and read.rs tests (Rust, the AI tools). Map keys that hold order (refIds, labels) are written sorted: Rust keeps JSON objects sorted.",
+  "cases": [
+    {
+      "name": "custom options with escaped comma and text : value",
+      "fn": "customOptions",
+      "args": [
+        "Primary, Secondary, Mongos : s-, A\\, B"
+      ],
+      "expected": [
+        {
+          "text": "Primary",
+          "value": "Primary"
+        },
+        {
+          "text": "Secondary",
+          "value": "Secondary"
+        },
+        {
+          "text": "Mongos",
+          "value": "s-"
+        },
+        {
+          "text": "A, B",
+          "value": "A, B"
+        }
+      ]
+    },
+    {
+      "name": "custom options: blanks dropped, spaces kept inside",
+      "fn": "customOptions",
+      "args": [
+        " , a b ,, c : d e ,"
+      ],
+      "expected": [
+        {
+          "text": "a b",
+          "value": "a b"
+        },
+        {
+          "text": "c",
+          "value": "d e"
+        }
+      ]
+    },
+    {
+      "name": "custom options: empty",
+      "fn": "customOptions",
+      "args": [
+        ""
+      ],
+      "expected": []
+    },
+    {
+      "name": "every kind of variable read from a dashboard",
+      "fn": "readVariables",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "name": "datasource",
+          "label": "Datasource",
+          "type": "datasource",
+          "query": "prometheus",
+          "datasourceUid": null,
+          "regex": "/^gateway-singapore/",
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [
+            "ds1"
+          ],
+          "options": []
+        },
+        {
+          "name": "env",
+          "label": "Env",
+          "type": "query",
+          "query": "label_values(info{product=~\"a|b\"},Env)",
+          "datasourceUid": "${datasource}",
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [
+            "PROD"
+          ],
+          "options": []
+        },
+        {
+          "name": "project",
+          "label": "project",
+          "type": "query",
+          "query": "label_values(info{Env=\"$env\"},Project)",
+          "datasourceUid": "${datasource}",
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [
+            "FPMS"
+          ],
+          "options": []
+        },
+        {
+          "name": "cluster",
+          "label": "cluster",
+          "type": "query",
+          "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)",
+          "datasourceUid": "${datasource}",
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": true,
+          "saved": [
+            "db-1"
+          ],
+          "options": []
+        },
+        {
+          "name": "role",
+          "label": "role",
+          "type": "custom",
+          "query": "Primary, Secondary, Mongos : s-, A\\, B",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": true,
+          "includeAll": true,
+          "allValue": null,
+          "hidden": false,
+          "saved": [
+            "$__all"
+          ],
+          "options": [
+            {
+              "text": "Primary",
+              "value": "Primary"
+            },
+            {
+              "text": "Secondary",
+              "value": "Secondary"
+            },
+            {
+              "text": "Mongos",
+              "value": "s-"
+            },
+            {
+              "text": "A, B",
+              "value": "A, B"
+            }
+          ]
+        },
+        {
+          "name": "any",
+          "label": "any",
+          "type": "custom",
+          "query": "x,y",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": false,
+          "includeAll": true,
+          "allValue": ".*",
+          "hidden": false,
+          "saved": [
+            "$__all"
+          ],
+          "options": [
+            {
+              "text": "x",
+              "value": "x"
+            },
+            {
+              "text": "y",
+              "value": "y"
+            }
+          ]
+        },
+        {
+          "name": "box",
+          "label": "box",
+          "type": "textbox",
+          "query": "hello",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [],
+          "options": [
+            {
+              "text": "hello",
+              "value": "hello"
+            }
+          ]
+        },
+        {
+          "name": "k",
+          "label": "k",
+          "type": "constant",
+          "query": "5",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [],
+          "options": [
+            {
+              "text": "5",
+              "value": "5"
+            }
+          ]
+        },
+        {
+          "name": "step",
+          "label": "step",
+          "type": "interval",
+          "query": "1m,5m,1h",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [
+            "5m"
+          ],
+          "options": [
+            {
+              "text": "1m",
+              "value": "1m"
+            },
+            {
+              "text": "5m",
+              "value": "5m"
+            },
+            {
+              "text": "1h",
+              "value": "1h"
+            }
+          ]
+        },
+        {
+          "name": "legacy",
+          "label": "legacy",
+          "type": "query",
+          "query": "label_values(job)",
+          "datasourceUid": "Prometheus",
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [],
+          "options": []
+        },
+        {
+          "name": "7",
+          "label": "7",
+          "type": "adhoc",
+          "query": "",
+          "datasourceUid": null,
+          "regex": null,
+          "multi": false,
+          "includeAll": false,
+          "allValue": null,
+          "hidden": false,
+          "saved": [],
+          "options": []
+        }
+      ]
+    },
+    {
+      "name": "no templating",
+      "fn": "readVariables",
+      "args": [
+        {}
+      ],
+      "expected": []
+    },
+    {
+      "name": "references: every form, Grafana's own aside, once each",
+      "fn": "references",
+      "args": [
+        "x{a=\"$a\", b=~\"${b:regex}\", c=\"[[c]]\", d=\"[[d:raw]]\"} [$__rate_interval] $a $__all ${__from}"
+      ],
+      "expected": [
+        "a",
+        "b",
+        "c",
+        "d"
+      ]
+    },
+    {
+      "name": "references: none",
+      "fn": "references",
+      "args": [
+        "up"
+      ],
+      "expected": []
+    },
+    {
+      "name": "resolve order: dependencies first",
+      "fn": "resolveOrder",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        }
+      ],
+      "expected": {
+        "order": [
+          "datasource",
+          "env",
+          "project",
+          "cluster",
+          "role",
+          "any",
+          "box",
+          "k",
+          "step",
+          "legacy",
+          "7"
+        ],
+        "cyclic": []
+      }
+    },
+    {
+      "name": "resolve order: a cycle is reported",
+      "fn": "resolveOrder",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "a",
+                "type": "query",
+                "query": "$b"
+              },
+              {
+                "name": "b",
+                "type": "query",
+                "query": "${a}"
+              },
+              {
+                "name": "c",
+                "type": "custom",
+                "query": "1"
+              }
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "order": [
+          "c"
+        ],
+        "cyclic": [
+          "a",
+          "b"
+        ]
+      }
+    },
+    {
+      "name": "label_values with a selector holding commas",
+      "fn": "parseLabelValues",
+      "args": [
+        "label_values(info{product=~\"a|b\", Env=\"$env\"},Project)"
+      ],
+      "expected": {
+        "match": "info{product=~\"a|b\", Env=\"$env\"}",
+        "label": "Project"
+      }
+    },
+    {
+      "name": "label_values of a label alone",
+      "fn": "parseLabelValues",
+      "args": [
+        "label_values(job)"
+      ],
+      "expected": {
+        "match": null,
+        "label": "job"
+      }
+    },
+    {
+      "name": "label_values with spaces and newline",
+      "fn": "parseLabelValues",
+      "args": [
+        "  label_values( up{a=\"1\"} ,\n instance ) "
+      ],
+      "expected": {
+        "match": "up{a=\"1\"}",
+        "label": "instance"
+      }
+    },
+    {
+      "name": "not label_values",
+      "fn": "parseLabelValues",
+      "args": [
+        "query_result(up)"
+      ],
+      "expected": null
+    },
+    {
+      "name": "label_values with a bad label",
+      "fn": "parseLabelValues",
+      "args": [
+        "label_values(up, 1bad)"
+      ],
+      "expected": null
+    },
+    {
+      "name": "regex anchored",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "gateway-singapore-prod",
+            "value": "gateway-singapore-prod"
+          },
+          {
+            "text": "gateway-us",
+            "value": "gateway-us"
+          },
+          {
+            "text": "arms",
+            "value": "arms"
+          }
+        ],
+        "/^gateway-singapore/"
+      ],
+      "expected": [
+        {
+          "text": "gateway-singapore-prod",
+          "value": "gateway-singapore-prod"
+        }
+      ]
+    },
+    {
+      "name": "regex named group text",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "gateway-singapore-prod",
+            "value": "gateway-singapore-prod"
+          },
+          {
+            "text": "gateway-us",
+            "value": "gateway-us"
+          },
+          {
+            "text": "arms",
+            "value": "arms"
+          }
+        ],
+        "/gateway-(?<text>\\w+)/"
+      ],
+      "expected": [
+        {
+          "text": "singapore",
+          "value": "singapore"
+        },
+        {
+          "text": "us",
+          "value": "us"
+        }
+      ]
+    },
+    {
+      "name": "regex named groups text and value",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "ns=a;id=1",
+            "value": "ns=a;id=1"
+          },
+          {
+            "text": "ns=b;id=2",
+            "value": "ns=b;id=2"
+          },
+          {
+            "text": "x",
+            "value": "x"
+          }
+        ],
+        "/ns=(?<text>\\w+);id=(?<value>\\d+)/"
+      ],
+      "expected": [
+        {
+          "text": "a",
+          "value": "1"
+        },
+        {
+          "text": "b",
+          "value": "2"
+        }
+      ]
+    },
+    {
+      "name": "regex first capture group",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "pod-abc-1",
+            "value": "pod-abc-1"
+          },
+          {
+            "text": "pod-def-2",
+            "value": "pod-def-2"
+          },
+          {
+            "text": "svc",
+            "value": "svc"
+          }
+        ],
+        "/pod-([a-z]+)-/"
+      ],
+      "expected": [
+        {
+          "text": "abc",
+          "value": "abc"
+        },
+        {
+          "text": "def",
+          "value": "def"
+        }
+      ]
+    },
+    {
+      "name": "regex case-insensitive flag",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "Gateway-A",
+            "value": "Gateway-A"
+          },
+          {
+            "text": "gateway-b",
+            "value": "gateway-b"
+          },
+          {
+            "text": "other",
+            "value": "other"
+          }
+        ],
+        "/^GATEWAY/i"
+      ],
+      "expected": [
+        {
+          "text": "Gateway-A",
+          "value": "Gateway-A"
+        },
+        {
+          "text": "gateway-b",
+          "value": "gateway-b"
+        }
+      ]
+    },
+    {
+      "name": "regex without slashes",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "alpha",
+            "value": "alpha"
+          },
+          {
+            "text": "beta",
+            "value": "beta"
+          }
+        ],
+        "^al"
+      ],
+      "expected": [
+        {
+          "text": "alpha",
+          "value": "alpha"
+        }
+      ]
+    },
+    {
+      "name": "bad regex keeps every option",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "a",
+            "value": "a"
+          },
+          {
+            "text": "b",
+            "value": "b"
+          },
+          {
+            "text": "c",
+            "value": "c"
+          }
+        ],
+        "/[bad/"
+      ],
+      "expected": [
+        {
+          "text": "a",
+          "value": "a"
+        },
+        {
+          "text": "b",
+          "value": "b"
+        },
+        {
+          "text": "c",
+          "value": "c"
+        }
+      ]
+    },
+    {
+      "name": "no regex keeps every option",
+      "fn": "applyRegex",
+      "args": [
+        [
+          {
+            "text": "a",
+            "value": "a"
+          },
+          {
+            "text": "b",
+            "value": "b"
+          }
+        ],
+        null
+      ],
+      "expected": [
+        {
+          "text": "a",
+          "value": "a"
+        },
+        {
+          "text": "b",
+          "value": "b"
+        }
+      ]
+    },
+    {
+      "name": "pick: saved value still an option",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        1,
+        [
+          {
+            "text": "UAT",
+            "value": "UAT"
+          },
+          {
+            "text": "PROD",
+            "value": "PROD"
+          }
+        ],
+        null
+      ],
+      "expected": [
+        "PROD"
+      ]
+    },
+    {
+      "name": "pick: saved value gone, first option",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        1,
+        [
+          {
+            "text": "DR",
+            "value": "DR"
+          }
+        ],
+        null
+      ],
+      "expected": [
+        "DR"
+      ]
+    },
+    {
+      "name": "pick: All stays All",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        4,
+        [
+          {
+            "text": "Primary",
+            "value": "Primary"
+          },
+          {
+            "text": "s-",
+            "value": "s-"
+          }
+        ],
+        null
+      ],
+      "expected": [
+        "$__all"
+      ]
+    },
+    {
+      "name": "pick: no options",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        1,
+        [],
+        null
+      ],
+      "expected": []
+    },
+    {
+      "name": "pick: chosen wins, multi keeps several",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        4,
+        [
+          {
+            "text": "Primary",
+            "value": "Primary"
+          },
+          {
+            "text": "s-",
+            "value": "s-"
+          },
+          {
+            "text": "Secondary",
+            "value": "Secondary"
+          }
+        ],
+        [
+          "s-",
+          "Secondary",
+          "gone"
+        ]
+      ],
+      "expected": [
+        "s-",
+        "Secondary"
+      ]
+    },
+    {
+      "name": "pick: single keeps the first known",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        1,
+        [
+          {
+            "text": "UAT",
+            "value": "UAT"
+          },
+          {
+            "text": "PROD",
+            "value": "PROD"
+          }
+        ],
+        [
+          "PROD",
+          "UAT"
+        ]
+      ],
+      "expected": [
+        "PROD"
+      ]
+    },
+    {
+      "name": "pick: textbox falls back to its query",
+      "fn": "pickValues",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        6,
+        [],
+        [
+          "nothing"
+        ]
+      ],
+      "expected": [
+        "hello"
+      ]
+    },
+    {
+      "name": "one value as is, All as an escaped alternation (PromQL double backslash)",
+      "fn": "interpolate",
+      "args": [
+        "m{env=\"$env\", role=~\"$role\"}[$__rate_interval]",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "m{env=\"PROD\", role=~\"(Primary|s-|a\\\\.b)\"}[$__rate_interval]"
+    },
+    {
+      "name": "All with allValue",
+      "fn": "interpolate",
+      "args": [
+        "x=~\"${any}\"",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "x=~\".*\""
+    },
+    {
+      "name": "formats pipe, text, brackets, unknown left",
+      "fn": "interpolate",
+      "args": [
+        "${role:pipe} ${role:text} [[env]] $unknown",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "Primary|s-|a.b Primary + Mongos + Dot PROD $unknown"
+    },
+    {
+      "name": "several values: regex alternation with escapes",
+      "fn": "interpolate",
+      "args": [
+        "a=~\"$two\" b=~\"${two:regex}\" c=\"${two:csv}\" d=\"${two:raw}\" e=\"${two:text}\"",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "a=~\"(x\\\\+y|c:d)\" b=~\"(x\\\\+y|c:d)\" c=\"x+y,c:d\" d=\"x+y,c:d\" e=\"X + c:d\""
+    },
+    {
+      "name": "regex format of one value",
+      "fn": "interpolate",
+      "args": [
+        "x=~\"${env:regex}\" y=~\"${any:regex}\"",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "x=~\"(PROD)\" y=~\"\""
+    },
+    {
+      "name": "no value",
+      "fn": "interpolate",
+      "args": [
+        "x=\"$none\" y=\"${none:pipe}\"",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "x=\"\" y=\"\""
+    },
+    {
+      "name": "Grafana's own variables left for the backend",
+      "fn": "interpolate",
+      "args": [
+        "rate(x[$__interval]) $__range ${__from:date}",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "rate(x[$__interval]) $__range ${__from:date}"
+    },
+    {
+      "name": "unknown format falls through",
+      "fn": "interpolate",
+      "args": [
+        "${env:json} ${two:queryparam}",
+        {
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "Dot",
+                "value": "a.b"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [],
+            "allValue": ".*"
+          },
+          "two": {
+            "values": [
+              "x+y",
+              "c:d"
+            ],
+            "options": [
+              {
+                "text": "X",
+                "value": "x+y"
+              }
+            ],
+            "allValue": null
+          },
+          "none": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "ds": {
+            "values": [
+              "prom-uid"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        }
+      ],
+      "expected": "PROD (x\\\\+y|c:d)"
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+/* 强制更新's gate (UpdateGate.tsx), drawn as the approved mock (update-gate-mock.html): the SASE / Lark sign-in gates'
+   family, sizes and motion B. Colours come from Penguin's palette (src/index.css) and the layered tokens
+   (components/page/layered.css); radii only from the radius tokens. */
+.pg-update-root { position: relative; height: 100vh; width: 100%; overflow: hidden; background: var(--color-background); color: var(--color-foreground); }
+.pg-update-app { min-height: 100vh; }
+
+.pg-update-gate {
+  /* Above every layer the app has (portaled menus sit at 105-200): nothing stays clickable over the gate. */
+  position: fixed; inset: 0; z-index: 1000; display: flex; padding: 16px; overflow: auto; color: var(--color-foreground);
+  background: color-mix(in oklab, var(--color-background) 85%, transparent);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  font-family: var(--font-sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+.pg-update-col { width: 560px; max-width: 100%; margin: auto; text-align: center; }
+.pg-update-mascot { position: relative; width: 150px; height: 150px; margin: 0 auto; }
+.pg-update-mascot img { display: block; width: 150px; height: 150px; object-fit: contain; }
+.pg-update-title { margin: 18px 0 0; font-size: 32px; line-height: 1.25; font-weight: 600; text-wrap: balance; }
+.pg-update-lead { margin: 10px 0 28px; font-size: 17px; line-height: 1.6; color: var(--color-muted-foreground); text-wrap: balance; }
+
+/* The card and its rows. */
+.pg-update-card { margin-bottom: 26px; padding: 4px 20px; text-align: left; font-size: 15px; background: var(--color-card); border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.pg-update-sec + .pg-update-sec, .pg-update-row + .pg-update-row { border-top: 1px solid var(--color-border); }
+.pg-update-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; }
+.pg-update-row-t small { display: block; margin-top: 2px; font-size: 14px; color: var(--color-muted-foreground); }
+.pg-update-row-r { margin-left: auto; flex: none; font-size: 14px; color: var(--color-muted-foreground); text-align: right; font-variant-numeric: tabular-nums; }
+.pg-update-dot { position: relative; width: 10px; height: 10px; flex: none; border-radius: var(--radius-round); }
+.pg-update-dot-ok { background: var(--color-success); }
+.pg-update-dot-run { background: var(--color-primary); }
+
+/* Versions: 现在 → 新版本. */
+.pg-update-vpair { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 14px; padding: 18px 0 16px; text-align: center; }
+.pg-update-vpair small { display: block; margin-bottom: 2px; font-size: 13px; color: var(--color-muted-foreground); }
+.pg-update-vpair b { font: 600 24px/1.2 var(--font-mono); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.pg-update-old b { color: var(--color-muted-foreground); font-weight: 500; }
+.pg-update-new b { color: var(--color-primary); }
+.pg-update-arrow { width: 34px; height: 34px; display: grid; place-items: center; border-radius: var(--radius-round); color: var(--color-primary); background: color-mix(in oklab, var(--color-primary) 16%, var(--color-card)); }
+.pg-update-arrow svg { width: 18px; height: 18px; }
+
+/* Release notes: three lines, then it scrolls. */
+.pg-update-notes { padding: 12px 0 14px; }
+.pg-update-notes h2 { margin: 0 0 6px; font-size: 13px; font-weight: 500; color: var(--color-muted-foreground); }
+.pg-update-notes ul { margin: 0; padding: 0 6px 0 0; list-style: none; max-height: calc(3 * 26px + 4px); overflow-y: auto; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent); mask-image: linear-gradient(#000 calc(100% - 18px), transparent); }
+.pg-update-notes ul:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.pg-update-notes li { position: relative; padding-left: 16px; line-height: 26px; font-size: 15px; overflow-wrap: anywhere; }
+.pg-update-notes li::before { content: ''; position: absolute; left: 2px; top: 11px; width: 5px; height: 5px; border-radius: var(--radius-round); background: color-mix(in oklab, var(--color-muted-foreground) 55%, transparent); }
+
+/* Download progress. */
+.pg-update-prog { padding: 18px 0 16px; }
+.pg-update-prog-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.pg-update-pct { font-size: 28px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pg-update-pct small { margin-left: 1px; font-size: 16px; font-weight: 500; color: var(--color-muted-foreground); }
+.pg-update-pct-sm { font-size: 22px; }
+.pg-update-mb { font-size: 14px; color: var(--color-muted-foreground); font-variant-numeric: tabular-nums; }
+.pg-update-track { position: relative; height: 8px; overflow: hidden; border-radius: var(--radius-round); background: var(--color-muted); }
+.pg-update-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: var(--radius-round); background: var(--color-primary); }
+.pg-update-track-indet i { width: 32%; left: 22%; background: linear-gradient(90deg, transparent, var(--color-primary) 30%, var(--color-primary) 70%, transparent); }
+
+/* Checking: a quiet spinner under the lead. */
+.pg-update-spin { width: 30px; height: 30px; margin: 4px auto 0; border-radius: var(--radius-round); border: 3px solid var(--color-muted); border-top-color: var(--color-primary); transform: rotate(40deg); }
+.pg-update-spin-sm { width: 18px; height: 18px; margin: 0; border-width: 2.5px; }
+
+/* The steps of a failure. */
+.pg-update-steps { display: grid; grid-template-columns: repeat(3, 1fr); padding: 18px 0 16px; }
+.pg-update-step { position: relative; display: grid; justify-items: center; gap: 8px; font-size: 14px; color: var(--color-muted-foreground); }
+.pg-update-step::before { content: ''; position: absolute; top: 13px; right: 50%; width: 100%; height: 2px; background: var(--color-border); }
+.pg-update-step:first-child::before { display: none; }
+.pg-update-step[data-state="ok"]::before, .pg-update-step[data-state="bad"]::before { background: var(--color-success); }
+.pg-update-step-c { position: relative; z-index: 1; width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-round); background: var(--color-card); border: 2px solid var(--color-border); color: var(--color-muted-foreground); }
+.pg-update-step-c svg { width: 15px; height: 15px; stroke-width: 3; }
+.pg-update-step[data-state="ok"] .pg-update-step-c { background: var(--color-success); border-color: var(--color-success); color: #fff; }
+.pg-update-step[data-state="bad"] .pg-update-step-c { background: var(--color-destructive); border-color: var(--color-destructive); color: #fff; }
+.pg-update-step[data-state="ok"], .pg-update-step[data-state="bad"] { color: var(--color-foreground); font-weight: 500; }
+.pg-update-step em { margin-top: -4px; font-style: normal; font-size: 13px; font-weight: 400; color: var(--color-muted-foreground); }
+.pg-update-step[data-state="bad"] em { color: color-mix(in oklab, var(--color-destructive) 85%, var(--color-foreground)); }
+
+/* Buttons (the page kit's, at the gates' 44 px), links and the lines under them. */
+.pg-update-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.pg-update-btns .pg-update-btn { height: 44px; padding: 0 18px; font-size: 15px; gap: 8px; }
+.pg-update-btns .pg-update-btn > svg { width: 18px; height: 18px; }
+.pg-update-btns .pg-update-btn-wait { cursor: default; color: var(--color-primary); background: color-mix(in oklab, var(--color-primary) 16%, var(--color-card)); }
+.pg-update-btns .pg-update-btn-wait:hover { background: color-mix(in oklab, var(--color-primary) 16%, var(--color-card)); }
+.pg-update-links { display: flex; justify-content: center; margin-top: 16px; }
+.pg-update-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: var(--color-primary); font-size: 14px; font-weight: 500; cursor: pointer; }
+.pg-update-link svg { width: 16px; height: 16px; transition: transform 0.2s var(--pg-motion-ease); }
+.pg-update-link[aria-expanded="true"] svg { transform: rotate(180deg); }
+.pg-update-link:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.pg-update-foot { display: inline-flex; align-items: center; gap: 8px; margin: 22px 0 0; font-size: 14px; color: var(--color-muted-foreground); text-wrap: balance; }
+.pg-update-foot svg { width: 16px; height: 16px; flex: none; opacity: 0.8; }
+.pg-update-foot-far { margin-top: 28px; }
+.pg-update-warn { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 480px; margin: 14px auto 0; font-size: 14px; text-wrap: balance; color: color-mix(in oklab, var(--color-warning) 76%, var(--color-foreground)); }
+.pg-update-warn svg { width: 16px; height: 16px; flex: none; }
+
+/* 查看出错详情: the copyable lines. */
+.pg-update-err { margin: 12px auto 0; max-width: 560px; overflow: hidden; text-align: left; border-radius: var(--radius-card); background: var(--pg-ly-well, var(--color-muted)); border: 1px solid var(--pg-ly-line, var(--color-border)); }
+.pg-update-err pre { margin: 0; padding: 12px 14px; font: 12.5px/1.6 var(--font-mono); color: var(--color-foreground); white-space: pre-wrap; word-break: break-all; user-select: text; }
+.pg-update-err-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px 6px 14px; border-top: 1px solid var(--pg-ly-line, var(--color-border)); font-size: 13px; color: var(--color-muted-foreground); }
+.pg-update-err-bar .pg-update-link { padding: 4px 6px; font-size: 13px; }
+
+/* The cold start's stand-in for the app (it is not mounted). */
+.pg-update-backdrop { position: absolute; inset: 0; display: flex; gap: 6px; padding: 6px; background: var(--color-background); }
+.pg-update-bd-rail { width: 60px; flex: none; border: 1px solid var(--color-border); border-radius: var(--radius-card); }
+.pg-update-bd-frame { flex: 1; min-width: 0; display: flex; border: 1px solid var(--color-border); background: var(--pg-ly-canvas, var(--color-background)); }
+.pg-update-bd-nav { width: 212px; flex: none; background: var(--pg-ly-nav, var(--color-muted)); border-right: 1px solid var(--pg-ly-line, var(--color-border)); }
+.pg-update-bd-col { flex: 1; min-width: 0; max-width: 920px; display: grid; gap: 16px; align-content: start; padding: 24px 28px; }
+.pg-update-bd-col i { display: block; border-radius: var(--radius-card); background: var(--pg-ly-sheet, var(--color-card)); border: 1px solid var(--pg-ly-line, var(--color-border)); }
+.pg-update-bd-tall { height: 132px; }
+.pg-update-bd-mid { height: 150px; }
+.pg-update-bd-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.pg-update-bd-pair i { height: 210px; }
+
+@media (max-width: 767px) {
+  .pg-update-backdrop { flex-direction: column; }
+  .pg-update-bd-rail { width: auto; height: 44px; }
+  .pg-update-bd-frame { flex-direction: column; }
+  .pg-update-bd-nav { width: auto; height: 46px; border-right: 0; border-bottom: 1px solid var(--pg-ly-line, var(--color-border)); }
+  .pg-update-bd-col { padding: 16px; }
+  .pg-update-bd-pair { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) { .pg-update-vpair b { font-size: 20px; } }
+
+/* Motion B (the gates' own classes come from components/page/motion.css); reduced motion: nothing moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .pg-update-spin { animation: pg-update-spin 900ms linear infinite; }
+  .pg-update-dot-run::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius-round); background: var(--color-primary); animation: pg-update-ripple 1600ms var(--pg-motion-ease) infinite; }
+  .pg-update-track:not(.pg-update-track-indet) i { transition: width 300ms var(--pg-motion-ease); }
+  .pg-update-track-indet i { animation: pg-update-slide 1400ms var(--pg-motion-ease) infinite; }
+  .pg-gate-in .pg-update-card > .pg-update-sec, .pg-gate-in .pg-update-card > .pg-update-row { animation: pg-swap-in var(--pg-motion-swap) var(--pg-motion-settle) backwards; }
+  .pg-gate-in .pg-update-card > :nth-child(2) { animation-delay: 70ms; }
+  .pg-gate-in .pg-update-card > :nth-child(3) { animation-delay: 140ms; }
+  .pg-update-step[data-state="ok"] .pg-update-step-c, .pg-update-step[data-state="bad"] .pg-update-step-c { animation: pg-pod-pop 360ms var(--pg-motion-spring) backwards; }
+  .pg-update-err { animation: pg-swap-in var(--pg-motion-swap) var(--pg-motion-settle); }
+}
+@keyframes pg-update-spin { to { transform: rotate(400deg); } }
+@keyframes pg-update-ripple { from { opacity: 0.45; transform: scale(1); } to { opacity: 0; transform: scale(3); } }
+@keyframes pg-update-slide { from { left: -32%; } to { left: 100%; } }

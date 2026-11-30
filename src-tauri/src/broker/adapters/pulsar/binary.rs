@@ -20,12 +20,14 @@ use base64::Engine;
 use pulsar::{
     error::{ConnectionError, Error as PulsarError, ProducerError},
     message::proto::ServerError,
-    Authentication, ConnectionRetryOptions, OperationRetryOptions, ProducerOptions, Pulsar,
-    TokioExecutor,
+    Authentication, ConnectTarget, ConnectionGuard, ConnectionLimits, ConnectionRetryOptions,
+    GuardRefusal, OperationRetryOptions, ProducerOptions, Pulsar, RouteMemory, TokioExecutor,
 };
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
@@ -135,6 +137,160 @@ impl BinaryClientConfig {
     }
 }
 
+/// Asked by the client before every connection it opens: the configured URL, lookup
+/// redirects, advertised brokers and every reconnect, before any socket exists. A token is
+/// only ever sent over TLS (`validate`); this holds that for every address a broker hands
+/// the client, too, whatever the lookup did.
+pub(crate) struct PenguinGuard;
+
+impl ConnectionGuard for PenguinGuard {
+    fn check(&self, target: &ConnectTarget<'_>) -> Result<(), GuardRefusal> {
+        if target.authenticated && target.url.scheme() != "pulsar+ssl" {
+            return Err(GuardRefusal {
+                reason: "a token is only sent over an encrypted broker address".to_string(),
+                untrusted_host: None,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// How long a route learned through the service address is remembered, from when it was first learned: a later route
+/// win does not renew it, so a path that changed (a VPN, another network) gets the full head start again.
+const ROUTE_MEMORY_TTL: Duration = Duration::from_secs(10 * 60);
+/// Brokers remembered per path, and paths remembered at all.
+const ROUTE_MEMORY_MAX: usize = 64;
+
+/// The vendored client's route memory (PATCHES.md, "A broker reached through the service address") for one network
+/// path, shared by every client Penguin builds for it (sends, Readers, probes; UI and MCP alike). A press builds a new
+/// client, which otherwise starts with no memory and pays the head start again. Per broker: whether it was last reached
+/// through the route, and since when. In memory only: a new launch learns again.
+#[derive(Default)]
+pub(crate) struct PathRoutes {
+    brokers: std::sync::Mutex<HashMap<String, (bool, Instant)>>,
+}
+
+fn fresh(learned: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(learned) < ROUTE_MEMORY_TTL
+}
+
+impl PathRoutes {
+    fn brokers(&self) -> std::sync::MutexGuard<'_, HashMap<String, (bool, Instant)>> {
+        self.brokers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The broker's own answer; for a broker without one, the latest answer of any broker of the path (the vendored
+    /// client's "last broker" rule, across clients); else no.
+    pub(crate) fn needed_at(&self, broker: &str, now: Instant) -> bool {
+        let brokers = self.brokers();
+        match brokers.get(broker).filter(|(_, at)| fresh(*at, now)) {
+            Some((needed, _)) => *needed,
+            None => brokers
+                .values()
+                .filter(|(_, at)| fresh(*at, now))
+                .max_by_key(|(_, at)| *at)
+                .is_some_and(|(needed, _)| *needed),
+        }
+    }
+
+    /// A broker reached directly says no from now on. One reached through the route says yes from when that was first
+    /// learned: a later route win does not renew it.
+    pub(crate) fn record_at(&self, broker: &str, via_route: bool, now: Instant) {
+        let mut brokers = self.brokers();
+        brokers.retain(|_, (_, at)| fresh(*at, now));
+        if via_route && brokers.get(broker).is_some_and(|(needed, _)| *needed) {
+            return;
+        }
+        if brokers.len() >= ROUTE_MEMORY_MAX && !brokers.contains_key(broker) {
+            let oldest = brokers.iter().min_by_key(|(_, (_, at))| *at).map(|(name, _)| name.clone());
+            brokers.remove(&oldest.unwrap_or_default());
+        }
+        brokers.insert(broker.to_string(), (via_route, now));
+    }
+
+    fn remembers_a_route(&self, now: Instant) -> bool {
+        self.brokers().values().any(|(needed, at)| *needed && fresh(*at, now))
+    }
+}
+
+impl RouteMemory for PathRoutes {
+    fn needed(&self, broker: &str) -> bool {
+        self.needed_at(broker, Instant::now())
+    }
+
+    fn record(&self, broker: &str, via_route: bool) {
+        self.record_at(broker, via_route, Instant::now())
+    }
+}
+
+/// `scheme://host:port`, the host lowercased and a default port filled in (Pulsar's, http's, https's): two addresses
+/// with the same network path. None for anything but a URL with a host.
+pub(crate) fn network_path(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    let port = url
+        .port_or_known_default()
+        .unwrap_or(if url.scheme() == "pulsar+ssl" { 6651 } else { 6650 });
+    Some(format!("{}://{}:{port}", url.scheme(), url.host_str()?.to_ascii_lowercase()))
+}
+
+/// What the route memory is kept by: the network path and how TLS is checked on it. Never a credential.
+fn route_key(config: &BinaryClientConfig) -> String {
+    format!(
+        "{}|verify={}|ca={}",
+        network_path(&config.broker_url).unwrap_or_else(|| config.broker_url.clone()),
+        config.tls_verify,
+        config.tls_ca_path.as_deref().unwrap_or("-")
+    )
+}
+
+/// The memory every client of `config`'s network path shares. A path no client holds and that remembers no route
+/// answers as a new one would, so at 64 paths those make room; if none can, this client keeps a memory of its own.
+pub(crate) fn route_memory(config: &BinaryClientConfig) -> Arc<PathRoutes> {
+    static PATHS: OnceLock<std::sync::Mutex<HashMap<String, Arc<PathRoutes>>>> = OnceLock::new();
+    let key = route_key(config);
+    let mut paths = PATHS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if paths.len() >= ROUTE_MEMORY_MAX && !paths.contains_key(&key) {
+        let now = Instant::now();
+        paths.retain(|_, routes| Arc::strong_count(routes) > 1 || routes.remembers_a_route(now));
+        if paths.len() >= ROUTE_MEMORY_MAX {
+            return Arc::default();
+        }
+    }
+    Arc::clone(paths.entry(key).or_default())
+}
+
+/// Behind a service address that does not route by TLS name, a route win can reach another broker, which refuses the
+/// topic (`ServiceNotReady`; PATCHES.md's known limit). The path's memory is dropped then, so a shared memory costs at
+/// most one such failure per route learned. Called where an operation on a client of the path fails.
+pub(crate) fn forget_route_after(config: &BinaryClientConfig, error: &PulsarError) {
+    use pulsar::error::{ConsumerError, ServiceDiscoveryError};
+    let not_ready = match error {
+        PulsarError::Connection(error)
+        | PulsarError::Producer(ProducerError::Connection(error))
+        | PulsarError::Consumer(ConsumerError::Connection(error))
+        | PulsarError::ServiceDiscovery(ServiceDiscoveryError::Connection(error)) => {
+            matches!(error, ConnectionError::PulsarError(Some(ServerError::ServiceNotReady), _))
+        }
+        PulsarError::ServiceDiscovery(ServiceDiscoveryError::Query(kind, _)) => {
+            *kind == Some(ServerError::ServiceNotReady)
+        }
+        _ => false,
+    };
+    if not_ready {
+        route_memory(config).brokers().clear();
+    }
+}
+
+/// What a broker may make a sending or probing client hold: its replies are small, so the
+/// frame cap only has to stop a broker declaring gigabytes.
+const SEND_LIMITS: ConnectionLimits = ConnectionLimits {
+    max_partitions: 1024,
+    max_frame_bytes: 8 * 1024 * 1024,
+};
+
 #[derive(Debug, thiserror::Error)]
 pub enum BinaryError {
     #[error("binary client configuration invalid: {0}")]
@@ -188,6 +344,8 @@ pub struct ProduceReceipt {
     /// Partition from the broker receipt, when the target is partitioned.
     /// `None` represents Pulsar's unpartitioned sentinel (`-1`).
     pub partition: Option<i32>,
+    /// The sequence id the broker's receipt names (the producer's first message here).
+    pub sequence_id: u64,
     pub producer_closed: bool,
 }
 
@@ -264,23 +422,27 @@ fn validate_message_input(
 /// native-tls cause but collapses it before returning, so this preflight lets
 /// the trusted layer distinguish certificate/hostname failure from a JWT
 /// rejection without logging or exposing the token. It never creates a
-/// Pulsar producer or topic.
-async fn tls_preflight(
+/// Pulsar producer or topic. Add Pulsar's check also uses it on its own to
+/// prove the handshake without logging in.
+pub(crate) async fn tls_preflight(
     config: &BinaryClientConfig,
     ca_pem: Option<&[u8]>,
 ) -> Result<(), BinaryError> {
     let url = Url::parse(&config.broker_url)
         .map_err(|_| BinaryError::Configuration("broker URL is invalid"))?;
-    let host = url
-        .host_str()
+    // The host as the client dials and names it: an IPv6 literal without the URL's brackets.
+    let host = pulsar::tls_server_name(&url)
         .ok_or(BinaryError::Configuration("broker URL host is missing"))?;
     let port = url.port().unwrap_or(6651);
     let timeout = config.timeout();
 
-    let stream = tokio::time::timeout(timeout, tokio::net::TcpStream::connect((host, port)))
-        .await
-        .map_err(|_| BinaryError::Timeout("TLS TCP connection timed out"))?
-        .map_err(|_| BinaryError::Connect("TLS endpoint is unreachable"))?;
+    let stream = tokio::time::timeout(
+        timeout,
+        tokio::net::TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    .map_err(|_| BinaryError::Timeout("TLS TCP connection timed out"))?
+    .map_err(|_| BinaryError::Connect("TLS endpoint is unreachable"))?;
 
     let mut builder = native_tls::TlsConnector::builder();
     if let Some(pem) = ca_pem {
@@ -296,7 +458,7 @@ async fn tls_preflight(
 
     tokio::time::timeout(
         timeout,
-        tokio_native_tls::TlsConnector::from(connector).connect(host, stream),
+        tokio_native_tls::TlsConnector::from(connector).connect(&host, stream),
     )
     .await
     .map_err(|_| BinaryError::Timeout("TLS handshake timed out"))?
@@ -304,14 +466,43 @@ async fn tls_preflight(
     .map_err(|_| BinaryError::Tls("TLS certificate or hostname verification failed"))
 }
 
-async fn client(config: &BinaryClientConfig) -> Result<Pulsar<TokioExecutor>, BinaryError> {
+pub(crate) async fn client(
+    config: &BinaryClientConfig,
+) -> Result<Pulsar<TokioExecutor>, BinaryError> {
+    client_with(config, SEND_LIMITS, true).await
+}
+
+/// A Reader's own client: frames capped at `limits`, one socket per attempt (the Reader's
+/// reconnect policy is the one retry), and no way to make a topic exist, which the vendored
+/// client requires before it builds a Reader.
+pub(crate) async fn reader_client(
+    config: &BinaryClientConfig,
+    limits: ConnectionLimits,
+) -> Result<Pulsar<TokioExecutor>, BinaryError> {
+    client_with(config, limits, false).await
+}
+
+async fn client_with(
+    config: &BinaryClientConfig,
+    limits: ConnectionLimits,
+    may_create_topics: bool,
+) -> Result<Pulsar<TokioExecutor>, BinaryError> {
     config.validate()?;
     let ca_pem = load_ca(config)?;
-    let (connection_retry, operation_retry) = retry_options(config);
+    let (mut connection_retry, operation_retry) = retry_options(config);
+    if !may_create_topics {
+        connection_retry.max_retries = 0;
+    }
 
     let mut builder = Pulsar::builder(config.broker_url.clone(), TokioExecutor)
         .with_connection_retry_options(connection_retry)
-        .with_operation_retry_options(operation_retry);
+        .with_operation_retry_options(operation_retry)
+        .with_connection_guard(Arc::new(PenguinGuard))
+        .with_limits(limits)
+        .with_route_memory(route_memory(config));
+    if !may_create_topics {
+        builder = builder.never_create_topics();
+    }
 
     if let Some(ca_pem) = ca_pem.as_ref() {
         builder = builder.with_certificate_chain(ca_pem.clone());
@@ -344,10 +535,7 @@ async fn client(config: &BinaryClientConfig) -> Result<Pulsar<TokioExecutor>, Bi
             // SAN failures remain diagnosable rather than becoming a false
             // network-timeout report.
             if config.is_tls() {
-                match tls_preflight(config, ca_pem.as_deref()).await {
-                    Err(error) => return Err(error),
-                    Ok(()) => {}
-                }
+                tls_preflight(config, ca_pem.as_deref()).await?;
             }
             Err(BinaryError::Timeout(
                 "Pulsar connection handshake timed out",
@@ -356,10 +544,7 @@ async fn client(config: &BinaryClientConfig) -> Result<Pulsar<TokioExecutor>, Bi
         Ok(Err(error)) => {
             let classified = classify_client_error(error);
             if config.is_tls() && should_refine_with_tls(&classified) {
-                match tls_preflight(config, ca_pem.as_deref()).await {
-                    Err(error) => return Err(error),
-                    Ok(()) => {}
-                }
+                tls_preflight(config, ca_pem.as_deref()).await?;
                 if let Some(error) = classify_definitive_local_jwt_failure(config) {
                     return Err(error);
                 }
@@ -382,6 +567,133 @@ pub async fn probe(config: &BinaryClientConfig) -> Result<(), BinaryError> {
     Ok(())
 }
 
+/// Add Pulsar's check: the broker that serves `topic`, reached by the path a send or a live
+/// view takes. The topic is looked up through the service address, and the broker the lookup
+/// names is connected to: directly, and through the service address by the broker's own name
+/// when that fails or is slow (PATCHES.md, "A broker reached through the service address").
+/// Then the client is dropped. Like a Reader's, its client cannot make a topic exist; nothing is
+/// sent, subscribed or written. At most the config's timeout, and the route's head start more to
+/// tell how the broker was reached.
+///
+/// Ok: the host:port the lookup named, and how: `proxy` (the service address is a Pulsar proxy,
+/// which every connection to a broker goes through), `direct`, or `serviceAddress` (its own
+/// address did not complete a TLS handshake within the route's head start, so the route reached
+/// it). That handshake carries no token and no Pulsar command. Err: the host:port of the broker
+/// last dialled (None when no broker was named), and why: `lookup` (none named), `dns`,
+/// `refused`, `timeout`, `tls`, `rejected` (a broker answered, refusing) or `unreachable`. When
+/// neither path connects, the reason is the direct attempt's, as the vendored client gives it.
+pub(crate) async fn reach_topic_broker(
+    config: &BinaryClientConfig,
+    topic: &str,
+) -> Result<(String, &'static str), (Option<String>, &'static str)> {
+    /// Penguin's guard, noting the last broker other than the service address it is asked
+    /// about: the error of a connection that failed does not say which broker it was for.
+    struct Noted {
+        service: Option<Url>,
+        broker: std::sync::Mutex<Option<String>>,
+    }
+    impl ConnectionGuard for Noted {
+        fn check(&self, target: &ConnectTarget<'_>) -> Result<(), GuardRefusal> {
+            let tls = target.url.scheme() == "pulsar+ssl";
+            let port = target.url.port().unwrap_or(if tls { 6651 } else { 6650 });
+            let host = target.url.host_str().unwrap_or_default();
+            let broker = match target.proxy_to_broker_url {
+                Some(behind_proxy) => Some(behind_proxy.to_string()),
+                None if Some(target.url) == self.service.as_ref() => None,
+                None => Some(format!("{host}:{port}")),
+            };
+            if broker.is_some() {
+                *self
+                    .broker
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = broker;
+            }
+            PenguinGuard.check(target)
+        }
+    }
+    let noted = Arc::new(Noted {
+        service: Url::parse(&config.broker_url).ok(),
+        broker: std::sync::Mutex::new(None),
+    });
+    let last = || {
+        noted
+            .broker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    };
+    let attempt = async {
+        config.validate().map_err(|_| "lookup")?;
+        let (mut connection_retry, operation_retry) = retry_options(config);
+        connection_retry.max_retries = 0;
+        let mut builder = Pulsar::builder(config.broker_url.clone(), TokioExecutor)
+            .with_connection_retry_options(connection_retry)
+            .with_operation_retry_options(operation_retry)
+            .with_connection_guard(noted.clone())
+            .with_limits(SEND_LIMITS)
+            .never_create_topics();
+        if let Some(ca_pem) = load_ca(config).map_err(|_| "tls")? {
+            builder = builder.with_certificate_chain(ca_pem);
+        }
+        if config.is_tls() {
+            builder = builder
+                .with_allow_insecure_connection(!config.tls_verify)
+                .with_tls_hostname_verification_enabled(config.tls_verify);
+        }
+        if config.auth_type == "jwt" {
+            builder = builder.with_auth(Authentication {
+                name: "token".to_string(),
+                data: config.token.clone().unwrap_or_default().into_bytes(),
+            });
+        }
+        let pulsar = builder.build().await.map_err(|_| "lookup")?;
+        let error = match pulsar.lookup_topic(topic).await {
+            Ok(address) => return Ok(address),
+            Err(PulsarError::ServiceDiscovery(
+                pulsar::error::ServiceDiscoveryError::Connection(error),
+            )) => error,
+            Err(_) => return Err("lookup"),
+        };
+        Err(match &error {
+            ConnectionError::NotFound => "dns",
+            ConnectionError::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => {
+                "refused"
+            }
+            ConnectionError::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => "timeout",
+            ConnectionError::Tls(_) => "tls",
+            ConnectionError::Authentication(_) | ConnectionError::PulsarError(..) => "rejected",
+            _ => "unreachable",
+        })
+    };
+    let address = match tokio::time::timeout(config.timeout(), attempt).await {
+        Ok(Ok(address)) => address,
+        Ok(Err(code)) => return Err((last(), code)),
+        Err(_) => return Err((last(), "timeout")),
+    };
+    let via = if address.proxy {
+        "proxy"
+    } else if pulsar::sni_route_candidate(&address.url, None, noted.service.as_ref()).is_none() {
+        // The vendored client's own rule: no route to take, so a broker reached was reached directly.
+        "direct"
+    } else {
+        // The vendored client's head start (`SNI_ROUTE_HEAD_START`, private there) before it
+        // dials the route beside the direct attempt.
+        let head_start = Duration::from_secs(2).min(config.timeout() / 4);
+        let own = BinaryClientConfig {
+            broker_url: address.url.to_string(),
+            auth_type: "none".to_string(),
+            token: None,
+            ..config.clone()
+        };
+        let ca_pem = load_ca(config).ok().flatten();
+        match tokio::time::timeout(head_start, tls_preflight(&own, ca_pem.as_deref())).await {
+            Ok(Ok(())) => "direct",
+            _ => "serviceAddress",
+        }
+    };
+    Ok((address.broker_url, via))
+}
+
 fn classify_connection_error(error: ConnectionError, ambiguous: bool) -> BinaryError {
     match error {
         ConnectionError::Authentication(_) => {
@@ -401,7 +713,16 @@ fn classify_connection_error(error: ConnectionError, ambiguous: bool) -> BinaryE
         }
         ConnectionError::Tls(_) => BinaryError::Tls("TLS handshake failed"),
         ConnectionError::SlowDown => BinaryError::Timeout("broker throttled the connection"),
-        ConnectionError::Io(_)
+        // Refused before any socket opened, so nothing was sent on it.
+        ConnectionError::GuardRefused(_) => {
+            BinaryError::Connect("a token is only sent over an encrypted broker address")
+        }
+        ConnectionError::CannotPreventTopicCreation => {
+            BinaryError::Connect("this broker cannot look a topic up without creating it")
+        }
+        ConnectionError::FrameTooLarge { .. }
+        | ConnectionError::IngressOverrun
+        | ConnectionError::Io(_)
         | ConnectionError::Disconnected
         | ConnectionError::Unexpected(_)
         | ConnectionError::Decoding(_)
@@ -550,6 +871,9 @@ fn classify_service_discovery_error(
                 classified
             }
         }
+        pulsar::error::ServiceDiscoveryError::TooManyPartitions { .. } => {
+            BinaryError::Produce("the topic has more partitions than this app reads or sends to")
+        }
         pulsar::error::ServiceDiscoveryError::Dummy => {
             if ambiguous {
                 BinaryError::UnknownOutcome("binary send transport failed; delivery is unknown")
@@ -624,6 +948,7 @@ fn producer_options() -> ProducerOptions {
     }
 }
 
+#[cfg(test)]
 async fn open_shared_producer(
     config: &BinaryClientConfig,
     topic: &str,
@@ -647,7 +972,10 @@ async fn open_shared_producer_named(
     )
     .await
     .map_err(|_| BinaryError::Timeout("binary producer setup timed out"))?
-    .map_err(classify_setup_error)?;
+    .map_err(|error| {
+        forget_route_after(config, &error);
+        classify_setup_error(error)
+    })?;
     Ok(ProducerGuard::new(producer, config.timeout()))
 }
 
@@ -814,6 +1142,7 @@ pub async fn produce_one_with_options_receipt(
     .await
 }
 
+#[cfg(test)]
 async fn produce_one_with_key_receipt_inner<FSend, FReceipt>(
     config: &BinaryClientConfig,
     topic: &str,
@@ -895,6 +1224,7 @@ where
             })?
             .map_err(classify_receipt_error)?;
 
+        let sequence_id = receipt.sequence_id;
         receipt
             .message_id
             .map(|message| {
@@ -902,6 +1232,7 @@ where
                     format_message_id(&message),
                     selected_partition
                         .or_else(|| message.partition.filter(|partition| *partition >= 0)),
+                    sequence_id,
                 )
             })
             .ok_or(BinaryError::UnknownOutcome(
@@ -921,9 +1252,10 @@ where
     }
 
     match operation_result {
-        Ok((message_id, partition)) => Ok(ProduceReceipt {
+        Ok((message_id, partition, sequence_id)) => Ok(ProduceReceipt {
             message_id,
             partition,
+            sequence_id,
             producer_closed: matches!(close_status, ProducerCloseStatus::Closed),
         }),
         Err(error) => Err(error),
@@ -1261,6 +1593,10 @@ mod tests {
                 name: "token".into(),
                 data: token.as_bytes().to_vec(),
             })
+            // The vendored client builds a Reader only with caps, on a client that cannot
+            // create a topic (PATCHES.md); generous caps for evidence.
+            .never_create_topics()
+            .with_limits(SEND_LIMITS)
             .build()
             .await
             .map_err(|error| format!("open durable reader client failed: {error}"))?;
@@ -1269,6 +1605,21 @@ mod tests {
             .with_topic(topic)
             .with_options(pulsar::ConsumerOptions {
                 initial_position: pulsar::consumer::InitialPosition::Earliest,
+                limits: Some(pulsar::consumer::ReceiveLimits {
+                    flow_credit: 16,
+                    max_ingress_bytes: 16 * SEND_LIMITS.max_frame_bytes as usize,
+                    max_queue_messages: 64,
+                    max_queue_bytes: 8 * 1024 * 1024,
+                    max_batch_messages: 1000,
+                    max_decompressed_bytes: 8 * 1024 * 1024,
+                    decoder: Arc::new(super::super::decompress::CappedDecoder),
+                    reconnect: pulsar::consumer::ReconnectPolicy {
+                        max_attempts: 0,
+                        min_backoff: Duration::ZERO,
+                        max_backoff: Duration::ZERO,
+                        stable_after: Duration::ZERO,
+                    },
+                }),
                 ..Default::default()
             })
             .into_reader::<Vec<u8>>()
@@ -2065,5 +2416,473 @@ mod tests {
             "open broker restore failed: {restore_open:?}"
         );
         result.expect("real holder SIGKILL gate failed");
+    }
+}
+
+/// The vendored client's patches as every sending or probing client meets them (PATCHES.md).
+/// The Reader's are in `broker::live::reader`'s tests.
+#[cfg(test)]
+#[path = "connection_path_tests.rs"]
+mod connection_path_tests;
+
+#[cfg(test)]
+mod vendor_patch_tests {
+    use super::*;
+    use pulsar::proto::{self, base_command::Type, BaseCommand};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const TOKEN: &str = "fake-token-value-0123456789";
+
+    /// Every promise above rests on the patched client: a guard before every socket, frame and partition caps,
+    /// no credential in any Debug, one send attempt, and a Reader that never acks and caps what it holds. An
+    /// edit, a `cargo fmt` or an upgrade in `vendor/pulsar-6.9.0` fails here and sends you to its PATCHES.md.
+    #[test]
+    fn the_vendored_files_are_the_audited_ones() {
+        use sha2::{Digest, Sha256};
+        macro_rules! pinned {
+            ($($path:literal => $sha:literal),+ $(,)?) => {
+                [$(($path, &include_bytes!(concat!("../../../../../vendor/pulsar-6.9.0/", $path))[..], $sha)),+]
+            };
+        }
+        for (path, source, sha) in pinned![
+            "PulsarApi.proto" => "23666173c107f2e5445e4d34c9a301e9341dcc49e622acc78a165dc7154e9d40",
+            "build.rs" => "648e438bac426f064c8f0a1ba5c296c663256cea8e5da7064b6230a4dab2177b",
+            "src/authentication/basic.rs" => "be4a8b3c71a8bc4ba3163e9727a272370ca5d9e004a2f65261a6270238f9d31d",
+            "src/client.rs" => "5bfa6799a79b7647066153f94a5ea6c6c38b98ff9667de483c56f867c7974db2",
+            "src/connection.rs" => "75bb9afd2c6b1fb1fdb476410ca43916718b9f2acfc6666fef8edee0da57faab",
+            "src/connection_manager.rs" => "38b686373bdc6bafd83a44eaf98bb0e45f3a499c6f7e3191f4f49d02c9a1f951",
+            "src/error.rs" => "91dc82c955d10dc031813b2f83d672d6bff6e7f372755a5f798f0101f3ea793b",
+            "src/lib.rs" => "55956dcf9ed1e6e76d44c82d0641bbe10672ee308dc0c46f30220fad31be99f9",
+            "src/message.rs" => "cec53590d7c5ea85984189f91be3b61788babcd0b4263b8854c23a3e3b4e8346",
+            "src/service_discovery.rs" => "66fa42b1b3541a0f3bfea10cdb2b19aa35fdaf2c0fef781c7c91ced79709b503",
+            "src/producer.rs" => "2213eef8d4fd39bb752203305d25a626f56cdae619514767e5dceacc34785ee4",
+            "src/reader.rs" => "4acf297e1ad64e04786f61aa54c013e7500ea54f4d553d00798674232795b25b",
+            "src/retry_op.rs" => "4231076ceba5431f6b68d424ed47123f86d100c2e2fa8fb47ac84559f209eea8",
+            "src/consumer/builder.rs" => "42b041ff9b23bfef36436fadbb0134d0b4f71869a21086201b19c759f1ccf74e",
+            "src/consumer/data.rs" => "61f91c1de55128e980fc7fb0a9280f228e2ca3c2fc2d01f449dfcd538ec63ed5",
+            "src/consumer/engine.rs" => "c801f2ebc9c4b71d69619c0a77e3134c06e2b30fb0df1bf80240c5e2b8fef381",
+            "src/consumer/message.rs" => "0c0859f40280534bc5a41fd27e50c279d316ef4a784e47b34e281abaa7d12148",
+            "src/consumer/limits.rs" => "80ee07605a08add2c25cd1b7ddedd7f5ed5d2e42ec638924fbed48a4fa240b01",
+            "src/consumer/mod.rs" => "33247269d903294ee0d2abe92afc31b2424e4c12a1ccc75e69f29c2c642d674e",
+            "src/consumer/options.rs" => "df5bfbe15e97de2935c98fd58a29eae33bbe83c3b819e2498b2ffbdafa68bc18",
+            "src/consumer/topic.rs" => "a6b217304c009be5d07a55b0e571a594f0d14b4c5bf11ad4ffbca5b0ec75ec59",
+        ] {
+            let hex: String = Sha256::digest(source).iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, sha, "{path} changed: re-audit it against PATCHES.md");
+        }
+    }
+
+    /// The name is bracketed in the URL, and a TLS stack refuses it that way, so
+    /// `pulsar+ssl://[v6]:6651` could never connect.
+    #[test]
+    fn an_ipv6_host_gives_tls_a_name_without_brackets() {
+        let name = |raw: &str| pulsar::tls_server_name(&Url::parse(raw).unwrap()).unwrap();
+        assert_eq!(
+            name("pulsar+ssl://[2606:4700::1111]:6651"),
+            "2606:4700::1111"
+        );
+        assert_eq!(name("pulsar+ssl://broker.example:6651"), "broker.example");
+        assert_eq!(name("pulsar+ssl://203.0.113.9:6651"), "203.0.113.9");
+    }
+
+    /// A broker a lookup named may be dialled through the service address only over TLS, never
+    /// for the service address itself and never through a proxy; and only a failure that came
+    /// before any broker answered gives way to that route.
+    #[test]
+    fn only_an_unreached_tls_broker_is_tried_through_the_service_address() {
+        use pulsar::error::ConnectionError as E;
+        let url = |raw: &str| Url::parse(raw).unwrap();
+        let service = url("pulsar+ssl://pc-1.example.invalid:6651");
+        let broker = url("pulsar+ssl://pb1-pc-1.example.invalid:6651");
+        let plain = url("pulsar://pc-1.example.invalid:6650");
+        let candidate = |to: &Url, proxy: Option<&str>, route: Option<&Url>| {
+            pulsar::sni_route_candidate(to, proxy, route).is_some()
+        };
+        assert!(candidate(&broker, None, Some(&service)));
+        assert!(!candidate(&service, None, Some(&service)), "the service address itself");
+        assert!(
+            !candidate(&broker, Some("pulsar+ssl://pb1:6651"), Some(&service)),
+            "through a proxy"
+        );
+        assert!(
+            !candidate(&url("pulsar://pb1-pc-1.example.invalid:6650"), None, Some(&plain)),
+            "plaintext"
+        );
+        assert!(
+            !candidate(&url("pulsar://pb1-pc-1.example.invalid:6650"), None, Some(&service)),
+            "a plaintext broker"
+        );
+        assert!(!candidate(&broker, None, Some(&plain)), "a plaintext service address");
+        assert!(!candidate(&broker, None, None), "no service address");
+
+        // Nobody answered: the handshake was cut, the name did not resolve, the address refused
+        // or timed out, the connection dropped.
+        let cut = E::Tls(
+            native_tls::Certificate::from_pem(b"not a certificate")
+                .err()
+                .expect("not a certificate"),
+        );
+        for error in [
+            cut,
+            E::NotFound,
+            E::Io(std::io::ErrorKind::ConnectionRefused.into()),
+            E::Io(std::io::ErrorKind::TimedOut.into()),
+            E::Disconnected,
+        ] {
+            assert!(pulsar::unreachable_before_broker(&error), "{error:?}");
+        }
+        // A broker answered, or Penguin refused: that answer stands.
+        for error in [
+            E::PulsarError(Some(proto::ServerError::AuthenticationError), None),
+            E::GuardRefused(pulsar::GuardRefusal {
+                reason: "refused".to_string(),
+                untrusted_host: None,
+            }),
+            E::FrameTooLarge { limit: 1 },
+            E::UnexpectedResponse("no".to_string()),
+        ] {
+            assert!(!pulsar::unreachable_before_broker(&error), "{error:?}");
+        }
+    }
+
+    /// The client logs messages at trace level; no credential or body may print.
+    #[test]
+    fn no_message_debug_shows_a_credential_or_a_body() {
+        let secret = TOKEN.to_string();
+        let auth = proto::AuthData {
+            auth_method_name: Some("token".to_string()),
+            auth_data: Some(secret.clone().into_bytes()),
+        };
+        let connect = proto::CommandConnect {
+            auth_data: Some(secret.clone().into_bytes()),
+            original_auth_data: Some(secret.clone()),
+            ..Default::default()
+        };
+        let lookup = proto::CommandLookupTopic {
+            original_auth_data: Some(secret.clone()),
+            ..Default::default()
+        };
+        let metadata = proto::CommandPartitionedTopicMetadata {
+            original_auth_data: Some(secret.clone()),
+            ..Default::default()
+        };
+        let response = proto::CommandAuthResponse {
+            response: Some(auth.clone()),
+            ..Default::default()
+        };
+        let challenge = proto::CommandAuthChallenge {
+            challenge: Some(auth.clone()),
+            ..Default::default()
+        };
+        let message = pulsar::message::Message {
+            command: BaseCommand {
+                connect: Some(connect.clone()),
+                auth_response: Some(response.clone()),
+                auth_challenge: Some(challenge.clone()),
+                lookup_topic: Some(lookup.clone()),
+                partition_metadata: Some(metadata.clone()),
+                ..Default::default()
+            },
+            payload: Some(pulsar::message::Payload {
+                metadata: proto::MessageMetadata {
+                    properties: vec![proto::KeyValue {
+                        key: "k".to_string(),
+                        value: secret.clone(),
+                    }],
+                    ..Default::default()
+                },
+                data: secret.clone().into_bytes(),
+            }),
+        };
+        // Raw bytes print as a decimal list, so look for those as well as the text.
+        let as_bytes = format!("{:?}", secret.as_bytes());
+        let inner = &as_bytes[1..as_bytes.len() - 1];
+        for text in [
+            format!("{connect:?}"),
+            format!("{auth:?}"),
+            format!("{lookup:?}"),
+            format!("{metadata:?}"),
+            format!("{response:?}"),
+            format!("{challenge:?}"),
+            format!("{:?}", message.command),
+            format!("{message:?}"),
+            format!("{message:#?}"),
+        ] {
+            assert!(!text.contains(&secret), "{text}");
+            assert!(!text.contains(inner), "{text}");
+        }
+        assert!(format!("{connect:?}").contains("<redacted>"));
+        assert!(
+            format!("{connect:?}").contains("client_version"),
+            "the rest stays readable"
+        );
+        let basic = pulsar::authentication::basic::BasicAuthentication::new("ann", "hunter2");
+        assert!(!format!("{basic:?}").contains("hunter2"));
+    }
+
+    fn frame(command: &BaseCommand) -> Vec<u8> {
+        use prost::Message as _;
+        let body = command.encode_to_vec();
+        let mut out = ((body.len() + 4) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+        out.extend_from_slice(&body);
+        out
+    }
+
+    /// A broker that answers the handshake with `answer`, once.
+    async fn broker_answering(answer: Vec<u8>) -> (String, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("pulsar://{}", listener.local_addr().unwrap());
+        let served = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let answer = answer.clone();
+                tokio::spawn(async move {
+                    let mut size = [0u8; 4];
+                    if stream.read_exact(&mut size).await.is_err() {
+                        return;
+                    }
+                    let mut connect = vec![0; u32::from_be_bytes(size) as usize];
+                    let _ = stream.read_exact(&mut connect).await;
+                    let _ = stream.write_all(&answer).await;
+                    // Held open: only the client may end it.
+                    let _ = stream.read_to_end(&mut Vec::new()).await;
+                });
+            }
+        });
+        (url, served)
+    }
+
+    fn config(url: String) -> BinaryClientConfig {
+        BinaryClientConfig {
+            broker_url: url,
+            auth_type: "none".to_string(),
+            token: None,
+            tls_verify: true,
+            tls_ca_path: None,
+            timeout_ms: 3_000,
+        }
+    }
+
+    /// Without the cap the client would buffer whatever length a frame declared, up to 4 GiB,
+    /// before a byte of it arrived.
+    #[tokio::test]
+    async fn a_huge_frame_in_the_handshake_is_refused_on_its_length_alone() {
+        let (url, _broker) = broker_answering(u32::MAX.to_be_bytes().to_vec()).await;
+        let refused = client(&config(url.clone())).await.err().expect("refused");
+        assert!(matches!(refused, BinaryError::Connect(_)), "{refused:?}");
+        // The reason underneath is the cap, not a lost socket.
+        let raw = Pulsar::builder(url, TokioExecutor)
+            .with_limits(SEND_LIMITS)
+            .build()
+            .await
+            .err()
+            .expect("refused");
+        assert!(format!("{raw:?}").contains("FrameTooLarge"), "{raw:?}");
+    }
+
+    /// The partition count is the broker's number: above the cap, no name is built.
+    #[tokio::test]
+    async fn a_partition_count_above_the_cap_is_refused() {
+        let connected = BaseCommand {
+            r#type: Type::Connected as i32,
+            connected: Some(proto::CommandConnected {
+                server_version: "fake".to_string(),
+                protocol_version: Some(12),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("pulsar://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            loop {
+                let Ok(size) = stream.read_u32().await else {
+                    return;
+                };
+                let mut buffer = vec![0; size as usize];
+                if stream.read_exact(&mut buffer).await.is_err() {
+                    return;
+                }
+                let length = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+                let command =
+                    <BaseCommand as prost::Message>::decode(&buffer[4..4 + length]).unwrap();
+                let reply = if command.connect.is_some() {
+                    connected.clone()
+                } else if let Some(asked) = command.partition_metadata {
+                    BaseCommand {
+                        r#type: Type::PartitionedMetadataResponse as i32,
+                        partition_metadata_response: Some(proto::CommandPartitionedTopicMetadataResponse {
+                            partitions: Some(SEND_LIMITS.max_partitions + 1),
+                            request_id: asked.request_id,
+                            response: Some(
+                                proto::command_partitioned_topic_metadata_response::LookupType::Success
+                                    as i32,
+                            ),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }
+                } else {
+                    continue;
+                };
+                if stream.write_all(&frame(&reply)).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let pulsar = client(&config(url)).await.unwrap();
+        let refused = pulsar
+            .lookup_partitioned_topic("persistent://t/ns/orders")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                refused,
+                PulsarError::ServiceDiscovery(pulsar::error::ServiceDiscoveryError::TooManyPartitions {
+                    limit
+                }) if limit == SEND_LIMITS.max_partitions
+            ),
+            "{refused:?}"
+        );
+        assert!(matches!(
+            classify_service_discovery_error(
+                pulsar::error::ServiceDiscoveryError::TooManyPartitions { limit: 1024 },
+                false
+            ),
+            BinaryError::Produce(_)
+        ));
+    }
+
+    /// A topic with one partition is sent to through its only partition (`…-partition-0`), and the broker's receipt
+    /// names partition -1 there. The send must still record partition 0: without it nothing can be matched to the
+    /// partition's cursors or to a dead-letter copy (PATCHES.md, "The partition of a one-partition topic").
+    #[tokio::test]
+    async fn a_single_partition_topic_records_partition_zero() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("pulsar://{}", listener.local_addr().unwrap());
+        let served = url.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let served = served.clone();
+                tokio::spawn(async move {
+                    loop {
+                        let Ok(size) = stream.read_u32().await else { return };
+                        let mut buffer = vec![0; size as usize];
+                        if stream.read_exact(&mut buffer).await.is_err() {
+                            return;
+                        }
+                        let length = u32::from_be_bytes(buffer[..4].try_into().unwrap()) as usize;
+                        let command = <BaseCommand as prost::Message>::decode(&buffer[4..4 + length]).unwrap();
+                        let reply = if command.connect.is_some() {
+                            BaseCommand {
+                                r#type: Type::Connected as i32,
+                                connected: Some(proto::CommandConnected {
+                                    server_version: "fake".to_string(),
+                                    protocol_version: Some(12),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }
+                        } else if let Some(asked) = command.partition_metadata {
+                            BaseCommand {
+                                r#type: Type::PartitionedMetadataResponse as i32,
+                                partition_metadata_response: Some(proto::CommandPartitionedTopicMetadataResponse {
+                                    partitions: Some(1),
+                                    request_id: asked.request_id,
+                                    response: Some(proto::command_partitioned_topic_metadata_response::LookupType::Success as i32),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }
+                        } else if let Some(asked) = command.lookup_topic {
+                            BaseCommand {
+                                r#type: Type::LookupResponse as i32,
+                                lookup_topic_response: Some(proto::CommandLookupTopicResponse {
+                                    broker_service_url: Some(served.clone()),
+                                    response: Some(proto::command_lookup_topic_response::LookupType::Connect as i32),
+                                    request_id: asked.request_id,
+                                    authoritative: Some(true),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }
+                        } else if let Some(asked) = command.producer {
+                            BaseCommand {
+                                r#type: Type::ProducerSuccess as i32,
+                                producer_success: Some(proto::CommandProducerSuccess {
+                                    request_id: asked.request_id,
+                                    producer_name: asked.producer_name.unwrap_or_default(),
+                                    producer_ready: Some(true),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }
+                        } else if let Some(sent) = command.send {
+                            BaseCommand {
+                                r#type: Type::SendReceipt as i32,
+                                send_receipt: Some(proto::CommandSendReceipt {
+                                    producer_id: sent.producer_id,
+                                    sequence_id: sent.sequence_id,
+                                    // What a partition's own receipt says: not partitioned, as far as it knows.
+                                    message_id: Some(proto::MessageIdData {
+                                        ledger_id: 9,
+                                        entry_id: 4,
+                                        partition: Some(-1),
+                                        ..Default::default()
+                                    }),
+                                    ..Default::default()
+                                }),
+                                ..Default::default()
+                            }
+                        } else if let Some(closing) = command.close_producer {
+                            BaseCommand {
+                                r#type: Type::Success as i32,
+                                success: Some(proto::CommandSuccess { request_id: closing.request_id, ..Default::default() }),
+                                ..Default::default()
+                            }
+                        } else {
+                            continue;
+                        };
+                        if stream.write_all(&frame(&reply)).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        let receipt = produce_one_with_key_receipt(&config(url), "persistent://t/ns/orders", b"{}".to_vec(), Vec::new(), None)
+            .await
+            .unwrap();
+        assert!(receipt.message_id.starts_with("ledger=9;entry=4;"), "{}", receipt.message_id);
+        assert_eq!(receipt.partition, Some(0), "the one partition is partition 0");
+    }
+
+    /// Refused before any socket opened: nothing was sent, whatever the stage.
+    #[test]
+    fn a_guard_refusal_is_never_an_unknown_outcome() {
+        let refused = || {
+            ConnectionError::GuardRefused(GuardRefusal {
+                reason: "a token is only sent over an encrypted broker address".into(),
+                untrusted_host: None,
+            })
+        };
+        assert!(matches!(
+            classify_connection_error(refused(), true),
+            BinaryError::Connect(_)
+        ));
+        assert!(matches!(
+            classify_connection_error(refused(), false),
+            BinaryError::Connect(_)
+        ));
+        // A frame above the cap after a send was queued may have followed its receipt.
+        assert!(matches!(
+            classify_connection_error(ConnectionError::FrameTooLarge { limit: 9 }, true),
+            BinaryError::UnknownOutcome(_)
+        ));
+        assert!(matches!(
+            classify_connection_error(ConnectionError::FrameTooLarge { limit: 9 }, false),
+            BinaryError::Connect(_)
+        ));
     }
 }

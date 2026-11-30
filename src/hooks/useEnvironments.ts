@@ -1,5 +1,4 @@
 import { useCallback, useMemo } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "@/lib/store";
 import { useActiveTab } from "@/lib/store";
 import { hydratePersistedValues } from "@/lib/app-persistence";
@@ -7,27 +6,7 @@ import {
   loadEnvironmentSnapshot,
   persistEnvironmentSnapshot,
 } from "@/lib/environment-persistence";
-import {
-  configEnvsForProtocol,
-  mergeConfigEnvironments,
-  parseConfig,
-  type ConfigShape,
-} from "@/lib/config-sync";
 import type { Environment, ProtocolTab } from "@/lib/store";
-
-async function fetchConfig(): Promise<string> {
-  try {
-    return await invoke<string>("read_config");
-  } catch {
-    try {
-      const res = await fetch("/.penguin.config.json");
-      if (res.ok) return await res.text();
-    } catch {
-      // ignore
-    }
-  }
-  return "";
-}
 
 (function hydrateAll() {
   if (typeof window === "undefined") return;
@@ -56,69 +35,12 @@ async function fetchConfig(): Promise<string> {
       }
     }
 
-    // Defer Tauri IPC config sync to after first paint
-    requestAnimationFrame(() => syncAllProtocolEnvs());
+    // Nothing is pre-filled: environments, sites and the Jenkins address come only from what the user adds.
+    useAppStore.setState((s) => ({ ...s, configSynced: true }));
+    // This window applies the AI settings changes the owner approves (src-tauri ai_bridge/tools/settings.rs).
+    void import("@/workbench/settings/aiSettingsApply").then((m) => m.startAiSettingsApply()).catch(() => undefined);
   });
 })();
-
-function getEnvsKey(p: ProtocolTab) {
-  return p === "grpc-web" ? "grpcWebEnvironments"
-    : p === "grpc" ? "grpcEnvironments"
-    : p === "sdk" ? "sdkEnvironments"
-    : "restEnvironments";
-}
-
-function getActiveKey(p: ProtocolTab) {
-  return p === "grpc-web" ? "grpcWebActiveEnvId"
-    : p === "grpc" ? "grpcActiveEnvId"
-    : p === "sdk" ? "sdkActiveEnvId"
-    : "restActiveEnvId";
-}
-
-function syncAllProtocolEnvs() {
-  fetchConfig().then((raw) => {
-    try {
-      if (!raw?.trim()) return;
-      let config: ConfigShape;
-      try { config = parseConfig(raw); } catch { return; }
-
-      const protocols: ProtocolTab[] = ["grpc-web", "grpc", "sdk", "rest"];
-      const update: Record<string, unknown> = {};
-
-      for (const p of protocols) {
-        const configEnvs = configEnvsForProtocol(config, p);
-        if (configEnvs.length === 0) continue;
-
-        const state = useAppStore.getState();
-        const existing = state[getEnvsKey(p)] as Environment[];
-        const currentActiveId = state[getActiveKey(p)] as string | null;
-
-        const result = mergeConfigEnvironments(existing, configEnvs, p);
-
-        const nextActiveId =
-          currentActiveId && result.environments.some((e) => e.id === currentActiveId)
-            ? currentActiveId
-            : result.environments[0]?.id ?? null;
-
-        if (!result.changed && nextActiveId === currentActiveId) continue;
-
-        update[getEnvsKey(p)] = result.environments;
-        update[getActiveKey(p)] = nextActiveId;
-        persistEnvironmentSnapshot(p, result.environments, nextActiveId);
-      }
-
-      if (Object.keys(update).length > 0) {
-        useAppStore.setState((s) => ({ ...s, ...update }));
-      }
-    } finally {
-      // Mark config sync as complete so the Send button becomes active.
-      // Without this flag, a user who clicks Send before the first rAF
-      // fires gets a 0ms "{{URL}} not found" error because the config
-      // variables haven't landed in the store yet.
-      useAppStore.setState((s) => ({ ...s, configSynced: true }));
-    }
-  });
-}
 
 export function useEnvironments(): {
   environments: Environment[];
@@ -133,23 +55,26 @@ export function useEnvironments(): {
   const tab = useActiveTab();
   const protocol = tab?.protocolTab ?? "grpc-web";
 
-  const environments =
+  // One hook call each, whatever the protocol (hooks never sit in branches).
+  const environments = useAppStore((s) =>
     protocol === "grpc-web"
-      ? useAppStore((s) => s.grpcWebEnvironments)
+      ? s.grpcWebEnvironments
       : protocol === "grpc"
-        ? useAppStore((s) => s.grpcEnvironments)
+        ? s.grpcEnvironments
         : protocol === "sdk"
-          ? useAppStore((s) => s.sdkEnvironments)
-          : useAppStore((s) => s.restEnvironments);
+          ? s.sdkEnvironments
+          : s.restEnvironments
+  );
 
-  const activeEnvId =
+  const activeEnvId = useAppStore((s) =>
     protocol === "grpc-web"
-      ? useAppStore((s) => s.grpcWebActiveEnvId)
+      ? s.grpcWebActiveEnvId
       : protocol === "grpc"
-        ? useAppStore((s) => s.grpcActiveEnvId)
+        ? s.grpcActiveEnvId
         : protocol === "sdk"
-          ? useAppStore((s) => s.sdkActiveEnvId)
-          : useAppStore((s) => s.restActiveEnvId);
+          ? s.sdkActiveEnvId
+          : s.restActiveEnvId
+  );
 
   const activeEnv = useMemo(
     () => environments.find((e) => e.id === activeEnvId) ?? null,

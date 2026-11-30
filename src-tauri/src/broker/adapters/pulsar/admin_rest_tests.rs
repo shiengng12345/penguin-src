@@ -160,12 +160,15 @@ fn the_url_carrying_those_parameters_passes_the_endpoint_guard() {
 /// backlog age and nothing else beyond the safe defaults.
 #[test]
 fn the_scope_backing_the_url_requests_only_the_backlog_age() {
-    assert!(!TOPIC_STATS_REQUEST_SCOPE.precise_backlog);
-    assert!(!TOPIC_STATS_REQUEST_SCOPE.subscription_backlog_size);
-    assert!(TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog);
-    assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_publishers);
-    assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_consumers);
-    assert!(!crate::broker::stats::TOPIC_STATS_NO_AGE_SCOPE.earliest_time_in_backlog);
+    // Constants: checked when the test compiles.
+    const {
+        assert!(!TOPIC_STATS_REQUEST_SCOPE.precise_backlog);
+        assert!(!TOPIC_STATS_REQUEST_SCOPE.subscription_backlog_size);
+        assert!(TOPIC_STATS_REQUEST_SCOPE.earliest_time_in_backlog);
+        assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_publishers);
+        assert!(!TOPIC_STATS_REQUEST_SCOPE.exclude_consumers);
+        assert!(!crate::broker::stats::TOPIC_STATS_NO_AGE_SCOPE.earliest_time_in_backlog);
+    }
 }
 
 #[tokio::test]
@@ -215,10 +218,7 @@ async fn a_redirect_is_rejected_without_forwarding_the_bearer_token() {
             "status={status}"
         );
         assert!(
-            matches!(
-                timeout(Duration::from_millis(150), destination.accept()).await,
-                Err(_)
-            ),
+            timeout(Duration::from_millis(150), destination.accept()).await.is_err(),
             "redirect target must not receive a second request; status={status}"
         );
     }
@@ -675,10 +675,10 @@ impl B1Endpoint {
                 "/admin/v2/persistent/public/default/fpms_topup/partitions?checkAllowAutoCreation=false"
             }
             Self::PartitionedStatsAggregate => {
-                "/admin/v2/persistent/public/default/fpms_topup/partitioned-stats?perPartition=false"
+                "/admin/v2/persistent/public/default/fpms_topup/partitioned-stats?perPartition=false&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
             }
             Self::PartitionedStatsPerPartition => {
-                "/admin/v2/persistent/public/default/fpms_topup/partitioned-stats?perPartition=true"
+                "/admin/v2/persistent/public/default/fpms_topup/partitioned-stats?perPartition=true&getPreciseBacklog=false&subscriptionBacklogSize=false&getEarliestTimeInBacklog=false&excludePublishers=false&excludeConsumers=false"
             }
             Self::LatestSchema => "/admin/v2/schemas/public/default/fpms_topup/schema",
             Self::SchemaVersion => "/admin/v2/schemas/public/default/fpms_topup/schema/7",
@@ -1353,4 +1353,203 @@ async fn the_read_path_refuses_a_registered_write_request_without_connecting() {
     assert!(timeout(Duration::from_millis(150), listener.accept())
         .await
         .is_err());
+}
+
+// --- message entry reads (get_entry: examinemessage, ledger entry) -----------------------
+
+async fn entry_read(
+    status: &str,
+    headers: &str,
+    body: &[u8],
+    limit: Option<u64>,
+) -> (Result<EntryResponse, BrokerError>, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = local_http_url(&listener);
+    let task = tokio::spawn(serve_once(listener, response(status, headers, body)));
+    let mut adapter = PulsarAdminRest::new(url, 1_000, true, Some("entry-secret".to_string())).unwrap();
+    if let Some(limit) = limit {
+        adapter = adapter.with_test_response_body_limit(limit);
+    }
+    let result = adapter.examine_message(&fpms_topup(), false, 3).await;
+    (result, task.await.unwrap())
+}
+
+#[tokio::test]
+async fn an_entry_read_sends_the_token_and_keeps_only_the_pulsar_headers() {
+    let (result, request) = entry_read(
+        "200 OK",
+        "X-Pulsar-Message-ID: 31:0\r\nX-Pulsar-num-batch-message: 2\r\nServer: jetty\r\nContent-Type: application/octet-stream\r\n",
+        b"\x00\x01body",
+        None,
+    )
+    .await;
+    let entry = result.unwrap();
+    assert_eq!(entry.status, 200);
+    assert_eq!(entry.body, b"\x00\x01body");
+    assert_eq!(entry.capped, None);
+    let mut names: Vec<&str> = entry.headers.iter().map(|(name, _)| name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, vec!["x-pulsar-message-id", "x-pulsar-num-batch-message"], "only x-pulsar-* headers");
+    assert!(entry.headers.contains(&("x-pulsar-message-id".to_string(), "31:0".to_string())));
+    assert!(request.starts_with("GET /admin/v2/persistent/public/default/fpms_topup/examinemessage?initialPosition=earliest&messagePosition=3 HTTP/1.1"), "{request}");
+    assert!(request.to_ascii_lowercase().contains("authorization: bearer entry-secret"));
+}
+
+#[tokio::test]
+async fn an_entry_read_passes_nothing_there_through_and_maps_every_other_failure() {
+    for (status, kept) in [("404 Not Found", 404), ("405 Method Not Allowed", 405), ("412 Precondition Failed", 412)] {
+        let (result, _) = entry_read(status, "", b"{\"reason\":\"no message\"}", None).await;
+        assert_eq!(result.unwrap().status, kept, "{status}");
+    }
+    for (status, code) in [
+        ("500 Internal Server Error", None),
+        ("401 Unauthorized", Some(BrokerErrorCode::AuthenticationFailed)),
+        ("403 Forbidden", Some(BrokerErrorCode::Forbidden)),
+    ] {
+        let (result, _) = entry_read(status, "", b"{\"reason\":\"boom\"}", None).await;
+        let error = result.expect_err(status);
+        if let Some(code) = code {
+            assert_eq!(error.code, code, "{status}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_entry_read_refuses_a_redirect() {
+    let (result, _) = entry_read("302 Found", "Location: http://127.0.0.1:1/elsewhere\r\n", b"", None).await;
+    let error = result.unwrap_err();
+    assert_eq!(error.code, BrokerErrorCode::ReadOnlyBlocked);
+    assert!(error.message.contains("redirect"));
+}
+
+#[tokio::test]
+async fn an_entry_past_the_limit_is_cut_there_and_marked() {
+    let (result, _) = entry_read("200 OK", "X-Pulsar-Message-ID: 1:2\r\n", &[b'x'; 64], Some(16)).await;
+    let entry = result.unwrap();
+    assert_eq!(entry.body.len(), 16);
+    assert_eq!(entry.capped, Some(16));
+}
+
+/// UAT 2026-11-29 (m41455-23/24): a namespace with no retention / TTL of its own answers 200 with an empty body;
+/// that was "MalformedResponse: EOF", shown as unknown. It is "not set" (null): the broker's default applies.
+#[tokio::test]
+async fn an_empty_retention_or_ttl_body_is_not_set() {
+    for endpoint in [B1Endpoint::NamespaceRetention, B1Endpoint::NamespaceMessageTtl] {
+        let (result, _) = invoke_b1_endpoint(endpoint, "200 OK", b"", 1_000).await;
+        assert_eq!(result.expect("empty body is not set, not malformed"), Value::Null, "endpoint={endpoint:?}");
+    }
+}
+
+/// Two brokers behind a load balancer that picks one per TCP connection (CP UAT: active topics flapped between
+/// loaded and idle). `brokers` is what `/admin/v2/brokers/{cluster}` lists; only the first `reachable` of them are
+/// ever answered by the balancer.
+async fn balanced_brokers(brokers: usize, reachable: usize) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = local_http_url(&listener);
+    tokio::spawn(async move {
+        let mut connection = 0usize;
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let broker = connection % reachable;
+            connection += 1;
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                loop {
+                    let Ok(n) = socket.read(&mut buf).await else { return };
+                    if n == 0 {
+                        return;
+                    }
+                    let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                    let body = match path.as_str() {
+                        "/admin/v2/clusters" => serde_json::json!(["c1"]),
+                        "/admin/v2/brokers/c1" => serde_json::json!((0..brokers).map(|i| format!("broker-{i}:8080")).collect::<Vec<_>>()),
+                        "/admin/v2/broker-stats/topics" => serde_json::json!({ "public/default": { format!("0x{broker}0000000_0x{broker}fffffff"): { "persistent": {
+                            format!("persistent://public/default/on-broker-{broker}"): { "msgRateIn": 0.68, "publishers": [], "subscriptions": {} }
+                        } } } }),
+                        _ => serde_json::json!({ "reason": "not found" }),
+                    };
+                    let text = body.to_string();
+                    let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", text.len());
+                    if socket.write_all(format!("{head}{text}").as_bytes()).await.is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+    });
+    url
+}
+
+/// Every broker's slice is read and merged: a topic loaded on either broker is in the snapshot, call after call.
+#[tokio::test]
+async fn the_snapshot_covers_every_broker_behind_the_balancer() {
+    let adapter = PulsarAdminRest::new(balanced_brokers(2, 2).await, 2_000, true, None).unwrap();
+    for _ in 0..10 {
+        let raw = adapter.get_broker_stats_topics().await.unwrap();
+        let snapshot = crate::broker::stats_snapshot::parse_namespace_snapshot(&raw, "public", "default").unwrap();
+        let names: Vec<&String> = snapshot.topics.keys().collect();
+        assert_eq!(names, ["persistent://public/default/on-broker-0", "persistent://public/default/on-broker-1"], "{raw}");
+        assert_eq!(snapshot.unseen_brokers, None);
+    }
+}
+
+/// A broker the balancer never reaches: the snapshot says so, and a topic it does not list is unknown, never idle.
+#[tokio::test]
+async fn a_broker_never_reached_makes_the_snapshot_partial_not_idle() {
+    let adapter = PulsarAdminRest::new(balanced_brokers(3, 2).await, 2_000, true, None).unwrap();
+    let raw = adapter.get_broker_stats_topics().await.unwrap();
+    let snapshot = crate::broker::stats_snapshot::parse_namespace_snapshot(&raw, "public", "default").unwrap();
+    assert_eq!(snapshot.unseen_brokers, Some((2, 3)), "{raw}");
+    let (state, _, reasons) = crate::broker::topic_summary_join::classify_row_with(false, &["persistent://public/default/elsewhere".to_owned()], Some(Ok(&snapshot)));
+    assert_eq!(state, crate::broker::topic_summary::TopicLoadState::Unknown, "{reasons:?}");
+}
+
+/// Reviewer: one broker that loads a bundle between two answers is still one broker, and a failed extra read keeps
+/// what was read (marked partial) instead of failing the whole snapshot.
+#[test]
+fn a_broker_whose_bundles_change_is_one_broker() {
+    let answer = |bundles: &[&str]| serde_json::json!({ "public/default": bundles.iter().map(|b| (b.to_string(), serde_json::json!({}))).collect::<serde_json::Map<_, _>>() });
+    let mut merged = BrokerStatsMerge::default();
+    merged.add(answer(&["0x0_0x1"]));
+    merged.add(answer(&["0x0_0x1", "0x1_0x2"]));
+    assert_eq!(merged.seen(), 1);
+    merged.add(answer(&["0x8_0x9"]));
+    merged.add(answer(&[]));
+    merged.add(answer(&[]));
+    assert_eq!(merged.seen(), 3);
+}
+
+#[tokio::test]
+async fn a_failed_extra_read_keeps_the_first_answer_marked_partial() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = local_http_url(&listener);
+    tokio::spawn(async move {
+        let mut stats_reads = 0usize;
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut buf = vec![0u8; 8192];
+            let Ok(n) = socket.read(&mut buf).await else { continue };
+            let request = String::from_utf8_lossy(&buf[..n]).to_string();
+            let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let (status, body) = match path.as_str() {
+                "/admin/v2/clusters" => ("200 OK", serde_json::json!(["c1"]).to_string()),
+                "/admin/v2/brokers/c1" => ("200 OK", serde_json::json!(["a:8080", "b:8080"]).to_string()),
+                "/admin/v2/broker-stats/topics" => {
+                    stats_reads += 1;
+                    if stats_reads == 1 {
+                        ("200 OK", serde_json::json!({ "public/default": { "0x0_0x1": { "persistent": { "persistent://public/default/t": { "msgRateIn": 1.0 } } } } }).to_string())
+                    } else {
+                        ("500 Internal Server Error", serde_json::json!({ "reason": "busy" }).to_string())
+                    }
+                }
+                _ => ("404 Not Found", "{}".to_owned()),
+            };
+            let _ = socket.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+        }
+    });
+    let adapter = PulsarAdminRest::new(url, 2_000, true, None).unwrap();
+    let raw = adapter.get_broker_stats_topics().await.expect("the first answer is kept");
+    let snapshot = crate::broker::stats_snapshot::parse_namespace_snapshot(&raw, "public", "default").unwrap();
+    assert_eq!((snapshot.topics.len(), snapshot.unseen_brokers), (1, Some((1, 2))), "{raw}");
 }

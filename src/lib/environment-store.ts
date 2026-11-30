@@ -18,14 +18,3 @@ export function generateEnvId(): string {
   return `env_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export const DEFAULT_ENVIRONMENTS: Environment[] = [
-  {
-    id: generateEnvId(),
-    name: "LOCAL",
-    color: "green",
-    variables: [
-      { key: "URL", value: "http://localhost:8080" },
-      { key: "TOKEN", value: "" },
-    ],
-  },
-];

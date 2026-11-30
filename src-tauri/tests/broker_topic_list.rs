@@ -25,9 +25,10 @@ use penguin_lib::broker::topic_folding::{self, PageQueryDto};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod pulsar_ns;
+use pulsar_ns::{live_ns, LiveNs};
+
 const ADMIN: &str = "http://localhost:8080";
-const TENANT: &str = "public";
-const NAMESPACE: &str = "default";
 static FIXTURE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn fixture_prefix() -> String {
@@ -39,22 +40,22 @@ fn fixture_prefix() -> String {
     format!("broker-probe-e2e-{}-{nonce}-{sequence}", std::process::id())
 }
 
-fn full_name(short_name: &str) -> String {
-    format!("persistent://{TENANT}/{NAMESPACE}/{short_name}")
+fn full_name(ns: &LiveNs, short_name: &str) -> String {
+    format!("persistent://{}/{short_name}", ns.full())
 }
 
 fn admin() -> PulsarAdminRest {
     PulsarAdminRest::new(ADMIN.to_string(), 10_000, true, None).expect("admin client")
 }
 
-async fn fetch_folded() -> Vec<topic_folding::TopicSummaryDto> {
+async fn fetch_folded(ns: &LiveNs) -> Vec<topic_folding::TopicSummaryDto> {
     let client = admin();
     let all = client
-        .list_topics(TENANT, NAMESPACE)
+        .list_topics(&ns.tenant, &ns.name)
         .await
         .expect("list_topics against live broker");
     let partitioned = client
-        .list_partitioned_topics(TENANT, NAMESPACE)
+        .list_partitioned_topics(&ns.tenant, &ns.name)
         .await
         .expect("list_partitioned_topics against live broker");
     topic_folding::fold_topics(&all, &partitioned)
@@ -62,11 +63,12 @@ async fn fetch_folded() -> Vec<topic_folding::TopicSummaryDto> {
 
 /// PUT .../partitions with body "3" — same call the brief's manual checklist
 /// (Step 5.4) makes with curl.
-async fn create_plain_probe_topic(short_name: &str) {
+async fn create_plain_probe_topic(ns: &LiveNs, short_name: &str) {
     let http = reqwest::Client::new();
     let res = http
         .put(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}/{short_name}"
+            "{ADMIN}/admin/v2/persistent/{}/{short_name}",
+            ns.full()
         ))
         .send()
         .await
@@ -78,21 +80,23 @@ async fn create_plain_probe_topic(short_name: &str) {
     );
 }
 
-async fn delete_plain_probe_topic(short_name: &str) {
+async fn delete_plain_probe_topic(ns: &LiveNs, short_name: &str) {
     let http = reqwest::Client::new();
     let _ = http
         .delete(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}/{short_name}"
+            "{ADMIN}/admin/v2/persistent/{}/{short_name}",
+            ns.full()
         ))
         .send()
         .await;
 }
 
-async fn create_partitioned_probe_topic(short_name: &str) {
+async fn create_partitioned_probe_topic(ns: &LiveNs, short_name: &str) {
     let http = reqwest::Client::new();
     let res = http
         .put(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}/{short_name}/partitions"
+            "{ADMIN}/admin/v2/persistent/{}/{short_name}/partitions",
+            ns.full()
         ))
         .header("Content-Type", "application/json")
         .body("3")
@@ -109,11 +113,12 @@ async fn create_partitioned_probe_topic(short_name: &str) {
 /// DELETE .../partitions?force=true — same call the brief's cleanup step
 /// makes. Best-effort: called from a cleanup path that must run even if an
 /// earlier assertion already failed.
-async fn delete_partitioned_probe_topic(short_name: &str) {
+async fn delete_partitioned_probe_topic(ns: &LiveNs, short_name: &str) {
     let http = reqwest::Client::new();
     let _ = http
         .delete(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}/{short_name}/partitions?force=true"
+            "{ADMIN}/admin/v2/persistent/{}/{short_name}/partitions?force=true",
+            ns.full()
         ))
         .send()
         .await;
@@ -121,16 +126,17 @@ async fn delete_partitioned_probe_topic(short_name: &str) {
 
 #[tokio::test]
 async fn topic_list_folds_partitions_and_paginates_in_rust_against_live_pulsar() {
+    let ns = live_ns();
     let prefix = fixture_prefix();
     let plain_topics: Vec<String> = (0..3)
         .map(|index| format!("{prefix}-plain-{index}"))
         .collect();
     let partitioned_topic = format!("{prefix}-partitions");
-    let partitioned_full_name = full_name(&partitioned_topic);
+    let partitioned_full_name = full_name(&ns, &partitioned_topic);
 
     // --- Step 1: establish a self-owned baseline, with no business-topic
     // assumptions and no leftover fixture from an earlier failed run. ---
-    let baseline = fetch_folded().await;
+    let baseline = fetch_folded(&ns).await;
     assert!(
         baseline.iter().all(|t| !t.full_name.contains(&prefix)),
         "a scratch topic already exists before this test created one: {:?}",
@@ -138,15 +144,15 @@ async fn topic_list_folds_partitions_and_paginates_in_rust_against_live_pulsar()
     );
 
     for topic in &plain_topics {
-        create_plain_probe_topic(topic).await;
+        create_plain_probe_topic(&ns, topic).await;
     }
 
     // --- Step 2: a 3-partition topic folds to ONE row with three partition
     //     names, never one row per partition. Wrapped so cleanup (Step 4)
     //     always runs, even if an assertion below fails. ---
-    create_partitioned_probe_topic(&partitioned_topic).await;
+    create_partitioned_probe_topic(&ns, &partitioned_topic).await;
     let result: Result<(), String> = async {
-        let folded = fetch_folded().await;
+        let folded = fetch_folded(&ns).await;
 
         let probe_rows: Vec<_> = folded
             .iter()
@@ -245,15 +251,15 @@ async fn topic_list_folds_partitions_and_paginates_in_rust_against_live_pulsar()
     .await;
 
     // --- Step 4: cleanup, unconditionally. ---
-    delete_partitioned_probe_topic(&partitioned_topic).await;
+    delete_partitioned_probe_topic(&ns, &partitioned_topic).await;
     for topic in &plain_topics {
-        delete_plain_probe_topic(topic).await;
+        delete_plain_probe_topic(&ns, topic).await;
     }
 
     result.expect("assertion failed (see message) — probe topic has already been cleaned up");
 
     // --- Step 5: confirm all owned fixture topics are gone. ---
-    let after_cleanup = fetch_folded().await;
+    let after_cleanup = fetch_folded(&ns).await;
     assert!(
         after_cleanup.iter().all(|t| !t.full_name.contains(&prefix)),
         "probe topic survived cleanup: {:?}",

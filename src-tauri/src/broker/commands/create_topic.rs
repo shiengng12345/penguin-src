@@ -31,6 +31,8 @@ pub const MAX_CREATE_PARTITIONS: u32 =
 const MAX_NAME_LENGTH: usize = 255;
 
 const READ_ONLY_MESSAGE: &str = "This connection is read-only; the topic was not created.";
+const SEND_ONLY_MESSAGE: &str =
+    "A Pulsar added on the Broker pages sends and reads; it does not create topics. The topic was not created.";
 const ALREADY_EXISTS_MESSAGE: &str = "Already exists";
 const FORBIDDEN_MESSAGE: &str = "The broker refused to create this topic (permission denied).";
 const LIST_FORBIDDEN_MESSAGE: &str =
@@ -231,13 +233,21 @@ pub async fn create_topic_policy_with(
 /// Create for a stored connection. A read-only row is refused from the row
 /// alone, before `build_admin` resolves its secret (review m1): a missing
 /// keychain entry must not turn the read-only answer into an error.
+/// An any-topic connection (made by the Broker pages) is writable for sending
+/// only, by its send token or because its Pulsar needs no token; that never
+/// extends to Admin writes, so it is refused, and says so without calling it
+/// read-only.
 async fn create_for_row(
     row: &ConnectionRow,
+    send_any_topic: bool,
     request: &CreateTopicRequestDto,
     build_admin: impl FnOnce(&ConnectionRow) -> Result<PulsarAdminRest, String>,
 ) -> Result<CreateTopicResultDto, String> {
     if row.read_only {
         return Ok(failed(CreateTopicErrorCode::ReadOnly, READ_ONLY_MESSAGE));
+    }
+    if send_any_topic {
+        return Ok(failed(CreateTopicErrorCode::ReadOnly, SEND_ONLY_MESSAGE));
     }
     let admin = build_admin(row)?;
     let guard = WriteGuard::new(row.read_only);
@@ -250,8 +260,14 @@ pub async fn broker_create_topic(
     request: CreateTopicRequestDto,
 ) -> Result<ResultEnvelope<CreateTopicResultDto>, String> {
     let row = load_row(&connection_id)?;
+    let send_any_topic = crate::broker::connection_extras::get(
+        &crate::db::open_product_db_shared()?,
+        &connection_id,
+    )
+    .map_err(|e| e.message)?
+    .send_any_topic;
     Ok(ResultEnvelope::ok(
-        create_for_row(&row, &request, admin_for_loaded_row).await?,
+        create_for_row(&row, send_any_topic, &request, admin_for_loaded_row).await?,
         BrokerSource::AdminRest,
     ))
 }
@@ -351,12 +367,12 @@ mod read_only_row {
     }
 
     fn missing_secret(_: &ConnectionRow) -> Result<PulsarAdminRest, String> {
-        Err("keychain entry missing for handle \"missing-handle\"".into())
+        Err("no stored token for handle \"missing-handle\"".into())
     }
 
     #[tokio::test]
     async fn a_read_only_row_with_a_missing_secret_is_read_only() {
-        let result = create_for_row(&row(true), &request(), missing_secret).await;
+        let result = create_for_row(&row(true), false, &request(), missing_secret).await;
         assert_eq!(
             result,
             Ok(failed(CreateTopicErrorCode::ReadOnly, READ_ONLY_MESSAGE))
@@ -365,7 +381,31 @@ mod read_only_row {
 
     #[tokio::test]
     async fn a_writable_row_with_a_missing_secret_still_reports_the_keychain_error() {
-        let result = create_for_row(&row(false), &request(), missing_secret).await;
-        assert!(result.unwrap_err().contains("keychain entry missing"));
+        let result = create_for_row(&row(false), false, &request(), missing_secret).await;
+        assert!(result.unwrap_err().contains("no stored token"));
+    }
+
+    /// A writable any-topic connection (a send token, or a Pulsar that needs no
+    /// token) is writable for sending only: Admin topic creation stays refused,
+    /// before any secret is resolved, and the answer does not call it read-only.
+    #[tokio::test]
+    async fn an_any_topic_row_writable_for_sending_cannot_create_topics() {
+        let result = create_for_row(&row(false), true, &request(), |_: &ConnectionRow| {
+            panic!("no admin is built for an any-topic connection")
+        })
+        .await;
+        assert_eq!(
+            result,
+            Ok(failed(CreateTopicErrorCode::ReadOnly, SEND_ONLY_MESSAGE))
+        );
+        // Read-only (a read token without a send token) still says read-only.
+        let result = create_for_row(&row(true), true, &request(), |_: &ConnectionRow| {
+            panic!("no admin is built for a read-only connection")
+        })
+        .await;
+        assert_eq!(
+            result,
+            Ok(failed(CreateTopicErrorCode::ReadOnly, READ_ONLY_MESSAGE))
+        );
     }
 }

@@ -1,20 +1,43 @@
 import type { SlsTargetConfig } from "./config.js";
 
 export interface SlsTarget extends SlsTargetConfig {
+  /** The site × environment it was set for (Settings › 站点与环境). */
+  site?: string;
+  env?: string;
   aliases: string[];
   services: string[];
   enabled: boolean;
+  /** Why a target is off, in plain words (a logstore whose project's SLS region Penguin could not find). */
+  disabledReason?: string;
   source: "config" | "verified_discovery" | "user_supplied";
 }
 
-export const INITIAL_SLS_TARGETS: SlsTarget[] = [
-  { targetId: "fpms-qat", environment: "qat", aliases: ["qat", "fpms-qat"], regionId: "ap-southeast-1", project: "platform-qat-aliyun-logs", logstore: "platform-fpms-qat", services: ["fpms"], enabled: true, source: "verified_discovery" },
-  { targetId: "fpms-uat", environment: "uat", aliases: ["uat", "fpms-uat"], regionId: "ap-southeast-1", project: "platform-uat-aliyun-logs", logstore: "platform-fpms-uat", services: ["fpms"], enabled: true, source: "verified_discovery" },
-  { targetId: "fpms-prod", environment: "prod", aliases: ["prod", "production", "fpms-prod"], regionId: "ap-southeast-1", project: "platform-prod-aliyun-logs", logstore: "platform-fpms-prod", services: ["fpms"], enabled: true, source: "verified_discovery" },
-  { targetId: "brazil-uat", environment: "uat", aliases: ["brazil-uat"], regionId: "us-west-1", project: "platform-test-brazil", logstore: "brazil-uat", services: ["brazil"], enabled: true, source: "verified_discovery" },
-  { targetId: "brazil-uat-v2", environment: "uat", aliases: ["brazil-uat-v2"], regionId: "us-west-1", project: "platform-test-brazil", logstore: "brazil-uat-v2", services: ["brazil"], enabled: true, source: "verified_discovery" },
-  { targetId: "newport-uat", environment: "uat", aliases: ["newport-uat", "newport"], regionId: "ap-southeast-1", project: "platform-uat-aliyun-logs", logstore: "platform-newport-uat", services: ["newport"], enabled: true, source: "verified_discovery" },
-];
+/** One logstore of a site × environment as `sites_list` returns it (Settings › 站点与环境 › SLS 日志). */
+interface SiteSlsLogstore { project?: unknown; logstore?: unknown; region?: unknown; regionError?: unknown }
+interface SiteLike { key?: unknown; environments?: Array<{ env?: unknown; slsLogstores?: SiteSlsLogstore[] }> }
+
+/** The SLS targets: every logstore the owner set for a site × environment, in Settings' order. Penguin ships none.
+ *  Penguin finds a missing region itself as `sites_list` lists them; one it could not find is listed but off, with
+ *  `sites_list`'s plain reason (an investigation needs the region to reach SLS; nobody guesses it). */
+export function slsTargetsFromSites(sites: unknown): SlsTarget[] {
+  const out: SlsTarget[] = [];
+  for (const site of Array.isArray(sites) ? (sites as SiteLike[]) : []) {
+    const key = String(site?.key ?? "");
+    for (const place of site?.environments ?? []) {
+      const env = String(place?.env ?? "");
+      for (const one of place?.slsLogstores ?? []) {
+        const project = String(one.project ?? "");
+        const logstore = String(one.logstore ?? "");
+        const regionId = typeof one.region === "string" ? one.region : "";
+        const targetId = `${key}-${env}-${project}-${logstore}`.toLowerCase();
+        const target: SlsTarget = { targetId, environment: env.toLowerCase(), site: key, env, aliases: [targetId, `${key} ${env}`, `${key}-${env}`], regionId, project, logstore, services: [], enabled: regionId !== "", source: "config" };
+        if (regionId === "") target.disabledReason = typeof one.regionError === "string" && one.regionError !== "" ? one.regionError : `Penguin has not found the SLS region of project ${project} yet`;
+        out.push(target);
+      }
+    }
+  }
+  return out;
+}
 
 export function slsTargetKey(target: Pick<SlsTarget, "regionId" | "project" | "logstore">): string {
   return `${target.regionId}\u0000${target.project}\u0000${target.logstore}`;
@@ -88,7 +111,7 @@ export type ParsedSlsConsoleUrl =
   | ({ status: "resolved" } & SlsTarget)
   | { status: "missing_region" | "malformed" | "unsupported_host" | "ambiguous"; reason: string; candidates: SlsTarget[] };
 
-export function parseSlsConsoleUrl(urlString: string, verifiedRegistry: SlsTarget[] = INITIAL_SLS_TARGETS): ParsedSlsConsoleUrl {
+export function parseSlsConsoleUrl(urlString: string, verifiedRegistry: SlsTarget[] = []): ParsedSlsConsoleUrl {
   let url: URL;
   try { url = new URL(urlString); } catch { return { status: "malformed", reason: "invalid URL", candidates: [] }; }
   if (url.hostname !== "sls.console.alibabacloud.com") return { status: "unsupported_host", reason: `unsupported host: ${url.hostname}`, candidates: [] };
@@ -129,7 +152,8 @@ export function resolveSlsTargets(input: { request: { scope?: "auto" | "all" | "
   if (request.scope === "targets" || request.targetIds?.length) {
     const wanted = request.targetIds ?? [];
     const targets = enabled.filter((target) => wanted.includes(target.targetId) || wanted.some((id) => target.aliases.includes(id)));
-    if (targets.length !== wanted.length && wanted.length > 0) return { status: "not_found", targets: [], candidates: enabled, reason: "one or more target IDs were not found" };
+    // Each id names at least one target (a place's alias names all of its logstores).
+    if (!wanted.every((id) => targets.some((target) => target.targetId === id || target.aliases.includes(id)))) return { status: "not_found", targets: [], candidates: enabled, reason: "one or more target IDs were not found" };
     return { status: "resolved", targets: [...new Map([...targets, ...urlTargets].map((target) => [target.targetId, target])).values()], candidates: enabled };
   }
   if (urlTargets.length) return { status: "resolved", targets: [...new Map(urlTargets.map((target) => [slsTargetKey(target), target])).values()], candidates: enabled };

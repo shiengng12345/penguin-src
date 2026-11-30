@@ -162,16 +162,22 @@ pub fn upsert_connection(conn: &Connection, row: &ConnectionRow) -> Result<(), B
 /// Atomically persists only probe-owned runtime fields. The configuration
 /// revision is part of the predicate so a user edit that races with a probe
 /// wins without a read/modify/write window that could restore stale config.
+/// What one probe found, for `update_probe_runtime_if_current`.
+pub struct ProbeRuntime<'a> {
+    pub last_status: &'a str,
+    pub last_checked_at: i64,
+    pub broker_version: Option<&'a str>,
+    pub capabilities_json: Option<&'a str>,
+    pub updated_at: i64,
+}
+
 pub fn update_probe_runtime_if_current(
     conn: &Connection,
     connection_id: &str,
     expected_config_version: i64,
-    last_status: &str,
-    last_checked_at: i64,
-    broker_version: Option<&str>,
-    capabilities_json: Option<&str>,
-    updated_at: i64,
+    probe: ProbeRuntime<'_>,
 ) -> Result<bool, BrokerError> {
+    let ProbeRuntime { last_status, last_checked_at, broker_version, capabilities_json, updated_at } = probe;
     conn.execute(
         "UPDATE broker_connections SET
             last_status = ?3,
@@ -253,8 +259,12 @@ pub fn delete_connection(conn: &Connection, id: &str) -> Result<(), BrokerError>
         "DELETE FROM broker_produce_policies WHERE connection_id = ?1",
         params![id],
     )
-    .map(|_| ())
-    .map_err(db_err)
+    .map_err(db_err)?;
+    crate::broker::connection_extras::delete(conn, id)?;
+    // A binding left behind would be picked up by a connection saved later under this id, at any address.
+    conn.execute("DELETE FROM site_pulsars WHERE connection_id = ?1", params![id])
+        .map_err(db_err)?;
+    Ok(())
 }
 
 pub fn get_produce_policy(
@@ -496,6 +506,29 @@ pub fn update_send_record(
             record.error_may_have_published.map(|value| value as i64),
             expected_status,
         ],
+    )
+    .map(|changed| changed == 1)
+    .map_err(db_err)
+}
+
+/// The same idempotency key again (`send_ledger::decide`): its row goes only while it has sent
+/// nothing, so a concurrent execute that claimed it keeps it (the caller then answers "being sent").
+pub fn delete_readmittable_send(conn: &Connection, request_id: &str) -> Result<bool, BrokerError> {
+    conn.execute(
+        "DELETE FROM broker_send_records
+          WHERE request_id = ?1
+            AND status IN ('rejected', 'cancelledBeforeSend', 'awaitingConfirmation')",
+        params![request_id],
+    )
+    .map(|changed| changed == 1)
+    .map_err(db_err)
+}
+
+/// A refusal before any confirmation claims no key: the same key may be used again for any message.
+pub fn delete_refusal_send(conn: &Connection, request_id: &str) -> Result<bool, BrokerError> {
+    conn.execute(
+        "DELETE FROM broker_send_records WHERE request_id = ?1 AND producer_name IS NULL",
+        params![request_id],
     )
     .map(|changed| changed == 1)
     .map_err(db_err)

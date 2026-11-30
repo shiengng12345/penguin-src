@@ -25,8 +25,9 @@ use pulsar::{consumer::InitialPosition, ConsumerOptions, Pulsar, TokioExecutor};
 
 const BROKER: &str = "pulsar://localhost:6650";
 const ADMIN: &str = "http://localhost:8080";
-const TENANT: &str = "public";
-const NAMESPACE: &str = "default";
+
+mod pulsar_ns;
+use pulsar_ns::{live_ns, LiveNs};
 
 fn open_config() -> BinaryClientConfig {
     BinaryClientConfig {
@@ -60,16 +61,18 @@ async fn read_without_ack(
     max: usize,
 ) -> Result<Vec<RawMessage>, BinaryError> {
     let pulsar = Pulsar::builder(broker_url, TokioExecutor)
+        .never_create_topics()
+        .with_limits(EVIDENCE_READER_FRAMES)
         .build()
         .await
         .map_err(|_| BinaryError::Connect("test reader connection failed"))?;
     let mut reader = pulsar
         .reader()
         .with_topic(topic)
-        .with_options(ConsumerOptions {
+        .with_options(capped_reader(ConsumerOptions {
             initial_position: InitialPosition::Earliest,
             ..Default::default()
-        })
+        }))
         .into_reader::<Vec<u8>>()
         .await
         .map_err(|_| BinaryError::Read("test reader setup failed"))?;
@@ -98,11 +101,12 @@ async fn read_without_ack(
 /// DELETE .../{topic}?force=true — these topics have produced messages, so
 /// a plain delete (no force) would be refused. Best-effort: called from a
 /// cleanup path that must run even if an earlier assertion already failed.
-async fn delete_topic(short_name: &str) {
+async fn delete_topic(ns: &LiveNs, short_name: &str) {
     let http = reqwest::Client::new();
     let _ = http
         .delete(format!(
-            "{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}/{short_name}?force=true"
+            "{ADMIN}/admin/v2/persistent/{}/{short_name}?force=true",
+            ns.full()
         ))
         .send()
         .await;
@@ -111,10 +115,10 @@ async fn delete_topic(short_name: &str) {
 /// True if `full_name` still appears in the namespace's topic list — used
 /// to confirm cleanup actually took effect rather than assuming the delete
 /// call worked.
-async fn topic_exists(full_name: &str) -> bool {
+async fn topic_exists(ns: &LiveNs, full_name: &str) -> bool {
     let http = reqwest::Client::new();
     let res = http
-        .get(format!("{ADMIN}/admin/v2/persistent/{TENANT}/{NAMESPACE}"))
+        .get(format!("{ADMIN}/admin/v2/persistent/{}", ns.full()))
         .send()
         .await
         .expect("list topics: request failed");
@@ -127,8 +131,9 @@ async fn topic_exists(full_name: &str) -> bool {
 
 #[tokio::test]
 async fn produces_then_reads_back_without_acking() {
-    let topic = "persistent://public/default/broker-spike-binary";
+    let ns = live_ns();
     let short_name = "broker-spike-binary";
+    let topic = &format!("persistent://{}/{short_name}", ns.full());
 
     let result: Result<(), String> = async {
         let config = open_config();
@@ -173,12 +178,12 @@ async fn produces_then_reads_back_without_acking() {
 
     // Cleanup, unconditionally — runs whether the assertions above passed
     // or failed.
-    delete_topic(short_name).await;
+    delete_topic(&ns, short_name).await;
 
     result.expect("assertion failed (see message) — topic has already been cleaned up");
 
     assert!(
-        !topic_exists(topic).await,
+        !topic_exists(&ns, topic).await,
         "topic survived cleanup: {topic}"
     );
 }
@@ -195,8 +200,9 @@ async fn reading_twice_yields_the_same_messages() {
     // `Pulsar` client and its own fresh `Reader` end to end — nothing is
     // cached across the two calls — so this is a genuine repeat read, not
     // a re-use of one open stream.
-    let topic = "persistent://public/default/broker-spike-binary-readtwice";
+    let ns = live_ns();
     let short_name = "broker-spike-binary-readtwice";
+    let topic = &format!("persistent://{}/{short_name}", ns.full());
 
     let result: Result<(), String> = async {
         let config = open_config();
@@ -253,12 +259,43 @@ async fn reading_twice_yields_the_same_messages() {
 
     // Cleanup, unconditionally — runs whether the assertions above passed
     // or failed.
-    delete_topic(short_name).await;
+    delete_topic(&ns, short_name).await;
 
     result.expect("assertion failed (see message) — topic has already been cleaned up");
 
     assert!(
-        !topic_exists(topic).await,
+        !topic_exists(&ns, topic).await,
         "topic survived cleanup: {topic}"
     );
+}
+
+/// The vendored client builds a Reader only with caps, on a client that cannot create a topic
+/// (its PATCHES.md). Generous for evidence: frames up to 8 MiB.
+const EVIDENCE_READER_FRAMES: pulsar::ConnectionLimits = pulsar::ConnectionLimits {
+    max_partitions: 16,
+    max_frame_bytes: 8 * 1024 * 1024,
+};
+
+fn capped_reader(options: pulsar::ConsumerOptions) -> pulsar::ConsumerOptions {
+    const MIB: usize = 1024 * 1024;
+    pulsar::ConsumerOptions {
+        limits: Some(pulsar::consumer::ReceiveLimits {
+            flow_credit: 16,
+            max_ingress_bytes: 16 * 8 * MIB,
+            max_queue_messages: 64,
+            max_queue_bytes: 8 * MIB,
+            max_batch_messages: 1000,
+            max_decompressed_bytes: 8 * MIB,
+            decoder: std::sync::Arc::new(
+                penguin_lib::broker::adapters::pulsar::decompress::CappedDecoder,
+            ),
+            reconnect: pulsar::consumer::ReconnectPolicy {
+                max_attempts: 0,
+                min_backoff: std::time::Duration::ZERO,
+                max_backoff: std::time::Duration::ZERO,
+                stable_after: std::time::Duration::ZERO,
+            },
+        }),
+        ..options
+    }
 }

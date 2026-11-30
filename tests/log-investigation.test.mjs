@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { INITIAL_SLS_TARGETS } from "../packages/mcp/dist/sls-target-registry.js";
+import { SLS_TARGETS as INITIAL_SLS_TARGETS } from "./sls-targets-fixture.mjs";
 import { FileInvestigationStateStore } from "../packages/mcp/dist/log-investigation-contract.js";
 import { planLogInvestigation, runLogInvestigation, continueLogInvestigation } from "../packages/mcp/dist/log-investigation.js";
 
@@ -72,4 +72,18 @@ test("planning persists Knowledge preflight and continuation separates text-to-S
   assert.equal(done.knowledgeSeed.facts[0].factId, "f1");
   assert.ok(done.continuation);
   assert.doesNotThrow(() => d.stateStore.load(done.continuation));
+});
+
+// UAT 1.16.0: scope "targets" with only sls_urls was refused ("targets scope requires targetIds") although the
+// schema accepts sls_urls; with no SLS target at all, auto planning answered awaiting_sls_execution with nothing to run.
+test("targets scope honours sls_urls alone, and no target at all is a clear no_targets answer", async () => {
+  const url = "https://sls.console.alibabacloud.com/lognext/project/platform-uat-aliyun-logs/logsearch/platform-fpms-uat?slsRegion=ap-southeast-1";
+  const byUrl = await planLogInvestigation({ ...request, targetIds: [], slsUrls: [url] }, deps());
+  assert.equal(byUrl.status, "awaiting_sls_execution", JSON.stringify(byUrl));
+  assert.ok(byUrl.pendingCalls.length > 0);
+  assert.ok(byUrl.pendingCalls.every((call) => JSON.stringify(call).includes("platform-fpms-uat")), JSON.stringify(byUrl.pendingCalls));
+  const none = await planLogInvestigation({ ...request, scope: "auto", targetIds: [] }, deps({ registry: [] }));
+  assert.equal(none.status, "no_targets", JSON.stringify(none));
+  assert.equal(none.code, "NO_TARGETS");
+  assert.match(none.message, /SLS/);
 });

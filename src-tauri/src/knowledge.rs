@@ -19,9 +19,6 @@ use sha2::Digest;
 use tauri::Manager;
 
 use crate::mcp::detect_node_path;
-#[cfg(all(unix, feature = "phase-e-native-harness"))]
-#[path = "knowledge_phase_e_warmup.rs"]
-mod phase_e_warmup;
 use crate::runtime::knowledge_runtime::{
     runtime_root, KnowledgeRuntimeManager, RuntimeManifest, RuntimeNativeDependency,
     RuntimeSigning, DEFAULT_CONTRACT_SCHEMA_VERSION, RUNTIME_MANIFEST_SCHEMA,
@@ -48,7 +45,7 @@ fn node_cache_file() -> Option<PathBuf> {
 pub(crate) fn clear_node_cache() {
     #[cfg(all(
         unix,
-        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+        any(feature = "owned-fixture-db", test)
     ))]
     if crate::app_paths::uses_owned_home() {
         if let Ok(io) = crate::app_paths::owned_io::OwnedHomeIo::from_environment() {
@@ -100,7 +97,7 @@ mod startup_watch_registry_tests;
 fn resolve_node() -> Option<PathBuf> {
     #[cfg(all(
         unix,
-        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+        any(feature = "owned-fixture-db", test)
     ))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment().ok()?;
@@ -173,8 +170,6 @@ pub struct QueryRuntimeState {
     worker: std::sync::Mutex<Option<Arc<ResidentQueryWorker>>>,
     active: std::sync::Mutex<HashMap<String, Arc<ResidentQueryWorker>>>,
     crashes: std::sync::Mutex<Vec<Instant>>,
-    #[cfg(all(unix, feature = "phase-e-native-harness"))]
-    measurement_controller: std::sync::Mutex<Option<phase_e_warmup::Controller>>,
 }
 
 impl Default for QueryRuntimeState {
@@ -183,16 +178,12 @@ impl Default for QueryRuntimeState {
             worker: std::sync::Mutex::new(None),
             active: std::sync::Mutex::new(HashMap::new()),
             crashes: std::sync::Mutex::new(Vec::new()),
-            #[cfg(all(unix, feature = "phase-e-native-harness"))]
-            measurement_controller: std::sync::Mutex::new(None),
         }
     }
 }
 
 impl Drop for QueryRuntimeState {
     fn drop(&mut self) {
-        #[cfg(all(unix, feature = "phase-e-native-harness"))]
-        if let Ok(mut controller) = self.measurement_controller.lock() { controller.take(); }
         // Dropping the last Arc invokes ResidentQueryWorker::drop, which kills
         // and waits for the child. This is the app-exit orphan guarantee.
         if let Ok(mut worker) = self.worker.lock() {
@@ -201,26 +192,15 @@ impl Drop for QueryRuntimeState {
     }
 }
 
-#[cfg(all(unix, feature = "phase-e-native-harness"))]
-impl QueryRuntimeState {
-    pub(crate) fn stop_measurement(&self) {
-        if let Ok(mut controller)=self.measurement_controller.lock() { controller.take(); }
-    }
-}
+/// Replies the resident worker still owes, by request id.
+type PendingReplies = Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>>;
 
 struct ResidentQueryWorker {
     child: std::sync::Mutex<Child>,
     reader: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
     stdin: Arc<std::sync::Mutex<ChildStdin>>,
-    pending:
-        Arc<std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>>,
+    pending: PendingReplies,
     next_id: AtomicU64,
-    #[cfg(all(unix, feature = "phase-e-native-harness"))]
-    measurement_capture: Arc<std::sync::Mutex<Option<phase_e_warmup::Capture>>>,
-    #[cfg(all(unix, feature = "phase-e-native-harness"))]
-    measurement_node: PathBuf,
-    #[cfg(all(unix, feature = "phase-e-native-harness"))]
-    measurement_cli: PathBuf,
 }
 
 impl Drop for ResidentQueryWorker {
@@ -301,10 +281,6 @@ impl ResidentQueryWorker {
     }
 
     fn spawn_invocation(inv: CliInvocation) -> Result<Arc<Self>, String> {
-        #[cfg(all(unix, feature = "phase-e-native-harness"))]
-        let measurement_stream = std::env::var_os("BROKER_PHASE_E_NATIVE_WARMUP_CONTROL_FILE").is_some() && crate::startup::full_startup_enabled()?;
-        #[cfg(all(test, unix, feature = "phase-e-native-harness"))]
-        let measurement_stream = measurement_stream || crate::app_paths::uses_owned_home();
         let mut command = crate::app_paths::child_command(&inv.node)?;
         command
             .arg(&inv.cli)
@@ -362,26 +338,12 @@ impl ResidentQueryWorker {
             let _ = child.wait();
             return Err(error);
         }
-        let pending: Arc<
-            std::sync::Mutex<HashMap<String, mpsc::Sender<Result<serde_json::Value, String>>>>,
-        > = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let pending: PendingReplies = Arc::new(std::sync::Mutex::new(HashMap::new()));
         let pending_reader = Arc::clone(&pending);
-        #[cfg(all(unix, feature = "phase-e-native-harness"))]
-        let measurement_capture = Arc::new(std::sync::Mutex::new(None::<phase_e_warmup::Capture>));
-        #[cfg(all(unix, feature = "phase-e-native-harness"))]
-        let capture_reader = Arc::clone(&measurement_capture);
         let reader = std::thread::spawn(move || {
             let mut reader = hello_reader;
             loop {
                 let mut line = String::new();
-                #[cfg(all(unix, feature = "phase-e-native-harness"))]
-                let read_result = if measurement_stream {
-                    let (bytes,truncated,result)=phase_e_warmup::read_original_captured(&mut reader,&capture_reader);
-                    if truncated { break; }
-                    match String::from_utf8(bytes) { Ok(value)=>line=value, Err(_)=>break }
-                    result
-                } else { reader.read_line(&mut line) };
-                #[cfg(not(all(unix, feature = "phase-e-native-harness")))]
                 let read_result = reader.read_line(&mut line);
                 match read_result {
                     Ok(0) | Err(_) => break,
@@ -435,12 +397,6 @@ impl ResidentQueryWorker {
             stdin: Arc::new(std::sync::Mutex::new(stdin)),
             pending,
             next_id: AtomicU64::new(1),
-            #[cfg(all(unix, feature = "phase-e-native-harness"))]
-            measurement_capture,
-            #[cfg(all(unix, feature = "phase-e-native-harness"))]
-            measurement_node: inv.node,
-            #[cfg(all(unix, feature = "phase-e-native-harness"))]
-            measurement_cli: inv.cli,
         }))
     }
 
@@ -511,9 +467,8 @@ fn resident_query<R: tauri::Runtime>(
             if guard.is_some() && note_runtime_crash(&state)? {
                 return Err("RUNTIME_CIRCUIT_OPEN".to_string());
             }
-            *guard = Some(ResidentQueryWorker::spawn(app).map_err(|error| {
+            *guard = Some(ResidentQueryWorker::spawn(app).inspect_err(|_| {
                 let _ = note_runtime_crash(&state);
-                error
             })?);
         }
         guard.as_ref().expect("resident worker initialized").clone()
@@ -1296,6 +1251,42 @@ fn guidance_targets(home: &std::path::Path) -> Vec<PathBuf> {
     targets
 }
 
+/// Code knowledge for AI clients, the same switch as CODE_KNOWLEDGE_TOOLS_ENABLED in
+/// packages/mcp/src/knowledge-tool-defs.ts (which turns the MCP server's code-knowledge tools off; a test keeps
+/// the two in step). false (owner, 2026-11-27: "关掉先"): the guidance setup never writes the "use Penguin
+/// Knowledge" block and removes one written earlier (app start does too); the Claude hooks are not installed, and app
+/// start takes out the ones installed earlier; nothing indexes in the background ("停"): no warm query worker or
+/// live-index watchers at app start (a watcher a crashed app left is stopped), and the commands that index refuse, the
+/// CLI passthrough's indexing verbs included; the MCP health check needs mcp_health instead of the code-knowledge pair
+/// (mcp.rs). To turn it back on: true here and there, then rebuild.
+pub(crate) const CODE_KNOWLEDGE_TOOLS_ENABLED: bool = false;
+
+/// Ok while code knowledge is on; while it is off, the refusal of everything that would build or update the index.
+fn indexing_allowed(enabled: bool) -> Result<(), String> {
+    if enabled {
+        return Ok(());
+    }
+    Err("CODE_KNOWLEDGE_OFF: 代码知识库已关闭，Penguin 暂不建立或更新代码索引。The code knowledge base is turned off: Penguin does not build or update the code index for now.".to_string())
+}
+
+/// indexing_allowed for the CLI argv knowledge_query and knowledge_query_once pass through: only the verbs that build or
+/// update the index ask (a sub-action counts wherever it sits, so a flag in front of it cannot hide it).
+fn cli_indexing_allowed(args: &[String], enabled: bool) -> Result<(), String> {
+    let action = |actions: &[&str]| args.iter().skip(1).any(|arg| actions.contains(&arg.as_str()));
+    let indexes = match args.first().map(String::as_str) {
+        Some("init" | "index" | "rebuild" | "watch" | "materialize") => true,
+        Some("corpus") => action(&["run", "resume", "retry"]),
+        Some("revisions") => action(&["migrate"]),
+        Some("source") => action(&["sync"]),
+        _ => false,
+    };
+    if indexes {
+        indexing_allowed(enabled)
+    } else {
+        Ok(())
+    }
+}
+
 const GUIDANCE_BEGIN: &str = "<!-- BEGIN PENGUIN KNOWLEDGE (auto-managed) -->";
 const GUIDANCE_END: &str = "<!-- END PENGUIN KNOWLEDGE (auto-managed) -->";
 
@@ -1351,6 +1342,25 @@ fn reconcile_guidance_block(existing: Option<&str>, fresh: &str) -> Option<Strin
     Some(format!("{existing}{sep}{fresh}\n"))
 }
 
+// Take the managed block out: the marker region, the newline written after it and, when it ended the file, the blank
+// line written before it (reconcile_guidance_block's own). None = no complete block, nothing to change. Only whitespace
+// can come out different from before the setup: an empty file comes back as "\n" (the setup wrote "" and "\n" alike),
+// text with no final newline gains one, the blank line stays when the user wrote after the block, and a file the setup
+// created stays as an empty file. Prose quoting both markers counts as the block, as it does for the setup.
+fn remove_guidance_block(existing: &str) -> Option<String> {
+    let start = existing.find(GUIDANCE_BEGIN)?;
+    let end = start + existing[start..].find(GUIDANCE_END)? + GUIDANCE_END.len();
+    let after = existing[end..]
+        .strip_prefix('\n')
+        .unwrap_or(&existing[end..]);
+    let before = &existing[..start];
+    let before = match before.strip_suffix('\n') {
+        Some(trimmed) if after.is_empty() && trimmed.ends_with('\n') => trimmed,
+        _ => before,
+    };
+    Some(format!("{before}{after}"))
+}
+
 const PENGUIN_HOOK_MARKER: &str = "--managed-by=penguin";
 
 fn is_penguin_managed_hook(value: &serde_json::Value) -> bool {
@@ -1358,6 +1368,18 @@ fn is_penguin_managed_hook(value: &serde_json::Value) -> bool {
         .get("command")
         .and_then(serde_json::Value::as_str)
         .is_some_and(|command| command.contains(PENGUIN_HOOK_MARKER))
+}
+
+// Claude settings hold a hook the hook setup installed (only these SessionStart/UserPromptSubmit entries are Penguin's).
+fn has_penguin_hooks(settings: &str) -> bool {
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(settings) else {
+        return false;
+    };
+    ["SessionStart", "UserPromptSubmit"].into_iter().any(|event| {
+        root["hooks"][event].as_array().into_iter().flatten().any(|group| {
+            group["hooks"].as_array().into_iter().flatten().any(is_penguin_managed_hook)
+        })
+    })
 }
 
 // Third-party prompt/session hooks already installed (e.g. a codegraph
@@ -1586,6 +1608,20 @@ pub(crate) fn knowledge_agent_hook_setup(
     user_prompt_submit: bool,
 ) -> Result<HookSetupResult, String> {
     let home = PathBuf::from(crate::app_paths::home_environment().ok_or("no HOME")?);
+    hook_setup_at(&home, CODE_KNOWLEDGE_TOOLS_ENABLED, session_start, user_prompt_submit)
+}
+
+// `enabled` false (code knowledge off): installing a hook refuses and changes nothing (app start already took Penguin's
+// hooks out); turning both off still takes them out, as the owner asks.
+fn hook_setup_at(
+    home: &Path,
+    enabled: bool,
+    session_start: bool,
+    user_prompt_submit: bool,
+) -> Result<HookSetupResult, String> {
+    if !enabled && (session_start || user_prompt_submit) {
+        return Err("CODE_KNOWLEDGE_OFF: 代码知识库已关闭，暂不安装 Claude Code 的 Penguin 钩子。The code knowledge base is turned off: Penguin's Claude Code hooks are not installed for now.".to_string());
+    }
     let settings = home.join(".claude/settings.json");
     if !home.join(".claude").is_dir() && !home.join(".claude.json").exists() {
         return Ok(HookSetupResult {
@@ -1608,13 +1644,50 @@ pub struct GuidanceSetupResult {
 }
 
 // Write/refresh the global Penguin guidance in the user-level instruction
-// files of AI clients that exist on THIS machine (Claude Code / Codex).
+// files of AI clients that exist on THIS machine (Claude Code / Codex) —
+// while code knowledge is off, remove it there instead.
 #[tauri::command]
 pub(crate) fn knowledge_agent_guidance_setup() -> Result<GuidanceSetupResult, String> {
     let home = crate::app_paths::home_environment().ok_or("no HOME")?;
-    let home = PathBuf::from(home);
+    guidance_setup_at(&PathBuf::from(home), CODE_KNOWLEDGE_TOOLS_ENABLED)
+}
+
+// App start (lib.rs): while code knowledge is off, an old "use Penguin Knowledge" block comes out of the AI clients' own
+// instructions, the user's text byte for byte, and Penguin's Claude hooks come out of ~/.claude/settings.json. Never
+// writes either: with the switch on, app start leaves the files alone.
+pub(crate) fn remove_agent_guidance_at_start() {
+    let Some(home) = crate::app_paths::home_environment() else {
+        return;
+    };
+    if let Err(error) = guidance_at_start(Path::new(&home), CODE_KNOWLEDGE_TOOLS_ENABLED) {
+        eprintln!("AI guidance cleanup failed: {error}");
+    }
+}
+
+fn guidance_at_start(home: &Path, enabled: bool) -> Result<Vec<String>, String> {
+    if enabled {
+        return Ok(Vec::new());
+    }
+    // The hooks put code knowledge into every Claude prompt. settings.json is rewritten (keys re-serialised, other
+    // entries kept) only when it holds one, through a symlink to the file it points at; before the guidance, so a
+    // failing guidance write cannot leave them in.
+    let settings = home.join(".claude/settings.json");
+    let hooks = match std::fs::read_to_string(&settings) {
+        Ok(text) if has_penguin_hooks(&text) => std::fs::canonicalize(&settings)
+            .map_err(|e| format!("{}: {e}", settings.display()))
+            .and_then(|file| setup_claude_hooks_at(&file, false, false))
+            .map(|_| Some(settings.display().to_string())),
+        _ => Ok(None),
+    };
+    let mut written = guidance_setup_at(home, false)?.written;
+    written.extend(hooks?);
+    Ok(written)
+}
+
+// `enabled`: write or refresh the block; off: only take out a block already there (nothing else is written).
+fn guidance_setup_at(home: &Path, enabled: bool) -> Result<GuidanceSetupResult, String> {
     let fresh = global_guidance_block();
-    let targets = guidance_targets(&home);
+    let targets = guidance_targets(home);
     let mut skipped = Vec::new();
     if !home.join(".claude").is_dir() && !home.join(".claude.json").exists() {
         skipped.push("Claude Code".to_string());
@@ -1625,7 +1698,12 @@ pub(crate) fn knowledge_agent_guidance_setup() -> Result<GuidanceSetupResult, St
     let mut written = Vec::new();
     for target in targets {
         let existing = std::fs::read_to_string(&target).ok();
-        if let Some(next) = reconcile_guidance_block(existing.as_deref(), &fresh) {
+        let next = if enabled {
+            reconcile_guidance_block(existing.as_deref(), &fresh)
+        } else {
+            existing.as_deref().and_then(remove_guidance_block)
+        };
+        if let Some(next) = next {
             std::fs::write(&target, next).map_err(|e| format!("{}: {e}", target.display()))?;
             written.push(target.display().to_string());
         }
@@ -1722,7 +1800,7 @@ pub(crate) async fn knowledge_cli_setup<R: tauri::Runtime>(
 // clobber the real CLI entry with shell text. Remove the link and write a
 // regular file instead.
 fn write_launcher_script(target: &std::path::Path, script: &str) -> std::io::Result<()> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         return (|| {
             let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
@@ -1904,6 +1982,237 @@ mod tests {
         let t2 = super::guidance_targets(&d);
         assert_eq!(t2.len(), 2);
         assert!(t2[1].ends_with(".codex/AGENTS.md"));
+    }
+
+    #[test]
+    fn guidance_switch_off_removes_only_the_block_and_never_writes_one() {
+        let home = tmp_dir("guidance-off");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        // Claude Code: the user's own text with the block the setup appended earlier; Codex: no file yet.
+        let mine = "# mine\n\nkeep this\n";
+        let claude = home.join(".claude/CLAUDE.md");
+        let fresh = super::global_guidance_block();
+        let with_block = reconcile_guidance_block(Some(mine), &fresh).unwrap();
+        std::fs::write(&claude, with_block).unwrap();
+        let result = super::guidance_setup_at(&home, false).unwrap();
+        // Only the block goes: the user's text stays byte for byte.
+        assert_eq!(std::fs::read_to_string(&claude).unwrap(), mine);
+        let agents = home.join(".codex/AGENTS.md");
+        assert!(!agents.exists(), "never written while off");
+        assert_eq!(result.written, vec![claude.display().to_string()]);
+        let again = super::guidance_setup_at(&home, false).unwrap();
+        assert!(again.written.is_empty(), "nothing left to remove: no write");
+    }
+
+    #[test]
+    fn guidance_removal_takes_exactly_the_marker_region() {
+        let fresh = super::global_guidance_block();
+        let remove = |text: &str| super::remove_guidance_block(text);
+        let appended = |mine: &str| reconcile_guidance_block(Some(mine), &fresh).unwrap();
+        // A block between the user's lines: both sides stay, blank line included.
+        let between = format!("# a\n\n{fresh}\n# b\n");
+        assert_eq!(remove(&between).unwrap(), "# a\n\n# b\n");
+        // A file the setup created holds nothing else.
+        let created = reconcile_guidance_block(None, &fresh).unwrap();
+        assert_eq!(remove(&created).unwrap(), "");
+        // Appended to text without a final newline: the text stays.
+        assert_eq!(remove(&appended("# mine")).unwrap(), "# mine\n");
+        // Whitespace only: an empty file comes back as one newline.
+        assert_eq!(remove(&appended("")).unwrap(), "\n");
+        // No block, a lone marker, or markers out of order: untouched.
+        let (begin, end) = (super::GUIDANCE_BEGIN, super::GUIDANCE_END);
+        assert!(remove("# mine\n").is_none());
+        assert!(remove(&format!("# mine\n{begin}\n")).is_none());
+        assert!(remove(&format!("{end}\nx\n{begin}\n")).is_none());
+    }
+
+    #[test]
+    fn guidance_switch_on_writes_the_block_once() {
+        let home = tmp_dir("guidance-on");
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let agents = home.join(".codex/AGENTS.md");
+        let result = super::guidance_setup_at(&home, true).unwrap();
+        assert_eq!(result.written, vec![agents.display().to_string()]);
+        assert_eq!(result.skipped, vec!["Claude Code".to_string()]);
+        let written = std::fs::read_to_string(&agents).unwrap();
+        assert!(written.contains(super::GUIDANCE_BEGIN));
+        let again = super::guidance_setup_at(&home, true).unwrap();
+        assert!(again.written.is_empty(), "already current");
+    }
+
+    #[test]
+    fn guidance_switch_mirrors_the_mcp_switch() {
+        // One decision in two places: the MCP server's code-knowledge tools and this guidance block.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../packages/mcp/src/knowledge-tool-defs.ts");
+        let mcp = std::fs::read_to_string(&path).unwrap();
+        let on = super::CODE_KNOWLEDGE_TOOLS_ENABLED;
+        let line = format!("export const CODE_KNOWLEDGE_TOOLS_ENABLED: boolean = {on};");
+        let shown = path.display();
+        assert!(mcp.lines().any(|l| l == line), "{shown} must say `{line}`");
+    }
+
+    #[test]
+    fn nothing_starts_indexing_while_code_knowledge_is_off() {
+        // These entries need a running App, so this covers only their call sites: each one consults the switch before
+        // it starts anything. (The needles are built at run time so this test's own text never matches them.)
+        let source = include_str!("knowledge.rs");
+        for (entry, starts) in [
+            ("fn prewarm<", "std::thread::spawn"),
+            ("fn restore_watch_autostart<", "std::thread::spawn"),
+            ("fn knowledge_watch_toggle<", "persist_watch_autostart(&repo_id, Some("),
+            ("async fn knowledge_reindex<", "spawn_blocking"),
+            ("async fn knowledge_corpus_start<", "corpus_status_path("),
+            ("async fn knowledge_corpus_control<", "spawn_blocking"),
+            // Any CLI argv passes through these two, `index` included.
+            ("async fn knowledge_query<", "tauri::async_runtime::spawn_blocking"),
+            ("async fn knowledge_query_once<", "tauri::async_runtime::spawn_blocking"),
+            // A watcher a crashed app left running.
+            ("fn cleanup_legacy_orphan_watchers(", "Command::new(\"ps\")"),
+        ] {
+            let body = source.split_once(&format!("pub(crate) {entry}")).unwrap().1;
+            let before = body.split_once(starts).unwrap().0;
+            assert!(before.contains("CODE_KNOWLEDGE_TOOLS_ENABLED"), "{entry} must check the switch before {starts}");
+        }
+        let start = "knowledge::remove_agent_guidance_at_start";
+        assert_eq!(include_str!("lib.rs").matches(start).count(), 1, "app start takes an old guidance block out");
+    }
+
+    #[test]
+    fn indexing_refusal_says_why_in_chinese_and_english_only_while_off() {
+        assert_eq!(super::indexing_allowed(true), Ok(()));
+        let refusal = super::indexing_allowed(false).unwrap_err();
+        assert!(refusal.starts_with("CODE_KNOWLEDGE_OFF: 代码知识库已关闭"), "{refusal}");
+        assert!(refusal.contains("The code knowledge base is turned off"), "{refusal}");
+    }
+
+    #[test]
+    fn the_cli_passthrough_refuses_only_the_verbs_that_index_while_off() {
+        let args = |line: &str| line.split_whitespace().map(String::from).collect::<Vec<_>>();
+        for line in [
+            "init /r", "index /r --dry-run --json", "index /r --confirm=token", "rebuild /r", "watch /r --progress-events",
+            "materialize r --branch main", "corpus run /p", "corpus --json resume --status s", "corpus retry --status s",
+            "revisions migrate --apply", "source sync md",
+        ] {
+            let refusal = super::cli_indexing_allowed(&args(line), false).unwrap_err();
+            assert!(refusal.starts_with("CODE_KNOWLEDGE_OFF"), "{line}: {refusal}");
+            assert_eq!(super::cli_indexing_allowed(&args(line), true), Ok(()), "{line}");
+        }
+        for line in [
+            "", "search login --json", "callers GetLoginURL", "status", "corpus status --status s", "corpus pause --status s",
+            "corpus cancel --status s", "source list", "revisions", "note list", "evidence list",
+        ] {
+            assert_eq!(super::cli_indexing_allowed(&args(line), false), Ok(()), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_watcher_a_crashed_app_left_is_spared_only_while_code_knowledge_is_on() {
+        let mut gone = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let dead = gone.id();
+        gone.wait().unwrap();
+        let alive = std::process::id();
+        let lease = |child_pid, owner_pid| super::WatchLease {
+            lease_token: None, repo_id: "r".into(), root_path: PathBuf::new(), child_pid, owner_pid,
+            child_identity: None, owner_identity: None,
+        };
+        // On: a live watcher's lease spares it, as before.
+        assert!(super::lease_keeps_orphan(&lease(alive, dead), true));
+        // Off: only while the app that started it still runs.
+        assert!(!super::lease_keeps_orphan(&lease(alive, dead), false));
+        assert!(super::lease_keeps_orphan(&lease(alive, alive), false));
+        // A dead watcher's lease spares nothing.
+        assert!(!super::lease_keeps_orphan(&lease(dead, alive), true));
+        assert!(!super::lease_keeps_orphan(&lease(dead, alive), false));
+    }
+
+    #[test]
+    fn claude_hook_install_follows_the_switch() {
+        // Only while off: switched on, the real command would write the real HOME's ~/.claude/settings.json.
+        if !super::CODE_KNOWLEDGE_TOOLS_ENABLED {
+            assert!(super::knowledge_agent_hook_setup(true, true).is_err());
+        }
+        let home = tmp_dir("hook-switch");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let settings = home.join(".claude/settings.json");
+        // On: installs, as before the switch.
+        let on = super::hook_setup_at(&home, true, true, true).unwrap();
+        assert!(on.written && on.enabled == vec!["SessionStart", "UserPromptSubmit"]);
+        let installed = std::fs::read(&settings).unwrap();
+        // Off: every install refuses, in Chinese and English, and the hooks already there stay byte for byte.
+        for (session_start, user_prompt_submit) in [(true, false), (false, true), (true, true)] {
+            let refusal = super::hook_setup_at(&home, false, session_start, user_prompt_submit).err().expect("refused");
+            assert!(refusal.contains("代码知识库已关闭") && refusal.contains("turned off"), "{refusal}");
+            assert_eq!(std::fs::read(&settings).unwrap(), installed);
+        }
+        // Turning both off is the owner's own choice and still takes Penguin's hooks out.
+        assert!(super::hook_setup_at(&home, false, false, false).unwrap().written);
+        assert!(!std::fs::read_to_string(&settings).unwrap().contains(super::PENGUIN_HOOK_MARKER));
+    }
+
+    #[test]
+    fn app_start_only_takes_an_old_guidance_block_out() {
+        let home = tmp_dir("guidance-start");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let claude = home.join(".claude/CLAUDE.md");
+        let agents = home.join(".codex/AGENTS.md");
+        let mine = "# mine\n\nkeep this\n";
+        let with_block = reconcile_guidance_block(Some(mine), &super::global_guidance_block()).unwrap();
+        std::fs::write(&claude, &with_block).unwrap();
+        // On: app start neither writes nor removes a block (only the guidance setup writes one).
+        assert!(super::guidance_at_start(&home, true).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(&claude).unwrap(), with_block);
+        assert!(!agents.exists());
+        // Off: the old block goes and the user's text stays byte for byte; still nothing new is written.
+        assert_eq!(super::guidance_at_start(&home, false).unwrap(), vec![claude.display().to_string()]);
+        assert_eq!(std::fs::read_to_string(&claude).unwrap(), mine);
+        assert!(!agents.exists());
+        assert!(super::guidance_at_start(&home, false).unwrap().is_empty(), "nothing left: no write");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn app_start_takes_penguins_claude_hooks_out_only_while_off() {
+        let home = tmp_dir("hooks-start");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let settings = home.join(".claude/settings.json");
+        let read = || std::fs::read_to_string(&settings).unwrap();
+        std::fs::write(&settings, r#"{"theme":"dark","hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"rtk hook claude"}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"codegraph prompt-hook"}]}]}}"#).unwrap();
+        assert!(super::hook_setup_at(&home, true, true, true).unwrap().written);
+        let installed = read();
+        // On: app start leaves the hooks alone.
+        assert!(super::guidance_at_start(&home, true).unwrap().is_empty());
+        assert_eq!(read(), installed);
+        // Off: Penguin's hooks go (they put code knowledge into every prompt); everything else stays.
+        assert_eq!(super::guidance_at_start(&home, false).unwrap(), vec![settings.display().to_string()]);
+        let left = read();
+        assert!(!left.contains(super::PENGUIN_HOOK_MARKER), "{left}");
+        let json: serde_json::Value = serde_json::from_str(&left).unwrap();
+        assert_eq!(json["theme"], "dark");
+        assert!(left.contains("rtk hook claude") && left.contains("codegraph prompt-hook"), "{left}");
+        assert!(super::guidance_at_start(&home, false).unwrap().is_empty(), "nothing left: no write");
+        assert_eq!(read(), left);
+        // Settings without a Penguin hook are never rewritten, byte for byte: the marker outside a hook, an empty group
+        // (which the hook setup would drop), broken JSON.
+        let marker = super::PENGUIN_HOOK_MARKER;
+        for text in [
+            format!("{{\n    \"note\": \"{marker}\",\n    \"hooks\": {{\"SessionStart\": [{{\"hooks\": []}}]}}\n}}"),
+            format!("{{ \"hooks\": \"penguin hook session-start {marker}\""),
+        ] {
+            std::fs::write(&settings, &text).unwrap();
+            assert!(super::guidance_at_start(&home, false).unwrap().is_empty(), "{text}");
+            assert_eq!(read(), text);
+        }
+        // A symlinked settings.json (dotfiles) stays a link; the file it points at loses the hooks.
+        let dotfiles = home.join("dotfiles-settings.json");
+        std::fs::write(&dotfiles, &installed).unwrap();
+        std::fs::remove_file(&settings).unwrap();
+        std::os::unix::fs::symlink(&dotfiles, &settings).unwrap();
+        assert_eq!(super::guidance_at_start(&home, false).unwrap(), vec![settings.display().to_string()]);
+        assert!(std::fs::symlink_metadata(&settings).unwrap().file_type().is_symlink());
+        assert!(!std::fs::read_to_string(&dotfiles).unwrap().contains(marker));
     }
 
     #[test]
@@ -2288,6 +2597,10 @@ fn run_cli_report<R: tauri::Runtime>(
 // (populating the resolve_node cache + OS file cache) so the first real query is
 // warm. Best-effort: failures (no DB yet, etc.) are ignored.
 pub(crate) fn prewarm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    // No warm query worker while code knowledge is off.
+    if !CODE_KNOWLEDGE_TOOLS_ENABLED {
+        return;
+    }
     std::thread::spawn(move || {
         let _ = crate::startup::task("prewarm", || {
             if !knowledge_db_path().map(|path| path.exists()).unwrap_or(false) {
@@ -2297,11 +2610,6 @@ pub(crate) fn prewarm<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
             let mut guard = state.worker.lock().map_err(|_| "query runtime lock poisoned")?;
             if !guard.as_ref().is_some_and(|worker| !worker.is_dead()) {
                 *guard = Some(ResidentQueryWorker::spawn(&app)?);
-            }
-            #[cfg(all(unix, feature = "phase-e-native-harness"))]
-            {
-                let mut controller=state.measurement_controller.lock().map_err(|_|"measurement controller lock poisoned")?;
-                if controller.is_none() { *controller=phase_e_warmup::start(guard.as_ref().unwrap().clone())?; }
             }
             Ok(())
         });
@@ -2388,6 +2696,7 @@ pub(crate) async fn knowledge_query<R: tauri::Runtime>(
     if !full.iter().any(|a| a == "--json") {
         full.push("--json".to_string());
     }
+    cli_indexing_allowed(&full, CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     // run_cli spawns a Node process and blocks until it exits. A *sync*
     // #[tauri::command] runs on the main thread, so that block froze the whole
     // webview for the query's duration (the "服务图 freezes the app" bug). Async
@@ -2428,6 +2737,7 @@ pub(crate) async fn knowledge_query_once<R: tauri::Runtime>(
     if !full.iter().any(|arg| arg == "--json") {
         full.push("--json".to_string());
     }
+    cli_indexing_allowed(&full, CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     tauri::async_runtime::spawn_blocking(move || run_cli(&app, &full))
         .await
         .map_err(|error| format!("knowledge one-shot task failed: {error}"))?
@@ -2468,6 +2778,7 @@ pub(crate) async fn knowledge_reindex<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     path: Option<String>,
 ) -> Result<String, String> {
+    indexing_allowed(CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     let mut args = vec!["index".to_string()];
     if let Some(p) = path {
         args.push(p);
@@ -2608,6 +2919,7 @@ pub(crate) async fn knowledge_corpus_start<R: tauri::Runtime>(
     mode: Option<String>,
     status_path: Option<String>,
 ) -> Result<KnowledgeCorpusLaunch, String> {
+    indexing_allowed(CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     let root_path = path.unwrap_or_else(|| {
         std::env::current_dir()
             .map(|cwd| cwd.display().to_string())
@@ -2643,6 +2955,10 @@ pub(crate) async fn knowledge_corpus_control<R: tauri::Runtime>(
 ) -> Result<String, String> {
     if !matches!(action.as_str(), "pause" | "resume" | "cancel" | "retry") {
         return Err("corpus action must be pause, resume, cancel, or retry".to_string());
+    }
+    // Resume and retry index again; pause and cancel only stop a job, so they stay allowed while code knowledge is off.
+    if matches!(action.as_str(), "resume" | "retry") {
+        indexing_allowed(CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     }
     let args = vec![
         "corpus".to_string(),
@@ -2773,7 +3089,7 @@ struct WatchReservation { path: PathBuf, token: Option<String> }
 impl AsRef<Path> for WatchReservation { fn as_ref(&self) -> &Path { &self.path } }
 impl std::ops::Deref for WatchReservation { type Target = Path; fn deref(&self) -> &Path { &self.path } }
 
-#[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+#[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
 fn with_owned_watch_guard<T>(path: &Path, operation: impl FnOnce(&crate::app_paths::owned_io::OwnedHomeIo, &str) -> Result<T, String>) -> Result<T, String> {
     let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
     let relative = io.relative(path)?;
@@ -2801,7 +3117,7 @@ fn watch_identity(pid: u32) -> Option<WatchIdentity> {
 fn watch_identity(_pid: u32) -> Option<WatchIdentity> { None }
 
 fn canonical_watch_root(root_path: &Path) -> Result<PathBuf, String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         crate::app_paths::owned_io::OwnedHomeIo::from_environment()?.check_repository(root_path)?;
         return Ok(root_path.to_path_buf());
@@ -2837,7 +3153,7 @@ fn watch_lease_path(lease_dir: &Path, root_path: &Path) -> Result<PathBuf, Strin
 }
 
 fn process_is_alive(pid: u32) -> bool {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         if pid == 0 || pid > i32::MAX as u32 { return false; }
         return unsafe { libc::kill(pid as i32, 0) } == 0
@@ -2865,6 +3181,12 @@ fn lease_is_live(lease: &WatchLease) -> bool {
     }
 }
 
+// Does a live lease spare its orphaned watcher at app start? On: yes, the new app counts it as running. Off: only while
+// the app that started it still runs, so one a crashed app left behind is stopped like an unleased one.
+fn lease_keeps_orphan(lease: &WatchLease, enabled: bool) -> bool {
+    lease_is_live(lease) && (enabled || process_is_alive(lease.owner_pid))
+}
+
 fn read_watch_lease(path: &Path) -> Option<WatchLease> {
     serde_json::from_str(&crate::app_paths::read_text(path).ok()??).ok()
 }
@@ -2874,7 +3196,7 @@ fn write_watch_lease(reservation: &WatchReservation, lease: &WatchLease) -> Resu
     let path = &reservation.path;
     let body =
         serde_json::to_vec(lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         return with_owned_watch_guard(path, |io, relative| {
             let expected = reservation.token.as_ref().ok_or("owned lease reservation has no token")?;
@@ -2920,7 +3242,7 @@ fn try_acquire_watch_lease(
     let body =
         serde_json::to_vec(&lease).map_err(|e| format!("cannot encode watcher lease: {e}"))?;
 
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         return with_owned_watch_guard(&path, |io, relative| {
             if !io.create_new(relative, &body)? {
@@ -2967,14 +3289,14 @@ fn try_acquire_watch_lease(
 }
 
 fn remove_matching_watch_lease(path: &WatchReservation, child_pid: u32) {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() { let _ = remove_owned_watch_lease(path, Some(child_pid)); return; }
     if read_watch_lease(path).is_some_and(|lease| lease.child_pid == child_pid) {
         let _ = remove_watch_lease(path);
     }
 }
 
-#[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+#[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
 fn remove_owned_watch_lease(reservation: &WatchReservation, child_pid: Option<u32>) -> Result<(), String> {
     with_owned_watch_guard(&reservation.path, |io, relative| {
         let expected = reservation.token.as_ref().ok_or("owned lease release has no token")?;
@@ -2986,14 +3308,14 @@ fn remove_owned_watch_lease(reservation: &WatchReservation, child_pid: Option<u3
 }
 
 fn remove_watch_lease(path: &WatchReservation) -> Result<(), String> {
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() { return remove_owned_watch_lease(path, None); }
     std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 fn live_watch_lease_for_repo(repo_id: &str) -> Option<(PathBuf, WatchLease)> {
     let dir = watch_lease_dir().ok()?;
-    #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+    #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
     if crate::app_paths::uses_owned_home() {
         let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment().ok()?;
         for relative in io.files(".penguin/watch-locks").ok()? {
@@ -3034,6 +3356,7 @@ fn parse_watch_command(command: &str) -> Option<PathBuf> {
 // One-time migration for old app versions that had no lease. Only exact,
 // orphaned `knowledge-cli ... watch <root> --progress-events` processes are
 // touched; watchers still owned by a live parent are never killed here.
+// While code knowledge is off, a leased one whose app died goes too.
 pub(crate) fn cleanup_legacy_orphan_watchers() {
     // This user-global migration belongs to explicit product startup. A
     // direct fixture call must return before resolving home/lease paths or
@@ -3048,7 +3371,7 @@ pub(crate) fn cleanup_legacy_orphan_watchers() {
         .flatten()
         .flatten()
         .filter_map(|entry| read_watch_lease(&entry.path()))
-        .filter(|lease| lease_is_live(lease))
+        .filter(|lease| lease_keeps_orphan(lease, CODE_KNOWLEDGE_TOOLS_ENABLED))
         .map(|lease| lease.child_pid)
         .filter(|pid| *pid > 0)
         .collect();
@@ -3267,6 +3590,10 @@ fn read_watch_autostart_checked() -> Result<HashMap<String, String>, String> {
 // spawn is idempotent (lease + is_running dedupe), a repo whose checkout
 // moved or vanished is skipped and dropped from the persisted set.
 pub(crate) fn restore_watch_autostart<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    // While code knowledge is off no watcher comes back; the persisted set is kept for when it is on again.
+    if !CODE_KNOWLEDGE_TOOLS_ENABLED {
+        return;
+    }
     std::thread::spawn(move || {
         let _ = crate::startup::task("restore_watch_autostart", || {
             let registry = app.state::<WatchRegistry>();
@@ -3280,7 +3607,7 @@ fn restore_watch_entries(registry: &WatchRegistry, mut start: impl FnMut(String,
             for (repo_id, root_path) in read_watch_autostart_checked()? {
                 // Validate the allowlist before the missing-root branch; an
                 // outside path is an error, never silently read or persisted.
-                #[cfg(all(unix, any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)))]
+                #[cfg(all(unix, any(feature = "owned-fixture-db", test)))]
                 if crate::app_paths::uses_owned_home() {
                     let io = crate::app_paths::owned_io::OwnedHomeIo::from_environment()?;
                     if !io.repository_roots()?.contains(&PathBuf::from(&root_path)) { return Err("autostart root outside owned allowlist".into()); }
@@ -3307,6 +3634,8 @@ pub(crate) fn knowledge_watch_toggle<R: tauri::Runtime>(
         persist_watch_autostart(&repo_id, None)?;
         return Ok(false);
     }
+    // Turning a watcher off (above) stays allowed while code knowledge is off; turning one on does not.
+    indexing_allowed(CODE_KNOWLEDGE_TOOLS_ENABLED)?;
     persist_watch_autostart(&repo_id, Some(&root_path))?;
     if registry.is_running(&repo_id) {
         return Ok(true);

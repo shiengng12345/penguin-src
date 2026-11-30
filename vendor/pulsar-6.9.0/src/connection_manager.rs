@@ -1,6 +1,9 @@
 use std::{
     collections::HashMap,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
@@ -8,7 +11,12 @@ use futures::{channel::oneshot, lock::Mutex};
 use rand::Rng;
 use url::Url;
 
-use crate::{connection::Connection, error::ConnectionError, executor::Executor, Certificate};
+use crate::{
+    connection::{Connection, RouteMemory, SniRoute},
+    error::ConnectionError,
+    executor::Executor,
+    Certificate,
+};
 
 /// holds connection information for a broker
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -128,6 +136,26 @@ mod tests {
     }
 }
 
+/// Penguin patch: how much a broker may make this client hold. A broker's numbers
+/// are not trusted: unchecked, either of these can exhaust memory and abort the process.
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectionLimits {
+    /// A topic reporting more partitions is refused before any name is built.
+    pub max_partitions: u32,
+    /// A frame declaring more bytes is refused before it is buffered, and the
+    /// connection closes.
+    pub max_frame_bytes: u64,
+}
+
+impl Default for ConnectionLimits {
+    fn default() -> Self {
+        Self {
+            max_partitions: u32::MAX,
+            max_frame_bytes: u64::MAX,
+        }
+    }
+}
+
 /// configuration for TLS connections
 #[derive(Debug, Clone)]
 pub struct TlsOptions {
@@ -180,6 +208,16 @@ pub struct ConnectionManager<Exe: Executor> {
     pub(crate) tls_options: TlsOptions,
     certificate_chain: Vec<Certificate>,
     outbound_channel_size: usize,
+    connection_guard: Option<Arc<dyn crate::connection::ConnectionGuard>>,
+    pub(crate) limits: ConnectionLimits,
+    /// Penguin patch: false for a client that must never make a topic exist. Its
+    /// partition lookups and its subscribes then tell the broker not to create one.
+    pub(crate) create_missing_topics: bool,
+    /// Penguin patch: the last broker of this client that could take the SNI route was reached
+    /// through it, not directly. Used without a `route_memory`.
+    route_needed: Arc<AtomicBool>,
+    /// Penguin patch: the route memory this client shares with others, when it was given one.
+    route_memory: Option<Arc<dyn RouteMemory>>,
 }
 
 impl<Exe: Executor> ConnectionManager<Exe> {
@@ -192,6 +230,10 @@ impl<Exe: Executor> ConnectionManager<Exe> {
         tls: Option<TlsOptions>,
         outbound_channel_size: usize,
         executor: Arc<Exe>,
+        connection_guard: Option<Arc<dyn crate::connection::ConnectionGuard>>,
+        limits: ConnectionLimits,
+        create_missing_topics: bool,
+        route_memory: Option<Arc<dyn RouteMemory>>,
     ) -> Result<Self, ConnectionError> {
         let connection_retry_options = connection_retry.unwrap_or_default();
         let tls_options = tls.unwrap_or_default();
@@ -248,6 +290,11 @@ impl<Exe: Executor> ConnectionManager<Exe> {
             tls_options,
             certificate_chain,
             outbound_channel_size,
+            connection_guard,
+            limits,
+            create_missing_topics,
+            route_needed: Arc::default(),
+            route_memory,
         };
         let broker_address = BrokerAddress {
             url: url.clone(),
@@ -387,10 +434,34 @@ impl<Exe: Executor> ConnectionManager<Exe> {
                 self.operation_retry_options.operation_timeout,
                 self.outbound_channel_size,
                 self.executor.clone(),
+                self.connection_guard.as_ref(),
+                self.limits.max_frame_bytes,
+                // Penguin patch: a broker a lookup named may be reachable only through the
+                // service address, by its TLS name (see Connection::new). While the route is
+                // remembered (this client's last broker that could take it was reached through it,
+                // or the shared RouteMemory says so for this broker), it is dialled after a short
+                // head start; a broker reached directly ends that.
+                Some(SniRoute {
+                    url: &self.url,
+                    at_once: match &self.route_memory {
+                        Some(memory) => memory.needed(&broker.broker_url),
+                        None => self.route_needed.load(Ordering::Relaxed),
+                    },
+                }),
             )
             .await
             {
-                Ok(c) => break c,
+                Ok(c) => {
+                    if crate::connection::sni_route_candidate(&broker.url, proxy_url.as_deref(), Some(&self.url))
+                        .is_some()
+                    {
+                        match &self.route_memory {
+                            Some(memory) => memory.record(&broker.broker_url, c.via_route()),
+                            None => self.route_needed.store(c.via_route(), Ordering::Relaxed),
+                        }
+                    }
+                    break c;
+                }
                 Err(e) if e.establish_retryable() => {
                     if current_retries >= self.connection_retry_options.max_retries {
                         return Err(e);

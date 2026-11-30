@@ -42,6 +42,21 @@ fn fail() -> BrokerError {
     }
 }
 
+/// `broker-stats/topics` listing these `public/default` topics as loaded on
+/// this broker, so `sample_overview`'s open rule lets it read them.
+fn loaded(names: &[&str]) -> serde_json::Value {
+    let topics: serde_json::Map<_, _> = names
+        .iter()
+        .map(|name| {
+            (
+                format!("persistent://public/default/{name}"),
+                serde_json::json!({}),
+            )
+        })
+        .collect();
+    serde_json::json!({ "public/default": { "0x00000000_0xffffffff": { "persistent": topics } } })
+}
+
 #[test]
 fn a_successful_probe_produces_no_anomaly() {
     assert_eq!(
@@ -86,12 +101,14 @@ struct MissingConsumersAdmin {
     /// capability probe to succeed so it is not conflated with the
     /// `CapabilityProbeFailed` case exercised separately below.
     broker_version_result: fn() -> Result<String, BrokerError>,
+    snapshot: fn() -> Result<serde_json::Value, BrokerError>,
 }
 
 impl MissingConsumersAdmin {
     fn probe_succeeds() -> Self {
         Self {
             broker_version_result: || Ok("4.2.4".to_string()),
+            snapshot: || Ok(loaded(&["x"])),
         }
     }
 }
@@ -100,6 +117,9 @@ impl MissingConsumersAdmin {
 impl BrokerAdmin for MissingConsumersAdmin {
     async fn broker_version(&self) -> Result<String, BrokerError> {
         (self.broker_version_result)()
+    }
+    async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
+        (self.snapshot)()
     }
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError> {
         Err(fail())
@@ -276,6 +296,9 @@ impl BrokerAdmin for CapabilityFailingAdmin {
     async fn broker_version(&self) -> Result<String, BrokerError> {
         Err(fail())
     }
+    async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
+        Ok(loaded(&["x"]))
+    }
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError> {
         Ok(vec!["standalone".to_string()])
     }
@@ -384,7 +407,7 @@ fn one_topic_item() -> TopicSummaryDto {
 async fn sample_overview_reports_capability_probe_failed_through_the_real_await() {
     let items = vec![one_topic_item()];
     let (anomalies, indeterminate, warnings, topics_unavailable) =
-        sample_overview(&CapabilityFailingAdmin, "public", "default", &items).await;
+        sample_overview(&CapabilityFailingAdmin, "public", "default", &items, None).await;
 
     assert_eq!(anomalies.len(), 1, "got {anomalies:?}");
     assert_eq!(anomalies[0].kind, AnomalyKind::CapabilityProbeFailed);
@@ -418,6 +441,7 @@ async fn sample_overview_carries_indeterminate_checks_from_a_sampled_topic_into_
         "public",
         "default",
         &items,
+        None,
     )
     .await;
 
@@ -445,6 +469,35 @@ async fn sample_overview_carries_indeterminate_checks_from_a_sampled_topic_into_
     );
 }
 
+/// The open rule's unknown load state (spec §4.2): with no stats snapshot
+/// and no readable inactive-topic policy the topic may be idle, and Pulsar
+/// may delete it once a read loads it, so it is left unread, counted, and
+/// named with both reasons.
+#[tokio::test]
+async fn sample_overview_leaves_a_topic_of_unknown_load_state_unread_and_says_why() {
+    let admin = MissingConsumersAdmin {
+        snapshot: || Err(fail()),
+        ..MissingConsumersAdmin::probe_succeeds()
+    };
+    let (anomalies, indeterminate, warnings, topics_unavailable) =
+        sample_overview(&admin, "public", "default", &[one_topic_item()], None).await;
+
+    // A read would have produced this mock's indeterminate checks.
+    assert!(anomalies.is_empty(), "got {anomalies:?}");
+    assert!(
+        indeterminate.is_empty(),
+        "the topic was read: {indeterminate:?}"
+    );
+    assert_eq!(topics_unavailable, 1);
+    assert_eq!(warnings.len(), 1, "got {warnings:?}");
+    assert!(
+        warnings[0].starts_with(
+            "topic \"persistent://public/default/x\": not read: Broker stats snapshot unavailable ("
+        ) && warnings[0].contains("its inactive-topic policy is unknown ("),
+        "got {warnings:?}"
+    );
+}
+
 // --- Phase A final review, finding 1: the Overview panel rendered "Every
 // check ran and found nothing wrong" while a per-topic stats failure sat in
 // `warnings` right above it — the free-text warning `topic_detail.rs:326`
@@ -461,6 +514,9 @@ struct PartlyUnavailableAdmin;
 impl BrokerAdmin for PartlyUnavailableAdmin {
     async fn broker_version(&self) -> Result<String, BrokerError> {
         Ok("4.2.4".to_string())
+    }
+    async fn get_broker_stats_topics(&self) -> Result<serde_json::Value, BrokerError> {
+        Ok(loaded(&["ok", "unavailable"]))
     }
     async fn list_clusters(&self) -> Result<Vec<String>, BrokerError> {
         Err(fail())
@@ -584,7 +640,7 @@ fn two_topic_items() -> Vec<TopicSummaryDto> {
 async fn sample_overview_counts_exactly_the_topics_whose_stats_fetch_failed() {
     let items = two_topic_items();
     let (anomalies, indeterminate, warnings, topics_unavailable) =
-        sample_overview(&PartlyUnavailableAdmin, "public", "default", &items).await;
+        sample_overview(&PartlyUnavailableAdmin, "public", "default", &items, None).await;
 
     assert!(anomalies.is_empty(), "got {anomalies:?}");
     // The topic-level backlog age is never trusted (Phase 1, spec §6.1), so

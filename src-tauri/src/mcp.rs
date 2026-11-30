@@ -406,7 +406,7 @@ pub(crate) fn sync_stable_mcp_server_on_startup<R: tauri::Runtime>(app: tauri::A
             || crate::knowledge::sync_bundled_knowledge_runtime(&app).map(|_| ()),
             || ensure_stable_mcp_server(&app),
             detect_node_path,
-            |node, server| check_mcp_server_runtime(node, server),
+            check_mcp_server_runtime,
             install_stable_mcp_launcher,
             move |_| mcp_install_to_local_clients_blocking(&client_config_app).map(|_| ()),
         );
@@ -492,9 +492,9 @@ fn is_executable_file(path: &Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        return std::fs::metadata(path)
+        std::fs::metadata(path)
             .map(|meta| meta.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false);
+            .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
@@ -688,7 +688,7 @@ fn prune_old_generations(generations_dir: &Path, keep_build_id: &str) {
                 .map(|t| (t, path))
         })
         .collect();
-    others.sort_by(|a, b| b.0.cmp(&a.0));
+    others.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (index, (modified, path)) in others.into_iter().enumerate() {
         if index < GENERATION_MIN_KEPT {
             continue;
@@ -904,6 +904,16 @@ pub(crate) fn write_claude_desktop_mcp_config_at(
     })
 }
 
+/// Read-only tools a healthy Penguin MCP server must list, and Codex must approve: the code-knowledge pair while code
+/// knowledge is on for AI clients (crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED), else the health check, always listed.
+fn required_read_only_tools(code_knowledge: bool) -> &'static [&'static str] {
+    if code_knowledge {
+        &["knowledge_capabilities", "knowledge_context"]
+    } else {
+        &["mcp_health"]
+    }
+}
+
 fn codex_mcp_configured_at(cfg_path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(cfg_path) else {
         return false;
@@ -953,8 +963,9 @@ fn codex_mcp_configured_at(cfg_path: &Path) -> bool {
     };
     is_stable_mcp_client_target(command, server)
         && approval_mode == "writes"
-        && read_tool_approved("knowledge_capabilities")
-        && read_tool_approved("knowledge_context")
+        && required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
+            .iter()
+            .all(|name| read_tool_approved(name))
 }
 
 #[derive(Debug)]
@@ -1073,8 +1084,9 @@ fn parse_mcp_read_only_tools(stdout: &str) -> Result<Vec<String>, String> {
             .collect();
         names.sort();
         names.dedup();
-        if names.iter().any(|name| name == "knowledge_capabilities")
-            && names.iter().any(|name| name == "knowledge_context")
+        if required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
+            .iter()
+            .all(|required| names.iter().any(|name| name == required))
         {
             return Ok(names);
         }
@@ -1216,12 +1228,9 @@ pub(crate) fn write_codex_mcp_config_at(
     server: &Path,
     read_only_tools: &[String],
 ) -> Result<CanonicalMigrationResult, String> {
-    if !read_only_tools
+    if !required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
         .iter()
-        .any(|name| name == "knowledge_capabilities")
-        || !read_only_tools
-            .iter()
-            .any(|name| name == "knowledge_context")
+        .all(|required| read_only_tools.iter().any(|name| name == required))
     {
         return Err("MCP read-only tool manifest is missing required Penguin tools".to_string());
     }
@@ -1334,6 +1343,12 @@ pub(crate) struct McpStatus {
     claude_code_configured: bool,
     codex_config_path: Option<String>,
     codex_configured: bool,
+    gemini_config_path: Option<String>,
+    gemini_configured: bool,
+    antigravity_config_path: Option<String>,
+    antigravity_configured: bool,
+    /// Clients found on this machine (detected_local_clients names); the page shows the rest as not installed.
+    installed_clients: Vec<String>,
     configured: bool,
     #[serde(rename = "launcherHealthy")]
     launcher_healthy: bool,
@@ -1366,6 +1381,11 @@ pub(crate) async fn mcp_status<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> M
             claude_code_configured: false,
             codex_config_path: None,
             codex_configured: false,
+            gemini_config_path: None,
+            gemini_configured: false,
+            antigravity_config_path: None,
+            antigravity_configured: false,
+            installed_clients: Vec::new(),
             configured: false,
             launcher_healthy: false,
             initialize_healthy: None,
@@ -1383,6 +1403,7 @@ pub(crate) struct McpInstallResult {
     changed_clients: Vec<String>,
     unchanged_clients: Vec<String>,
     skipped_clients: Vec<String>,
+    failed_clients: Vec<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1464,9 +1485,9 @@ pub(crate) async fn mcp_server_health<R: tauri::Runtime>(
 fn mcp_status_blocking<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> McpStatus {
     // Prefer the stable per-user copy (and refresh it while we're here so app
     // updates propagate); fall back to the in-bundle path for diagnostics.
-    let (bundled, vendored_node) = match ensure_stable_mcp_server(&app) {
+    let (bundled, vendored_node) = match ensure_stable_mcp_server(app) {
         Ok((server, node)) => (Some(server), node),
-        Err(_) => (bundled_mcp_server_path(&app).ok(), None),
+        Err(_) => (bundled_mcp_server_path(app).ok(), None),
     };
     // The vendored runtime's node (known-matching ABI) wins when the app
     // shipped one; only guess at a system node as a last resort (dev builds).
@@ -1488,7 +1509,17 @@ fn mcp_status_blocking<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> McpStatu
         .as_ref()
         .map(|p| codex_mcp_configured_at(p))
         .unwrap_or(false);
-    let configured = claude_configured || claude_code_configured || codex_configured;
+    let home = crate::app_paths::home_dir();
+    let gemini_cfg_path = home.as_ref().map(|h| h.join(".gemini/settings.json"));
+    let antigravity_cfg_path = home.as_ref().map(|h| h.join(".gemini/antigravity/mcp_config.json"));
+    // Same mcpServers JSON shape again.
+    let gemini_configured = gemini_cfg_path.as_ref().is_some_and(|p| claude_desktop_configured_at(p));
+    let antigravity_configured = antigravity_cfg_path.as_ref().is_some_and(|p| claude_desktop_configured_at(p));
+    let installed_clients = home
+        .as_ref()
+        .map(|h| detected_local_clients(h).into_iter().map(|(name, _)| name.to_string()).collect())
+        .unwrap_or_default();
+    let configured = claude_configured || claude_code_configured || codex_configured || gemini_configured || antigravity_configured;
 
     McpStatus {
         server_name: "penguin".to_string(),
@@ -1501,6 +1532,11 @@ fn mcp_status_blocking<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> McpStatu
         claude_code_configured,
         codex_config_path: codex_cfg_path.map(|p| p.to_string_lossy().to_string()),
         codex_configured,
+        gemini_config_path: gemini_cfg_path.map(|p| p.to_string_lossy().to_string()),
+        gemini_configured,
+        antigravity_config_path: antigravity_cfg_path.map(|p| p.to_string_lossy().to_string()),
+        antigravity_configured,
+        installed_clients,
         configured,
         launcher_healthy: stable_mcp_launcher_healthy(),
         // mcp_status is intentionally a fast config probe. The separate
@@ -1535,7 +1571,34 @@ fn detected_local_clients(home: &std::path::Path) -> Vec<(&'static str, PathBuf)
     if home.join(".codex").is_dir() {
         clients.push(("Codex CLI", home.join(".codex/config.toml")));
     }
+    // Antigravity also keeps its state under ~/.gemini, so the bare dir does not mean Gemini CLI is installed.
+    // shortcut: files Gemini CLI writes on first run, not a PATH lookup (GUI PATH misses npm globals); add one if users report misses.
+    let gemini = home.join(".gemini");
+    if gemini.join("settings.json").exists() || gemini.join("installation_id").exists() {
+        clients.push(("Gemini CLI", gemini.join("settings.json")));
+    }
+    if gemini.join("antigravity").is_dir() {
+        clients.push(("Antigravity", gemini.join("antigravity/mcp_config.json")));
+    }
     clients
+}
+
+// Writes the penguin entry for one detected client. Gemini CLI and Antigravity use the same mcpServers JSON shape as
+// Claude; their original file is copied to <file>.penguin-backup once, before Penguin first touches it.
+fn write_client_config(name: &str, cfg_path: &Path, launcher: &Path, read_only_tools: &[String]) -> Result<CanonicalMigrationResult, String> {
+    match name {
+        "Codex CLI" => write_codex_mcp_config_at(cfg_path, launcher, Path::new(""), read_only_tools),
+        "Gemini CLI" | "Antigravity" => {
+            let backup = cfg_path.with_file_name(format!("{}.penguin-backup", cfg_path.file_name().unwrap_or_default().to_string_lossy()));
+            // Only a file the merge can read gets written, so only that one needs a backup.
+            if let (Some(raw), false) = (crate::app_paths::read_text(cfg_path)?, backup.exists()) {
+                if serde_json::from_str::<serde_json::Value>(&raw).is_ok() { write_atomic(&backup, &raw)?; }
+            }
+            write_claude_desktop_mcp_config_at(cfg_path, launcher, Path::new(""))
+        }
+        // ~/.claude.json uses the same mcpServers shape as Claude Desktop, and the merge preserves all of its other state.
+        _ => write_claude_desktop_mcp_config_at(cfg_path, launcher, Path::new("")),
+    }
 }
 
 #[tauri::command]
@@ -1560,7 +1623,7 @@ fn mcp_install_to_local_clients_blocking<R: tauri::Runtime>(
 }
 
 pub(crate) fn install_local_clients_for_runtime(node: &Path, server: &Path) -> Result<McpInstallResult, String> {
-    let health = check_mcp_server_runtime(&node, &server);
+    let health = check_mcp_server_runtime(node, server);
     if !health.healthy {
         return Err(health
             .error
@@ -1576,29 +1639,19 @@ pub(crate) fn install_local_clients_for_runtime(node: &Path, server: &Path) -> R
     let clients = detected_local_clients(&home);
     if clients.is_empty() {
         return Err(
-            "未检测到 Claude Desktop / Claude Code / Codex — 先安装任意一个再配置 MCP".to_string(),
+            "未检测到 Claude Desktop / Claude Code / Codex / Gemini CLI / Antigravity — 先安装任意一个再配置 MCP".to_string(),
         );
     }
-    let mut configured = Vec::new();
-    let mut changed_clients = Vec::new();
-    let mut unchanged_clients = Vec::new();
-    for (name, cfg_path) in &clients {
-        let result = match *name {
-            // ~/.claude.json uses the same mcpServers shape as Claude Desktop,
-            // and the merge preserves all of the client's other state.
-            "Claude Desktop" | "Claude Code" => {
-                write_claude_desktop_mcp_config_at(cfg_path, &launcher, Path::new(""))?
-            }
-            _ => write_codex_mcp_config_at(cfg_path, &launcher, Path::new(""), &read_only_tools)?,
-        };
-        configured.push(format!("{} ({})", name, cfg_path.display()));
-        if result.written {
-            changed_clients.push(name.to_string());
-        } else {
-            unchanged_clients.push(name.to_string());
-        }
+    let (changed_clients, unchanged_clients, failed_clients) = configure_clients(&clients, &launcher, &read_only_tools);
+    if changed_clients.is_empty() && unchanged_clients.is_empty() {
+        return Err(failed_clients.join("\n"));
     }
-    let all = ["Claude Desktop", "Claude Code", "Codex CLI"];
+    let configured: Vec<String> = clients
+        .iter()
+        .filter(|(name, _)| changed_clients.iter().chain(&unchanged_clients).any(|done| done == name))
+        .map(|(name, cfg_path)| format!("{} ({})", name, cfg_path.display()))
+        .collect();
+    let all = ["Claude Desktop", "Claude Code", "Codex CLI", "Gemini CLI", "Antigravity"];
     let skipped: Vec<&str> = all
         .iter()
         .filter(|n| !clients.iter().any(|(c, _)| c == *n))
@@ -1620,7 +1673,24 @@ pub(crate) fn install_local_clients_for_runtime(node: &Path, server: &Path) -> R
         changed_clients,
         unchanged_clients,
         skipped_clients: skipped.iter().map(|name| (*name).to_string()).collect(),
+        failed_clients,
     })
+}
+
+type ClientRun = (Vec<String>, Vec<String>, Vec<String>);
+
+// Configures each client on its own: one unreadable config (say a commented Gemini settings.json) must not leave the
+// clients after it unconfigured. Returns (changed, unchanged, failed as "name: error").
+fn configure_clients(clients: &[(&str, PathBuf)], launcher: &Path, read_only_tools: &[String]) -> ClientRun {
+    let (mut changed, mut unchanged, mut failed) = (Vec::new(), Vec::new(), Vec::new());
+    for (name, cfg_path) in clients {
+        match write_client_config(name, cfg_path, launcher, read_only_tools) {
+            Ok(result) if result.written => changed.push(name.to_string()),
+            Ok(_) => unchanged.push(name.to_string()),
+            Err(error) => failed.push(format!("{name}: {error} ({})", cfg_path.display())),
+        }
+    }
+    (changed, unchanged, failed)
 }
 
 #[cfg(test)]
@@ -1872,6 +1942,7 @@ mod mcp_config_tests {
         let read_only_tools = [
             "knowledge_capabilities".to_string(),
             "knowledge_context".to_string(),
+            "mcp_health".to_string(),
         ];
 
         write_codex_mcp_config_at(&config, &launcher, Path::new(""), &read_only_tools).unwrap();
@@ -1880,6 +1951,46 @@ mod mcp_config_tests {
             codex_mcp_configured_at(&config),
             "a canonical entry written by automatic MCP sync must be reported configured"
         );
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn read_only_tools_a_server_must_list_follow_the_code_knowledge_switch() {
+        // On: the code-knowledge pair, the check before the switch existed. Off: the health check, always listed.
+        assert_eq!(required_read_only_tools(true), ["knowledge_capabilities", "knowledge_context"]);
+        assert_eq!(required_read_only_tools(false), ["mcp_health"]);
+        let on = crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED;
+        let required = required_read_only_tools(on);
+        // The shipped server lists mcp_health always and the code-knowledge tools only while the switch is on.
+        let mut listed = vec!["mcp_health", "search_methods", "list_packages"];
+        if on {
+            listed.extend(["knowledge_capabilities", "knowledge_context"]);
+        }
+        let frame = |names: &[&str]| {
+            let tools: Vec<_> = names.iter().map(|name| serde_json::json!({ "name": name, "annotations": { "readOnlyHint": true } })).collect();
+            serde_json::json!({ "result": { "tools": tools } }).to_string()
+        };
+        let root = scratch_dir("codex-switch");
+        let config = root.join("config.toml");
+        let launcher = stable_mcp_launcher_path().expect("test home must be available");
+
+        let tools = parse_mcp_read_only_tools(&frame(&listed)).unwrap();
+        write_codex_mcp_config_at(&config, &launcher, Path::new(""), &tools).unwrap();
+        assert!(codex_mcp_configured_at(&config), "what the server lists in this state is enough");
+
+        // Without the required tools: the listing is refused, nothing is written, and a config approving only the
+        // other tools does not count as configured.
+        let without: Vec<&str> = listed.iter().copied().filter(|name| !required.contains(name)).collect();
+        assert!(parse_mcp_read_only_tools(&frame(&without)).is_err());
+        let without_tools: Vec<String> = without.iter().map(|name| name.to_string()).collect();
+        assert!(write_codex_mcp_config_at(&config, &launcher, Path::new(""), &without_tools).is_err());
+        let mut stale = format!("[mcp_servers.penguin]\ncommand = \"{}\"\nargs = []\ndefault_tools_approval_mode = \"writes\"\n", launcher.display());
+        for name in &without {
+            stale.push_str(&format!("\n[mcp_servers.penguin.tools.{name}]\napproval_mode = \"approve\"\n"));
+        }
+        fs::write(&config, stale).unwrap();
+        assert!(!codex_mcp_configured_at(&config));
 
         fs::remove_dir_all(root).unwrap();
     }
@@ -1895,7 +2006,7 @@ mod mcp_config_tests {
         fs::write(&server, "unused").unwrap();
         fs::write(
             &node,
-            "#!/bin/sh\ncat >/dev/null\nprintf '%131072s\\n' ''\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"penguin-mcp\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%131072s\\n' ''\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"penguin-mcp\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
         )
         .unwrap();
         let mut permissions = fs::metadata(&node).unwrap().permissions();
@@ -1908,7 +2019,7 @@ mod mcp_config_tests {
 
         fs::write(
             &node,
-            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"other-server\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"other-server\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
         )
         .unwrap();
         let unhealthy = check_mcp_server_runtime(&node, &server);
@@ -2153,6 +2264,74 @@ mod mcp_config_tests {
             .map(|(n, _)| *n)
             .collect();
         assert_eq!(names, vec!["Claude Desktop", "Claude Code", "Codex CLI"]);
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn gemini_cli_and_antigravity_are_detected_separately() {
+        let home = scratch_dir("gemini-clients");
+        // Antigravity alone also lives under ~/.gemini — that must not count as Gemini CLI.
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let only: Vec<_> = detected_local_clients(&home).into_iter().collect();
+        assert_eq!(only.len(), 1);
+        assert_eq!(only[0], ("Antigravity", home.join(".gemini/antigravity/mcp_config.json")));
+        fs::write(home.join(".gemini/settings.json"), "{}").unwrap();
+        let names: Vec<_> = detected_local_clients(&home).iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, vec!["Gemini CLI", "Antigravity"]);
+        // A Gemini CLI that has run but never saved settings still counts.
+        fs::remove_file(home.join(".gemini/settings.json")).unwrap();
+        fs::write(home.join(".gemini/installation_id"), "fixture").unwrap();
+        assert_eq!(detected_local_clients(&home)[0], ("Gemini CLI", home.join(".gemini/settings.json")));
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn one_unreadable_client_config_does_not_stop_the_others() {
+        let home = scratch_dir("gemini-broken");
+        let launcher = home.join(".penguin/bin/penguin-mcp");
+        let gemini = home.join(".gemini/settings.json");
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        // Gemini CLI accepts comments in settings.json; plain JSON parsing does not, so Penguin must leave it alone.
+        let commented = "{\n  // my theme\n  \"theme\": \"Dracula\"\n}";
+        fs::write(&gemini, commented).unwrap();
+        fs::write(home.join(".claude.json"), "{}").unwrap();
+        let clients = detected_local_clients(&home);
+        let (changed, unchanged, failed) = configure_clients(&clients, &launcher, &[]);
+        assert_eq!(changed, vec!["Claude Code", "Antigravity"]);
+        assert!(unchanged.is_empty());
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].starts_with("Gemini CLI"), "{failed:?}");
+        assert_eq!(fs::read_to_string(&gemini).unwrap(), commented, "untouched");
+        assert!(!home.join(".gemini/settings.json.penguin-backup").exists(), "a file Penguin cannot read is not backed up");
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn gemini_configs_merge_penguin_keep_other_keys_and_back_up_once() {
+        let home = scratch_dir("gemini-write");
+        let launcher = home.join(".penguin/bin/penguin-mcp");
+        for (name, rel) in [("Gemini CLI", ".gemini/settings.json"), ("Antigravity", ".gemini/antigravity/mcp_config.json")] {
+            let cfg = home.join(rel);
+            fs::create_dir_all(cfg.parent().unwrap()).unwrap();
+            let original = r#"{"theme":"Dracula","mcpServers":{"other":{"command":"x","args":["y"]}}}"#;
+            fs::write(&cfg, original).unwrap();
+            assert!(write_client_config(name, &cfg, &launcher, &[]).unwrap().written);
+            let backup = cfg.with_file_name(format!("{}.penguin-backup", cfg.file_name().unwrap().to_string_lossy()));
+            assert_eq!(fs::read_to_string(&backup).unwrap(), original, "{name}: original kept before first write");
+            let written: serde_json::Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(written["theme"], "Dracula");
+            assert_eq!(written["mcpServers"]["other"]["args"][0], "y");
+            assert_eq!(written["mcpServers"]["penguin"], serde_json::json!({ "command": launcher.to_string_lossy(), "args": [] }));
+            // A later write never overwrites the first backup.
+            fs::write(&cfg, r#"{"mcpServers":{}}"#).unwrap();
+            write_client_config(name, &cfg, &launcher, &[]).unwrap();
+            assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        }
+        // Missing file and dir: created, no backup of nothing.
+        let fresh = home.join("new/.gemini/settings.json");
+        write_client_config("Gemini CLI", &fresh, &launcher, &[]).unwrap();
+        assert!(fresh.exists());
+        assert!(!fresh.with_file_name("settings.json.penguin-backup").exists());
         fs::remove_dir_all(&home).unwrap();
     }
 
@@ -2501,6 +2680,7 @@ mod mcp_config_tests {
             &[
                 "knowledge_capabilities".to_string(),
                 "knowledge_context".to_string(),
+                "mcp_health".to_string(),
             ],
         )
         .unwrap();
@@ -2530,6 +2710,7 @@ mod mcp_config_tests {
             &[
                 "knowledge_capabilities".to_string(),
                 "knowledge_context".to_string(),
+                "mcp_health".to_string(),
             ],
         )
         .unwrap();
@@ -2562,6 +2743,7 @@ mod mcp_config_tests {
                 "knowledge_capabilities".to_string(),
                 "knowledge_context".to_string(),
                 "knowledge_search".to_string(),
+                "mcp_health".to_string(),
             ],
         )
         .unwrap();
@@ -2580,6 +2762,7 @@ mod mcp_config_tests {
         assert!(saved.contains("default_tools_approval_mode = \"writes\""));
         assert!(saved.contains("[mcp_servers.penguin.tools.knowledge_capabilities]"));
         assert!(saved.contains("[mcp_servers.penguin.tools.knowledge_context]"));
+        assert!(saved.contains("[mcp_servers.penguin.tools.mcp_health]"));
         assert!(saved.contains("approval_mode = \"approve\""));
         assert!(codex_mcp_configured_at(&cfg_path));
 

@@ -72,8 +72,9 @@ impl<T> Message<T> {
             Some(key) if !self.has_base64_encoded_key() => Ok(Some(key.as_bytes().to_vec())),
             Some(key) => match base64::engine::general_purpose::STANDARD.decode(key) {
                 Ok(bytes) => Ok(Some(bytes)),
-                Err(e) => Err(Error::Custom(format!(
-                    "failed to decode Base64 partition key on topic {} message_id={:?}: {e}",
+                // Penguin patch: the base64 error names a byte of the key, so it is left out.
+                Err(_) => Err(Error::Custom(format!(
+                    "failed to decode Base64 partition key on topic {} message_id={:?}",
                     self.topic,
                     self.message_id()
                 ))),

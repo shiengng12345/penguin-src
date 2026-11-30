@@ -40,14 +40,12 @@ import {
   MAX_HISTORY_KEY,
   SAVED_REQUESTS_KEY,
   THEME_KEY,
-  TUTORIAL_KEY,
   USERNAME_KEY,
   loadDefaultHeaders,
   loadDefaultWebTransport,
   loadLegacyHistoryBlob,
   loadMaxHistorySize,
   loadSavedRequests,
-  loadShowTutorial,
   loadTabs,
   loadTheme,
   loadUserName,
@@ -480,11 +478,6 @@ export const useAppStore = create<AppState>((set, get) => {
       setPersistedValue(APP_VALUE_KEYS.installerAutoRefresh, value ? "true" : "false");
       set({ installerAutoRefresh: value });
     },
-    wikiAutoRefresh: getPersistedValue(APP_VALUE_KEYS.wikiAutoRefresh) === "true",
-    setWikiAutoRefresh: (value) => {
-      setPersistedValue(APP_VALUE_KEYS.wikiAutoRefresh, value ? "true" : "false");
-      set({ wikiAutoRefresh: value });
-    },
     installLog: [],
     addInstallLog: (line) =>
       set((s) => ({ installLog: [...s.installLog, line] })),
@@ -493,41 +486,12 @@ export const useAppStore = create<AppState>((set, get) => {
     searchPrefill: "",
     setSearchPrefill: (value) => set({ searchPrefill: value }),
 
-    showTutorial: loadShowTutorial(),
-    setShowTutorial: (show) => {
-      setPersistedValue(TUTORIAL_KEY, show ? "false" : "true");
-      set({ showTutorial: show });
-    },
-
     userName: loadUserName(),
     setUserName: (name) => {
       setPersistedValue(USERNAME_KEY, name);
       set({ userName: name });
     },
 
-    devModeEnabled: getPersistedValue(APP_VALUE_KEYS.devModeEnabled) === "true",
-    setDevModeEnabled: (value) => {
-      setPersistedValue(APP_VALUE_KEYS.devModeEnabled, value ? "true" : "false");
-      set({ devModeEnabled: value });
-    },
-    hasValidToken: false,
-    setHasValidToken: (value) => set({ hasValidToken: value }),
-    isSuperAdmin: false,
-    setIsSuperAdmin: (value) => set({ isSuperAdmin: value }),
-    devModeHydrated: false,
-    setDevModeHydrated: (value) => set({ devModeHydrated: value }),
-    vaultProjects: [],
-    setVaultProjects: (projects) => set({ vaultProjects: projects }),
-    vaultLarkUrl: null,
-    setVaultLarkUrl: (url) => set({ vaultLarkUrl: url }),
-    vaultLastSyncedAt: null,
-    setVaultLastSyncedAt: (timestamp) => set({ vaultLastSyncedAt: timestamp }),
-    vaultIsDirty: false,
-    setVaultIsDirty: (value) => set({ vaultIsDirty: value }),
-    vaultSelectedProjectId: null,
-    setVaultSelectedProjectId: (id) => set({ vaultSelectedProjectId: id }),
-    vaultSelectedEnvId: "DEV",
-    setVaultSelectedEnvId: (id) => set({ vaultSelectedEnvId: id }),
     history: [],
     historyTotal: 0,
     addHistory: (entry) => {
@@ -628,21 +592,12 @@ if (typeof window !== "undefined") {
       document.documentElement.setAttribute("data-theme", theme);
 
       const restored = loadTabs();
-      // Re-read devModeEnabled from the now-populated cache. The store's
-      // initial value at line 340 reads at module-eval time and CAN
-      // race ahead of hydrate when something static-imports App (the
-      // race that vanishes the super-admin token after every full
-      // reload). Reading again here is defense-in-depth — even if a
-      // future refactor re-introduces an eager import, the flag self-
-      // heals once hydration lands.
       const update: Partial<AppState> = {
         defaultHeaders: loadDefaultHeaders(),
         defaultWebTransport: loadDefaultWebTransport(),
         maxHistorySize: loadMaxHistorySize(),
-        showTutorial: loadShowTutorial(),
         theme,
         userName: loadUserName(),
-        devModeEnabled: getPersistedValue(APP_VALUE_KEYS.devModeEnabled) === "true",
       };
 
       if (restored.tabs.length > 0) {
@@ -654,48 +609,49 @@ if (typeof window !== "undefined") {
             : restored.tabs[0].id;
       }
 
-      const legacySavedRequests = loadSavedRequests();
-      if (legacySavedRequests.length > 0) {
-        await persistSavedRequests(legacySavedRequests);
-        deletePersistedValue(SAVED_REQUESTS_KEY);
-        update.savedRequests = legacySavedRequests;
-      }
-
       useAppStore.setState(update);
 
-      // If devModeEnabled just flipped on via the rehydrate above,
-      // App.tsx's mount effect already fired with the stale `false` and
-      // won't re-run initializeDevModeOnAppStart. Kick loadToken()
-      // ourselves so hasValidToken / isSuperAdmin reflect the on-disk
-      // token without forcing the user to retype it. Dynamic import
-      // breaks the dev-mode-store → store circular dependency.
-      if (update.devModeEnabled) {
-        void import("./dev-mode-store").then((m) => m.loadToken());
-      }
-
-      const databaseSavedRequests = await loadSavedRequestsFromDatabase();
-      if (databaseSavedRequests.length > 0) {
-        useAppStore.setState({ savedRequests: databaseSavedRequests });
-      }
-
-      // One-shot migration: pre-v1.9 history blob → request_history rows.
-      const legacyHistory = loadLegacyHistoryBlob();
-      if (legacyHistory.length > 0) {
-        const maxSize = useAppStore.getState().maxHistorySize;
-        // Oldest first so the trim-on-insert keeps the newest entries.
-        for (const entry of [...legacyHistory].reverse()) {
-          await putHistoryEntryInDatabase(entry, maxSize);
-        }
-        deletePersistedValue(HISTORY_KEY);
-      }
-
-      const [firstPage, historyTotal] = await Promise.all([
-        listHistoryFromDatabase(HISTORY_PAGE_SIZE, 0),
-        countHistoryInDatabase(),
-      ]);
-      useAppStore.setState({ history: firstPage, historyTotal });
     });
   });
+}
+
+let requestDataLoaded: Promise<void> | null = null;
+
+/** Saved requests and history from the database. Run once App mounts, i.e. after the Lark sign-in and the terms gate:
+ * read at module load (before sign-in) Rust refused them and the first signed-in session showed them empty. */
+export function loadRequestData(): Promise<void> {
+  requestDataLoaded ??= hydratePersistedValues().then(async () => {
+    // One-shot migration of the pre-database saved requests (here too: before sign-in the write would be refused).
+    const legacySavedRequests = loadSavedRequests();
+    if (legacySavedRequests.length > 0) {
+      await persistSavedRequests(legacySavedRequests);
+      deletePersistedValue(SAVED_REQUESTS_KEY);
+      useAppStore.setState({ savedRequests: legacySavedRequests });
+    }
+
+    const databaseSavedRequests = await loadSavedRequestsFromDatabase();
+    if (databaseSavedRequests.length > 0) {
+      useAppStore.setState({ savedRequests: databaseSavedRequests });
+    }
+
+    // One-shot migration: pre-v1.9 history blob → request_history rows.
+    const legacyHistory = loadLegacyHistoryBlob();
+    if (legacyHistory.length > 0) {
+      const maxSize = useAppStore.getState().maxHistorySize;
+      // Oldest first so the trim-on-insert keeps the newest entries.
+      for (const entry of [...legacyHistory].reverse()) {
+        await putHistoryEntryInDatabase(entry, maxSize);
+      }
+      deletePersistedValue(HISTORY_KEY);
+    }
+
+    const [firstPage, historyTotal] = await Promise.all([
+      listHistoryFromDatabase(HISTORY_PAGE_SIZE, 0),
+      countHistoryInDatabase(),
+    ]);
+    useAppStore.setState({ history: firstPage, historyTotal });
+  }).catch(() => { requestDataLoaded = null; });
+  return requestDataLoaded;
 }
 
 export function useActiveTab(): RequestTab | null {

@@ -1,5 +1,6 @@
+import { isWire } from "./grpc-native-client.js";
 import type { ResponseState, MetadataEntry } from "./types.js";
-import type { SidecarRunner } from "./sidecar-runner.js";
+import type { SidecarRunner, SidecarScript } from "./sidecar-runner.js";
 
 export interface SdkCallParams {
   url: string;
@@ -10,12 +11,15 @@ export interface SdkCallParams {
   packagesDir: string;
 }
 
-const SDK_SIDECAR_SCRIPT = `
+// Exported so the desktop build can embed the exact body in Rust.
+export const SDK_SIDECAR_SCRIPT = `
 const { pathToFileURL } = require('url');
 const path = require('path');
 const fs = require('fs');
 
 const sdkLogs = [];
+// The last request the SDK sent and its answer's headers (the Client's 「请求详情」).
+let wire = null;
 const origLog = console.log;
 const origWarn = console.warn;
 const origInfo = console.info;
@@ -31,11 +35,17 @@ function stringify(v) {
 
 async function run() {
   const input = JSON.parse(process.argv[1]);
+  process.argv[1] = '';
+  // Owner rule: signing on is never sent unsigned, and signing covers native gRPC only.
+  if (input.signing) {
+    process.stdout.write(JSON.stringify({ error: 'Request signing covers native gRPC only. Nothing was sent.', statusCode: 0, body: '', headers: {} }) +'\\n');
+    process.exit(0);
+  }
   const { url, serviceName, methodName, body, metadata, packagesDir } = input;
 
   const sdkEntry = path.join(packagesDir, 'node_modules', '@snsoft', 'js-sdk', 'dist', 'bundle.esm.js');
     if (!fs.existsSync(sdkEntry)) {
-    process.stdout.write(JSON.stringify({ error: 'SDK not found at ' +sdkEntry, statusCode: 0, body: '', headers: {}, sdkLogs }) +'\\n');
+    process.stdout.write(JSON.stringify({ error: 'SDK not found at ' +sdkEntry, statusCode: 0, body: '', headers: {}, sdkLogs, wire }) +'\\n');
     process.exit(0);
   }
 
@@ -82,6 +92,12 @@ async function run() {
   try { targetOrigin = new URL(url).origin; } catch (_) { targetOrigin = baseUrl; }
 
   const origFetch = globalThis.fetch;
+  const headerList = (h) => { const out = []; new Headers(h || undefined).forEach((value, name) => out.push({ name, value })); return out; };
+  const recorded = (target, opts) => {
+    const one = { method: (opts && opts.method) || 'GET', url: typeof target === 'string' ? target : (target && target.url) || '', request: headerList(opts && opts.headers), response: [], trailers: [] };
+    wire = one;
+    return origFetch(target, opts).then((res) => { one.response = headerList(res.headers); return res; });
+  };
   globalThis.fetch = function(innerUrl, opts) {
     const newOpts = opts ? Object.assign({}, opts) : {};
     if (extraHeaders.length) {
@@ -104,10 +120,10 @@ async function run() {
           host.includes('casinoplus') || host.includes('fpms-nt')) {
         const rewritten = targetOrigin +parsed.pathname +parsed.search;
         sdkLogs.push(['fetch-rewrite', host +parsed.pathname +' -> ' +rewritten]);
-        return origFetch(rewritten, newOpts);
+        return recorded(rewritten, newOpts);
       }
     } catch (_) {}
-    return origFetch(innerUrl, newOpts);
+    return recorded(innerUrl, newOpts);
   };
 
   try {
@@ -155,7 +171,7 @@ async function run() {
 
     const ServiceClass = sdk[serviceName] || sdkMod[serviceName];
     if (!ServiceClass) {
-      process.stdout.write(JSON.stringify({ error: 'Service not found: ' +serviceName, statusCode: 0, body: '', headers: {}, sdkLogs }) +'\\n');
+      process.stdout.write(JSON.stringify({ error: 'Service not found: ' +serviceName, statusCode: 0, body: '', headers: {}, sdkLogs, wire }) +'\\n');
       process.exit(0);
     }
 
@@ -179,14 +195,14 @@ async function run() {
     try {
       instance = typeof ServiceClass === 'function' ? new ServiceClass() : ServiceClass;
     } catch (initErr) {
-      process.stdout.write(JSON.stringify({ error: 'Failed to create service instance: ' +(initErr.message || initErr), statusCode: 0, body: '', headers: {}, sdkLogs }) +'\\n');
+      process.stdout.write(JSON.stringify({ error: 'Failed to create service instance: ' +(initErr.message || initErr), statusCode: 0, body: '', headers: {}, sdkLogs, wire }) +'\\n');
       process.exit(0);
     }
 
     const method = instance[methodName];
     if (typeof method !== 'function') {
       const available = Object.getOwnPropertyNames(instance).filter(k => typeof instance[k] === 'function' && !k.startsWith('_'));
-      process.stdout.write(JSON.stringify({ error: 'Method not found: ' +methodName +'. Available: ' +available.join(', '), statusCode: 0, body: '', headers: {}, sdkLogs }) +'\\n');
+      process.stdout.write(JSON.stringify({ error: 'Method not found: ' +methodName +'. Available: ' +available.join(', '), statusCode: 0, body: '', headers: {}, sdkLogs, wire }) +'\\n');
       process.exit(0);
     }
 
@@ -214,13 +230,14 @@ async function run() {
       body: JSON.stringify(fullResult),
       headers: {},
       sdkLogs,
+      wire,
       error: errorMsg || undefined,
     }) +'\\n');
   } catch (err) {
     const errObj = err && typeof err === 'object' ? err : { message: String(err) };
     const msg = errObj.message || errObj.msg || errObj.error || JSON.stringify(errObj);
     const code = errObj.status ?? errObj.statusCode ?? errObj.code ?? 0;
-    process.stdout.write(JSON.stringify({ error: msg, statusCode: code, body: '', headers: {}, sdkLogs }) +'\\n');
+    process.stdout.write(JSON.stringify({ error: msg, statusCode: code, body: '', headers: {}, sdkLogs, wire }) +'\\n');
   }
   process.exit(0);
 }
@@ -228,9 +245,9 @@ async function run() {
 run();
 `;
 
-// Builds the full Node.js script (input payload + sidecar) for one SDK call.
+// Builds the sidecar script and its JSON input for one SDK call.
 // Exposed so MCP / CLI consumers can run it themselves via child_process.
-export function buildSdkScript(params: SdkCallParams): string {
+export function buildSdkScript(params: SdkCallParams): SidecarScript {
   const request = {
     url: params.url,
     serviceName: params.serviceName,
@@ -239,7 +256,7 @@ export function buildSdkScript(params: SdkCallParams): string {
     metadata: params.metadata,
     packagesDir: params.packagesDir,
   };
-  return `process.argv[1] = ${JSON.stringify(JSON.stringify(request))};\n${SDK_SIDECAR_SCRIPT}`;
+  return { kind: "sdk", script: SDK_SIDECAR_SCRIPT, input: JSON.stringify(request) };
 }
 
 export async function callSdk(
@@ -249,8 +266,8 @@ export async function callSdk(
   const startTime = performance.now();
 
   try {
-    const fullScript = buildSdkScript(params);
-    const output = await runner(fullScript);
+    const { kind, script, input } = buildSdkScript(params);
+    const output = await runner(script, input, kind);
     const duration = performance.now() - startTime;
 
     if (output.code !== 0) {
@@ -306,6 +323,7 @@ export async function callSdk(
       };
     }
 
+    const wire = (result as { wire?: unknown }).wire;
     const headers: Record<string, string> = { ...(result.headers || {}) };
     if (result.sdkLogs && Array.isArray(result.sdkLogs)) {
       headers["x-sdk-logs"] = JSON.stringify(result.sdkLogs);
@@ -318,6 +336,7 @@ export async function callSdk(
       headers,
       duration: Math.round(duration),
       error: result.error,
+      ...(isWire(wire) ? { wire } : {}),
     };
   } catch (error) {
     const duration = performance.now() - startTime;

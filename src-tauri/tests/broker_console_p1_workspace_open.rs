@@ -69,6 +69,8 @@ async fn opening_issues_exactly_the_lists_the_snapshot_and_the_namespace_policy(
             requests,
             [
                 "GET /admin/v2/broker-stats/topics",
+                // How many brokers the snapshot must cover.
+                "GET /admin/v2/clusters",
                 "GET /admin/v2/namespaces/public/p1/inactiveTopicPolicies",
                 "GET /admin/v2/persistent/public/p1",
                 "GET /admin/v2/persistent/public/p1/partitioned",

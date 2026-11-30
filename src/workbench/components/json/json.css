@@ -1,0 +1,47 @@
+/* Penguin's JSON editor look (the viewer and the Vault compare), after the owner's references (SemanticDiff side by
+   side, JSONLint merged), approved 2026-11-29 (docs/upgrade/final/mockups/vault-compare-2026-11-29/notes.md):
+   dark is a code editor's dark with deep red #5a1d1d / #f47067, deep green and a soft amber; light says the same with
+   light tints and a dark bar down the left. */
+.vc-ed {
+  --vc-bg: #1e1e1e; --vc-head: #252526; --vc-line: #3a3a3a; --vc-num: #6e7681; --vc-ink: #d4d4d4; --vc-muted: #9da5b0;
+  --vc-key: #9cdcfe; --vc-str: #ce9178; --vc-lit: #b5cea8; --vc-punct: #9da5b0;
+  --vc-del-bg: #5a1d1d; --vc-del-bar: #f85149; --vc-del-ink: #f47067; --vc-del-mark: #8e2b2b;
+  --vc-add-bg: #1d4428; --vc-add-bar: #3fb950; --vc-add-ink: #7ee787; --vc-add-mark: #2e6b3c;
+  --vc-chg-bg: #3b3415; --vc-chg-mark: #75600f; --vc-chg-ink: #e3b341;
+  --vc-hatch: #3a3a3a; --vc-gap: #1a1a1a; --vc-sel: #264f78; --vc-sel-bar: #4fa3ff;
+  background: var(--vc-bg); color: var(--vc-ink); border-color: var(--vc-line);
+}
+/* The light themes (light, penguin); every other theme is dark. */
+:is([data-theme="light"], [data-theme="penguin"]) .vc-ed {
+  --vc-bg: #ffffff; --vc-head: #f6f8fa; --vc-line: #d0d7de; --vc-num: #8c959f; --vc-ink: #1f2328; --vc-muted: #57606a;
+  --vc-key: #0550ae; --vc-str: #0a3069; --vc-lit: #116329; --vc-punct: #6e7781;
+  --vc-del-bg: #ffebe9; --vc-del-bar: #cf222e; --vc-del-ink: #a40e26; --vc-del-mark: #ffcecb;
+  --vc-add-bg: #dafbe1; --vc-add-bar: #1a7f37; --vc-add-ink: #116329; --vc-add-mark: #aceebb;
+  --vc-chg-bg: #fff8c5; --vc-chg-mark: #f5d565; --vc-chg-ink: #7d4e00;
+  --vc-hatch: #d0d7de; --vc-gap: #f6f8fa; --vc-sel: #ddf4ff; --vc-sel-bar: #0969da;
+}
+.vc-ed .vc-key { color: var(--vc-key); } .vc-ed .vc-str { color: var(--vc-str); } .vc-ed .vc-lit { color: var(--vc-lit); }
+.vc-ed .vc-p { color: var(--vc-punct); } .vc-ed .vc-num { color: var(--vc-num); } .vc-ed .vc-muted { color: var(--vc-muted); }
+.vc-ed .vc-head { background: var(--vc-head); border-color: var(--vc-line); }
+.vc-ed .vc-bd { border-color: var(--vc-line); }
+.vc-ed .vc-row:hover { background: color-mix(in oklab, var(--vc-ink) 6%, transparent); }
+.vc-ed .vc-del { background: var(--vc-del-bg); box-shadow: inset 3px 0 0 var(--vc-del-bar); }
+.vc-ed .vc-add, .vc-ed .vc-pend { background: var(--vc-add-bg); box-shadow: inset 3px 0 0 var(--vc-add-bar); }
+.vc-ed .vc-chg { background: var(--vc-chg-bg); box-shadow: inset 3px 0 0 var(--vc-chg-mark); }
+.vc-ed .vc-sel, .vc-ed .vc-sel:hover { background: var(--vc-sel); box-shadow: inset 3px 0 0 var(--vc-sel-bar); }
+.vc-ed .vc-found { background: color-mix(in oklab, var(--vc-chg-mark) 45%, transparent); border-radius: var(--radius-tiny); }
+.vc-ed .vc-hatch { background-color: var(--vc-gap); background-image: repeating-linear-gradient(135deg, var(--vc-hatch) 0 1px, transparent 1px 7px); }
+.vc-ed .vc-mark-chg { background: var(--vc-chg-mark); color: inherit; border-radius: var(--radius-tiny); }
+.vc-ed .vc-mark-del { background: var(--vc-del-mark); color: inherit; border-radius: var(--radius-tiny); }
+.vc-ed .vc-mark-add { background: var(--vc-add-mark); color: inherit; border-radius: var(--radius-tiny); }
+/* 合并: a line only on one side is all one colour, as JSONLint shows it. */
+.vc-ed .vc-red, .vc-ed .vc-red * { color: var(--vc-del-ink) !important; }
+.vc-ed .vc-green, .vc-ed .vc-green * { color: var(--vc-add-ink) !important; }
+.vc-ed .vc-btn { border: 1px solid var(--vc-line); background: var(--vc-bg); color: var(--vc-ink); }
+.vc-ed .vc-btn:hover { background: var(--vc-head); }
+.vc-ed .vc-tool { opacity: 0; }
+.vc-ed .vc-row:hover .vc-tool, .vc-ed .vc-sel .vc-tool, .vc-ed .vc-tool:focus-visible { opacity: 1; }
+.vc-legend-del { color: var(--vc-del-ink); } .vc-legend-add { color: var(--vc-add-ink); } .vc-legend-chg { color: var(--vc-chg-ink); }
+/* Inside the editor a line stays one line tall at 728: its small buttons are exempt from the 44px touch rule, as a code
+   editor's gutter is (the row itself is the target: a click selects, a right-click opens the menu). Owner, 11-29. */
+.pg-workbench .vc-ed :is(button, input, [role="button"], [role="option"]) { min-height: 0 !important; min-width: 0 !important; }

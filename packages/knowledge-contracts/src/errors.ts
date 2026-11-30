@@ -89,7 +89,7 @@ function defaultErrorRemediation(code: string): string {
   if (/INVALID|MISSING|UNKNOWN/u.test(code)) {
     return "inspect the live capability input schema, correct the request, and retry";
   }
-  return "call knowledge_doctor, inspect the typed details, then retry the bounded request";
+  return "inspect the typed details (mcp_health shows whether Penguin and this server are healthy), then retry the bounded request";
 }
 
 /** Normalize errors crossing CLI, resident-query, and MCP boundaries. */

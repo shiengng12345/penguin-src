@@ -2,6 +2,20 @@ import protobuf from "protobufjs";
 import { logger } from "./logger.js";
 import type { ProtoService, ProtoMethod, FieldInfo, SchemaGap } from "./types.js";
 
+// protobufjs builds each message constructor with `Function(...)`, which the desktop app's CSP (no
+// 'unsafe-eval') refuses, and resolving a field touches its parent's constructor. Parsing here is
+// reflection only (nothing is encoded), so a plain constructor with the generated one's behaviour does.
+protobuf.Type.generateConstructor = (mtype: protobuf.Type) => (() =>
+  function Message(this: Record<string, unknown>, properties?: Record<string, unknown>) {
+    for (const field of mtype.fieldsArray) {
+      if (field.map) this[field.name] = {};
+      else if (field.repeated) this[field.name] = [];
+    }
+    if (properties) for (const key of Object.keys(properties)) {
+      if (properties[key] != null && key !== "__proto__") this[key] = properties[key];
+    }
+  }) as unknown as protobuf.Codegen;
+
 export function parseProtoContent(
   files: { name: string; content: string }[]
 ): ProtoService[] {

@@ -19,6 +19,9 @@ import type {
   RestRequestRecord,
 } from "./rest-types";
 
+// Username of a Basic credential whose header did not decode; stored, so not translated.
+export const CURL_USERNAME = "(from curl)"; // i18n-ignore
+
 export const API_KEY_HEADER_NAMES = new Set([
   "x-api-key",
   "x-api-token",
@@ -104,7 +107,7 @@ export async function promoteAuthHeaders(
     }
     if (lc === "authorization" && /^basic\s+/i.test(h.value) && !auth) {
       const b64 = h.value.replace(/^basic\s+/i, "").trim();
-      let username = "(from curl)";
+      let username = CURL_USERNAME;
       try {
         const decoded = atob(b64);
         const idx = decoded.indexOf(":");

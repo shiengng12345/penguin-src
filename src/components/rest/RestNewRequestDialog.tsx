@@ -12,10 +12,12 @@
 //     disabled. Sidebar owns project creation.
 //   - Project selected, no collections: picker auto-jumps to inline create.
 
+import { rs } from "./rest.strings";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import type { RestCollection, RestMethod } from "./rest-types";
 
@@ -140,13 +142,13 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h2 id="rest-new-request-title" className="text-sm font-semibold">
-            New Request
+            {rs("new_req.title")}
           </h2>
           <button
             type="button"
             onClick={props.onClose}
             className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-accent-foreground transition-colors"
-            aria-label="Close"
+            aria-label={rs("common.close")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -158,11 +160,11 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
           // effect drops us into collection-create.
           <div className="space-y-3 p-4">
             <p className="text-xs text-muted-foreground">
-              You don&apos;t have any projects yet. Create one to start.
+              {rs("new_req.no_projects")}
             </p>
             <div className="space-y-1">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Project name
+                {rs("common.project_name")}
               </label>
               <div className="flex gap-2">
                 <Input
@@ -179,7 +181,7 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
                       props.onClose();
                     }
                   }}
-                  placeholder="e.g. Brazil API"
+                  aria-label={rs("common.project_name")}
                   className="h-8 flex-1 text-xs"
                 />
                 <Button
@@ -188,11 +190,11 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
                   disabled={!newProjectName.trim()}
                   className="h-8 text-xs"
                 >
-                  Create
+                  {rs("common.create")}
                 </Button>
               </div>
               <p className="pt-1 text-[10px] text-muted-foreground">
-                You&apos;ll pick a method right after.
+                {rs("new_req.pick_method_next")}
               </p>
             </div>
           </div>
@@ -201,7 +203,7 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
             {/* Collection picker — native select for simplicity, inline-create for empty / + New */}
             <div className="space-y-1">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Save to
+                {rs("common.save_to")}
               </label>
               {creatingCollection ? (
                 <div className="flex gap-2">
@@ -224,7 +226,7 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
                         }
                       }
                     }}
-                    placeholder="New collection name"
+                    aria-label={rs("common.new_collection_name")}
                     className="h-8 flex-1 text-xs"
                   />
                   <Button
@@ -233,11 +235,11 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
                     disabled={!newCollectionName.trim()}
                     className="h-8 text-xs"
                   >
-                    Create
+                    {rs("common.create")}
                   </Button>
                 </div>
               ) : (
-                <select
+                <Select
                   value={collectionId ?? ""}
                   onChange={(e) => {
                     if (e.target.value === CREATE_SENTINEL) {
@@ -246,22 +248,19 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
                     }
                     setCollectionId(e.target.value || null);
                   }}
-                  className="h-8 w-full rounded border border-input bg-background px-2 text-xs"
-                >
-                  {props.collections.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                  <option value={CREATE_SENTINEL}>+ New collection...</option>
-                </select>
+                  options={[
+                    ...props.collections.map((c) => ({ value: c.id, label: c.name })),
+                    { value: CREATE_SENTINEL, label: rs("common.new_collection_option") },
+                  ]}
+                  className="h-8 w-full text-xs"
+                />
               )}
             </div>
 
             {/* Method grid — click to create */}
             <div className="space-y-1.5">
               <label className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                Click a method to create the tab
+                {rs("new_req.click_method")}
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {METHODS.map((m) => (
@@ -284,7 +283,7 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
               </div>
               {!methodsEnabled && props.hasProject && (
                 <p className="pt-1 text-[10px] text-muted-foreground">
-                  Pick or create a collection above first.
+                  {rs("new_req.pick_collection_first")}
                 </p>
               )}
             </div>
@@ -293,7 +292,7 @@ export function RestNewRequestDialog(props: RestNewRequestDialogProps) {
 
         <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-2">
           <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={props.onClose}>
-            Cancel
+            {rs("common.cancel")}
           </Button>
         </div>
       </div>

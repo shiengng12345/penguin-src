@@ -294,12 +294,17 @@ message FeatureFlags {
   optional bool supports_auth_refresh = 1 [default = false];
   optional bool supports_broker_entry_metadata = 2 [default = false];
   optional bool supports_partial_producer = 3 [default = false];
+  // Penguin patch: these two are upstream's, added after this copy was taken.
+  optional bool supports_topic_watchers = 4 [default = false];
+  optional bool supports_get_partitioned_metadata_without_auto_creation = 5 [default = false];
 }
 
 message CommandConnected {
   required string server_version = 1;
   optional int32 protocol_version = 2 [default = 0];
   optional int32 max_message_size = 3;
+  // Penguin patch: upstream's field, added after this copy was taken.
+  optional FeatureFlags feature_flags = 4;
 }
 
 message CommandAuthResponse {
@@ -406,6 +411,8 @@ message CommandPartitionedTopicMetadata {
   // to the proxy.
   optional string original_auth_data = 4;
   optional string original_auth_method = 5;
+  // Penguin patch: upstream's field, added after this copy was taken.
+  optional bool metadata_auto_creation_enabled = 6 [default = true];
 }
 
 message CommandPartitionedTopicMetadataResponse {

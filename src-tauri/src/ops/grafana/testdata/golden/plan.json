@@ -1,0 +1,1984 @@
+{
+  "_doc": "Shared golden cases: run by grafanaParity.test.ts (TypeScript, the Grafana page) and read.rs tests (Rust, the AI tools). Map keys that hold order (refIds, labels) are written sorted: Rust keeps JSON objects sorted.",
+  "cases": [
+    {
+      "name": "what: CPU",
+      "fn": "whatKey",
+      "args": [
+        "CPU"
+      ],
+      "expected": "cpu"
+    },
+    {
+      "name": "what: IOPS",
+      "fn": "whatKey",
+      "args": [
+        "IOPS"
+      ],
+      "expected": "iops"
+    },
+    {
+      "name": "what: Disk Bandwidth",
+      "fn": "whatKey",
+      "args": [
+        "Disk Bandwidth"
+      ],
+      "expected": "bandwidth"
+    },
+    {
+      "name": "what: Storage",
+      "fn": "whatKey",
+      "args": [
+        "Storage"
+      ],
+      "expected": "storage"
+    },
+    {
+      "name": "what: Memory",
+      "fn": "whatKey",
+      "args": [
+        "Memory"
+      ],
+      "expected": "memory"
+    },
+    {
+      "name": "what: Avg Respond Time",
+      "fn": "whatKey",
+      "args": [
+        "Avg Respond Time"
+      ],
+      "expected": "latency"
+    },
+    {
+      "name": "what: Replication Lag",
+      "fn": "whatKey",
+      "args": [
+        "Replication Lag"
+      ],
+      "expected": "lag"
+    },
+    {
+      "name": "what: Replica count",
+      "fn": "whatKey",
+      "args": [
+        "Replica count"
+      ],
+      "expected": "replicas"
+    },
+    {
+      "name": "what: Read Queue",
+      "fn": "whatKey",
+      "args": [
+        "Read Queue"
+      ],
+      "expected": "queue"
+    },
+    {
+      "name": "what: Slow Query Count",
+      "fn": "whatKey",
+      "args": [
+        "Slow Query Count"
+      ],
+      "expected": "slow"
+    },
+    {
+      "name": "what: Connections (%)",
+      "fn": "whatKey",
+      "args": [
+        "Connections (%)"
+      ],
+      "expected": "connection"
+    },
+    {
+      "name": "what: QPS",
+      "fn": "whatKey",
+      "args": [
+        "QPS"
+      ],
+      "expected": "qps"
+    },
+    {
+      "name": "what: Keys Scan",
+      "fn": "whatKey",
+      "args": [
+        "Keys Scan"
+      ],
+      "expected": null
+    },
+    {
+      "name": "what: CPU使用率",
+      "fn": "whatKey",
+      "args": [
+        "CPU使用率"
+      ],
+      "expected": "cpu"
+    },
+    {
+      "name": "what: JVM heap used",
+      "fn": "whatKey",
+      "args": [
+        "JVM heap used"
+      ],
+      "expected": "memory"
+    },
+    {
+      "name": "what: 5xx rate",
+      "fn": "whatKey",
+      "args": [
+        "5xx rate"
+      ],
+      "expected": "error"
+    },
+    {
+      "name": "what: p99 latency",
+      "fn": "whatKey",
+      "args": [
+        "p99 latency"
+      ],
+      "expected": "latency"
+    },
+    {
+      "name": "what: Pod restarts",
+      "fn": "whatKey",
+      "args": [
+        "Pod restarts"
+      ],
+      "expected": "pods"
+    },
+    {
+      "name": "what: Network In/Out",
+      "fn": "whatKey",
+      "args": [
+        "Network In/Out"
+      ],
+      "expected": "network"
+    },
+    {
+      "name": "what: Lock waits",
+      "fn": "whatKey",
+      "args": [
+        "Lock waits"
+      ],
+      "expected": "lock"
+    },
+    {
+      "name": "what: cache hit",
+      "fn": "whatKey",
+      "args": [
+        "cache hit"
+      ],
+      "expected": "cache"
+    },
+    {
+      "name": "what: deadlocks",
+      "fn": "whatKey",
+      "args": [
+        "deadlocks"
+      ],
+      "expected": null
+    },
+    {
+      "name": "what: Ingress bytes",
+      "fn": "whatKey",
+      "args": [
+        "Ingress bytes"
+      ],
+      "expected": "network"
+    },
+    {
+      "name": "what: Requests per second",
+      "fn": "whatKey",
+      "args": [
+        "Requests per second"
+      ],
+      "expected": "qps"
+    },
+    {
+      "name": "what: Container count",
+      "fn": "whatKey",
+      "args": [
+        "Container count"
+      ],
+      "expected": "pods"
+    },
+    {
+      "name": "what: rtt",
+      "fn": "whatKey",
+      "args": [
+        "rtt"
+      ],
+      "expected": null
+    },
+    {
+      "name": "severity 'Disaster'",
+      "fn": "severityOf",
+      "args": [
+        "Disaster"
+      ],
+      "expected": "critical"
+    },
+    {
+      "name": "severity ' critical '",
+      "fn": "severityOf",
+      "args": [
+        " critical "
+      ],
+      "expected": "critical"
+    },
+    {
+      "name": "severity 'P1'",
+      "fn": "severityOf",
+      "args": [
+        "P1"
+      ],
+      "expected": "critical"
+    },
+    {
+      "name": "severity 'sev 0'",
+      "fn": "severityOf",
+      "args": [
+        "sev 0"
+      ],
+      "expected": "critical"
+    },
+    {
+      "name": "severity 'sev1'",
+      "fn": "severityOf",
+      "args": [
+        "sev1"
+      ],
+      "expected": "critical"
+    },
+    {
+      "name": "severity 'warning'",
+      "fn": "severityOf",
+      "args": [
+        "warning"
+      ],
+      "expected": "warning"
+    },
+    {
+      "name": "severity 'Average'",
+      "fn": "severityOf",
+      "args": [
+        "Average"
+      ],
+      "expected": "warning"
+    },
+    {
+      "name": "severity 'p3'",
+      "fn": "severityOf",
+      "args": [
+        "p3"
+      ],
+      "expected": "warning"
+    },
+    {
+      "name": "severity 'info'",
+      "fn": "severityOf",
+      "args": [
+        "info"
+      ],
+      "expected": "info"
+    },
+    {
+      "name": "severity 'Low'",
+      "fn": "severityOf",
+      "args": [
+        "Low"
+      ],
+      "expected": "info"
+    },
+    {
+      "name": "severity 'sev 5'",
+      "fn": "severityOf",
+      "args": [
+        "sev 5"
+      ],
+      "expected": "info"
+    },
+    {
+      "name": "severity 'weird'",
+      "fn": "severityOf",
+      "args": [
+        "weird"
+      ],
+      "expected": "other"
+    },
+    {
+      "name": "severity None",
+      "fn": "severityOf",
+      "args": [
+        null
+      ],
+      "expected": "other"
+    },
+    {
+      "name": "severity ''",
+      "fn": "severityOf",
+      "args": [
+        ""
+      ],
+      "expected": "other"
+    },
+    {
+      "name": "a panel with ${datasource}, interpolated targets, hidden target dropped",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "datasource": {
+            "uid": "${datasource}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up{ns=~\"$ns\"}",
+              "legendFormat": "{{pod}}"
+            },
+            {
+              "refId": "B",
+              "expr": "x",
+              "hide": true
+            },
+            {
+              "expr": "y{ns=\"$ns\"}"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "query",
+        "queries": [
+          {
+            "refId": "A",
+            "expr": "up{ns=~\"(a|b\\\\.c)\"}",
+            "legendFormat": "{{pod}}",
+            "datasource": {
+              "uid": "gw-sg",
+              "type": "prometheus"
+            },
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          },
+          {
+            "expr": "y{ns=\"(a|b\\\\.c)\"}",
+            "refId": "B",
+            "datasource": {
+              "uid": "gw-sg",
+              "type": "prometheus"
+            },
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          }
+        ]
+      }
+    },
+    {
+      "name": "a Mixed panel keeps each target's source",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "datasource": {
+            "uid": "-- Mixed --"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "uid": "loki-uid",
+                "type": "loki"
+              },
+              "expr": "{app=\"x\"}"
+            },
+            {
+              "refId": "B",
+              "expr": "up"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "query",
+        "queries": [
+          {
+            "refId": "A",
+            "datasource": {
+              "uid": "loki-uid",
+              "type": "loki"
+            },
+            "expr": "{app=\"x\"}",
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          },
+          {
+            "refId": "B",
+            "expr": "up",
+            "datasource": {
+              "uid": "prom-uid",
+              "type": "prometheus"
+            },
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          }
+        ]
+      }
+    },
+    {
+      "name": "a source found by name in an old dashboard",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "graph",
+          "datasource": "Prometheus",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "query",
+        "queries": [
+          {
+            "refId": "A",
+            "expr": "up",
+            "datasource": {
+              "uid": "prom-uid",
+              "type": "prometheus"
+            },
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          }
+        ]
+      }
+    },
+    {
+      "name": "an expression",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "stat",
+          "datasource": {
+            "uid": "prom-uid"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up"
+            },
+            {
+              "refId": "B",
+              "datasource": {
+                "uid": "__expr__",
+                "type": "__expr__"
+              },
+              "type": "math",
+              "expression": "$A * 2"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "query",
+        "queries": [
+          {
+            "refId": "A",
+            "expr": "up",
+            "datasource": {
+              "uid": "prom-uid",
+              "type": "prometheus"
+            },
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          },
+          {
+            "refId": "B",
+            "datasource": {
+              "uid": "__expr__",
+              "type": "__expr__"
+            },
+            "type": "math",
+            "expression": "$A * 2",
+            "intervalMs": 18000,
+            "maxDataPoints": 600
+          }
+        ]
+      }
+    },
+    {
+      "name": "a source Penguin does not query",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "table",
+          "datasource": {
+            "uid": "mysql-uid"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "rawSql": "select 1"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "source",
+        "name": "mysql"
+      }
+    },
+    {
+      "name": "an unknown source",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "datasource": {
+            "uid": "${missing}"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "source",
+        "name": "${missing}"
+      }
+    },
+    {
+      "name": "an unknown source by name",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "datasource": "Gone",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "source",
+        "name": "Gone"
+      }
+    },
+    {
+      "name": "a panel type not drawn",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "text",
+          "targets": [
+            {
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "unsupported"
+      }
+    },
+    {
+      "name": "no targets",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "targets": [
+            {
+              "refId": "A",
+              "hide": true
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        }
+      ],
+      "expected": {
+        "kind": "empty"
+      }
+    },
+    {
+      "name": "no datasource: the default",
+      "fn": "planPanel",
+      "args": [
+        {
+          "type": "timeseries",
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "up",
+              "interval": 30
+            }
+          ]
+        },
+        {
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [],
+            "allValue": null
+          },
+          "ns": {
+            "values": [
+              "a",
+              "b.c"
+            ],
+            "options": [],
+            "allValue": null
+          }
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 0,
+          "to": 100000
+        }
+      ],
+      "expected": {
+        "kind": "query",
+        "queries": [
+          {
+            "refId": "A",
+            "expr": "up",
+            "interval": 30,
+            "datasource": {
+              "uid": "prom-uid",
+              "type": "prometheus"
+            },
+            "intervalMs": 1000,
+            "maxDataPoints": 600
+          }
+        ]
+      }
+    },
+    {
+      "name": "variables resolved in order, chained label_values, regex, keep, failure read-only",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        {
+          "role": [
+            "Primary",
+            "s-"
+          ]
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {
+          "gw-sg|Env|info{product=~\"a|b\"}": [
+            "UAT",
+            "PROD"
+          ],
+          "gw-sg|Project|info{Env=\"PROD\"}": [
+            "FPMS",
+            "NT"
+          ],
+          "gw-sg|instanceName|info{Project=\"FPMS\", Env=\"PROD\"}": [
+            "db-1",
+            "db-2"
+          ]
+        },
+        [
+          "box"
+        ]
+      ],
+      "expected": {
+        "values": {
+          "7": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [
+              {
+                "text": "gateway-singapore-prod",
+                "value": "gw-sg"
+              }
+            ],
+            "allValue": null
+          },
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [
+              {
+                "text": "UAT",
+                "value": "UAT"
+              },
+              {
+                "text": "PROD",
+                "value": "PROD"
+              }
+            ],
+            "allValue": null
+          },
+          "project": {
+            "values": [
+              "FPMS"
+            ],
+            "options": [
+              {
+                "text": "FPMS",
+                "value": "FPMS"
+              },
+              {
+                "text": "NT",
+                "value": "NT"
+              }
+            ],
+            "allValue": null
+          },
+          "cluster": {
+            "values": [
+              "db-1"
+            ],
+            "options": [
+              {
+                "text": "db-1",
+                "value": "db-1"
+              },
+              {
+                "text": "db-2",
+                "value": "db-2"
+              }
+            ],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "Primary",
+              "s-"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Secondary",
+                "value": "Secondary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "A, B",
+                "value": "A, B"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "x",
+                "value": "x"
+              },
+              {
+                "text": "y",
+                "value": "y"
+              }
+            ],
+            "allValue": ".*"
+          },
+          "box": {
+            "values": [
+              "hello"
+            ],
+            "options": [
+              {
+                "text": "hello",
+                "value": "hello"
+              }
+            ],
+            "allValue": null
+          },
+          "k": {
+            "values": [
+              "5"
+            ],
+            "options": [
+              {
+                "text": "5",
+                "value": "5"
+              }
+            ],
+            "allValue": null
+          },
+          "step": {
+            "values": [
+              "5m"
+            ],
+            "options": [
+              {
+                "text": "1m",
+                "value": "1m"
+              },
+              {
+                "text": "5m",
+                "value": "5m"
+              },
+              {
+                "text": "1h",
+                "value": "1h"
+              }
+            ],
+            "allValue": null
+          },
+          "legacy": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          }
+        },
+        "readOnly": [
+          "legacy",
+          "7"
+        ]
+      }
+    },
+    {
+      "name": "variables: chosen datasource by name, label call fails",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "label": "Datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-singapore/",
+                "current": {
+                  "value": "ds1"
+                }
+              },
+              {
+                "name": "env",
+                "type": "query",
+                "label": "Env",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{product=~\"a|b\"},Env)"
+                },
+                "current": {
+                  "value": "PROD"
+                }
+              },
+              {
+                "name": "project",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Env=\"$env\"},Project)"
+                },
+                "current": {
+                  "value": "FPMS"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "query": "label_values(info{Project=\"$project\", Env=\"$env\"},instanceName)"
+                },
+                "current": {
+                  "value": "db-1"
+                },
+                "hide": 2
+              },
+              {
+                "name": "role",
+                "type": "custom",
+                "query": "Primary, Secondary, Mongos : s-, A\\, B",
+                "multi": true,
+                "includeAll": true,
+                "current": {
+                  "value": [
+                    "$__all"
+                  ]
+                }
+              },
+              {
+                "name": "any",
+                "type": "custom",
+                "query": "x,y",
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                  "value": "$__all",
+                  "text": "All"
+                }
+              },
+              {
+                "name": "box",
+                "type": "textbox",
+                "query": "hello",
+                "current": {}
+              },
+              {
+                "name": "k",
+                "type": "constant",
+                "query": 5
+              },
+              {
+                "name": "step",
+                "type": "interval",
+                "query": "1m,5m,1h",
+                "current": {
+                  "value": "5m"
+                }
+              },
+              {
+                "name": "",
+                "type": "custom",
+                "query": "ignored"
+              },
+              {
+                "name": "legacy",
+                "type": "query",
+                "datasource": "Prometheus",
+                "query": "label_values(job)",
+                "current": null,
+                "hide": 1,
+                "label": ""
+              },
+              {
+                "name": 7,
+                "type": "adhoc",
+                "datasource": null
+              }
+            ]
+          },
+          "panels": [
+            {
+              "id": 2,
+              "type": "timeseries",
+              "title": "IOPS",
+              "gridPos": {
+                "x": 12,
+                "y": 0
+              }
+            },
+            {
+              "id": 9,
+              "type": "row",
+              "panels": [
+                {
+                  "id": 3,
+                  "type": "stat",
+                  "title": "Lag",
+                  "gridPos": {
+                    "x": 0,
+                    "y": 9
+                  }
+                },
+                {
+                  "id": 4,
+                  "type": "gauge",
+                  "title": "Mem",
+                  "gridPos": {
+                    "x": 6,
+                    "y": 9
+                  }
+                }
+              ]
+            },
+            {
+              "id": 1,
+              "type": "timeseries",
+              "title": "CPU",
+              "gridPos": {
+                "x": 0,
+                "y": 0
+              }
+            },
+            {
+              "id": 5,
+              "type": "text",
+              "title": "Notes"
+            }
+          ]
+        },
+        {
+          "datasource": [
+            "gateway-singapore-prod"
+          ],
+          "env": [
+            "UAT"
+          ]
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {},
+        []
+      ],
+      "expected": {
+        "values": {
+          "7": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "datasource": {
+            "values": [
+              "gw-sg"
+            ],
+            "options": [
+              {
+                "text": "gateway-singapore-prod",
+                "value": "gw-sg"
+              }
+            ],
+            "allValue": null
+          },
+          "env": {
+            "values": [
+              "PROD"
+            ],
+            "options": [
+              {
+                "text": "PROD",
+                "value": "PROD"
+              }
+            ],
+            "allValue": null
+          },
+          "project": {
+            "values": [
+              "FPMS"
+            ],
+            "options": [
+              {
+                "text": "FPMS",
+                "value": "FPMS"
+              }
+            ],
+            "allValue": null
+          },
+          "cluster": {
+            "values": [
+              "db-1"
+            ],
+            "options": [
+              {
+                "text": "db-1",
+                "value": "db-1"
+              }
+            ],
+            "allValue": null
+          },
+          "role": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "Primary",
+                "value": "Primary"
+              },
+              {
+                "text": "Secondary",
+                "value": "Secondary"
+              },
+              {
+                "text": "Mongos",
+                "value": "s-"
+              },
+              {
+                "text": "A, B",
+                "value": "A, B"
+              }
+            ],
+            "allValue": null
+          },
+          "any": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "x",
+                "value": "x"
+              },
+              {
+                "text": "y",
+                "value": "y"
+              }
+            ],
+            "allValue": ".*"
+          },
+          "box": {
+            "values": [
+              "hello"
+            ],
+            "options": [
+              {
+                "text": "hello",
+                "value": "hello"
+              }
+            ],
+            "allValue": null
+          },
+          "k": {
+            "values": [
+              "5"
+            ],
+            "options": [
+              {
+                "text": "5",
+                "value": "5"
+              }
+            ],
+            "allValue": null
+          },
+          "step": {
+            "values": [
+              "5m"
+            ],
+            "options": [
+              {
+                "text": "1m",
+                "value": "1m"
+              },
+              {
+                "text": "5m",
+                "value": "5m"
+              },
+              {
+                "text": "1h",
+                "value": "1h"
+              }
+            ],
+            "allValue": null
+          },
+          "legacy": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          }
+        },
+        "readOnly": [
+          "env",
+          "project",
+          "cluster",
+          "legacy",
+          "7"
+        ]
+      }
+    },
+    {
+      "name": "variables: keep adds a chosen value Grafana does not list",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "ns",
+                "type": "query",
+                "datasource": "prom-uid",
+                "query": "label_values(kube_pod_info, namespace)",
+                "current": {
+                  "value": "x"
+                }
+              },
+              {
+                "name": "c",
+                "type": "query",
+                "query": "$c2"
+              },
+              {
+                "name": "c2",
+                "type": "query",
+                "query": "$c"
+              }
+            ]
+          }
+        },
+        {
+          "ns": [
+            "argo-ns"
+          ]
+        },
+        [
+          {
+            "uid": "prom-uid",
+            "name": "Prometheus",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "gw-sg",
+            "name": "gateway-singapore-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "loki-uid",
+            "name": "Loki",
+            "type": "loki",
+            "isDefault": false
+          },
+          {
+            "uid": "mysql-uid",
+            "name": "Orders DB",
+            "type": "mysql",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {
+          "prom-uid|namespace|kube_pod_info": [
+            "a",
+            "b"
+          ]
+        },
+        [
+          "ns"
+        ]
+      ],
+      "expected": {
+        "values": {
+          "ns": {
+            "values": [
+              "argo-ns"
+            ],
+            "options": [
+              {
+                "text": "a",
+                "value": "a"
+              },
+              {
+                "text": "b",
+                "value": "b"
+              },
+              {
+                "text": "argo-ns",
+                "value": "argo-ns"
+              }
+            ],
+            "allValue": null
+          },
+          "c": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "c2": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          }
+        },
+        "readOnly": [
+          "c",
+          "c2"
+        ]
+      }
+    }
+  ]
+}

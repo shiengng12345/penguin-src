@@ -13,10 +13,10 @@ test("Task 10 upgrade harness exists and drives real CLI/MCP processes", () => {
   const source = readFileSync(path, "utf8");
   assert.match(source, /spawn|fork/);
   assert.match(source, /tools\/call/);
-  assert.match(source, /knowledge_capabilities/);
+  // Build and contract identity come from mcp_health, served whether or not code knowledge is on.
+  assert.match(source, /mcp_health/);
   assert.match(source, /OUTDATED_RUNTIME|serverGeneration/);
   assert.match(source, /restart|action/);
-  assert.match(source, /nodeId/);
   assert.match(source, /capabilityHash/);
 });
 

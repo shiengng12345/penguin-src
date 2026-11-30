@@ -3,9 +3,10 @@
 // native better-sqlite3). The MCP server imports ONLY this at top level so the
 // release-bundled server initializes without the knowledge deps present; the
 // actual handler (knowledge-tools.ts) is dynamically imported on first call.
-import { isLogInvestigationTool } from "./log-investigation-tool-defs.js";
+import { LOG_INVESTIGATION_TOOL_DEFS, isLogInvestigationTool } from "./log-investigation-tool-defs.js";
 import { CAPABILITIES, CAPABILITY_ALIASES, canonicalInputSchema } from "@penguin/knowledge-contracts";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { BridgeErrorShape } from "./bridge-client.js";
 
 type KnowledgeToolDefinition = Tool & { "x-penguin-capability-id"?: string };
 
@@ -497,6 +498,17 @@ for (const [tier, [prefix, names]] of TOOL_TIERS.entries()) {
   }
 }
 
+/**
+ * The knowledge tiers on Penguin's tools/list scale (1 entry, 2 read, 3 writes / rare), shared with the bridged
+ * tools' `tier` (src-tauri/src/ai_bridge/catalog.rs): explore + discovery → 1, targeted + specialised → 2,
+ * occasional → 3. Within a tier the order above holds.
+ */
+export function knowledgeListTier(name: string): number | undefined {
+  const tier = TIER_BY_NAME.get(name);
+  if (!tier) return undefined;
+  return [1, 1, 2, 2, 3][Math.floor(tier.order / 1_000)];
+}
+
 const TIERED_TOOL_DEFS = KNOWLEDGE_TOOL_DEFS
   .filter((tool) => TIER_BY_NAME.has(tool.name))
   .sort((a, b) => TIER_BY_NAME.get(a.name)!.order - TIER_BY_NAME.get(b.name)!.order)
@@ -534,4 +546,42 @@ export { LOG_INVESTIGATION_TOOL_DEFS, isLogInvestigationTool } from "./log-inves
 const NAMES = new Set<string>(KNOWLEDGE_TOOL_DEFS.map((t) => t.name));
 export function isKnowledgeTool(name: string): boolean {
   return NAMES.has(name) || isLogInvestigationTool(name);
+}
+
+// ---------------------------------------------------------------------------
+// The switch (owner, 2026-11-27: "关掉先")
+// ---------------------------------------------------------------------------
+
+/**
+ * Code knowledge for AI clients. false: tools/list and penguin_tools show none of KNOWLEDGE_TOOL_DEFS, a call by
+ * name (or by capability id) answers CODE_KNOWLEDGE_OFF, and the SLS log investigation (still served) runs without its
+ * code-knowledge preflight, so its results carry no code-knowledge hits. To turn it back on: true here and in
+ * CODE_KNOWLEDGE_TOOLS_ENABLED in src-tauri/src/knowledge.rs (the AI guidance block; a test keeps the two in step),
+ * then rebuild.
+ */
+export const CODE_KNOWLEDGE_TOOLS_ENABLED: boolean = false;
+
+export const CODE_KNOWLEDGE_OFF: BridgeErrorShape = {
+  code: "CODE_KNOWLEDGE_OFF",
+  message_zh: "代码知识库已关闭：Penguin 暂不向 AI 提供代码知识工具，请直接阅读代码",
+  message_en: "The code knowledge base is turned off: Penguin offers no code-knowledge tools to AI clients for now; read the code directly",
+  retryable: false,
+};
+
+/** The code-knowledge tools tools/list shows: the tiered listing when on, none when off. */
+export function listedKnowledgeTools(enabled = CODE_KNOWLEDGE_TOOLS_ENABLED) {
+  return enabled ? MCP_LISTED_TOOL_DEFS : [];
+}
+
+/** The SLS log-investigation tools tools/list shows: all of them; while off, capture no longer promises Knowledge/Wiki. */
+export function listedLogInvestigationTools(enabled = CODE_KNOWLEDGE_TOOLS_ENABLED) {
+  if (enabled) return LOG_INVESTIGATION_TOOL_DEFS;
+  return LOG_INVESTIGATION_TOOL_DEFS.map((tool) => tool.name === "capture_log_investigation"
+    ? { ...tool, description: tool.description.replace("correlates Knowledge/Wiki/SLS", "correlates the SLS results") }
+    : tool);
+}
+
+/** Is `name` a code-knowledge tool (or a knowledge.* capability id) while code knowledge is off? */
+export function isTurnedOffKnowledgeTool(name: string, enabled = CODE_KNOWLEDGE_TOOLS_ENABLED): boolean {
+  return !enabled && (NAMES.has(name) || CAPABILITIES.some((capability) => capability.id === name));
 }

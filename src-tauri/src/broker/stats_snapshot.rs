@@ -38,7 +38,13 @@ pub struct SnapshotTopic {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NamespaceSnapshot {
     pub topics: BTreeMap<String, SnapshotTopic>,
+    /// `(seen, active)` when the snapshot is only some brokers' (behind a load balancer, not every broker answered):
+    /// a topic it does not list may be loaded on a broker not seen, so it is unknown, never idle.
+    pub unseen_brokers: Option<(usize, usize)>,
 }
+
+/// The key the admin adapter adds to a merged `broker-stats/topics` answer that did not reach every active broker.
+pub const BROKERS_SEEN_KEY: &str = "__penguinBrokersSeen";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,6 +128,10 @@ pub fn parse_namespace_snapshot(
 ) -> Result<NamespaceSnapshot, BrokerError> {
     let root = object(raw, "response")?;
     let mut snapshot = NamespaceSnapshot::default();
+    if let Some(seen) = root.get(BROKERS_SEEN_KEY) {
+        let count = |k: &str| seen.get(k).and_then(Value::as_u64).map(|n| n as usize);
+        snapshot.unseen_brokers = count("seen").zip(count("active")).filter(|(s, a)| s < a);
+    }
     let Some(bundles) = root.get(&format!("{tenant}/{namespace}")) else {
         return Ok(snapshot);
     };

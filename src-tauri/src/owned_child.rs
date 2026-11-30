@@ -20,7 +20,7 @@ pub(crate) fn application_child_context(
     }
     #[cfg(all(
         unix,
-        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+        any(feature = "owned-fixture-db", test)
     ))]
     {
         use super::owned_io::OwnedHomeIo;
@@ -101,7 +101,7 @@ pub(crate) fn application_child_context(
     }
     #[cfg(not(all(
         unix,
-        any(feature = "phase-e-native-harness", feature = "owned-fixture-db", test)
+        any(feature = "owned-fixture-db", test)
     )))]
     Err("owned child execution requires Unix no-follow validation".into())
 }

@@ -81,7 +81,9 @@ pub struct EndpointProbe {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum DiscoveryStatus {
+    #[default]
     Unknown,
     Healthy,
     AdminOnly,
@@ -89,11 +91,6 @@ pub enum DiscoveryStatus {
     BothFailed,
 }
 
-impl Default for DiscoveryStatus {
-    fn default() -> Self {
-        Self::Unknown
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -187,7 +184,7 @@ fn discovery_status(endpoints: &HashMap<String, EndpointProbe>) -> DiscoveryStat
     }
 }
 
-fn validate_admin_auth_transport(admin_url: &str, auth_type: &str) -> Result<(), BrokerError> {
+pub(crate) fn validate_admin_auth_transport(admin_url: &str, auth_type: &str) -> Result<(), BrokerError> {
     if auth_type != "jwt" {
         return Ok(());
     }

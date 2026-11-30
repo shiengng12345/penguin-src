@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { fakePenguinApp } from "./fake-penguin-app.mjs";
 import { pathToFileURL } from "node:url";
 import { CAPABILITIES, CAPABILITY_ALIASES } from "../packages/knowledge-contracts/dist/index.js";
 import { KnowledgeStore } from "../packages/knowledge-core/dist/index.js";
@@ -218,8 +219,14 @@ test("database-independent capabilities, preview, local CLI hook and SLS plannin
   assert.ok(capabilities.capabilityCount > 0);
   const preview = await runKnowledgeTool("knowledge_api_doc_list", {});
   assert.equal(preview.error, undefined, JSON.stringify(preview));
+  // The SLS targets come from the app (Settings › 站点与环境 › SLS 日志): a stand-in app answers sites_list.
+  const app = await fakePenguinApp();
+  const previousBridge = process.env.PENGUIN_BRIDGE_DIR;
+  process.env.PENGUIN_BRIDGE_DIR = app.dir;
+  t.after(async () => { if (previousBridge === undefined) delete process.env.PENGUIN_BRIDGE_DIR; else process.env.PENGUIN_BRIDGE_DIR = previousBridge; await app.close(); });
   const targets = await runKnowledgeTool("list_sls_targets", {});
-  assert.ok(Array.isArray(targets));
+  assert.ok(Array.isArray(targets), JSON.stringify(targets));
+  assert.deepEqual(targets.map((target) => target.targetId), ["cp-qat-qat-logs-api-qat"]);
   const plan = await runKnowledgeTool("plan_log_investigation", {
     question: "Plan synthetic trace lookup", scope: "targets", target_ids: [targets[0].targetId],
     time_range: { from: "2026-10-12T00:00:00Z", to: "2026-10-12T00:01:00Z", timezone: "UTC" },
@@ -399,3 +406,21 @@ for (const [name, input] of routes) {
     assert.equal(typeof result.error.remediation, "string");
   });
 }
+
+// UAT 1.16.0: the read-only evidence tools said INTERNAL (and pointed at a tool the AI cannot call) when the local
+// knowledge base was never set up. Read tools answer "not set up" plainly; the others refuse with a typed code.
+test("absent Store: list_evidence_notes and evidence_doctor answer not_set_up, never INTERNAL", async t => {
+  fixture(t);
+  for (const name of ["list_evidence_notes", "evidence_doctor"]) {
+    const result = await runKnowledgeTool(name, {});
+    assert.equal(result.error, undefined, `${name}: ${JSON.stringify(result)}`);
+    assert.equal(result.status, "not_set_up", name);
+    assert.match(result.message, /not set up/i, name);
+  }
+  assert.deepEqual((await runKnowledgeTool("list_evidence_notes", {})).notes, []);
+  for (const name of ["set_evidence_status", "repair_evidence"]) {
+    const result = await runKnowledgeTool(name, authorized(name, name === "set_evidence_status" ? { slug: "x", status: "reviewed" } : {}));
+    assert.equal(result.error?.code, "KNOWLEDGE_NOT_SET_UP", `${name}: ${JSON.stringify(result)}`);
+    assert.doesNotMatch(JSON.stringify(result), /knowledge_doctor/);
+  }
+});

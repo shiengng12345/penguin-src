@@ -255,21 +255,9 @@ fn parsed_stats_carry_the_actual_request_scope() {
     assert!(stats.stats_request_scope.earliest_time_in_backlog);
 }
 
-/// Whole-stage review item 4: `SHIPPED_SCOPE` in
-/// `src/test/broker-scope-fixtures.ts` — the default `StatsRequestScope`
-/// fixture every broker UI test is now required to render under — must
-/// equal this constant. Neither side of the language boundary can import
-/// the other's source, so both are pinned against the same checked-in
-/// fixture instead:
-/// `tests/fixtures/broker/shipped-stats-request-scope.json`.
-///
-/// This is the enforcement half of that contract: if
-/// `TOPIC_STATS_REQUEST_SCOPE` ever changes, THIS test fails first, because
-/// the checked-in fixture no longer matches. Fixing it here means editing
-/// the fixture — and the next `pnpm test:ui` run then fails loudly on the
-/// TS side too, because `broker-scope-fixtures.test.tsx` reads that exact
-/// same file and compares it against the still-unedited `SHIPPED_SCOPE`
-/// literal. Neither side can drift without the other noticing.
+/// `TOPIC_STATS_REQUEST_SCOPE` is pinned against the checked-in fixture
+/// `tests/fixtures/broker/shipped-stats-request-scope.json`: a change to the
+/// shipped scope must be a deliberate fixture edit, never a silent drift.
 #[test]
 fn topic_stats_request_scope_matches_the_shipped_scope_fixture_the_ts_side_reads() {
     let raw = include_str!("../../tests/fixtures/broker/shipped-stats-request-scope.json");
@@ -682,4 +670,88 @@ fn parse_with_scope_stamps_the_scope_that_was_actually_requested() {
     .unwrap();
     assert!(!fallback.stats_request_scope.earliest_time_in_backlog);
     assert_eq!(parse_topic_stats(&raw).unwrap(), measured);
+}
+
+/// Real Pulsar leaves a partition it could not read out of `partitions` and sends no `failedPartitions` (captured on
+/// 4.2.4: 3 declared, `-partition-1` missing). That is a partial answer, never a malformed one: the queue view's
+/// "at least N" depends on it parsing.
+#[test]
+fn a_partition_pulsar_left_out_is_a_partial_answer_not_a_malformed_one() {
+    let raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/broker/queue/gap3-stats.json"
+    ))
+    .unwrap();
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect("partial, not malformed");
+    assert_eq!(
+        (parsed.partition_count, parsed.returned_partition_count),
+        (Some(3), Some(2))
+    );
+    assert_eq!(parsed.per_partition.as_ref().map(BTreeMap::len), Some(2));
+    assert_eq!(
+        parsed.coverage, None,
+        "Pulsar never named the failed partition: unknown, not invented"
+    );
+    // More returned than declared still does not add up.
+    let mut over = raw.clone();
+    over["metadata"]["partitions"] = serde_json::json!(1);
+    let error =
+        parse_partitioned_topic_stats(&over, PartitionedStatsMode::PerPartition).unwrap_err();
+    assert_eq!(error.code, BrokerErrorCode::MalformedResponse);
+}
+
+/// Pulsar logs a negative unacked count and still reports it. Read as `u64` one such value failed the partition, the
+/// whole per-partition map and with it every read of the topic; it is unknown instead.
+#[test]
+fn a_negative_unacked_count_reads_as_unknown_and_fails_nothing() {
+    let mut raw: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/broker/queue/demo-stats.json"
+    ))
+    .unwrap();
+    let p1 = "persistent://public/penguin-final-demo/refund-requested-partition-1";
+    raw["partitions"][p1]["subscriptions"]["audit-sink"]["unackedMessages"] = serde_json::json!(-1);
+    raw["partitions"][p1]["subscriptions"]["audit-sink"]["consumers"][0]["unackedMessages"] =
+        serde_json::json!(-1);
+    let parsed = parse_partitioned_topic_stats(&raw, PartitionedStatsMode::PerPartition)
+        .expect("not malformed");
+    let partitions = parsed.per_partition.unwrap();
+    let sub = |name: &str| {
+        partitions[p1]
+            .subscriptions
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(sub("audit-sink").unacked_messages, None);
+    assert_eq!(
+        sub("audit-sink").consumers.unwrap()[0].unacked_messages,
+        None
+    );
+    // Where the count is real it stays the broker's number.
+    assert_eq!(sub("refund-worker").unacked_messages, Some(48));
+}
+
+/// Both partitioned-stats reads ask getEarliestTimeInBacklog=false (`AdminQueryProfile`), so every stats they carry,
+/// each partition's included, says the backlog age was not asked for.
+#[test]
+fn partitioned_stats_carry_the_no_age_scope_they_were_read_with() {
+    let raw = serde_json::json!({
+        "aggregate": { "subscriptions": {} },
+        "partitions": { "t-partition-0": { "subscriptions": {} }, "t-partition-1": { "subscriptions": {} } }
+    });
+    for mode in [
+        PartitionedStatsMode::Aggregate,
+        PartitionedStatsMode::PerPartition,
+    ] {
+        let parsed = parse_partitioned_topic_stats(&raw, mode).expect("parses");
+        let partitions = parsed.per_partition.iter().flat_map(BTreeMap::values);
+        let scopes: Vec<_> = parsed
+            .aggregate
+            .iter()
+            .chain(partitions)
+            .map(|stats| stats.stats_request_scope)
+            .collect();
+        assert_eq!(scopes, [TOPIC_STATS_NO_AGE_SCOPE; 3], "{mode:?}");
+    }
 }

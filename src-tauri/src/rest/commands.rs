@@ -15,7 +15,7 @@ use super::{
 };
 
 const MAX_RESPONSE_BYTES: usize = 100 * 1024 * 1024;
-const KEYCHAIN_SERVICE: &str = "penguin-rest";
+pub(crate) const KEYCHAIN_SERVICE: &str = "penguin-rest";
 
 struct ResponseBytes {
     bytes: Vec<u8>,
@@ -65,6 +65,13 @@ async fn read_response_with_cap(
     })
 }
 
+/// A redirect a request with secrets may follow: same host and port, or the same host moving from http to https.
+pub(crate) fn same_host_redirect(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    from.host_str().map(str::to_ascii_lowercase) == to.host_str().map(str::to_ascii_lowercase)
+        && ((from.scheme() == to.scheme() && from.port_or_known_default() == to.port_or_known_default())
+            || (from.scheme() == "http" && to.scheme() == "https"))
+}
+
 #[tauri::command]
 pub async fn rest_send_request(payload: SendRequestPayload) -> Result<RestResponse, RestError> {
     let req = payload.req;
@@ -76,10 +83,24 @@ pub async fn rest_send_request(payload: SendRequestPayload) -> Result<RestRespon
 
     // 2) Build reqwest client honoring timeout + redirect policy.
     let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(30_000));
-    let redirect_policy = if req.follow_redirects {
-        reqwest::redirect::Policy::limited(10)
-    } else {
+    // reqwest drops Authorization and Cookie on a redirect to another host, but not other headers filled from a
+    // stored secret (X-Api-Key...): with secrets or stored cookies a redirect is followed only on the same host.
+    let carries_credentials = !payload.secret_refs.is_empty() || payload.collection_id.is_some();
+    let redirect_policy = if !req.follow_redirects {
         reqwest::redirect::Policy::none()
+    } else if carries_credentials {
+        reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 10 {
+                return attempt.error("too many redirects");
+            }
+            let from = attempt.previous().last().cloned();
+            match from {
+                Some(from) if same_host_redirect(&from, attempt.url()) => attempt.follow(),
+                _ => attempt.stop(),
+            }
+        })
+    } else {
+        reqwest::redirect::Policy::limited(10)
     };
     let client = reqwest::Client::builder()
         .timeout(timeout)
@@ -279,7 +300,7 @@ fn resolve_secret_refs(refs: &[SecretRef]) -> Result<HashMap<String, String>, Re
             })?
             .ok_or_else(|| RestError {
                 kind: "secret-not-found".to_string(),
-                message: format!("keychain entry missing for handle id {:?}", sref.handle_id),
+                message: format!("no stored secret for handle id {:?}", sref.handle_id),
             })?;
         out.insert(sref.path.clone(), plaintext);
     }
@@ -352,7 +373,7 @@ fn decode_binary_body(content: &str, encoding: &str) -> Result<Vec<u8>, RestErro
                 .chars()
                 .filter(|c| !c.is_ascii_whitespace())
                 .collect();
-            if cleaned.len() % 2 != 0 {
+            if !cleaned.len().is_multiple_of(2) {
                 return Err(RestError {
                     kind: "invalid-body".to_string(),
                     message: "hex body has an odd number of digits".to_string(),
@@ -401,6 +422,7 @@ pub async fn rest_save_secret(payload: SaveSecretPayload) -> Result<SecretHandle
             kind: "keychain-write".to_string(),
             message: e,
         })?;
+    crate::settings_transfer::credentials_changed();
     Ok(SecretHandle {
         kind: "keychain".to_string(),
         id: handle_id,
@@ -492,7 +514,10 @@ pub async fn rest_clear_cookies(payload: CookiesScopePayload) -> Result<(), Rest
     super::cookie_store::clear_cookies(&payload.collection_id).map_err(|e| RestError {
         kind: "cookies-clear".to_string(),
         message: e,
-    })
+    })?;
+    // A cookie is a credential the import backups hold too.
+    crate::settings_transfer::credentials_changed();
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -512,7 +537,10 @@ pub async fn rest_save_cookie(payload: SaveCookiePayload) -> Result<(), RestErro
             kind: "cookies-write".to_string(),
             message: e,
         }
-    })
+    })?;
+    // A cookie is a credential the import backups hold too.
+    crate::settings_transfer::credentials_changed();
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -529,7 +557,10 @@ pub async fn rest_delete_cookie(payload: DeleteCookiePayload) -> Result<(), Rest
         .map_err(|e| RestError {
             kind: "cookies-delete".to_string(),
             message: e,
-        })
+        })?;
+    // A cookie is a credential the import backups hold too.
+    crate::settings_transfer::credentials_changed();
+    Ok(())
 }
 
 /// RFC-6265-lite request matching: the host equals the cookie domain or is a
@@ -640,6 +671,16 @@ pub fn mask_secret(plaintext: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_follow_a_redirect_only_on_the_same_host() {
+        let u = |s: &str| reqwest::Url::parse(s).unwrap();
+        assert!(same_host_redirect(&u("http://api.example/a"), &u("http://API.example/b")));
+        assert!(same_host_redirect(&u("http://api.example/a"), &u("https://api.example/a")), "upgrade to https");
+        for (from, to) in [("http://api.example", "http://attacker.example"), ("https://api.example", "http://api.example"), ("http://api.example", "http://api.example:8080"), ("http://api.example", "http://sub.api.example")] {
+            assert!(!same_host_redirect(&u(from), &u(to)), "{from} -> {to}");
+        }
+    }
 
     #[test]
     fn decode_binary_hex_ignores_whitespace() {
