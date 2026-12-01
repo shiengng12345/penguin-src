@@ -136,13 +136,3 @@
   .pg-ly-slide { transition: transform 0.26s cubic-bezier(0.3, 1.3, 0.5, 1), width 0.2s, height 0.2s; }
 }
 
-/* A log chip's tint and edge, from its kind's colour (sls/slsColour.tsx CHIP). */
-.pg-layered {
-  --pg-ly-log-ip-soft: color-mix(in srgb, var(--pg-ly-log-ip) 13%, var(--pg-ly-sheet)); --pg-ly-log-ip-line: color-mix(in srgb, var(--pg-ly-log-ip) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-path-soft: color-mix(in srgb, var(--pg-ly-log-path) 13%, var(--pg-ly-sheet)); --pg-ly-log-path-line: color-mix(in srgb, var(--pg-ly-log-path) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-time-soft: color-mix(in srgb, var(--pg-ly-log-time) 13%, var(--pg-ly-sheet)); --pg-ly-log-time-line: color-mix(in srgb, var(--pg-ly-log-time) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-num-soft: color-mix(in srgb, var(--pg-ly-log-num) 13%, var(--pg-ly-sheet)); --pg-ly-log-num-line: color-mix(in srgb, var(--pg-ly-log-num) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-ns-soft: color-mix(in srgb, var(--pg-ly-log-ns) 13%, var(--pg-ly-sheet)); --pg-ly-log-ns-line: color-mix(in srgb, var(--pg-ly-log-ns) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-image-soft: color-mix(in srgb, var(--pg-ly-log-image) 13%, var(--pg-ly-sheet)); --pg-ly-log-image-line: color-mix(in srgb, var(--pg-ly-log-image) 38%, var(--pg-ly-sheet));
-  --pg-ly-log-trace-soft: color-mix(in srgb, var(--pg-ly-log-trace) 13%, var(--pg-ly-sheet)); --pg-ly-log-trace-line: color-mix(in srgb, var(--pg-ly-log-trace) 38%, var(--pg-ly-sheet));
-}

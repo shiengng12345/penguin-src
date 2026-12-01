@@ -1,6 +1,6 @@
 // A resource of the app opened from the relationship view: a centred sheet with its summary and manifest, its Kubernetes
 // events and, for a pod, its log. A pod's containers are read live (argocd_pod); everything else comes from the tree.
-import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { CheckCircle2, Copy as CopyIcon, Search, WrapText, X, XCircle } from 'lucide-react'
 
 import { askToLeave, notify, SlideMark, useModalFocus, useThumb } from '../components/page'
@@ -161,6 +161,7 @@ function DrawerAction(props: { icon: ReactNode; onClick(): void; children: React
 }
 
 const DOT: Record<string, string> = { ok: 'bg-success', busy: 'bg-sky-500', bad: 'bg-destructive' }
+const NO_ANCHOR = { current: null }
 
 export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTreeNode
   /** Its entry in the app's resources when Argo CD manages it directly (its sync STATUS and HEALTH). */
@@ -168,7 +169,9 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   /** An action on this node, or on what holds it, as its card shows it (the card is under the scrim). */
   working?: boolean; ended?: 'pg-done' | 'pg-fail'
   /** Its node went away: the sheet fades out on what it showed. */
-  leaving?: boolean }): ReactElement {
+  leaving?: boolean
+  /** Shown inside another sheet (the kind sheet's right side): no scrim, no × and no focus trap of its own. */
+  embedded?: boolean }): ReactElement {
   const { node } = props
   const isPod = node.kind === 'Pod'
   // Pod 为什么挂: an AI read-only run on this pod; its card at the top of 概要.
@@ -194,14 +197,14 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   const leaving = closing.leaving || props.leaving === true
   const close = closing.close
   // It takes the focus as it opens (its × button) and gives it back to what opened it.
-  useModalFocus(panel, close)
+  useModalFocus(props.embedded ? NO_ANCHOR : panel, close)
   // ⌘F (Ctrl+F) goes to the find of the tab shown (概要's manifest, 日志's log; 事件 has none), while it is the popup on top.
   useEffect(() => {
     const key = (event: KeyboardEvent): void => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'f') return
       // A popup left open on a hidden pane (kept mounted, inert) is not on top: the same filter as useModalFocus.
       const modals = [...document.querySelectorAll('[aria-modal="true"]')].filter((m) => !m.closest('[inert], [hidden], .hidden, [data-shown="false"]'))
-      if (modals[modals.length - 1] !== panel.current) return
+      if (!panel.current || !modals[modals.length - 1]?.contains(panel.current)) return
       event.preventDefault()
       const find = panel.current?.querySelector<HTMLInputElement>('[data-testid="argo-node-tab-body"] input[type="search"]')
       find?.focus()
@@ -244,11 +247,8 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   const gatesFalse = isPod && pod.state === 'ok' ? pod.value.readinessGatesFalse ?? [] : []
   const gatesMissing = isPod && pod.state === 'ok' ? pod.value.readinessGatesMissing ?? [] : []
   const warnings = events.state === 'ok' ? events.value.filter((e) => e.kind === 'Warning').length : 0
-  return (
-    <div className="fixed inset-0 z-40 grid place-items-center p-6 max-md:p-3" data-testid="argo-node-drawer">
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
-      <section ref={panel} role="dialog" aria-modal="true" aria-label={node.name} inert={leaving}
-        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', leaving && 'pg-leave')}>
+  const inner = (
+    <>
         {/* The work on it: a moving light on the head while it runs, its end on the kind's mark. */}
         <header className={cn('flex items-start gap-3 px-5 pt-4', props.working && 'pg-working relative overflow-hidden')} data-working={props.working || undefined}>
           <span className={cn('grid h-9 w-9 shrink-0 place-items-center rounded-control bg-[var(--pg-ly-well)] font-mono text-[10.5px] font-semibold text-muted-foreground', props.ended)} data-ended={props.ended} aria-hidden="true">{SHORT[node.kind] ?? node.kind.slice(0, 3).toUpperCase()}</span>
@@ -256,7 +256,7 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
             <p className="text-xs text-muted-foreground">{node.kind}{props.owner ? `，${o('argo.map.belongs', { what: `${props.owner.kind} ${props.owner.name}` })}` : ''}</p>
             <h2 className="flex items-center gap-2 break-all text-[15px] font-semibold"><span className="min-w-0">{node.name}</span><span className={cn('h-2 w-2 shrink-0 rounded-round', DOT[tone])} aria-hidden="true" /></h2>
           </div>
-          <button type="button" data-pg-close="" aria-label={o('argo.node.close')} onClick={close} className="rounded-control p-1 text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground"><X className="h-4 w-4" /></button>
+          {!props.embedded && <button type="button" data-pg-close="" aria-label={o('argo.node.close')} onClick={close} className="rounded-control p-1 text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground"><X className="h-4 w-4" /></button>}
         </header>
         <div className="flex flex-wrap gap-1.5 px-5 pl-[68px] pt-2.5" data-testid="argo-node-actions">
           {isPod && <TriageButton kind="pod" running={triage.busy || triage.run?.status === 'running'} onClick={() => { setTab('summary'); triage.start() }} />}
@@ -347,6 +347,15 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
             : <PodsLogs place={props.place} app={props.app} pods={props.pods} />)}
           </div>
         </div>
+    </>
+  )
+  if (props.embedded) return <div ref={panel as RefObject<HTMLDivElement>} className="flex min-h-0 flex-1 flex-col" data-testid="argo-node-view">{inner}</div>
+  return (
+    <div className="fixed inset-0 z-40 grid place-items-center p-6 max-md:p-3" data-testid="argo-node-drawer">
+      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
+      <section ref={panel} role="dialog" aria-modal="true" aria-label={node.name} inert={leaving}
+        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', leaving && 'pg-leave')}>
+        {inner}
       </section>
     </div>
   )

@@ -496,16 +496,62 @@ describe('Argo CD', () => {
     tauri.answer = (cmd, args) => cmd === 'argocd_list_apps' ? [app('fpms-nt', 'problem', 'Degraded')] : cmd === 'argocd_app' ? withHealthy(String((args.args as Record<string, unknown>).app)) : undefined
     render(<ArgoPane place={{ site: 'CP', env: 'QAT' }} argoUrl={null} />)
     fireEvent.click(await screen.findByRole('tab', { name: 'Map' }))
-    const keys = (): string[] => screen.getAllByTestId('argo-map-node').map((n) => n.dataset.key!).filter((k) => k !== '#app')
+    const keys = (): string[] => screen.getAllByTestId('argo-map-node').map((n) => n.dataset.key!).filter((k) => !k.startsWith('#'))
     expect(screen.getByTestId('argo-map-filter').textContent).toBe('All2Problems1Rolling out0Healthy1')
     expect(screen.getByTestId('argo-map-show-busy')).toBeDisabled()
     fireEvent.click(screen.getByTestId('argo-map-show-ok'))
     expect(keys()).toEqual(['ss', 'ss#pods'])
-    expect(screen.queryByTestId('argo-map-others')).toBeNull()
+    expect(screen.queryByTestId('argo-map-group-all')).toBeNull()
     fireEvent.click(screen.getByTestId('argo-map-show-bad'))
     expect(keys()).toEqual(['dep', 'rs'])
     fireEvent.click(screen.getByTestId('argo-map-show-all'))
     expect(keys()).toEqual(['dep', 'rs', 'ss', 'ss#pods'])
+  })
+
+  it('lists one kind of the fine resources in a sheet: newest first, found by name, the one picked beside the list; a resource row opens it too', async () => {
+    const withMaps = (name: string): ArgoAppDetail => ({ ...detail(name),
+      resources: [...detail(name).resources, { group: '', kind: 'ConfigMap', namespace: 'fpms', name: 'env-js', health: '', message: '', sync: 'Synced' }],
+      tree: [...detail(name).tree,
+        tree('cm1', 'ConfigMap', { name: 'env-js', createdAt: '2025-09-10T09:19:01Z' }),
+        tree('cm2', 'ConfigMap', { name: 'irms-api-host-config', createdAt: '2026-05-20T00:00:00Z' }),
+        tree('cm3', 'ConfigMap', { name: 'config-json', createdAt: '2025-09-10T09:19:01Z' })] })
+    tauri.answer = (cmd, args) => {
+      const a = args.args as Record<string, unknown>
+      if (cmd === 'argocd_list_apps') return [app('fpms-nt', 'problem', 'Degraded')]
+      if (cmd === 'argocd_app') return withMaps(String(a.app))
+      if (cmd === 'argocd_events') return []
+      if (cmd === 'argocd_manifest') return { apiVersion: 'v1', kind: a.kind, metadata: { name: a.resource } }
+      return undefined
+    }
+    render(<ArgoPane place={{ site: 'CP', env: 'QAT' }} argoUrl={null} />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Map' }))
+    const card = screen.getAllByTestId('argo-map-node').find((n) => n.dataset.key === '#kind:ConfigMap')!
+    expect(card.textContent).toContain('3 × ConfigMap')
+    expect(within(card).getByTestId('argo-map-group-band').textContent).toBe('All fineconfig-jsonenv-js+1')
+    fireEvent.click(within(card).getByTestId('argo-map-group-all'))
+    const sheet = await screen.findByTestId('argo-kind-sheet')
+    const names = (): string[] => within(sheet).queryAllByTestId('argo-kind-row').map((r) => r.querySelector('span span')!.textContent!)
+    expect(names()).toEqual(['irms-api-host-config', 'config-json', 'env-js'])
+    // The newest is shown first; picking another swaps the right side, nothing closes.
+    await waitFor(() => expect(callsOf('argocd_manifest').at(-1)).toMatchObject({ kind: 'ConfigMap', resource: 'irms-api-host-config' }))
+    fireEvent.click(within(sheet).getAllByTestId('argo-kind-row')[2]!)
+    await waitFor(() => expect(callsOf('argocd_manifest').at(-1)).toMatchObject({ kind: 'ConfigMap', resource: 'env-js' }))
+    expect(within(sheet).getAllByTestId('argo-kind-row')[2]!.getAttribute('aria-current')).toBe('true')
+    expect(within(sheet).getByTestId('argo-node-view').textContent).toContain('env-js')
+    fireEvent.change(within(sheet).getByTestId('argo-kind-find'), { target: { value: 'IRMS' } })
+    expect(names()).toEqual(['irms-api-host-config'])
+    fireEvent.change(within(sheet).getByTestId('argo-kind-find'), { target: { value: 'nope' } })
+    expect(within(sheet).getByTestId('argo-kind-none').textContent).toBe('No name holds “nope”.')
+    fireEvent.keyDown(sheet, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByTestId('argo-kind-sheet')).toBeNull())
+    // A row of 资源 opens it at that one; closing goes back to 资源.
+    fireEvent.click(screen.getByRole('tab', { name: 'Resources' }))
+    fireEvent.click(screen.getAllByTestId('argo-resource-open').find((b) => b.textContent?.includes('env-js'))!)
+    const again = await screen.findByTestId('argo-kind-sheet')
+    expect(within(again).getAllByTestId('argo-kind-row').find((r) => r.getAttribute('aria-current'))!.textContent).toContain('env-js')
+    fireEvent.click(within(again).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByTestId('argo-kind-sheet')).toBeNull())
+    expect(screen.getByRole('tab', { name: 'Resources' }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('finds a pod by name in the map: every workload stays, the place holding the pod is the one found, the pod is marked and brought into view', async () => {
@@ -515,7 +561,7 @@ describe('Argo CD', () => {
     tauri.answer = (cmd, args) => cmd === 'argocd_list_apps' ? [app('fpms-nt', 'problem', 'Degraded')] : cmd === 'argocd_app' ? withLedger(String((args.args as Record<string, unknown>).app)) : undefined
     render(<ArgoPane place={{ site: 'CP', env: 'QAT' }} argoUrl={null} />)
     await screen.findByTestId('argo-map')
-    const keys = (): string[] => screen.getAllByTestId('argo-map-node').map((n) => n.dataset.key!).filter((k) => k !== '#app')
+    const keys = (): string[] => screen.getAllByTestId('argo-map-node').map((n) => n.dataset.key!).filter((k) => !k.startsWith('#'))
     fireEvent.change(screen.getByTestId('argo-map-find-input'), { target: { value: 'LEDGER-0' } })
     expect(keys()).toEqual(['dep', 'rs', 'ss', 'ss#pods'])
     expect(screen.getByTestId('argo-map-find-count').textContent).toBe('1/1')
@@ -559,7 +605,7 @@ describe('Argo CD', () => {
     // Every card says how its pods stand; the version's band also shows them as squares.
     expect(within(nodeOf('rs')!).getByTestId('argo-map-band').textContent).toContain('1 of 2 pods with a problem')
     expect(within(nodeOf('#app')!).getByTestId('argo-map-band').textContent).toContain('1 of 2 pods with a problem')
-    expect(screen.getByTestId('argo-map-others').textContent).toBe('1 more resources, all fine')
+    expect(nodeOf('#kind:Secret')!.textContent).toContain('1 × Secret')
     expect(screen.getByTestId('argo-map-olds').textContent).toBe('1 old versions, no pods')
     // Nothing opens by itself; folding hides a workload's versions.
     expect(screen.queryByTestId('argo-node-drawer')).toBeNull()
@@ -593,7 +639,7 @@ describe('Argo CD', () => {
     expect(within(drawer).getByTestId('argo-manifest-count').textContent).toBe('2/2')
     expect(within(drawer).getByTestId('argo-node-manifest').querySelectorAll('mark')).toHaveLength(2)
     // Read once on opening: coming back to 概要 shows what was read.
-    expect(callsOf('argocd_manifest')).toEqual(Array(1).fill({ site: 'CP', env: 'QAT', app: 'fpms-nt', kind: 'Pod', group: '', version: 'v1', resource: 'ccms-7bc8-bad', namespace: 'fpms' }))
+    expect(callsOf('argocd_manifest').filter((c) => c.kind === 'Pod')).toEqual(Array(1).fill({ site: 'CP', env: 'QAT', app: 'fpms-nt', kind: 'Pod', group: '', version: 'v1', resource: 'ccms-7bc8-bad', namespace: 'fpms' }))
     fireEvent.keyDown(drawer, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByTestId('argo-node-drawer')).toBeNull())
     fireEvent.click(screen.getByTestId('argo-map-style-rows'))

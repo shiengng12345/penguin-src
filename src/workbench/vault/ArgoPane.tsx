@@ -196,6 +196,9 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
   // A tab's content crossfades in when a tab is changed here.
   const swapped = useEntrance(tab)
   const [asking, setAsking] = useState<null | 'sync'>(null)
+  // A resource row clicked (概览, 资源): the map opens with its sheet, and closing that comes back to the tab it was on.
+  const [jump, setJump] = useState<{ r: ArgoAppDetail['resources'][number]; from: Tab } | null>(null)
+  const open = (from: Tab) => (r: ArgoAppDetail['resources'][number]): void => { setJump({ r, from }); setTab('map') }
   // The confirmation fades out when it closes (cancelled, or done).
   const askingOut = useLeave(asking !== null)
   const now = useNow()
@@ -332,14 +335,14 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
       {tab === 'overview' && (
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold">{o('argo.problem_resources')}</h3>
-          {bad.length === 0 ? <p className="text-sm text-muted-foreground">{o('argo.no_problem_resources')}</p> : <Resources rows={bad} place={props.place} app={app.name} />}
+          {bad.length === 0 ? <p className="text-sm text-muted-foreground">{o('argo.no_problem_resources')}</p> : <Resources rows={bad} tree={app.tree} onOpen={open('overview')} place={props.place} app={app.name} />}
           {app.conditions.length > 0 && <ul className="text-sm text-warning">{app.conditions.map((c) => <li key={c}>{c}</li>)}</ul>}
           <h3 className="mt-3 text-sm font-semibold">{o('argo.recent_changes')}</h3>
           <HistoryList rows={app.history.slice(0, 3)} now={now} />
         </div>
       )}
-      {tab === 'map' && <ArgoMap app={app} place={props.place} onResources={() => setTab('resources')} onChanged={() => { props.onChanged(); return load() }} onSyncApp={() => setAsking('sync')} />}
-      {tab === 'resources' && <Resources rows={app.resources} place={props.place} app={app.name} focus={props.open?.name ? { kind: props.open.kind, name: props.open.name } : undefined} />}
+      {tab === 'map' && <ArgoMap app={app} place={props.place} jump={jump?.r} onJumpBack={() => { if (jump) setTab(jump.from); setJump(null) }} onResources={() => setTab('resources')} onChanged={() => { props.onChanged(); return load() }} onSyncApp={() => setAsking('sync')} />}
+      {tab === 'resources' && <Resources rows={app.resources} tree={app.tree} onOpen={open('resources')} place={props.place} app={app.name} focus={props.open?.name ? { kind: props.open.kind, name: props.open.name } : undefined} />}
       {tab === 'diff' && <DiffTab place={props.place} name={app.name} />}
       {tab === 'history' && <HistoryList rows={app.history} now={now} />}
       {tab === 'logs' && <LogsTab place={props.place} name={app.name} pods={app.pods} pod={props.open?.pod} container={props.open?.container} />}
@@ -353,7 +356,9 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
 
 const resourceKey = (r: ArgoAppDetail['resources'][number]): string => `${r.kind}/${r.namespace}/${r.name}`
 
-function Resources(props: { rows: ArgoAppDetail['resources']; place: Place; app: string; focus?: { kind?: string; name: string } }): ReactElement {
+function Resources(props: { rows: ArgoAppDetail['resources']; tree: ArgoAppDetail['tree']; onOpen(r: ArgoAppDetail['resources'][number]): void; place: Place; app: string; focus?: { kind?: string; name: string } }): ReactElement {
+  // One Argo CD has a live object for opens its sheet: summary, live manifest, events.
+  const live = (r: ArgoAppDetail['resources'][number]): boolean => props.tree.some((n) => n.kind === r.kind && n.name === r.name && n.namespace === r.namespace && n.group === r.group)
   // A workload Argo CD shows Missing unfolds how it stands (deleted, and when it was last seen): owner 2026-11-29 #7.
   const [unfolded, setUnfolded] = useState<string | null>(null)
   const focused = (r: ArgoAppDetail['resources'][number]): boolean => props.focus !== undefined && r.name === props.focus.name && (!props.focus.kind || r.kind === props.focus.kind)
@@ -368,7 +373,8 @@ function Resources(props: { rows: ArgoAppDetail['resources']; place: Place; app:
             {r.health === 'Missing' && WORKLOAD_KINDS.includes(r.kind)
               ? <button type="button" aria-expanded={unfolded === resourceKey(r)} onClick={() => setUnfolded(unfolded === resourceKey(r) ? null : resourceKey(r))} data-testid="argo-resource-missing"
                 className="min-w-0 truncate text-left underline-offset-2 hover:underline"><Tag className="mr-2">{r.kind}</Tag>{r.name}</button>
-              : <span className="min-w-0 truncate"><Tag className="mr-2">{r.kind}</Tag>{r.name}</span>}
+              : live(r) ? <button type="button" onClick={() => props.onOpen(r)} data-testid="argo-resource-open" className="min-w-0 truncate text-left underline-offset-2 hover:underline"><Tag className="mr-2">{r.kind}</Tag>{r.name}</button>
+                : <span className="min-w-0 truncate"><Tag className="mr-2">{r.kind}</Tag>{r.name}</span>}
             <StatusPill tone={r.health === 'Degraded' || r.health === 'Missing' ? 'bad' : r.health === 'Progressing' ? 'warn' : r.health === 'Healthy' ? 'ok' : 'neutral'} dot><Tick value={r.message || r.health || '—'} /></StatusPill>
             <Tag tone={r.sync === 'OutOfSync' ? 'warn' : 'neutral'}><Tick value={r.sync} /></Tag>
             {unfolded === resourceKey(r) && <div className="col-span-3 pt-1"><WorkloadLine place={props.place} app={props.app} node={r} /></div>}

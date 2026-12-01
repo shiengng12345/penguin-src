@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildMap, toneOf } from './argoTree'
+import { buildMap, kindGroups, toneOf } from './argoTree'
 import type { ArgoTreeNode } from './opsApi'
 
 const node = (uid: string, kind: string, patch: Partial<ArgoTreeNode> = {}): ArgoTreeNode => ({
@@ -51,5 +51,13 @@ describe('buildMap', () => {
 
   it('reads health as three tones', () => {
     expect(['Healthy', '', 'Progressing', 'Suspended', 'Unknown', 'Degraded', 'Missing'].map(toneOf)).toEqual(['ok', 'ok', 'busy', 'busy', 'busy', 'bad', 'bad'])
+  })
+})
+
+describe('kindGroups', () => {
+  it('puts the fine resources in one group a kind, keeping their order', () => {
+    const groups = kindGroups([node('a', 'ConfigMap'), node('b', 'ConfigMap'), node('s', 'Secret')])
+    expect(groups.map((g) => [g.kind, g.nodes.map((n) => n.uid)])).toEqual([['ConfigMap', ['a', 'b']], ['Secret', ['s']]])
+    expect(kindGroups([])).toEqual([])
   })
 })

@@ -642,6 +642,19 @@ pub struct Log {
     /// GetContextLogs' `__index_number__`: negative before the chosen log, 0 for it, positive after.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub index: Option<i64>,
+    /// AI answers only: each line of a pm2 batch a field holds, as its own application log (`applog::app_logs_json`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_logs: Option<Vec<Value>>,
+    /// AI answers only: the application logs left out of `app_logs` for the answer's size (the fields still hold them).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_logs_left_out: Option<usize>,
+    /// AI answers only: each field whose strings held JSON or Node util.inspect text, read as JSON
+    /// (`applog::unpacked_json`); the fields keep the original text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unpacked: Option<Map<String, Value>>,
+    /// AI answers only: `unpacked` was left out for the answer's size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unpacked_left_out: Option<bool>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -707,7 +720,7 @@ fn complete(headers: &HeaderMap) -> bool {
 }
 
 pub fn log_of(raw: &Value) -> Log {
-    let mut log = Log { time: None, source: None, topic: None, pack_id: None, pack_meta: None, tags: Map::new(), fields: Map::new(), index: None };
+    let mut log = Log { time: None, source: None, topic: None, pack_id: None, pack_meta: None, tags: Map::new(), fields: Map::new(), index: None, app_logs: None, app_logs_left_out: None, unpacked: None, unpacked_left_out: None };
     let Some(object) = raw.as_object() else { return log };
     for (key, value) in object {
         match key.as_str() {
@@ -802,11 +815,26 @@ fn fields_of(keys: Option<&Map<String, Value>>, prefix: &str) -> Vec<Field> {
 
 /// GetIndex: the indexed fields (the left list) and whether full-text search is on.
 pub async fn index(t: &Target, project: &str, logstore: &str) -> Result<Index, BridgeError> {
+    Ok(index_of(&index_json(t, project, logstore).await?))
+}
+
+/// `index`, kept a short while in the AI bridge's cache (`ai_bridge::cache`, keyed by this target): a tool that reads
+/// it on the way (sls_find, once per logstore per call) does not ask SLS again for every id.
+pub async fn cached_index(t: &Target, project: &str, logstore: &str) -> Result<Index, BridgeError> {
+    let args = json!({ "project": project, "logstore": logstore });
+    let v = crate::ai_bridge::cache::through_inner("sls_index (inner)", &args, &t.cache_identity(), index_json(t, project, logstore)).await?;
+    Ok(index_of(&v))
+}
+
+async fn index_json(t: &Target, project: &str, logstore: &str) -> Result<Value, BridgeError> {
     check_name("project", project)?;
     check_name("logstore", logstore)?;
     let (_, body) = get(t, Some(project), &format!("/logstores/{logstore}/index"), &[]).await?;
-    let v = json_of(&body)?;
-    Ok(Index { full_text: v.get("line").is_some_and(|l| !l.is_null()), fields: fields_of(v.get("keys").and_then(Value::as_object), "") })
+    json_of(&body)
+}
+
+fn index_of(v: &Value) -> Index {
+    Index { full_text: v.get("line").is_some_and(|l| !l.is_null()), fields: fields_of(v.get("keys").and_then(Value::as_object), "") }
 }
 
 pub struct Search<'a> {
@@ -1265,6 +1293,7 @@ fn mcp_key(config: &Value) -> Option<LocalKey> {
     })
 }
 
+pub mod applog;
 pub mod hint;
 pub mod insight;
 mod loose;

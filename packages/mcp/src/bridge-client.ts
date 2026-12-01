@@ -15,11 +15,21 @@ export const BRIDGE_PROTOCOL = 1;
 const BRIDGE_SESSION = randomUUID();
 const MAX_LINE = 9 * 1024 * 1024;
 
+/** What the app says an AI can do next: the candidates to pick from (each with its own ready `retry` when the app
+ * could build one), one sentence `fix`, and `retry` (ready arguments) when there is a single way out. */
+export interface BridgeErrorDetails {
+  candidates?: unknown[];
+  fix?: string;
+  retry?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export interface BridgeErrorShape {
   code: string;
   message_zh: string;
   message_en: string;
   retryable: boolean;
+  details?: BridgeErrorDetails;
 }
 
 export class BridgeCallError extends Error {
@@ -27,12 +37,14 @@ export class BridgeCallError extends Error {
   readonly message_zh: string;
   readonly message_en: string;
   readonly retryable: boolean;
+  readonly details?: BridgeErrorDetails;
   constructor(shape: BridgeErrorShape) {
     super(shape.message_en);
     this.code = shape.code;
     this.message_zh = shape.message_zh;
     this.message_en = shape.message_en;
     this.retryable = shape.retryable;
+    if (shape.details) this.details = shape.details;
   }
   toJSON(): { error: BridgeErrorShape & { message: string } } {
     return {
@@ -42,6 +54,7 @@ export class BridgeCallError extends Error {
         message_zh: this.message_zh,
         message_en: this.message_en,
         retryable: this.retryable,
+        ...(this.details ? { details: this.details } : {}),
       },
     };
   }
@@ -176,6 +189,7 @@ function asError(value: unknown): BridgeCallError {
     message_zh: typeof e.message_zh === "string" ? e.message_zh : "Penguin 返回了错误",
     message_en: typeof e.message_en === "string" ? e.message_en : "Penguin returned an error",
     retryable: e.retryable === true,
+    ...(e.details && typeof e.details === "object" && !Array.isArray(e.details) ? { details: e.details } : {}),
   });
 }
 

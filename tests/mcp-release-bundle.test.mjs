@@ -80,7 +80,8 @@ test("release-bundled MCP server initializes without workspace node_modules", as
   assert.equal(response.jsonrpc, "2.0");
   assert.equal(response.id, 0);
   assert.equal(response.result.protocolVersion, "2025-11-25");
-  assert.deepEqual(response.result.capabilities, { tools: {} });
+  // listChanged: penguin_tools(module) turns a module's listed stubs into whole definitions (session speed Phase 2).
+  assert.deepEqual(response.result.capabilities, { tools: { listChanged: true } });
   assert.deepEqual(response.result.serverInfo, {
     name: "penguin-mcp",
     version: `0.0.1+knowledge-${capabilityHash(CAPABILITIES).slice(0, 12)}`,

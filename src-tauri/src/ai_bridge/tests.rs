@@ -553,7 +553,7 @@ async fn a_stream_is_read_and_closed_only_by_the_session_that_opened_it() {
     assert!(!writer.cancelled().is_cancelled());
     let mine = streams::SESSION.sync_scope("c1".to_owned(), || streams::read(&cursor, 0, 10)).unwrap();
     assert_eq!(mine.items, vec![json!(1)]);
-    assert_eq!(streams::SESSION.sync_scope("c1".to_owned(), || streams::close_checked(&cursor)).unwrap(), true);
+    assert!(streams::SESSION.sync_scope("c1".to_owned(), || streams::close_checked(&cursor)).unwrap());
     assert!(writer.cancelled().is_cancelled());
 }
 
@@ -793,7 +793,7 @@ async fn penguin_tools_lists_every_tool_once_with_its_current_permission() {
     assert_eq!(only["modules"].as_array().unwrap().len(), 1);
     let found = call("penguin_tools", json!({ "query": "ROLLBACK argo" })).await.unwrap();
     let names: Vec<&str> = found["modules"].as_array().unwrap().iter().flat_map(|m| m["tools"].as_array().unwrap()).map(|t| t["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"argocd_rollback") && names.iter().all(|n| n.starts_with("argocd_")), "{names:?}");
+    assert!(names.contains(&"argocd_rollback") && names.iter().all(|n| n.starts_with("argocd_") || *n == "ops_env_changes"), "{names:?}");
     // Read only, under the same switch as ai_permissions_read.
     permissions::set(&env.conn(), &builtin::READ_PERMISSIONS, None, None, Some(Perm::Deny)).unwrap();
     assert_eq!(call("penguin_tools", json!({})).await.unwrap_err().code, "PERMISSION_DENIED");

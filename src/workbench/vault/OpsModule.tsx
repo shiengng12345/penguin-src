@@ -3,7 +3,7 @@
 // picker (Jenkins, Grafana and SLS are one instance for every site, so they have none). No embedded web pages: everything goes through
 // Penguin's Rust commands, the same ones the AI tools use.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
-import { Bot, Plug } from 'lucide-react'
+import { Bot, ListChecks, Plug } from 'lucide-react'
 
 import { EmptyScene, LAYERED, PRIMARY_BUTTON, ProductShell, ROW_BUTTON, SlideMark, TEXT_BUTTON, TONE_TEXT, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
@@ -27,6 +27,7 @@ import { SlsPane } from './sls/SlsPane'
 import { useIdaas } from '../settings/idaasApi'
 import { VaultCompare, type VaultLoc } from './VaultCompare'
 import { VaultPane } from './VaultPane'
+import { StructurePage } from './structure/StructurePage'
 import { useOpenTarget, type TargetOf } from '../openLink'
 import { AgentTasksPane } from '../agentTasks/AgentTasksPane'
 import { onShowRun } from '../agentTasks/nav'
@@ -92,6 +93,8 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   // undefined: not read yet. A Jenkins address that cannot be read is treated as none: the form then says what is wrong.
   const [jenkins, setJenkins] = useState<string | null | undefined>(undefined)
   const [compare, setCompare] = useState<{ left: VaultLoc; right: VaultLoc } | null>(null)
+  // 结构对比: a page of its own under Vault's bar, needing no place, credential or connection.
+  const [structure, setStructure] = useState(false)
   // What is stored to log in to the system shown (for this place): read again after a save here.
   const [held, setHeld] = useState<Held>(undefined)
   const [tick, setTick] = useState(0)
@@ -116,7 +119,7 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   const bump = useCallback((id: string) => setGens((now) => ({ ...now, [id]: (now[id] ?? 0) + 1 })), [])
   useOpenTarget(OPS_TARGETS, (target) => {
     let placed: Place | null = null
-    setSystem(target.module); setCompare(null); setChanging(null)
+    setSystem(target.module); setCompare(null); setStructure(false); setChanging(null)
     writeLocal((local) => ({ ...local, system: target.module }))
     if (target.module === 'vault' || target.module === 'argocd') {
       const site = findSite(sites, target.site)
@@ -149,9 +152,9 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
     credentialStatus(system, shared ? null : { site: site!, env: env! }).then((found) => { if (live) setHeld(found) }).catch(() => { if (live) setHeld('unknown') })
     return () => { live = false }
   }, [system, placeKey, tick])
-  const choose = (next: OpsSystem): void => { setSystem(next); setCompare(null); setChanging(null); setIntent(null); setLink(null); writeLocal((local) => ({ ...local, system: next })) }
+  const choose = (next: OpsSystem): void => { setSystem(next); setCompare(null); setStructure(false); setChanging(null); setIntent(null); setLink(null); writeLocal((local) => ({ ...local, system: next })) }
   // 「在 Agent 任务里看」on an in-page AI card: Agent 任务 opens that run (agentTasks/nav).
-  useEffect(() => onShowRun(() => { setSystem('agents'); setCompare(null); setChanging(null); writeLocal((local) => ({ ...local, system: 'agents' })) }), [])
+  useEffect(() => onShowRun(() => { setSystem('agents'); setCompare(null); setStructure(false); setChanging(null); writeLocal((local) => ({ ...local, system: 'agents' })) }), [])
   const shownId = paneId(system, isShared(system) ? null : place)
   const pickPlace = (next: PickerPlace): void => {
     const chosen = { site: next.site, env: next.environment }
@@ -175,7 +178,7 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   const reason = connectReason(url, system === 'sls' && idaas?.slsAuthMode === 'idaas' ? undefined : held)
   const stored = (): void => { setTick((value) => value + 1); bump(shownId); checked() }
   const fix = useCallback((error?: unknown) => setChanging({ error }), [])
-  const openGrafana = useCallback((next: GrafanaIntent) => { setIntent(next); bump('grafana'); setSystem('grafana'); setCompare(null); setChanging(null); writeLocal((local) => ({ ...local, system: 'grafana' })) }, [bump])
+  const openGrafana = useCallback((next: GrafanaIntent) => { setIntent(next); bump('grafana'); setSystem('grafana'); setCompare(null); setStructure(false); setChanging(null); writeLocal((local) => ({ ...local, system: 'grafana' })) }, [bump])
 
   // What is on screen: a pane, or the place where its connection is set up. Said once, for the whole pane.
   const usesPlace = !isShared(system)
@@ -184,7 +187,7 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   const wasKept = kept.current.some((one) => one.id === shownId)
   // Under the bar: the page shown, or what stands in its place. What replaced it crossfades in, once: a page shown again
   // later (coming back to the module starts every animation still on over) is shown as it was.
-  const kind = system === 'agents' ? 'agents' : !loaded || (system === 'jenkins' && jenkins === undefined) || (system === 'grafana' && grafana === undefined) || (system === 'sls' && sls === undefined) ? 'wait'
+  const kind = system === 'vault' && structure ? 'structure' : system === 'agents' ? 'agents' : !loaded || (system === 'jenkins' && jenkins === undefined) || (system === 'grafana' && grafana === undefined) || (system === 'sls' && sls === undefined) ? 'wait'
     : usesPlace && (sites.length === 0 || !ready || !env) ? 'pick'
       : held === undefined && !wasKept ? 'wait'
         : reason !== null || changing !== null ? 'connect'
@@ -221,6 +224,14 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   } else if (kind === 'connect' && system !== 'agents') {
     body = <ConnectHere system={system} place={usesPlace ? place : null} reason={reason ?? reasonFor(changing?.error)} error={changing?.error} jenkinsUrl={jenkins ?? null} grafanaUrl={grafana ?? null} slsSettings={sls ?? null} held={held}
       onChanged={stored} onJenkinsUrl={setJenkins} onGrafanaUrl={setGrafana} onSlsSettings={setSls} onBack={reason === null ? () => setChanging(null) : undefined} />
+  } else if (kind === 'structure') {
+    body = (
+      <main className="pg-ly-canvas min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="vault-structure">
+        <div className={cn(swapIn && 'pg-swap-fade')}>
+          <PaneShown.Provider value={props.active !== false}><StructurePage /></PaneShown.Provider>
+        </div>
+      </main>
+    )
   } else if (kind === 'compare' && compare) {
     body = (
       <main className="pg-ly-canvas min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 max-md:px-4">
@@ -274,11 +285,11 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
   const tabsRef = useRef<HTMLDivElement>(null)
   const thumb = useThumb(tabsRef, '[aria-selected="true"]', system)
   // A page kept is shown while its credential is read again: so is its 连接, which fades in when it appears.
-  const paneShown = system !== 'agents' && reason === null && changing === null && (held !== undefined || wasKept) && (!usesPlace || (ready && env !== undefined))
+  const paneShown = !structure && system !== 'agents' && reason === null && changing === null && (held !== undefined || wasKept) && (!usesPlace || (ready && env !== undefined))
   const connectionIn = useEntrance(paneShown)
   // The place picker (with the hint beside it) comes with the systems that have places and fades out with them; 返回
   // comes with a compare. They arrive together with the page under the bar.
-  const placeBar = usesPlace && compare === null && place !== null
+  const placeBar = usesPlace && compare === null && !structure && place !== null
   const placeOut = useLeave(placeBar)
   const placeIn = useEntrance(placeBar)
   const backIn = useEntrance(system === 'vault' && compare !== null)
@@ -307,7 +318,10 @@ export function OpsModule(props: { active?: boolean }): ReactElement {
                 <SiteEnvironmentPicker lists={lists} value={{ site: place.site, environment: place.env }} onChange={pickPlace} testId="ops-place" />
               </span>
             )}
-            {system === 'vault' && compare !== null && <button type="button" className={cn(TEXT_BUTTON, backIn && 'pg-swap-in')} onClick={() => setCompare(null)} data-testid="vault-compare-back">{o('compare.back')}</button>}
+            {system === 'vault' && (structure
+              ? <button type="button" className={cn(TEXT_BUTTON, 'pg-swap-in')} onClick={() => setStructure(false)} data-testid="vault-structure-back">{o('structure.back')}</button>
+              : <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press gap-1.5')} onClick={() => { setStructure(true); setChanging(null) }} data-testid="vault-structure-open"><ListChecks className="h-3.5 w-3.5" aria-hidden="true" />{o('structure.open')}</button>)}
+            {system === 'vault' && !structure && compare !== null && <button type="button" className={cn(TEXT_BUTTON, backIn && 'pg-swap-in')} onClick={() => setCompare(null)} data-testid="vault-compare-back">{o('compare.back')}</button>}
             {/* The address and credential of what is shown, changed right here (the same panel as in Settings). */}
             {paneShown && stale[shownId] && <span className="pg-pop-in text-xs text-muted-foreground" role="status" data-testid="ops-stale">{o('top.updating')}</span>}
             {paneShown && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press gap-1.5', connectionIn && 'pg-pop-in')} onClick={() => setChanging({})} data-testid="ops-connection"><Plug className="h-3.5 w-3.5" aria-hidden="true" />{o('top.connection')}</button>}

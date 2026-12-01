@@ -2,9 +2,10 @@
 // comes from bridge-manifest.json, which the app's Rust registry generates
 // (src-tauri/src/ai_bridge/registry.rs) and a Rust test keeps current, so the
 // tools are listed even while the app is closed (they then answer
-// APP_NOT_RUNNING). Every bridged tool takes an optional `reason`: the AI's
-// one-sentence why, shown to the owner in the confirm dialog and kept in the
-// audit log.
+// APP_NOT_RUNNING). Every bridged write tool takes an optional `reason`: the
+// AI's one-sentence why, shown to the owner in the confirm dialog and kept in
+// the audit log. Read-only tools no longer list it (session speed Phase 2,
+// 2026-12-01; a `reason` sent anyway still reaches the audit log).
 import manifest from "./bridge-manifest.json";
 import { bridgeCall, bridgeCallWithMeta, bridgeRead, BridgeCallError, type BridgeMeta, type BridgeOptions } from "./bridge-client.js";
 
@@ -47,17 +48,17 @@ const REASON = {
   description: "One sentence: why you are doing this. Shown to the owner when Penguin asks for confirmation, and kept in the AI activity log.",
 } as const;
 
-/** Tools listed under their own names (call_method's signed path is internal). */
+/** Tools listed under their own names (call_method's signed path is internal). Every one runs inside the Penguin app
+ * under its AI permissions: the guide and penguin_tools say so once, not each description (it cost 16.6 KB). */
 export function bridgeToolDefs() {
   return BRIDGE_MANIFEST.tools
     .filter((tool) => tool.mcpName === tool.name)
     .map((tool) => ({
       name: tool.name,
-      description: `${tool.description} Runs inside the Penguin app (open it first); governed by Penguin's AI permissions (${tool.capability}).`,
-      inputSchema: {
-        ...tool.inputSchema,
-        properties: { ...(tool.inputSchema.properties ?? {}), reason: REASON },
-      },
+      description: tool.description,
+      inputSchema: tool.access === "write"
+        ? { ...tool.inputSchema, properties: { ...(tool.inputSchema.properties ?? {}), reason: REASON } }
+        : tool.inputSchema,
     }));
 }
 

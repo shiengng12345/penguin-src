@@ -10,6 +10,11 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "resolve_environment",
     // One bounded investigation (its children are argocd_app, grafana_dashboard_read, sls_error_summary)
     "ops_investigate",
+    // One call each for "why did this pod fail" and "what changed in this environment" (ops/composite.rs)
+    "ops_pod_triage",
+    "ops_env_changes",
+    // 配置结构对比: key names of a keys-only export folder, never values; writes nothing (config_structure/mod.rs)
+    "config_structure_report",
     // Argo CD
     "argocd_list_apps",
     "argocd_app",

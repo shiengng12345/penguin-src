@@ -567,19 +567,21 @@ async fn an_ai_send_asks_with_the_bot_the_place_and_the_exact_text_and_a_refusal
     let gate = FakeGate::default();
     let result = tools::call_tool("bot_send", args.clone(), &gate, &ctx).await.unwrap();
     assert_eq!(result["status"], "sent");
-    let asked = gate.asked.lock().unwrap();
-    let (cap, summary) = &asked[0];
-    assert_eq!(cap, "bot.send");
-    assert_eq!(summary.target, "值班小助手 → 群 oc_1");
-    assert_eq!(summary.operation, "发文字：今晚 22:00 发布");
-    assert!(summary.never_remember);
-    drop(asked);
+    {
+        let asked = gate.asked.lock().unwrap();
+        let (cap, summary) = &asked[0];
+        assert_eq!(cap, "bot.send");
+        assert_eq!(summary.target, "值班小助手 → 群 oc_1");
+        assert_eq!(summary.operation, "发文字：今晚 22:00 发布");
+        assert!(summary.never_remember);
+    }
     let card = json!({ "id": bot.id, "target": { "kind": "user", "id": "ou_x" }, "message": { "kind": "card", "title": "发布通知", "color": "green", "body": "b" } });
     let gate = FakeGate::default();
     tools::call_tool("bot_send", card, &gate, &ctx).await.unwrap();
-    let asked = gate.asked.lock().unwrap();
-    assert_eq!((asked[0].1.target.as_str(), asked[0].1.operation.as_str()), ("值班小助手 → 个人 ou_x", "发卡片：发布通知"));
-    drop(asked);
+    {
+        let asked = gate.asked.lock().unwrap();
+        assert_eq!((asked[0].1.target.as_str(), asked[0].1.operation.as_str()), ("值班小助手 → 个人 ou_x", "发卡片：发布通知"));
+    }
 
     // The UI's command runs the same operation.
     let ui = tools::run("bot_send", args, &ctx).await.unwrap();

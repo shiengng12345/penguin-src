@@ -625,6 +625,16 @@ fn logs_cursor(a: &SlsSearchArgs, project: &str, offset: u32) -> String {
 
 /// Keeps the first logs whose JSON fits `max` bytes, at least one (a single larger log is cut by the bridge).
 fn keep_within(logs: &mut Vec<sls::Log>, max: usize) {
+    // A first log too big with what was read from it keeps its fields alone and says so, `unpacked` left out before
+    // its application logs; a later one waits for the next page.
+    let over = |l: &sls::Log| serde_json::to_vec(l).map_or(0, |v| v.len()) > max;
+    if let Some(first) = logs.first_mut().filter(|l| l.unpacked.is_some() && over(l)) {
+        first.unpacked = None;
+        first.unpacked_left_out = Some(true);
+    }
+    if let Some(first) = logs.first_mut().filter(|l| l.app_logs.is_some() && over(l)) {
+        first.app_logs_left_out = first.app_logs.take().map(|a| a.len());
+    }
     let mut used = 0;
     let keep = logs
         .iter()
@@ -670,12 +680,14 @@ fn search_place(places: &dyn Places, a: &mut SlsSearchArgs) -> Result<Option<(Va
     let Some(at) = listed.iter().position(fits) else {
         let set = listed.iter().map(name).collect::<Vec<_>>().join(", ");
         let asked = format!("{}/{}", a.project.as_deref().unwrap_or("*"), a.logstore.as_deref().unwrap_or("*"));
+        let candidates = listed.iter().map(|one| json!({ "project": one.project, "logstore": one.logstore, "set": { "project": one.project, "logstore": one.logstore } })).collect();
         return Err(BridgeError::new(
             "INVALID_ARGS",
             format!("{site} · {env} 的 SLS 日志里没有 {asked}，那里设置的是 {set}：去掉 site / env 直接按 project + logstore 查，或改用其中一个"),
             format!("{asked} is not among {site} · {env}'s SLS logstores ({set}): drop site and env to read it by project and logstore, or name one of them"),
             false,
-        ));
+        )
+        .with_details(candidates, format!("Retry with one of {site} · {env}'s logstores (each candidate's retry has it), or drop site and env to read {asked} by project and logstore")));
     };
     let one = listed.remove(at);
     a.project = Some(one.project.clone()).filter(|p| !p.is_empty());
@@ -716,7 +728,8 @@ pub(crate) fn place_stores(places: &dyn Places, project: Option<&str>, logstore:
             format!("{site} · {env} 还没有设置 SLS 日志：去设置 › 站点与环境 › {site} › {env} 添加，或者直接给 logstore"),
             format!("{site} · {env} has no SLS logstores set: add them in Settings › 站点与环境 › {site} › {env} (site_env_sls_add), or name a logstore"),
             false,
-        )),
+        )
+        .with_details(Vec::new(), format!("Name a project and logstore (sls_logstores lists them) without site and env, or the owner adds {site} · {env}'s SLS logstores (site_env_sls_add asks the owner first)"))),
         (None, Some((site, env, listed))) => Ok((Some((site, env)), listed)),
     }
 }
@@ -1081,7 +1094,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "jenkins_builds",
         cap: JENKINS_READ,
-        description: "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null.",
+        description: "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null. Without page_choices, Active Choices parameters have control unknown and no choices or default, and the answer carries needsPageChoices { candidates: their names, fix, retry: this call's arguments with page_choices: true }: send retry to get them.",
         schema: || object(&["job"], json!({ "job": d(s_text(1024), D_JOB), "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "how many recent builds (default 25)" }, "page_choices": { "type": "boolean", "description": "true: also read Active Choices parameters' choices from the build page (slower; default false)" }, "choice_values": { "type": "object", "description": "with page_choices: parameter name to value for the parameters Active Choices lists depend on (e.g. the NAMESPACE picked); omitted ones take their defaults" }, "deploy_of": { "type": "array", "maxItems": 5, "items": { "type": "integer", "minimum": 1 }, "description": "build numbers whose consoles to read for what they deployed" } })),
         example: || json!({ "job": "FPMS_NT/player-service-deploy" }),
         timeout_secs: 30,
@@ -1360,7 +1373,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_logs",
         cap: SLS_READ,
-        description: "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+        description: "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
         schema: || {
             let mut schema = s_search(json!({ "line": { "type": "integer", "minimum": 1, "maximum": 100, "description": "logs per page (default 100)" }, "offset": { "type": "integer", "minimum": 0, "description": "logs to skip, for paging (default 0)" }, "reverse": { "type": "boolean", "description": "true: newest first (default false: oldest first)" }, "cursor": { "type": "string", "maxLength": 12288, "description": "nextCursor of the previous page: the whole search to read on (logstore, from and to are then not needed; any other argument given must match it)" } }));
             with_sls_place(&mut schema);
@@ -1374,7 +1387,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_find",
         cap: SLS_READ,
-        description: "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId, spanId found in sls_index), or full text when it indexes none. Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields); searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
+        description: "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
         schema: || {
             let mut schema = object(&["id", "from", "to"], json!({
             "project": s_project(),
@@ -1402,7 +1415,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_context",
         cap: SLS_READ,
-        description: "The SLS logs written just before (back_lines) and after (forward_lines, each up to 100) one log, by the packId and packMeta sls_logs gives it. index: negative before, 0 the log itself, positive after.",
+        description: "The SLS logs written just before (back_lines) and after (forward_lines, each up to 100) one log, by the packId and packMeta sls_logs gives it. index: negative before, 0 the log itself, positive after. A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit.",
         // pack_id / pack_meta, or packId / packMeta as sls_logs spells them: one of each is required (checked when run).
         schema: || object(&["logstore"], json!({
             "project": s_project(),
@@ -1527,6 +1540,7 @@ pub(crate) fn sls_seconds(at: Option<&mut Value>) -> Result<Option<String>, Brid
 /// One Jenkins job (the `jenkins_builds` tool). `for_form`: Penguin's own build form, which needs the hidden values
 /// it sends; every other caller may be an AI and gets them left out.
 pub async fn jenkins_builds(args: Value, places: &dyn Places, for_form: bool) -> Result<Value, BridgeError> {
+    let asked = args.clone();
     let a: JenkinsBuildsArgs = parse(args)?;
     let t = places.jenkins()?;
     let values = a.choice_values.unwrap_or_default();
@@ -1537,7 +1551,18 @@ pub async fn jenkins_builds(args: Value, places: &dyn Places, for_form: bool) ->
     if !for_form {
         jenkins::for_ai(&t, &a.job, &mut detail).await;
     }
+    let unread: Vec<String> = detail.parameters.iter().filter(|p| p.control == "unknown" && p.choices_why.is_none()).map(|p| p.name.clone()).collect();
     let mut out = to_value(detail)?;
+    // Active Choices lists come only from the build page: said once, with the call that reads them.
+    if !for_form && a.page_choices != Some(true) && !unread.is_empty() {
+        let mut retry = asked;
+        retry["page_choices"] = json!(true);
+        out["needsPageChoices"] = json!({
+            "candidates": unread,
+            "fix": "These Active Choices parameters have no choices or default until the build page is read: call jenkins_builds again with page_choices: true (retry).",
+            "retry": retry,
+        });
+    }
     let wanted = a.deploy_of.unwrap_or_default();
     if wanted.len() > 5 {
         return Err(BridgeError::invalid("deploy_of names at most 5 builds"));
@@ -1987,6 +2012,12 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
                     let mut page = sls::logs(&t, &search, a.line, a.offset, a.reverse.unwrap_or(false)).await?;
                     let fetched = page.logs.len();
                     if let Some(max) = a.max_bytes {
+                        // An AI's page (only it sets max_bytes): a pm2 batch's lines as appLogs, and fields holding JSON or
+                        // Node util.inspect text as unpacked, counted in the budget.
+                        for log in &mut page.logs {
+                            log.app_logs = sls::applog::app_logs_json(&log.fields);
+                            log.unpacked = sls::applog::unpacked_json(&log.fields);
+                        }
                         keep_within(&mut page.logs, max);
                     }
                     let dropped = fetched - page.logs.len();
@@ -2034,6 +2065,8 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
             to_value(sls::context(&t, t.project(a.project.as_deref())?, &a.logstore, &pack_id, &pack_meta, a.back_lines.unwrap_or(10), a.forward_lines.unwrap_or(10)).await?)
         }
         "ops_investigate" => investigate::investigate(args, &investigate::Ui(places), places).await,
+        // The composites from the UI: each child as the UI's own command runs it (from the AI: composite::call).
+        super::composite::POD_TRIAGE | super::composite::ENV_CHANGES => super::composite::run(name, args, &investigate::Ui(places), places).await,
         "sls_pod_logs" => {
             let a: super::pod_logs::Args = parse(args)?;
             let (site, env) = check_place(&a.site, &a.env)?;
@@ -2232,6 +2265,7 @@ pub async fn call_tool_with(name: &str, args: Value, gate: &dyn Gate, places: &d
     };
     Ok(match name {
         "vault_read" => key_names_only(result),
+        "sls_find" | "sls_context" => with_parsed(result),
         "argocd_diff" => {
             let mut result = result;
             // The whole app with nothing out of sync: said, so an AI never reads [] as "not found".
@@ -2243,6 +2277,47 @@ pub async fn call_tool_with(name: &str, args: Value, gate: &dyn Gate, places: &d
         }
         _ => result,
     })
+}
+
+/// An AI's `sls_find` / `sls_context` answer with each log's pm2 batch as `appLogs` and its fields holding JSON or Node
+/// util.inspect text as `unpacked` (as `sls_logs`), while the whole answer stays within `AI_SLS_LOG_BYTES`; past it a
+/// log goes without them and says `unpackedLeftOut` / `appLogsLeftOut` (`unpacked` is the one left out first).
+fn with_parsed(mut result: Value) -> Value {
+    let mut room = AI_SLS_LOG_BYTES.saturating_sub(result.to_string().len());
+    let mut fits = |value: &Value, extra: usize| {
+        let size = serde_json::to_vec(value).map_or(usize::MAX, |v| v.len() + extra);
+        let ok = size <= room;
+        if ok {
+            room -= size;
+        }
+        ok
+    };
+    let mut add = |logs: Option<&mut Value>| {
+        for log in logs.and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(fields) = log.get("fields").and_then(Value::as_object) else { continue };
+            let (app, unpacked) = (sls::applog::app_logs_json(fields).map(Value::Array), sls::applog::unpacked_json(fields).map(Value::Object));
+            if let Some(app) = app {
+                if fits(&app, 12) {
+                    log["appLogs"] = app;
+                } else {
+                    log["appLogsLeftOut"] = json!(app.as_array().map_or(0, Vec::len));
+                }
+            }
+            if let Some(unpacked) = unpacked {
+                if fits(&unpacked, 13) {
+                    log["unpacked"] = unpacked;
+                } else {
+                    log["unpackedLeftOut"] = json!(true);
+                }
+            }
+        }
+    };
+    add(result.get_mut("logs"));
+    // sls_find over a site and env: one result a logstore.
+    for store in result.get_mut("logstores").and_then(Value::as_array_mut).into_iter().flatten() {
+        add(store.pointer_mut("/result/logs"));
+    }
+    result
 }
 
 /// Catalog reads an AI repeats while it finds its way (not secret, the same for anyone using this target).
@@ -2372,4 +2447,6 @@ pub fn register() {
     for spec in TOOLS {
         crate::ai_bridge::register_tool(spec.name, spec.cap, OpsTool(spec));
     }
+    super::composite::register();
+    crate::config_structure::register();
 }

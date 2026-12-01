@@ -252,7 +252,7 @@ async fn call_signed(args: Value) -> Result<Value, BridgeError> {
     // Checked before anything is read from the app's data.
     authorize(&CALL_SIGNED, None, None, summary).await?;
     // The key is the environment's: the call goes only to that environment's own address.
-    let env = super::tools::client_env::find_env("grpc", site, env_name)?;
+    let (env, _) = super::tools::client_env::find_env("grpc", super::tools::client_env::Want::of(&args))?;
     super::tools::client_env::same_origin(&url, &env)?;
     let (env_id, vars) = (env.id.clone(), env.vars.clone());
     let service = match str_arg(&args, "service") {
@@ -280,7 +280,7 @@ async fn call_signed(args: Value) -> Result<Value, BridgeError> {
         Ok(o) => json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }),
         Err(error) => json!({ "error": error }),
     };
-    super::ai_calls::record("client", json!({ "protocol": "grpc", "signed": true, "environment": { "site": env.site, "name": env.name }, "input": parsed, "output": got }));
+    super::ai_calls::record("client", json!({ "protocol": "grpc", "signed": true, "environment": { "environmentId": env.env_id, "site": env.site, "name": env.name }, "input": parsed, "output": got }));
     super::tools::client_env::sidecar_answer(output, &secrets)
 }
 
@@ -315,6 +315,7 @@ pub(crate) fn register() {
                         "input": { "type": "string", "minLength": 2, "maxLength": MAX_SIDECAR_INPUT, "description": "The native gRPC sidecar input (JSON text)" },
                         "environmentName": { "type": "string", "minLength": 1, "maxLength": 128, "description": "gRPC environment name, as list_environments returns it (protocol grpc)" },
                         "site": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Site key from sites_list; narrows environmentName when names repeat across sites" },
+                        "environmentId": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The environment's environmentId from list_environments (wins over environmentName and site)" },
                         "variable": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The environment's signing key variable, HMAC_<NAME>_KEY (or <PREFIX>_HMAC_KEY)" },
                         "service": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Requester id to sign as; default: the environment's HMAC_<NAME>_SERVICE value" },
                         "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3_600_000, "description": "Call timeout in milliseconds (max 1 hour); default: the sidecar's own timeout" }

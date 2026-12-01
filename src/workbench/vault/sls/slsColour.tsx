@@ -1,5 +1,5 @@
 // The log viewer's colours (sls-colour B, approved by the owner 2026-11-29: docs/upgrade/final/mockups/sls-colour-2026-11-29).
-// Levels, HTTP statuses and value kinds inside a log's text, the red bar of an error row, a chip's kind. Colours come
+// Levels, HTTP statuses and value kinds inside a log's text, the red bar of an error row, a tag's kind. Colours come
 // only from the --pg-ly-log-* tokens (components/page/layered.css). 显示设置 › 黑白 turns all of it off (SlsView).
 // Kinds are guessed from the text's look (an IP, a path): a wrong guess is only a colour; the text is never changed.
 import { createContext, type ReactNode } from 'react'
@@ -91,7 +91,7 @@ export function isBadRow(fields: Record<string, unknown>): boolean {
   return false
 }
 
-/** A chip's kind, from its key (IP, host, cluster, pod, namespace, image, an id); null keeps it plain. */
+/** A tag's kind, from its key (IP, host, cluster, pod, namespace, image, an id); null keeps it plain. */
 export function chipKind(key: string): keyof typeof CHIP | null {
   const k = key.toLowerCase()
   if (k === '__source__' || k.includes('_ip')) return 'ip'
@@ -103,12 +103,8 @@ export function chipKind(key: string): keyof typeof CHIP | null {
   if (k.includes('trace') || k.includes('span') || k.includes('pod_uid')) return 'trace'
   return null
 }
+/** A tag value's ink in the log's tag table (C 小表格, approved 2026-12-01): its kind's colour, no tint or edge. */
 export const CHIP = {
-  ip: 'border-[var(--pg-ly-log-ip-line)] bg-[var(--pg-ly-log-ip-soft)] text-[var(--pg-ly-log-ip)]',
-  host: 'border-[var(--pg-ly-log-path-line)] bg-[var(--pg-ly-log-path-soft)] text-[var(--pg-ly-log-path)]',
-  cluster: 'border-[var(--pg-ly-log-time-line)] bg-[var(--pg-ly-log-time-soft)] text-[var(--pg-ly-log-time)]',
-  pod: 'border-[var(--pg-ly-log-num-line)] bg-[var(--pg-ly-log-num-soft)] text-[var(--pg-ly-log-num)]',
-  ns: 'border-[var(--pg-ly-log-ns-line)] bg-[var(--pg-ly-log-ns-soft)] text-[var(--pg-ly-log-ns)]',
-  image: 'border-[var(--pg-ly-log-image-line)] bg-[var(--pg-ly-log-image-soft)] text-[var(--pg-ly-log-image)]',
-  trace: 'border-[var(--pg-ly-log-trace-line)] bg-[var(--pg-ly-log-trace-soft)] text-[var(--pg-ly-log-trace)]',
+  ip: 'text-[var(--pg-ly-log-ip)]', host: 'text-[var(--pg-ly-log-path)]', cluster: 'text-[var(--pg-ly-log-time)]', pod: 'text-[var(--pg-ly-log-num)]',
+  ns: 'text-[var(--pg-ly-log-ns)]', image: 'text-[var(--pg-ly-log-image)]', trace: 'text-[var(--pg-ly-log-trace)]',
 } as const

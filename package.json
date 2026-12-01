@@ -1,7 +1,7 @@
 {
   "name": "penguin",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "scripts": {
     "knowledge:benchmark:universal": "node scripts/with-temp-sandbox.mjs node scripts/knowledge-universal-retrieval-benchmark.mjs",

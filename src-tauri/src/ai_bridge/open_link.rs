@@ -246,6 +246,7 @@ fn order_page(tool: &str, args: &Value) -> Vec<(String, String)> {
 fn log_links(tool: &str, args: &Value, data: &mut Value) {
     let cap = super::catalog::result_cap(tool);
     let mut room = cap.saturating_sub(super::envelope::size(data) + 64);
+    let mut search_link: Option<String> = None;
     let mut add = |base: Vec<(String, String)>, logs: &mut Vec<Value>| {
         let mut order: Vec<usize> = (0..logs.len()).collect();
         order.sort_by_key(|&i| std::cmp::Reverse(logs[i].get("time").and_then(Value::as_i64).unwrap_or(i64::MIN)));
@@ -294,12 +295,41 @@ fn log_links(tool: &str, args: &Value, data: &mut Value) {
                 }
             }
         }
-        return;
+    } else {
+        let query = if tool == "sls_find" { text(data, "query") } else { text(args, "query") };
+        let base = search(text(args, "project"), text(args, "logstore"), query);
+        search_link = build("sls", &base).ok();
+        if let Some(logs) = data.get_mut("logs").and_then(Value::as_array_mut) {
+            add(base, logs);
+        }
     }
-    let query = if tool == "sls_find" { text(data, "query") } else { text(args, "query") };
-    let base = search(text(args, "project"), text(args, "logstore"), query);
-    if let Some(logs) = data.get_mut("logs").and_then(Value::as_array_mut) {
-        add(base, logs);
+    if tool == "sls_find" {
+        // Over a place: the first logstore read without an error is the search to open when nothing was found.
+        let first_read = data.get("logstores").and_then(Value::as_array).into_iter().flatten().find(|one| one.get("error").is_none());
+        if let Some(link) = first_read.and_then(|one| text(one, "openInPenguin")) {
+            search_link = Some(link);
+        }
+        best_hit_link(data, cap, search_link);
+    }
+}
+
+/// `sls_find`: the newest log found, over every logstore read, as the answer's own top-level `openInPenguin` (so an AI
+/// opens the hit without looking through each logstore's logs). Nothing found: the search itself (session speed P2,
+/// 2026-12-01), so a log that arrives late is opened from the answer without sending anything again. Only while it
+/// fits the answer's byte budget.
+fn best_hit_link(data: &mut Value, cap: usize, search: Option<String>) {
+    let mut lists: Vec<&Value> = data.get("logs").into_iter().collect();
+    lists.extend(data.get("logstores").and_then(Value::as_array).into_iter().flatten().filter_map(|one| one.pointer("/result/logs")));
+    let best = lists
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|log| Some((log.get("time").and_then(Value::as_i64).unwrap_or(i64::MIN), log.get("openInPenguin")?.as_str()?)))
+        .max_by_key(|(time, _)| *time)
+        .map(|(_, link)| link.to_owned());
+    let Some(link) = best.or(search) else { return };
+    if super::envelope::size(data) + super::envelope::size(&json!(link)) + r#","openInPenguin":"#.len() <= cap {
+        data["openInPenguin"] = json!(link);
     }
 }
 
@@ -708,7 +738,8 @@ mod tests {
 
     #[test]
     fn builds_one_link_per_module() {
-        let cases: &[(&str, &[(&str, &str)], &str)] = &[
+        type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+        let cases: &[Case] = &[
             ("sls", &[("logstore", "app"), ("query", "level: ERROR and svc: pay"), ("from", "1700000000"), ("to", "1700003600"), ("case", "退款失败")], "penguin://open/sls?logstore=app&query=level%3A+ERROR+and+svc%3A+pay&from=1700000000&to=1700003600&case=%E9%80%80%E6%AC%BE%E5%A4%B1%E8%B4%A5"),
             ("grafana", &[("uid", "abc-1"), ("var", "env=qat"), ("var", "env=uat"), ("from", "now-6h"), ("panel", "12")], "penguin://open/grafana?uid=abc-1&var=env%3Dqat&var=env%3Duat&from=now-6h&panel=12"),
             ("jenkins", &[("job", "team/deploy"), ("build", "42")], "penguin://open/jenkins?job=team%2Fdeploy&build=42"),
@@ -944,6 +975,38 @@ mod tests {
         assert!(for_result("sls_find", &json!({ "site": "AP", "env": "PROD", "id": "trace-1", "from": 1, "to": 2 }), &mut place).is_none());
         let one = place["logstores"][0]["result"]["logs"][0]["openInPenguin"].as_str().unwrap();
         assert!(one.starts_with("penguin://open/sls?project=p2&logstore=s2&query=%22trace-1%22&from=1&to=2&order=newest&site=AP&env=PROD&log="), "{one}");
+    }
+
+    /// Session speed P1 (2026-12-01): sls_find's newest hit over every logstore is the answer's own openInPenguin; an
+    /// answer with no hit has none.
+    #[test]
+    fn sls_find_puts_its_best_hit_on_top() {
+        let mut older = logs_of(1)["logs"].clone();
+        older[0]["time"] = json!(1_795_867_000);
+        older[0]["packId"] = json!("OLD");
+        let mut place = json!({ "site": "AP", "env": "PROD", "logstores": [
+            { "project": "p1", "logstore": "s1", "result": { "query": "\"t\"", "logs": older } },
+            { "project": "p2", "logstore": "s2", "result": { "query": "\"t\"", "logs": logs_of(1)["logs"] } },
+            { "project": "p3", "logstore": "s3", "result": { "query": "\"t\"", "logs": [] } },
+        ] });
+        for_result("sls_find", &json!({ "site": "AP", "env": "PROD", "id": "t", "from": 1, "to": 2 }), &mut place);
+        assert_eq!(place["openInPenguin"], place["logstores"][1]["result"]["logs"][0]["openInPenguin"], "{place}");
+        assert!(place["openInPenguin"].as_str().unwrap().contains("logstore=s2"));
+        let mut single = json!({ "id": "t", "query": "\"t\"", "logs": logs_of(2)["logs"] });
+        for_result("sls_find", &json!({ "logstore": "app", "id": "t", "from": 1, "to": 2 }), &mut single);
+        assert_eq!(single["openInPenguin"], single["logs"][1]["openInPenguin"], "the newer of the two");
+        // Nothing found (P2): the search itself, to open once a late log has arrived; over a place, the first
+        // logstore read (a failed one is skipped).
+        let mut none = json!({ "id": "t", "query": "\"t\"", "logs": [] });
+        for_result("sls_find", &json!({ "logstore": "app", "id": "t", "from": 1, "to": 2 }), &mut none);
+        assert_eq!(none["openInPenguin"], json!("penguin://open/sls?logstore=app&query=%22t%22&from=1&to=2&order=newest"));
+        let mut empty = json!({ "site": "AP", "env": "PROD", "logstores": [
+            { "project": "p1", "logstore": "s1", "error": { "code": "X" } },
+            { "project": "p2", "logstore": "s2", "result": { "query": "reqid: \"t\"", "logs": [] } },
+        ] });
+        for_result("sls_find", &json!({ "site": "AP", "env": "PROD", "id": "t", "from": 1, "to": 2 }), &mut empty);
+        assert_eq!(empty["openInPenguin"], empty["logstores"][1]["openInPenguin"], "{empty}");
+        assert!(empty["openInPenguin"].as_str().unwrap().contains("logstore=s2&query=reqid"));
     }
 
     /// Linkage item 2: over a site · environment each logstore links to its window there with the place (failed ones

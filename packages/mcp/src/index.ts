@@ -10,7 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 // Tool definitions stay pure. DB-backed handlers are initialized only on a
 // knowledge request; QueryWorkerPool itself creates no SQLite connection in
 // this process because each bounded query opens its store inside a worker.
-import { CODE_KNOWLEDGE_OFF, CODE_KNOWLEDGE_TOOLS_ENABLED, KNOWLEDGE_TOOL_DEFS, MCP_LISTED_TOOL_DEFS, isKnowledgeTool, isTurnedOffKnowledgeTool, knowledgeListTier, listedKnowledgeTools, listedLogInvestigationTools } from "./knowledge-tool-defs.js";
+import { CODE_KNOWLEDGE_OFF, CODE_KNOWLEDGE_TOOLS_ENABLED, KNOWLEDGE_TOOL_DEFS, LOG_INVESTIGATION_TOOL_DEFS, MCP_LISTED_TOOL_DEFS, isKnowledgeTool, isTurnedOffKnowledgeTool, knowledgeListTier, listedKnowledgeTools, listedLogInvestigationTools } from "./knowledge-tool-defs.js";
 export { KNOWLEDGE_TOOL_DEFS } from "./knowledge-tool-defs.js";
 import { CAPABILITIES, capabilityHash, normalizeKnowledgeError } from "@penguin/knowledge-contracts";
 import {
@@ -64,11 +64,13 @@ import {
 import { parseServicesForPackage } from "./parse-services.js";
 import { PENGUIN_REQUEST_ID_HEADER, generatePenguinRequestId } from "./request-id.js";
 import { makeLoadModule } from "./runners.js";
-import { AGENT_RUN_ID, BridgeCallError, type BridgeMeta } from "./bridge-client.js";
+import { AGENT_RUN_ID, BridgeCallError, type BridgeErrorDetails, type BridgeMeta } from "./bridge-client.js";
 import { checkGate, waitForGate } from "./sase-gate.js";
 import { checkLogin, loginStatusResult, waitForLogin } from "./login-gate.js";
 import { checkUpdate, updateRefusal, updateStatusResult } from "./update-gate.js";
 import { termsRefusal } from "./terms-gate.js";
+import { businessStatus, emptyHeaders, emptyHeadersError, traceFailed, traceFromFind, traceWindow, type TraceEnvironment } from "./call-trace.js";
+import { PENGUIN_GUIDE, PENGUIN_SKILL_MD } from "./penguin-guide.js";
 import {
   BRIDGE_MANIFEST,
   bridgeTool,
@@ -100,7 +102,7 @@ import {
 // call_method / compare_environments (BRIDGE_ROUTED_LOCAL_TOOLS) only shape the request: the app runs the call;
 // client_plan_call shapes it and stops there (the app only resolves the environment, nothing is sent).
 // scripts/check-ai-capabilities.mjs fails on a local tool in neither list.
-export const LOCAL_READ_ONLY_TOOLS = ["mcp_health", "penguin_login_status", "penguin_update_status", "search_methods", "list_packages", "list_methods", "describe_method", "describe_service", "package_status"] as const;
+export const LOCAL_READ_ONLY_TOOLS = ["mcp_health", "penguin_login_status", "penguin_update_status", "penguin_guide", "search_methods", "list_packages", "list_methods", "describe_method", "describe_service", "package_status"] as const;
 export const BRIDGE_ROUTED_LOCAL_TOOLS = ["call_method", "compare_environments", "client_plan_call"] as const;
 
 const PROTOCOLS: readonly Protocol[] = ["grpc-web", "grpc", "sdk"] as const;
@@ -170,19 +172,77 @@ interface AppEnvironment {
   site: string;
   name: string;
   url: string | null;
+  /** Stable id of the saved entry (an older app sends none). */
+  environmentId?: string;
+  /** Set when the app chose this entry among several of that name on the site (owner rule A): why, and the others. */
+  picked?: unknown;
+  /** Its variables, secret values masked, and the header names it adds (client_env.rs `redacted`). */
+  variables?: { key: string; value?: unknown }[];
+  defaultHeaderNames?: string[];
+}
+
+/** How a call names its environment: environmentId, else environmentName (and site). */
+interface EnvironmentWant {
+  environmentName?: string;
+  environmentId?: string;
+  site?: string;
+}
+
+const trimmed = (v: unknown): string | undefined => (typeof v === "string" && v.trim() ? v.trim() : undefined);
+
+function environmentWant(a: Record<string, unknown>): EnvironmentWant {
+  return { environmentName: trimmed(a.environmentName), environmentId: trimmed(a.environmentId), site: trimmed(a.site) };
 }
 
 // Shared by call_method and compare_environments: the app resolves the
 // environment (its address; secret values stay in the app, which adds the
 // environment's headers itself when the call runs).
-async function resolveAppEnvironment(protocol: Protocol, environmentName: string, site: string | undefined, signal: AbortSignal): Promise<AppEnvironment> {
+async function resolveAppEnvironment(protocol: Protocol, want: EnvironmentWant, signal: AbortSignal): Promise<AppEnvironment> {
   const tool = bridgeTool("resolve_environment");
   if (!tool) throw new Error("this Penguin MCP build has no resolve_environment tool");
-  return (await forwardToBridge(
-    tool,
-    { protocol, environmentName, ...(site ? { site } : {}) },
-    { client: mcpClientName(), signal },
-  )) as AppEnvironment;
+  const args = Object.fromEntries(Object.entries({ protocol, ...want }).filter(([, v]) => v !== undefined));
+  return (await forwardToBridge(tool, args, { client: mcpClientName(), signal })) as AppEnvironment;
+}
+
+/** The arguments the app's Client tools take to name exactly this environment. */
+function environmentArgs(environment: AppEnvironment): Record<string, string> {
+  return { site: environment.site, environmentName: environment.name, ...(environment.environmentId ? { environmentId: environment.environmentId } : {}) };
+}
+
+/** Arguments larger than this get no ready `retry` copies. */
+const MAX_RETRY_ARGS = 16 * 1024;
+
+/**
+ * An error naming candidates (an ambiguous environment or method), with each candidate's ready `retry`: THIS call's
+ * arguments with what picks that candidate (the app's candidates say it in `set`; a method candidate picks by
+ * packageName + serviceName). One candidate: its retry is also the error's own `retry`. Never a guess between several.
+ */
+function withRetry(err: unknown, args: Record<string, unknown>): unknown {
+  const details = (err as { details?: BridgeErrorDetails } | null)?.details;
+  if (!details || !Array.isArray(details.candidates) || JSON.stringify(args).length > MAX_RETRY_ARGS) return err;
+  const retries: Record<string, unknown>[] = [];
+  for (const candidate of details.candidates as Record<string, unknown>[]) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const set = candidate.set && typeof candidate.set === "object"
+      ? (candidate.set as Record<string, unknown>)
+      : typeof candidate.packageName === "string" && typeof candidate.serviceName === "string"
+        ? { packageName: candidate.packageName, serviceName: candidate.serviceName }
+        : undefined;
+    if (!set) continue;
+    const retry: Record<string, unknown> = { ...args };
+    for (const [key, value] of Object.entries(set)) {
+      if (value === null) delete retry[key];
+      else retry[key] = value;
+    }
+    candidate.retry = retry;
+    retries.push(retry);
+  }
+  if (retries.length === 1) details.retry = retries[0];
+  else delete details.retry;
+  if (!details.fix && (err as { code?: string }).code === "AMBIGUOUS_METHOD") {
+    details.fix = "Retry with the packageName and serviceName of the service you mean (each candidate's retry has them); Penguin never guesses between services.";
+  }
+  return err;
 }
 
 // The Client's identity headers, one shared id; a header the caller typed wins (as in the desktop Client).
@@ -408,8 +468,8 @@ async function planCall(a: Record<string, unknown>, signal: AbortSignal) {
   const protocol = a.protocol as Protocol;
   if (!PROTOCOLS.includes(protocol)) throw typedError("INVALID_ARGS", "protocol is grpc-web, grpc or sdk");
   const problems: string[] = [];
-  const environmentName = typeof a.environmentName === "string" && a.environmentName.trim() ? a.environmentName.trim() : undefined;
-  const site = typeof a.site === "string" && a.site.trim() ? a.site.trim() : undefined;
+  const want = environmentWant(a);
+  const environmentName = want.environmentName ?? want.environmentId;
   const explicitUrl = typeof a.url === "string" && a.url.trim() ? a.url.trim() : undefined;
   let signing: SigningRequest | undefined;
   try {
@@ -418,12 +478,14 @@ async function planCall(a: Record<string, unknown>, signal: AbortSignal) {
   } catch (err) {
     problems.push(err instanceof Error ? err.message : String(err));
   }
-  if (!explicitUrl && !environmentName) problems.push("call_method requires either `url` or `environmentName`.");
+  if (!explicitUrl && !environmentName) problems.push("call_method requires either `url` or `environmentName` (or `environmentId`).");
   let environment: (AppEnvironment & { defaultHeaderNames?: string[] }) | undefined;
+  let environmentError: unknown;
   if (environmentName) {
     try {
-      environment = await resolveAppEnvironment(protocol, environmentName, site, signal);
+      environment = await resolveAppEnvironment(protocol, want, signal);
     } catch (err) {
+      environmentError = withRetry(err, a);
       problems.push(err instanceof BridgeCallError ? `environment: ${err.message}` : `environment: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
@@ -483,8 +545,10 @@ async function planCall(a: Record<string, unknown>, signal: AbortSignal) {
     sent: false,
     ok: problems.length === 0,
     problems,
+    // An environment that could not be told apart: its candidates and each one's ready call_method arguments.
+    ...(environmentError instanceof BridgeCallError && environmentError.details ? { environmentDetails: environmentError.details } : {}),
     protocol,
-    environment: environment ? { site: environment.site, name: environment.name } : null,
+    environment: environment ? { site: environment.site, name: environment.name, ...(environment.environmentId ? { environmentId: environment.environmentId } : {}), ...(environment.picked ? { picked: environment.picked } : {}) } : null,
     target,
     url: finalUrl ?? null,
     body: body ?? null,
@@ -526,7 +590,7 @@ async function appRpc(args: {
   if (!tool) throw new Error("this Penguin MCP build has no client call tool");
   const place = {
     protocol: args.protocol,
-    ...(args.environment ? { site: args.environment.site, environmentName: args.environment.name } : {}),
+    ...(args.environment ? environmentArgs(args.environment) : {}),
   };
   const options = { client: mcpClientName(), signal: args.signal };
   if (args.protocol === "grpc-web") {
@@ -625,19 +689,34 @@ function jsonResult(value: unknown, isError = false, bridgeMeta?: BridgeMeta) {
     ? [...(process.env.PENGUIN_MCP_RESULT_TEXT === "summary" ? [] : [JSON.stringify(enriched)]), bridgeSummaryText(enriched, bridgeMeta)]
     : [mcpResultText(enriched)];
   const hasTypedToolError = hasTypedMcpToolError(enriched);
-  // Update propagation (1.16.2): a long-lived stdio server keeps serving the
-  // old build after an app update. `_meta` carries the machine-readable
-  // signal on every call while outdated; the notice text is appended to
-  // `content` ONCE per session because a search result's text is replaced by
-  // a summary line, which would otherwise swallow the warning entirely.
-  const meta = generationMeta(generationState);
-  const runtimeError = generationAction(generationState);
-  const notice = !generationState.noticeDelivered ? generationNotice(generationState) : null;
-  if (notice) generationState.noticeDelivered = true;
+  const { notice, meta, runtimeError } = generationExtras();
   return {
     isError: isError || hasTypedToolError || undefined,
     content: [...blocks, ...(notice ? [`[penguin] ${notice}`] : [])].map((text) => ({ type: "text" as const, text })),
     structuredContent,
+    ...(meta ? { _meta: meta } : {}),
+    ...(runtimeError ? { error: runtimeError, action: "restart_mcp_session" } : {}),
+  };
+}
+
+// Update propagation (1.16.2): a long-lived stdio server keeps serving the
+// old build after an app update. `_meta` carries the machine-readable
+// signal on every call while outdated; the notice text is appended to
+// `content` ONCE per session because a search result's text is replaced by
+// a summary line, which would otherwise swallow the warning entirely.
+function generationExtras() {
+  const meta = generationMeta(generationState);
+  const runtimeError = generationAction(generationState);
+  const notice = !generationState.noticeDelivered ? generationNotice(generationState) : null;
+  if (notice) generationState.noticeDelivered = true;
+  return { notice, meta, runtimeError };
+}
+
+/** A plain-text answer (penguin_guide's Markdown), with the same update notice as jsonResult. */
+function textResult(text: string) {
+  const { notice, meta, runtimeError } = generationExtras();
+  return {
+    content: [text, ...(notice ? [`[penguin] ${notice}`] : [])].map((t) => ({ type: "text" as const, text: t })),
     ...(meta ? { _meta: meta } : {}),
     ...(runtimeError ? { error: runtimeError, action: "restart_mcp_session" } : {}),
   };
@@ -650,7 +729,7 @@ function jsonResult(value: unknown, isError = false, bridgeMeta?: BridgeMeta) {
 const LISTED_TOOL_ORDER = new Map(MCP_LISTED_TOOL_DEFS.map((tool, index) => [tool.name, index]));
 const BRIDGED_ORDER = new Map(BRIDGE_MANIFEST.tools.map((tool, index) => [tool.name, { tier: tool.tier, index }]));
 const LOCAL_TIERS = new Map<string, number>([
-  ["search_methods", 1], ["call_method", 1],
+  ["penguin_guide", 0], ["search_methods", 1], ["call_method", 1],
   ["list_packages", 2], ["list_methods", 2], ["describe_method", 2], ["describe_service", 2], ["package_status", 2],
   ["compare_environments", 2], ["client_plan_call", 2], ["stream_read", 2], ["mcp_health", 2], ["penguin_login_status", 2], ["penguin_update_status", 2],
   ["list_sls_targets", 2], ["plan_log_investigation", 2], ["list_evidence_notes", 2], ["evidence_doctor", 2],
@@ -797,7 +876,8 @@ function searchAllMethods(
 const server = new Server(
   { name: "penguin-mcp", version: process.env.PENGUIN_BUILD_ID ?? `0.0.1+knowledge-${capabilityHash(CAPABILITIES).slice(0, 12)}` },
   {
-    capabilities: { tools: {} },
+    // listChanged: penguin_tools(module) turns a module's listed stubs into whole definitions (listedTools).
+    capabilities: { tools: { listChanged: true } },
     // MCP initialize has no portable custom metadata field. Keep the
     // negotiation tuple in instructions so clients can inspect it before
     // calling a tool; knowledge_capabilities returns the same structured data.
@@ -806,7 +886,9 @@ const server = new Server(
     // free of knowledge-core/native deps so the release-bundled server
     // initializes without workspace node_modules — keep it in sync with
     // SCHEMA_VERSION in packages/knowledge-core/src/schema.ts by hand.
-    instructions: JSON.stringify({ contractVersion: "2", schemaVersion: 18, capabilityHash: capabilityHash(CAPABILITIES), modelHash: process.env.PENGUIN_MODEL_HASH ?? "unknown", sessionId: mcpSessionId, clientConnectedAt: mcpClientConnectedAt }),
+    // `guide` (packages/mcp/skills/penguin/guide.txt): where to start, for the model; last, so every reader of the
+    // contract fields above keeps working. Claude Code shows the model the first 4,096 characters of instructions.
+    instructions: JSON.stringify({ contractVersion: "2", schemaVersion: 18, capabilityHash: capabilityHash(CAPABILITIES), modelHash: process.env.PENGUIN_MODEL_HASH ?? "unknown", sessionId: mcpSessionId, clientConnectedAt: mcpClientConnectedAt, guide: PENGUIN_GUIDE }),
   },
 );
 
@@ -835,9 +917,45 @@ function withHints<T extends { name: string; annotations?: Record<string, unknow
   return hints ? { ...tool, annotations: { ...hints, ...tool.annotations } } : tool;
 }
 
-/** Every tool this server lists, in tools/list order (also the source of penguin_tools' "mcp" module). */
-function listedTools() {
+/** Every tool this server serves, whole, in tools/list order: what a call's arguments are checked against, and the
+ * source of penguin_tools' "mcp" module and of the definitions it hands out. */
+function allTools() {
   return unhintedTools().map(withHints);
+}
+
+// tools/list on demand (session speed Phase 2, 2026-12-01; owner: first turn ≤80 KB, the 7 old log tools folded).
+// Listed whole from the start: the index and guide, the composite tools, the playbooks' first tools and the checks.
+// Every other tool is listed as a stub (its name, its first sentence, its hints, no arguments) until penguin_tools
+// names it: that answer carries the full definitions, and tools/list then gives them whole (list_changed for the
+// clients that re-read the list: Claude Code does). A call by name works either way; nothing is refused for being a
+// stub, and Penguin's permissions decide what runs as before.
+const CORE_TOOLS = new Set([
+  "penguin_tools", "penguin_guide", "mcp_health", "penguin_login_status", "penguin_update_status",
+  "call_method", "search_methods", "describe_method", "sites_list", "list_environments",
+  "sls_find", "sls_logs", "sls_error_summary", "ops_pod_triage", "ops_env_changes", "ops_investigate",
+  "jenkins_list_jobs", "jenkins_builds", "jenkins_console", "argocd_list_apps", "argocd_app", "grafana_alert_summary", "stream_read",
+]);
+/** Folded out of tools/list (owner 12-01, decision 3: sls_* covers them); still served by name. */
+const FOLDED_TOOLS = new Set<string>(LOG_INVESTIGATION_TOOL_DEFS.map((tool) => tool.name));
+/** Tools penguin_tools has handed out whole this session: tools/list lists them whole from then on. */
+const expandedTools = new Set<string>();
+const STUB_SUMMARY = 100;
+
+/** A tool's first sentence, at most STUB_SUMMARY characters. */
+function firstSentence(description: string): string {
+  const end = description.search(/(?<!\be\.g|\bi\.e)\.(\s|$)/);
+  const first = (end >= 0 ? description.slice(0, end + 1) : description).trim();
+  return first.length <= STUB_SUMMARY ? first : `${first.slice(0, STUB_SUMMARY - 1).replace(/\s+\S*$/, "")}…`;
+}
+
+type ListedTool = ReturnType<typeof allTools>[number];
+const isWhole = (name: string) => CORE_TOOLS.has(name) || expandedTools.has(name) || isKnowledgeTool(name);
+
+/** tools/list: the core tools and those penguin_tools named whole, every other one a stub; the folded ones not at all. */
+function listedTools(): ListedTool[] {
+  return allTools()
+    .filter((tool) => !FOLDED_TOOLS.has(tool.name))
+    .map((tool) => (isWhole(tool.name) ? tool : { name: tool.name, description: firstSentence(tool.description ?? ""), inputSchema: { type: "object" }, ...("annotations" in tool ? { annotations: tool.annotations } : {}) } as ListedTool));
 }
 
 function unhintedTools() {
@@ -872,6 +990,20 @@ function unhintedTools() {
       inputSchema: { type: "object", properties: {} },
       annotations: {
         title: "Penguin update status",
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    // Read-only by design: the Penguin Skill text, bundled into this server (penguin-guide.ts); no argument, no app data.
+    {
+      name: "penguin_guide",
+      description:
+        "The Penguin playbooks (read-only, no arguments): which tool to start with for calling a method and opening its log, why a pod failed, what changed in an environment, Jenkins builds and SLS searches, and the rules (never guess sites or ids, confirm writes, give openInPenguin links). Read it once when unsure where to start.",
+      inputSchema: { type: "object", properties: {} },
+      annotations: {
+        title: "Penguin playbooks",
         readOnlyHint: true,
         destructiveHint: false,
         idempotentHint: true,
@@ -991,7 +1123,7 @@ function unhintedTools() {
           environmentNames: {
             type: "array",
             items: { type: "string" },
-            description: "Two or more environment names from list_environments",
+            description: "Two or more environment names from list_environments (or their environmentIds, which name one entry exactly)",
           },
           site: { type: "string", description: "The site of those environments (needed when several sites have the same name)" },
           packageName: { type: "string", description: "Required when using serviceName+methodName routing" },
@@ -1017,6 +1149,7 @@ function unhintedTools() {
         properties: {
           protocol: { type: "string", enum: ["grpc-web", "grpc", "sdk"], description: "Package kind: grpc-web (@snsoft/*-grpc-web), grpc (@snsoft/*-grpc) or sdk (@snsoft/*-sdk)." },
           environmentName: { type: "string", description: "Environment name from list_environments (as call_method takes it)." },
+          environmentId: { type: "string", description: "The environment's environmentId from list_environments (as call_method takes it)." },
           site: { type: "string", description: "The environment's site, when several sites have that environment name." },
           url: { type: "string", description: "Explicit target URL instead of the environment's." },
           packageName: { type: "string", description: "Optional, auto-discovered from methodName, e.g. @snsoft/auth-grpc-web" },
@@ -1042,7 +1175,7 @@ function unhintedTools() {
     {
       name: "call_method",
       description:
-        "Invoke an RPC method on the live backend in ONE call — when you already know a method name, call this directly; do NOT run search_methods/describe_method/resolve_environment first. `methodName` alone is enough (`packageName`/`serviceName` are auto-discovered across installed packages; an ambiguous name errors with the candidate list). `environmentName` is case-insensitive; the Penguin app resolves its url and adds its headers (x-env-tag, authorization) itself, so no token passes through here. Runs inside the Penguin app (open it first), governed by Penguin's AI permissions (client.call; client.call_signed with hmac). Errors are self-correcting: unknown method/service/environment errors list the valid candidates, so a failed call tells you exactly what to retry with. The call carries the Client's identity headers requestId / x-penguin-id / reqId (one id; a typed one wins); the result's `headers` includes the real `x-penguin-id` that was sent — never guess or synthesize one.",
+        "Invoke an RPC method on the live backend in ONE call — when you already know a method name, call this directly; do NOT run search_methods/describe_method/resolve_environment first. `methodName` alone is enough (`packageName`/`serviceName` are auto-discovered across installed packages; an ambiguous name errors with the candidate list). `environmentName` is case-insensitive; the Penguin app resolves its url and adds its headers (x-env-tag, authorization) itself, so no token passes through here. Runs inside the Penguin app (open it first), governed by Penguin's AI permissions (client.call; client.call_signed with hmac). Errors are self-correcting: an unknown or ambiguous method / service / environment answers error.details { candidates, fix } and each candidate's retry (these arguments with what picks it): send the retry you mean. Two entries of one name on one site at one address, one adding x-env-tag: Penguin uses the one without it and says so in picked { environmentId, why, others }; the answer always names the entry by environmentId. The call carries the Client's identity headers requestId / x-penguin-id / reqId (one id; a typed one wins); the result's `headers` includes the real `x-penguin-id` that was sent — never guess or synthesize one. businessStatus reads the body: transport OK with a body status like STATUS_INTERNAL_ERROR is failed, not success. trace: true also finds the call's logs in one answer (see trace).",
       inputSchema: {
         type: "object",
         required: ["protocol"], // body defaults to {}
@@ -1053,6 +1186,7 @@ function unhintedTools() {
             description:
               "Environment name from list_environments. Resolves url + default headers (x-env-tag, authorization) automatically; explicit `url`/`headers` override the resolved values. Either this or `url` is required.",
           },
+          environmentId: { type: "string", description: "The environment's environmentId from list_environments / resolve_environment / an earlier answer: names exactly one saved entry (wins over environmentName and site)." },
           site: { type: "string", description: "The environment's site (needed when several sites have that environment name)." },
           url: { type: "string", description: "Explicit target URL. Either this or `environmentName` is required. With `environmentName` it must be on that environment's own address (Penguin refuses any other)." },
           packageName: {
@@ -1084,6 +1218,10 @@ function unhintedTools() {
             description: "Request signing (HMAC), protocol grpc with environmentName only. The Penguin app signs with the key in its keychain (open Penguin first); the key never reaches this server. Governed by Penguin's AI permissions (client.call_signed).",
           },
           reason: { type: "string", maxLength: 500, description: "For signed calls: one sentence why, kept in Penguin's AI activity log." },
+          trace: {
+            type: "boolean",
+            description: "true: call, then look its x-penguin-id up in the SLS logstores set for the environment's site and env (sls_find, a minute before to two after the call): trace { state found | notYet | failed, hits with openInPenguin, openInPenguin }. notYet: openInPenguin is the ready search and retryLogs the sls_find arguments to read the logs again later; the request is never sent again. Before sending, a header that would go empty (one you gave, or the environment's TOKEN / X_ENV_TAG left empty) stops the call: EMPTY_HEADER. Needs environmentName or environmentId.",
+          },
         },
       },
     },
@@ -1097,21 +1235,52 @@ function unhintedTools() {
 
 /** An Agent 任务 run (PENGUIN_AGENT_RUN_ID): only the app's read tools and the health / sign-in checks are listed or
  * served here; the app refuses any tool outside its own read-only list for the run too. */
-const AGENT_RUN_LOCAL_TOOLS = new Set(["mcp_health", "penguin_login_status", "penguin_update_status"]);
+const AGENT_RUN_LOCAL_TOOLS = new Set(["mcp_health", "penguin_login_status", "penguin_update_status", "penguin_guide"]);
 function agentRunAllows(name: string): boolean {
   return AGENT_RUN_LOCAL_TOOLS.has(name) || listedBridgeTool(name)?.access === "read";
 }
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: AGENT_RUN_ID ? listedTools().filter((tool) => agentRunAllows(tool.name)) : listedTools() }));
 
+/**
+ * penguin_tools with a module or query: each matched tool listed as a stub gets its whole definition (description and
+ * inputSchema) in the answer, and tools/list lists it whole from then on; clients that re-read the list are told
+ * (notifications/tools/list_changed). Without a filter the index stays short.
+ */
+function withDefinitions(index: unknown, args: Record<string, unknown>): unknown {
+  const filtered = (typeof args.module === "string" && args.module.trim()) || (typeof args.query === "string" && args.query.trim());
+  if (!filtered || !index || typeof index !== "object" || !Array.isArray((index as { modules?: unknown }).modules)) return index;
+  const whole = new Map(allTools().map((tool) => [tool.name, tool]));
+  const named: string[] = [];
+  const modules = (index as { modules: unknown[] }).modules.map((module) => {
+    const tools = (module as { tools?: unknown }).tools;
+    if (!module || typeof module !== "object" || !Array.isArray(tools)) return module;
+    return {
+      ...(module as Record<string, unknown>),
+      tools: tools.map((entry) => {
+        const name = (entry as { name?: unknown })?.name;
+        const tool = typeof name === "string" ? whole.get(name) : undefined;
+        // Every time, not only the first: a client that ignores list_changed still lists the stub.
+        if (!tool || CORE_TOOLS.has(tool.name) || (isKnowledgeTool(tool.name) && !FOLDED_TOOLS.has(tool.name))) return entry;
+        if (!FOLDED_TOOLS.has(tool.name)) named.push(tool.name);
+        return { ...(entry as Record<string, unknown>), description: tool.description, inputSchema: tool.inputSchema };
+      }),
+    };
+  });
+  const fresh = named.filter((name) => !expandedTools.has(name));
+  for (const name of fresh) expandedTools.add(name);
+  if (fresh.length) server.sendToolListChanged().catch(() => undefined);
+  return { ...(index as Record<string, unknown>), modules };
+}
+
 /** penguin_tools answers for the app's tools; the tools this process serves itself join as the module "mcp"
- * (same module / query filters), from the same definitions tools/list uses. */
+ * (same module / query filters), from the same definitions a call is checked against. */
 function withLocalTools(index: unknown, args: Record<string, unknown>): unknown {
   if (!index || typeof index !== "object" || !Array.isArray((index as { modules?: unknown }).modules)) return index;
   const module = typeof args.module === "string" ? args.module : undefined;
   if (module && module !== "mcp") return index;
   const words = (typeof args.query === "string" ? args.query : "").toLowerCase().split(/\s+/).filter(Boolean);
-  const tools = listedTools()
+  const tools = allTools()
     .filter((tool) => !BRIDGED_ORDER.has(tool.name))
     .filter((tool) => {
       const haystack = `${tool.name} ${tool.description ?? ""} mcp`.toLowerCase();
@@ -1181,7 +1350,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       });
       try {
         const { data, meta } = await forwardToBridgeWithMeta(bridged, a, { client: mcpClientName(), signal: extra.signal, onStatus: reporter?.onStatus });
-        return jsonResult(name === "penguin_tools" ? withLocalTools(data, a) : data, false, meta);
+        return jsonResult(name === "penguin_tools" ? withDefinitions(withLocalTools(data, a), a) : data, false, meta);
       } finally {
         reporter?.stop();
       }
@@ -1226,7 +1395,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     }
     // Local tools check their arguments against their own listed schema first: a missing or misnamed one is
     // INVALID_ARGS naming the field, never a raw Node error from deeper down (UAT 1.16.0).
-    const localDef = listedTools().find((tool) => tool.name === name);
+    const localDef = allTools().find((tool) => tool.name === name);
     if (localDef) validateToolArgs(name, localDef.inputSchema as ToolInputSchema, a);
     if (name === "mcp_health") {
       const identity = runtimeIdentity({
@@ -1279,6 +1448,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       });
     }
 
+    if (name === "penguin_guide") return textResult(PENGUIN_SKILL_MD);
+
     if (name === "search_methods") {
       const query = a.query as string;
       const protocolFilter = a.protocol as Protocol | undefined;
@@ -1314,9 +1485,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
 
     if (name === "describe_method") {
       // A missing packageName or serviceName is discovered as call_method does (an ambiguous name lists its candidates).
-      const found = a.packageName && a.serviceName
-        ? undefined
-        : discoverCallTarget(a.protocol as Protocol, a.serviceName as string | undefined, a.methodName as string, a.packageName as string | undefined);
+      let found: ReturnType<typeof discoverCallTarget> | undefined;
+      try {
+        found = a.packageName && a.serviceName
+          ? undefined
+          : discoverCallTarget(a.protocol as Protocol, a.serviceName as string | undefined, a.methodName as string, a.packageName as string | undefined);
+      } catch (err) {
+        throw withRetry(err, a);
+      }
       const { service, method } = findMethod(
         a.protocol as Protocol,
         found?.packageName ?? (a.packageName as string),
@@ -1393,19 +1569,26 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
       const headers = a.headers as Record<string, string> | undefined;
       const site = typeof a.site === "string" && a.site.trim() ? a.site.trim() : undefined;
       // Resolve routing once — the same RPC is invoked across every env.
-      const routing = resolveCallRouting({
-        protocol,
-        packageName: a.packageName as string | undefined,
-        serviceName: a.serviceName as string | undefined,
-        methodName: a.methodName as string | undefined,
-        servicePath: a.servicePath as string | undefined,
-      });
+      let routing: ReturnType<typeof resolveCallRouting>;
+      try {
+        routing = resolveCallRouting({
+          protocol,
+          packageName: a.packageName as string | undefined,
+          serviceName: a.serviceName as string | undefined,
+          methodName: a.methodName as string | undefined,
+          servicePath: a.servicePath as string | undefined,
+        });
+      } catch (err) {
+        throw withRetry(err, a);
+      }
 
       const results = await Promise.all(
         envNames.map(async (envName) => {
           let environment: AppEnvironment;
+          // An entry of environmentNames may be an environmentId (list_environments gives each one's).
+          const want: EnvironmentWant = /^(grpc-web|grpc|sdk):/.test(envName) ? { environmentId: envName } : { environmentName: envName, ...(site ? { site } : {}) };
           try {
-            environment = await resolveAppEnvironment(protocol, envName, site, extra.signal);
+            environment = await resolveAppEnvironment(protocol, want, extra.signal);
           } catch (err) {
             return { environment: envName, error: err instanceof BridgeCallError ? err.toJSON() : String(err) };
           }
@@ -1419,6 +1602,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
             return {
               environment: envName,
               site: environment.site,
+              ...(environment.environmentId ? { environmentId: environment.environmentId } : {}),
+              ...(environment.picked ? { picked: environment.picked } : {}),
               url: environment.url,
               response: { ...guarded, headers: attachRequestId(guarded.headers, PENGUIN_REQUEST_ID_HEADER, sentId) },
             };
@@ -1440,26 +1625,39 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
 
     if (name === "call_method") {
       const protocol = a.protocol as Protocol;
-      const environmentName = a.environmentName as string | undefined;
-      const site = typeof a.site === "string" && a.site.trim() ? a.site.trim() : undefined;
+      const want = environmentWant(a);
+      const environmentName = want.environmentName ?? want.environmentId;
       const explicitUrl = a.url as string | undefined;
       const signing = signingRequest(a.hmac);
       if (signing && (protocol !== "grpc" || !environmentName)) throw typedError("INVALID_ARGS", MCP_SIGNING_REFUSAL);
       requireCallTarget(explicitUrl, environmentName);
-      const environment = environmentName ? await resolveAppEnvironment(protocol, environmentName, site, extra.signal) : undefined;
+      let environment: AppEnvironment | undefined;
+      let routing: ReturnType<typeof resolveCallRouting>;
+      try {
+        environment = environmentName ? await resolveAppEnvironment(protocol, want, extra.signal) : undefined;
+        routing = resolveCallRouting({
+          protocol,
+          packageName: a.packageName as string | undefined,
+          serviceName: a.serviceName as string | undefined,
+          methodName: a.methodName as string | undefined,
+          servicePath: a.servicePath as string | undefined,
+        });
+      } catch (err) {
+        // An ambiguous environment or method: every candidate with these arguments ready to send again.
+        throw withRetry(err, a);
+      }
       const url = explicitUrl ?? environment?.url;
       if (!url) throw typedError("NOT_FOUND", `Environment ${environmentName} has no URL variable`);
+      const trace = a.trace === true;
+      if (trace && !environment) throw typedError("INVALID_ARGS", "trace needs environmentName or environmentId: its logs are looked up in that environment's site and env");
+      // trace: a header that would go empty is said before anything is sent (nothing is sent for nothing).
+      const empty = trace ? emptyHeaders(environment as TraceEnvironment, a.headers as Record<string, unknown> | undefined) : [];
+      if (empty.length) throw emptyHeadersError(empty);
       const { headers, sentId } = withIdentityHeaders(a.headers as Record<string, string> | undefined, generatePenguinRequestId());
       const metadata = asMetadata(headers);
       const body = (a.body as string) ?? "{}";
       preflightJsonBody(body);
-      const routing = resolveCallRouting({
-        protocol,
-        packageName: a.packageName as string | undefined,
-        serviceName: a.serviceName as string | undefined,
-        methodName: a.methodName as string | undefined,
-        servicePath: a.servicePath as string | undefined,
-      });
+      const startedAt = Date.now();
       let openInPenguin: string | undefined;
       const onLink = (link: string) => { openInPenguin = link; };
       const result = signing
@@ -1468,6 +1666,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
             signedSidecarRunner(environment!, signing, typeof a.reason === "string" ? a.reason : undefined, extra.signal, onLink),
           )
         : await appRpc({ protocol, url, body, metadata, environment, ...routing, signal: extra.signal, onLink });
+      const endedAt = Date.now();
       const guarded = applyResponseGuard(result);
       if (openInPenguin) {
         await recordCallView(openInPenguin, {
@@ -1485,10 +1684,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
         ...guarded,
         environment: environment?.name,
         site: environment?.site,
+        ...(environment?.environmentId ? { environmentId: environment.environmentId } : {}),
+        // The app chose this entry among several of that name on the site (owner rule A): why, and the others' ids.
+        ...(environment?.picked ? { picked: environment.picked } : {}),
         url,
         headers: attachRequestId(guarded.headers, PENGUIN_REQUEST_ID_HEADER, sentId),
         // The owner opens this call in Penguin (a new Client tab with its answer; nothing is sent again).
         ...(openInPenguin ? { openInPenguin } : {}),
+        // What the body says: transport OK is not success when the body's own status failed.
+        businessStatus: businessStatus(guarded.body),
+        ...(trace ? { trace: await traceCall(environment!, sentId, traceWindow(startedAt, endedAt), extra.signal) } : {}),
       });
     }
 
@@ -1498,6 +1703,22 @@ server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     return jsonResult({ error: normalizeKnowledgeError(err) }, true);
   }
 });
+
+/**
+ * call_method's trace: the call's x-penguin-id looked up once with the app's own sls_find over the environment's site
+ * and env (the logstores the owner set there, read in parallel; id fields, then the quoted id in full text). The
+ * call was already sent: a lookup that fails or finds nothing yet never fails or repeats the call.
+ */
+async function traceCall(environment: AppEnvironment, id: string, window: { from: number; to: number }, signal: AbortSignal): Promise<Record<string, unknown>> {
+  const args = { site: environment.site, env: environment.name, id, ...window };
+  const tool = bridgeTool("sls_find");
+  try {
+    if (!tool) throw new Error("this Penguin MCP build has no sls_find tool");
+    return traceFromFind((await forwardToBridgeWithMeta(tool, args, { client: mcpClientName(), signal })).data, args);
+  } catch (err) {
+    return traceFailed(err, args);
+  }
+}
 
 /** The MCP client's name and version, for Penguin's AI activity log. */
 function mcpClientName(): string {
@@ -1518,7 +1739,7 @@ function signedSidecarRunner(
     if (!tool) throw new Error("this Penguin MCP build has no signed-call tool");
     const { data, meta } = await forwardToBridgeWithMeta(
       tool,
-      { input, environmentName: environment.name, site: environment.site, variable: signing.variable, ...(signing.service ? { service: signing.service } : {}), ...(reason ? { reason } : {}) },
+      { input, ...environmentArgs(environment), variable: signing.variable, ...(signing.service ? { service: signing.service } : {}), ...(reason ? { reason } : {}) },
       { client: mcpClientName(), signal },
     );
     tellLink(meta, onLink);

@@ -1,6 +1,10 @@
 {
   "_doc": "Tauri commands that are not an AI bridge tool. uiOnly: by design (UI plumbing, credential entry, anything that changes what the AI may do). pending: a capability that still needs its MCP tool, permission row and tests; `node scripts/check-ai-capabilities.mjs --strict` fails while any is listed. Each entry says why or who. appValues: every key the UI persists through the generic app storage, mapped to the MCP tools that read or change it (tools) or exempted with a reason (exempt); genericLayers are the storage layers themselves, dynamicWriters the writes whose key the check cannot work out.",
   "uiOnly": {
+    "config_structure_pick": "the owner's own folder/zip picker for 结构对比; the AI passes a path to config_structure_report",
+    "config_structure_save_text": "writes only where the owner chose in the system save dialog; the AI never writes files",
+    "config_structure_save_fill": "writes only where the owner chose in the system save dialog; the AI never writes files",
+    "config_structure_print": "opens the system print panel (PDF) for the owner",
     "bot_card_starters": "the builder's 示例 list; the AI reads the same starters with bot_list_templates and bot_card_template_read",
     "bot_card_convert": "the builder opening an old card it already holds; the AI gets the same conversion from bot_card_template_read and bot_card_from_history",
     "sls_local_key": "the owner's own SLS form: reads this computer's SLS AccessKey (an MCP server's env in Claude Code, Codex, Cursor, Gemini or Windsurf, or the Alibaba Cloud CLI) for credential entry when they press the button; never to the AI",
@@ -58,6 +62,9 @@
     "mcp_status": "MCP setup page",
     "mcp_server_health": "MCP setup page",
     "mcp_install_to_local_clients": "writes AI client configuration; owner only",
+    "penguin_skill_status": "Penguin Skill install state per AI client, for Settings › MCP; the AI reads the skill through penguin_guide instead",
+    "penguin_skill_install": "writes the Penguin Skill into an AI client's skill folder; owner only, never the AI",
+    "penguin_skill_uninstall": "removes the Penguin Skill from an AI client's skill folder; owner only, never the AI",
     "write_registry_npmrc": "registry credential entry, owner only",
     "read_registry_npmrc_status": "registry credential form state",
     "rest_save_secret": "credential entry, owner only",
@@ -220,7 +227,9 @@
       ],
       "penguin.ops.local.v1": [
         "settings_sls_display_get",
-        "settings_sls_display_set"
+        "settings_sls_display_set",
+        "settings_structure_report_get",
+        "settings_structure_report_set"
       ],
       "penguin.shortcuts.preventSleep": [
         "prevent_sleep_get"

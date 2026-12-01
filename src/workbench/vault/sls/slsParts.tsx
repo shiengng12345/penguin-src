@@ -1,5 +1,5 @@
 // Small pieces the log viewer's parts share: a button that opens a panel under it, a choice row, a field type badge.
-import { useEffect, useRef, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 
 import { FOCUS } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
@@ -64,6 +64,25 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
   const { open, onOpenChange } = props
   // Closing fades the panel out instead of taking it away at once.
   const { shown, leaving } = useLeave(open)
+  // The side it opens to: the one asked for, unless the panel would be cut there by what scrolls or clips around it
+  // (the log list's edge), then the other one.
+  const [side, setSide] = useState<'left' | 'right'>(props.align ?? 'left')
+  useLayoutEffect(() => {
+    if (!open) { setSide(props.align ?? 'left'); return }
+    const panel = box.current?.querySelector<HTMLElement>(':scope > [data-pop-panel]')
+    if (!panel || !box.current) return
+    let clip: DOMRect = new DOMRect(0, 0, window.innerWidth, window.innerHeight)
+    for (let at = box.current.parentElement; at; at = at.parentElement) {
+      const style = getComputedStyle(at)
+      if ([style.overflowX, style.overflow].some((one) => one && one !== 'visible')) { clip = at.getBoundingClientRect(); break }
+    }
+    const button = box.current.getBoundingClientRect()
+    const width = panel.getBoundingClientRect().width
+    const fitsLeftward = button.right - width >= clip.left
+    const fitsRightward = button.left + width <= clip.right
+    const asked = props.align ?? 'left'
+    setSide(asked === 'right' ? (fitsLeftward || !fitsRightward ? 'right' : 'left') : (fitsRightward || !fitsLeftward ? 'left' : 'right'))
+  }, [open, shown, props.align])
   useEffect(() => {
     if (!open) return
     const away = (event: MouseEvent): void => { if (!box.current?.contains(event.target as Node)) onOpenChange(false) }
@@ -82,7 +101,7 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
       {shown && (
         // Leaving: not clicked, focused or typed into (a second Enter must not pick again); it shrinks toward its button.
         // What scrolls is inside the panel that moves, not the panel itself.
-        <div aria-hidden={leaving || undefined} inert={leaving} data-pop-panel className={cn('pg-ly-sheet pg-ly-open absolute top-full z-40 mt-1.5 flex max-h-[min(560px,75vh)] flex-col overflow-hidden', leaving && 'pg-leave', props.align === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left', props.panelClassName ?? 'min-w-[220px] max-w-[min(420px,90vw)]')} data-testid={`${props.testId}-panel`}>
+        <div aria-hidden={leaving || undefined} inert={leaving} data-pop-panel data-side={side} className={cn('pg-ly-sheet pg-ly-open absolute top-full z-40 mt-1.5 flex max-h-[min(560px,75vh)] flex-col overflow-hidden', leaving && 'pg-leave', side === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left', props.panelClassName ?? 'min-w-[220px] max-w-[min(420px,90vw)]')} data-testid={`${props.testId}-panel`}>
           <div className="flex min-h-0 flex-col overflow-y-auto p-1.5">{props.children}</div>
         </div>
       )}

@@ -235,6 +235,9 @@ pub(crate) fn remove_known_text(text: &str, secrets: &[String]) -> String {
 pub(crate) fn remove_known_error(mut error: crate::ai_bridge::BridgeError, secrets: &[String]) -> crate::ai_bridge::BridgeError {
     error.message_en = remove_known_text(&error.message_en, secrets);
     error.message_zh = remove_known_text(&error.message_zh, secrets);
+    if let Some(details) = error.details.as_deref_mut() {
+        remove_known(details, secrets);
+    }
     error
 }
 

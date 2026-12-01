@@ -13,7 +13,7 @@ import { useAppStore, type Environment } from '@/lib/store'
 import { restHistoryMax } from '@/components/rest/rest-history'
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 import { connectionDefaults } from '../broker/connectionFormDefaults'
-import { OPS_LOCAL_KEY, readLocal, writeSlsDisplay, type SlsDisplay } from '../vault/opsLocal'
+import { OPS_LOCAL_KEY, readLocal, STRUCTURE_SETTINGS_EVENT, structureSettings, writeSlsDisplay, type SlsDisplay } from '../vault/opsLocal'
 import { getLanguage, setLanguage } from '../lib/i18n'
 import { listSites, resetSitesForTests, type Site } from '../sites/sitesApi'
 import { answer, applyAiSettings, applyChange, APPLY_EVENT, signingAddresses, startAiSettingsApply } from './aiSettingsApply'
@@ -69,8 +69,8 @@ describe('an approved AI settings change', () => {
 
   it('changes the log viewer display over what is kept (only the fields given), and refuses a value the page does not know', async () => {
     setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'sls', sls: { history: ['*'], display: { wrap: false, timeFormat: 'short', hiddenTags: ['source'] } } }))
-    expect(await applyAiSettings('sls_display', { timeFormat: 'iso', hiddenTags: ['topic', 'topic', '__hostname__'] })).toEqual({ wrap: false, timeFormat: 'iso', json: 'object', colour: true, hiddenTags: ['topic', '__hostname__'] })
-    expect(readLocal().sls).toEqual({ history: ['*'], display: { wrap: false, timeFormat: 'iso', json: 'object', colour: true, hiddenTags: ['topic', '__hostname__'] } })
+    expect(await applyAiSettings('sls_display', { timeFormat: 'iso', hiddenTags: ['topic', 'topic', '__hostname__'] })).toEqual({ wrap: false, timeFormat: 'iso', json: 'object', colour: true, appLogs: 'table', hiddenTags: ['topic', '__hostname__'] })
+    expect(readLocal().sls).toEqual({ history: ['*'], display: { wrap: false, timeFormat: 'iso', json: 'object', colour: true, appLogs: 'table', hiddenTags: ['topic', '__hostname__'] } })
     await settle()
     expect(JSON.parse(String(written(OPS_LOCAL_KEY))).sls.display.timeFormat).toBe('iso')
     await expect(applyAiSettings('sls_display', { timeFormat: 'long' })).rejects.toThrow('timeFormat is short, full or iso')
@@ -78,10 +78,30 @@ describe('an approved AI settings change', () => {
     await expect(applyAiSettings('sls_display', { wrap: 'no' })).rejects.toThrow('wrap is true or false')
     await expect(applyAiSettings('sls_display', { hiddenTags: [''] })).rejects.toThrow(/hiddenTags/)
     await expect(applyAiSettings('sls_display', { colour: 'red' })).rejects.toThrow('colour is true (彩色) or false (黑白)')
+    await expect(applyAiSettings('sls_display', { appLogs: 'grid' })).rejects.toThrow('appLogs is table, timeline or cards')
+    expect((await applyAiSettings('sls_display', { appLogs: 'cards' }) as { appLogs: string }).appLogs).toBe('cards')
     expect(readLocal().sls?.display?.timeFormat).toBe('iso')
     // 彩色 / 黑白 (sls-colour 2026-11-29).
     expect(await applyAiSettings('sls_display', { colour: false })).toMatchObject({ colour: false })
     expect(readLocal().sls?.display?.colour).toBe(false)
+  })
+
+  it('changes the structure page settings (layout, base, aliases add only) and refuses marks', async () => {
+    const marks = [{ site: 'AP', service: 'orders' }]
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'vault', structure: { aliases: { A: 'AP' }, ignored: marks } }))
+    const told = vi.fn()
+    window.addEventListener(STRUCTURE_SETTINGS_EVENT, told)
+    expect(await applyAiSettings('structure_report', { layout: 'ledger', base: 'CP', aliases: { set: { N: 'NP' } } }))
+      .toEqual({ layout: 'ledger', base: 'CP', aliases: { A: 'AP', N: 'NP' }, ignored: marks })
+    expect(told).toHaveBeenCalledTimes(1)
+    window.removeEventListener(STRUCTURE_SETTINGS_EVENT, told)
+    expect(readLocal().structure).toEqual({ layout: 'ledger', base: 'CP', aliases: { A: 'AP', N: 'NP' }, ignored: marks })
+    expect(readLocal().system).toBe('vault')
+    await expect(applyAiSettings('structure_report', { ignored: [] })).rejects.toThrow('ignored: not a structure setting (layout, base, aliases)')
+    await expect(applyAiSettings('structure_report', { layout: 'grid' })).rejects.toThrow('layout is volume, handoff, ledger or doc')
+    await expect(applyAiSettings('structure_report', { aliases: { remove: ['A'] } })).rejects.toThrow(/only added or changed/)
+    await expect(applyAiSettings('structure_report', { base: ' ' })).rejects.toThrow(/base/)
+    expect(structureSettings()).toEqual({ layout: 'ledger', base: 'CP', aliases: { A: 'AP', N: 'NP' }, ignored: marks })
   })
 
   it("refuses the AI's tag list when the owner changed the list on the page while being asked, and keeps the owner's", async () => {

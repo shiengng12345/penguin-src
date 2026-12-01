@@ -36,7 +36,24 @@ pub(crate) fn identity(parts: &[&str]) -> String {
 
 /// The cached answer of `tool` for these arguments on this target, or `fetch`'s (kept when it succeeds).
 /// Records "hit" / "miss" on the running AI call (`meta.cache`).
-pub(crate) async fn through<F>(tool: &str, args: &Value, identity: &str, fetch: F) -> Result<Value, BridgeError>
+pub(crate) fn through<'a, F>(tool: &'a str, args: &'a Value, identity: &'a str, fetch: F) -> impl Future<Output = Result<Value, BridgeError>> + 'a
+where
+    F: Future<Output = Result<Value, BridgeError>> + 'a,
+{
+    // Not an async fn of its own: a wrapper future would hold `fetch` (a whole tool's future) a second time.
+    kept(tool, args, identity, fetch, true)
+}
+
+/// `through` for a read a tool makes along the way (sls_find's index): the call's own `meta.cache` is left alone,
+/// since its answer as a whole is not from the cache.
+pub(crate) fn through_inner<'a, F>(tool: &'a str, args: &'a Value, identity: &'a str, fetch: F) -> impl Future<Output = Result<Value, BridgeError>> + 'a
+where
+    F: Future<Output = Result<Value, BridgeError>> + 'a,
+{
+    kept(tool, args, identity, fetch, false)
+}
+
+async fn kept<F>(tool: &str, args: &Value, identity: &str, fetch: F, mark: bool) -> Result<Value, BridgeError>
 where
     F: Future<Output = Result<Value, BridgeError>>,
 {
@@ -55,11 +72,15 @@ where
         }
     };
     if let Some(value) = cached {
-        super::mark_cache("hit");
+        if mark {
+            super::mark_cache("hit");
+        }
         return Ok(value);
     }
     let value = fetch.await?;
-    super::mark_cache("miss");
+    if mark {
+        super::mark_cache("miss");
+    }
     if serde_json::to_vec(&value).map(|v| v.len()).unwrap_or(usize::MAX) <= MAX_VALUE_BYTES {
         let mut map = map().lock().unwrap_or_else(|e| e.into_inner());
         if map.len() >= MAX_ENTRIES {

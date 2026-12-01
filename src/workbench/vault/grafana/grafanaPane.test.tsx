@@ -211,7 +211,8 @@ describe('the dashboard, its variables and its panels', () => {
     expect(screen.getByTestId('grafana-panel-3-open')).toBeTruthy()
     const verdict = screen.getByTestId('grafana-verdict')
     expect(verdict.dataset.tone).toBe('warn')
-    expect(screen.getByTestId('grafana-verdict-big').textContent).toBe('1 charts need a look')
+    // The coverage check settles after the panels; under load the verdict reads "unsure" until it does.
+    await waitFor(() => expect(screen.getByTestId('grafana-verdict-big').textContent).toBe('1 charts need a look'))
     expect(screen.getByTestId('grafana-verdict-counts').textContent).toBe('3 charts: 1 steady, 1 to watch, 1 without data')
     // The variable chips carry the variables' labels.
     expect(screen.getByTestId('grafana-var-cluster').textContent).toContain('Which database')

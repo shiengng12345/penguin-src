@@ -1,6 +1,6 @@
 [package]
 name = "penguin"
-version = "2.0.0"
+version = "2.0.1"
 description = "gRPC/gRPC-Web API Client"
 authors = ["Penguin"]
 edition = "2021"
@@ -166,6 +166,9 @@ pulsar = { version = "6.9", default-features = false, features = ["tokio-runtime
 # vendored client's decoder hook: its own codecs (features left off above) read
 # without a limit.
 flate2 = "1"
+# 配置结构对比 reads a dropped .zip export in memory (already in Cargo.lock; stored and
+# deflated entries only, through the flate2 above).
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2"] }
 lz4_flex = "0.14"
 ruzstd = "0.9"
 snap = "1"

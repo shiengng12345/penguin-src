@@ -18,7 +18,7 @@ import { identityNames, validService, type SigningNames } from '../client/reques
 import { variableNames } from '../client/clientAssist'
 import { getLanguage, setLanguage } from '../lib/i18n'
 import { reloadSiteFollowers } from '../sites/siteCascade'
-import { writeSlsDisplay } from '../vault/opsLocal'
+import { writeSlsDisplay, writeStructureSettings } from '../vault/opsLocal'
 import { listSites, whileCascading, writing } from '../sites/sitesApi'
 import { settingsReplacing } from './settingsTransfer'
 import { CREDENTIAL_NAME } from '../lib/credentialName'
@@ -235,6 +235,7 @@ export async function applyAiSettings(op: string, args: Record<string, unknown> 
     case 'requests': return requests(args)
     case 'broker_defaults': return brokerDefaults(args)
     case 'sls_display': return writeSlsDisplay(args)
+    case 'structure_report': return writeStructureSettings(args)
     case 'client_env': return clientEnv(args)
     case 'signing': return signing(args)
     // The AI is about to change a site: this window's queued list writes land first, so Rust moves them too and none

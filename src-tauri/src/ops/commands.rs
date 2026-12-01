@@ -255,6 +255,16 @@ pub async fn ops_investigate(args: Value) -> Result<Value, BridgeError> {
 }
 
 #[tauri::command]
+pub async fn ops_pod_triage(args: Value) -> Result<Value, BridgeError> {
+    ui("ops_pod_triage", args).await
+}
+
+#[tauri::command]
+pub async fn ops_env_changes(args: Value) -> Result<Value, BridgeError> {
+    ui("ops_env_changes", args).await
+}
+
+#[tauri::command]
 pub async fn sls_find(args: Value) -> Result<Value, BridgeError> {
     ui("sls_find", args).await
 }

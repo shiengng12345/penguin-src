@@ -428,6 +428,20 @@
     },
     {
       "default": "allow",
+      "id": "settings.structure_report_read",
+      "module": "settings",
+      "needsSite": false,
+      "op": "structure_report_read"
+    },
+    {
+      "default": "ask",
+      "id": "settings.structure_report_edit",
+      "module": "settings",
+      "needsSite": false,
+      "op": "structure_report_edit"
+    },
+    {
+      "default": "allow",
       "id": "settings.prevent_sleep_read",
       "module": "settings",
       "needsSite": false,
@@ -635,6 +649,12 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "environmentId": {
+            "description": "The environment's environmentId from list_environments (wins over environmentName and site)",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
           "environmentName": {
             "description": "gRPC environment name, as list_environments returns it (protocol grpc)",
             "maxLength": 128,
@@ -2783,7 +2803,7 @@
     {
       "access": "read",
       "capability": "jenkins.read",
-      "description": "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null.",
+      "description": "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null. Without page_choices, Active Choices parameters have control unknown and no choices or default, and the answer carries needsPageChoices { candidates: their names, fix, retry: this call's arguments with page_choices: true }: send retry to get them.",
       "exampleArgs": {
         "job": "FPMS_NT/player-service-deploy"
       },
@@ -4190,7 +4210,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+      "description": "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
       "exampleArgs": {
         "from": 1700000000,
         "line": 20,
@@ -4286,7 +4306,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId, spanId found in sls_index), or full text when it indexes none. Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields); searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
+      "description": "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
       "exampleArgs": {
         "from": 1700000000,
         "id": "9f1c2e7a-req-42",
@@ -4451,7 +4471,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "The SLS logs written just before (back_lines) and after (forward_lines, each up to 100) one log, by the packId and packMeta sls_logs gives it. index: negative before, 0 the log itself, positive after.",
+      "description": "The SLS logs written just before (back_lines) and after (forward_lines, each up to 100) one log, by the packId and packMeta sls_logs gives it. index: negative before, 0 the log itself, positive after. A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit.",
       "exampleArgs": {
         "back_lines": 10,
         "forward_lines": 10,
@@ -4695,6 +4715,210 @@
       "tier": 1,
       "timeoutSeconds": 90,
       "uiCommand": "ops_investigate"
+    },
+    {
+      "access": "read",
+      "capability": "ops.investigate",
+      "description": "Use first when asked why a pod / workload / app is failing (CrashLoopBackOff, OOMKilled, restarts, not ready) on a site and environment: ONE answer with verdict (zh / en, one sentence), evidence ranked (container ends first, then warning events, error log lines, the pod's SLS errors, the app's state, the image's branch and build time), and parts: argocd_app, argocd_pod (phase, each container's state and last end: reason, exitCode, finishedAt; never assume OOM unless OOMKilled), events (warnings first, at most 10), logs (error lines first, then the newest), sls (sls_pod_logs' field and window, then sls_error_summary of that pod there: total and top patterns), termination (grafana_pod_termination, only with datasource_uid), image (branch and build time from the tag; jenkins_image_origin in nextTools for the build). Each part is ok or error (why): one failing part never fails the answer. Name app, pod or workload (any one); otherPods lists the app's other unhealthy pods. openInPenguin opens the pod in Penguin; links.sls opens its logs. nextTools: ready calls for deeper reads only. Every read is its own permission-checked, audited call. Read only; at most 60 s.",
+      "exampleArgs": {
+        "app": "fpms-nt",
+        "env": "QAT",
+        "site": "CP"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "description": "the Argo CD app (argocd_list_apps); without it the pod or workload is looked for in the environment's apps (problem apps first, at most 6 read)",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "container": {
+            "description": "the container whose log is read (default: the pod's default)",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "datasource_uid": {
+            "description": "a Prometheus data source uid holding kube-state-metrics (grafana_datasources): also read the pod's last termination there (grafana_pod_termination)",
+            "pattern": "^[A-Za-z0-9._-]{1,128}$",
+            "type": "string"
+          },
+          "env": {
+            "description": "environment of that site, as sites_list lists it (e.g. UAT); any environment",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "the pod's namespace (default: the one Argo CD's tree gives)",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pod": {
+            "description": "the pod's name; without it the worst pod of the app (or of the workload) is triaged",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          },
+          "site": {
+            "description": "site key, as sites_list lists it (e.g. CP)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "workload": {
+            "description": "a Rollout / Deployment / StatefulSet name: triage its worst pod",
+            "maxLength": 253,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "env"
+        ],
+        "type": "object"
+      },
+      "mcpName": "ops_pod_triage",
+      "name": "ops_pod_triage",
+      "tier": 2,
+      "timeoutSeconds": 90,
+      "uiCommand": "ops_pod_triage"
+    },
+    {
+      "access": "read",
+      "capability": "ops.investigate",
+      "description": "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Read only; at most 80 s.",
+      "exampleArgs": {
+        "env": "QAT",
+        "since": "24h",
+        "site": "CP"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "environment of that site, as sites_list lists it (e.g. UAT); any environment",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "since": {
+            "description": "window start: unix seconds, RFC 3339, or a span back from now such as 90m, 6h, 7d (default 24h, at most 30d)",
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "site": {
+            "description": "site key, as sites_list lists it (e.g. CP)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "env"
+        ],
+        "type": "object"
+      },
+      "mcpName": "ops_env_changes",
+      "name": "ops_env_changes",
+      "tier": 2,
+      "timeoutSeconds": 120,
+      "uiCommand": "ops_env_changes"
+    },
+    {
+      "access": "read",
+      "capability": "ops.investigate",
+      "description": "Use when asked what config keys a site is missing compared with another site, from an SRE keys-only medusa export (配置结构对比 / 补齐): reads the folder or .zip given (<SITE>/<NAMESPACE>/<service>.json; .git and hidden folders never opened) and compares every site against base. Per namespace: siteReports, one per non-base site: missing (by service, most keys first; wholeService; items with wholeBlock folding a whole top-level key and keyCount; fill = the service's 补齐 JSON with empty values), ignoredTotal (不用补 marks), extra (keys only that site has), idKeyed (numeric platform-id keys, apart); nearDuplicates (case / underscore / one letter; numbered series excluded), shapeDifferences (string vs list vs object), keyCounts and totals. renameHints: a folder that looks like a short name of a site (A beside AP); ask the owner, never assume. Key names and shapes only: a file holding any value is refused whole (NOT_KEYS_ONLY) without showing it. Limits: 2000 files, 5 MB each, 50 MB in all. Read only: nothing is saved or written. The owner's base, aliases and 不用补 marks: settings_structure_report_get.",
+      "exampleArgs": {
+        "aliases": {
+          "A": "AP"
+        },
+        "base": "CP",
+        "ignored": [
+          {
+            "service": "task",
+            "site": "AP"
+          }
+        ],
+        "path": "/tmp/penguin-example/medusa-export"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "additionalProperties": {
+              "description": "the site this folder is",
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            "description": "folder name → site, e.g. {\"A\": \"AP\"}; only when the owner said so",
+            "maxProperties": 100,
+            "type": "object"
+          },
+          "base": {
+            "description": "the site every other site is compared against (the owner's pick); without it the first site alphabetically, and baseNote says so",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "ignored": {
+            "description": "不用补 marks: keys (or whole services) the owner said need not be added; left out of missing",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "description": "the key path (or a block above keys); without it the whole service",
+                  "items": {
+                    "description": "one key name of the path",
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "maxItems": 64,
+                  "type": "array"
+                },
+                "service": {
+                  "description": "the service file's name without .json",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "site": {
+                  "description": "only on this site (after aliases); without it on every site",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ],
+              "type": "object"
+            },
+            "maxItems": 5000,
+            "type": "array"
+          },
+          "path": {
+            "description": "absolute path of the export folder or .zip (<SITE>/<NAMESPACE>/<service>.json, or one site or one namespace folder); must hold keys only",
+            "maxLength": 4096,
+            "minLength": 2,
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "mcpName": "config_structure_report",
+      "name": "config_structure_report",
+      "tier": 2,
+      "timeoutSeconds": 60,
+      "uiCommand": "config_structure_report"
     },
     {
       "access": "read",
@@ -5834,7 +6058,7 @@
     {
       "access": "read",
       "capability": "client.read",
-      "description": "The Client's environments (per protocol, per site), as Settings › 站点与环境 holds them: site, name, address and variable names. Secret values (TOKEN and the like) are masked; Penguin adds them itself when call_method names the environment.",
+      "description": "The Client's environments (per protocol, per site), as Settings › 站点与环境 holds them: environmentId (stable; pass it to call_method and the other Client tools to name exactly this entry), site, name, address and variable names. Secret values (TOKEN and the like) are masked; Penguin adds them itself when call_method names the environment.",
       "exampleArgs": {
         "protocol": "grpc"
       },
@@ -5869,7 +6093,7 @@
     {
       "access": "read",
       "capability": "client.read",
-      "description": "One Client environment by name (pass site when two sites have it): its address, variables with secret values masked, and the header names Penguin adds when call_method uses it.",
+      "description": "One Client environment by environmentId, or by name (pass site when two sites have it): its environmentId, address, variables with secret values masked, and the header names Penguin adds when call_method uses it. Several entries of that name on one site at one address, exactly one without a routing header (x-env-tag): that one, with picked { environmentId, why, others: each other entry's environmentId and what differs }. Any other ambiguity is AMBIGUOUS_ENVIRONMENT with error.details { candidates (environmentId, what differs, retry), fix }.",
       "exampleArgs": {
         "environmentName": "QAT",
         "protocol": "grpc"
@@ -5877,8 +6101,14 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "environmentId": {
+            "description": "The environmentId list_environments gives (wins over environmentName and site)",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
           "environmentName": {
-            "description": "Environment name as list_environments returns it, e.g. QAT",
+            "description": "Environment name as list_environments returns it, e.g. QAT (this or environmentId)",
             "maxLength": 128,
             "minLength": 1,
             "type": "string"
@@ -5900,8 +6130,7 @@
           }
         },
         "required": [
-          "protocol",
-          "environmentName"
+          "protocol"
         ],
         "type": "object"
       },
@@ -5950,6 +6179,12 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "environmentId": {
+            "description": "The environment's environmentId from list_environments / resolve_environment (wins over environmentName and site)",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
           "environmentName": {
             "description": "Environment from list_environments; Penguin adds its headers and refuses other addresses",
             "maxLength": 128,
@@ -10127,7 +10362,7 @@
     {
       "access": "read",
       "capability": "settings.sls_display_read",
-      "description": "日志 › 显示设置: how the log viewer shows logs: wrap (long lines wrap), timeFormat (short: 11月26日 00:30:01, full: 2026-11-26 00:30:01, iso: ISO 8601), json (a JSON value first shown as object or raw text), colour (true: 彩色, levels / HTTP statuses / value kinds coloured, error rows marked red, the histogram split by level; false: 黑白) and hiddenTags (the tags not shown above each log).",
+      "description": "日志 › 显示设置: how the log viewer shows logs: wrap (long lines wrap), timeFormat (short: 11月26日 00:30:01, full: 2026-11-26 00:30:01, iso: ISO 8601), json (a JSON value first shown as object or raw text), colour (true: 彩色, levels / HTTP statuses / value kinds coloured, error rows marked red, the histogram split by level; false: 黑白), appLogs (several application logs in one SLS log, e.g. pm2 JSON mode: table, timeline or cards) and hiddenTags (the tags not shown above each log).",
       "exampleArgs": {},
       "inputSchema": {
         "additionalProperties": false,
@@ -10151,6 +10386,15 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "appLogs": {
+            "description": "How several application logs in one SLS log are shown: table (one line each), timeline or cards; omit to keep",
+            "enum": [
+              "table",
+              "timeline",
+              "cards"
+            ],
+            "type": "string"
+          },
           "colour": {
             "description": "true: 彩色 (log levels, HTTP statuses and value kinds coloured, error rows marked, histogram split by level); false: 黑白; omit to keep",
             "type": "boolean"
@@ -10193,6 +10437,77 @@
       },
       "mcpName": "settings_sls_display_set",
       "name": "settings_sls_display_set",
+      "tier": 3,
+      "timeoutSeconds": 20,
+      "uiCommand": "db_set_app_value"
+    },
+    {
+      "access": "read",
+      "capability": "settings.structure_report_read",
+      "description": "Vault › 结构对比 (补齐清单): the page's settings: layout (样子: volume 卷册, handoff 交接单, ledger 对账单, doc 文档), base (主站, the site every other site is compared against; null until the owner picks one), aliases (export folder → site, e.g. {\"A\": \"AP\"}) and ignored (不用补 marks {site, service, path?}: keys or whole services the owner said need not be added; read only). Pass base, aliases and ignored to config_structure_report to get the report the owner sees.",
+      "exampleArgs": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "mcpName": "settings_structure_report_get",
+      "name": "settings_structure_report_get",
+      "tier": 2,
+      "timeoutSeconds": 10,
+      "uiCommand": "db_get_app_value"
+    },
+    {
+      "access": "write",
+      "capability": "settings.structure_report_edit",
+      "description": "Change Vault › 结构对比's settings; only the fields given change, and an open page follows at once: layout (样子), base (主站, a site of the export) and aliases.set (add or change export folder → site; never removes one). 不用补 marks are the owner's own: never changed here.",
+      "exampleArgs": {
+        "layout": "ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "additionalProperties": false,
+            "description": "add or change folder→site; never removes",
+            "properties": {
+              "set": {
+                "additionalProperties": {
+                  "description": "the site this export folder is",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "description": "export folder name → site",
+                "maxProperties": 100,
+                "type": "object"
+              }
+            },
+            "type": "object"
+          },
+          "base": {
+            "description": "主站: the site every other site is compared against; omit to keep",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "layout": {
+            "description": "样子: volume (卷册), handoff (交接单), ledger (对账单) or doc (文档); omit to keep",
+            "enum": [
+              "volume",
+              "handoff",
+              "ledger",
+              "doc"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "mcpName": "settings_structure_report_set",
+      "name": "settings_structure_report_set",
       "tier": 3,
       "timeoutSeconds": 20,
       "uiCommand": "db_set_app_value"

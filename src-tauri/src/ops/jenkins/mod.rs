@@ -314,11 +314,14 @@ pub fn without_form_comma(value: &str) -> &str {
 }
 
 /// Active Choices parameters left without choices say so, and claim neither one nor several (CP UAT 2026-11-29 #23).
-fn mark_unknown_choices(params: &mut [ParamDef]) {
+/// `read`: the build page was read (page_choices); when it was not, the note says how to get the choices (11-30: an
+/// AI guessed for five minutes at a list that only page_choices fills).
+fn mark_unknown_choices(params: &mut [ParamDef], read: bool) {
     for p in params.iter_mut().filter(|p| p.control == "unknown") {
         p.multiple = None;
         p.choices_note = Some(match &p.choices_why {
             Some(why) => format!("选项未知：{}", why_zh(why)),
+            None if !read => "选项未知：没有读构建页；加 page_choices: true 再读一次就有选项和默认值".to_owned(),
             None => "选项未知".to_owned(),
         });
     }
@@ -451,7 +454,7 @@ pub async fn builds(t: &Target, job: &str, limit: Option<u32>, with_page_choices
     if with_page_choices {
         uno::read(t, job, &mut parameters, values).await;
     }
-    mark_unknown_choices(&mut parameters);
+    mark_unknown_choices(&mut parameters, with_page_choices);
     let commas: Vec<&str> = parameters.iter().filter(|p| p.kind == "DynamicReferenceParameter").map(|p| p.name.as_str()).collect();
     let raw_builds = answer.get("builds").and_then(Value::as_array).cloned().unwrap_or_default();
     let last_parameters = raw_builds.first().map(|b| parameters_of(b, &commas)).unwrap_or_default();

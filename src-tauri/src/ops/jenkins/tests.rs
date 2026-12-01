@@ -396,10 +396,14 @@ fn unread_dynamic_choices_are_unknown_not_single() {
         name: "Services".into(), kind: "ChoiceParameter".into(), description: String::new(), default: None, choices: vec![], multiple: Some(false), choices_note: None,
         choices_why: None, control: "unknown", labels: vec![], referenced: vec![], required: false, empty_text: None,
     };
-    mark_unknown_choices(std::slice::from_mut(&mut p));
+    let mut unread = p.clone();
+    mark_unknown_choices(std::slice::from_mut(&mut p), true);
     assert_eq!((p.multiple, p.choices_note.as_deref()), (None, Some("选项未知")));
+    // The build page not read at all (11-30): the note says page_choices fills the list.
+    mark_unknown_choices(std::slice::from_mut(&mut unread), false);
+    assert!(unread.choices_note.as_deref().is_some_and(|n| n.contains("page_choices: true")), "{:?}", unread.choices_note);
     let mut known = ParamDef { choices: vec!["auth".into()], multiple: Some(true), choices_note: None, control: "checklist", ..p.clone() };
-    mark_unknown_choices(std::slice::from_mut(&mut known));
+    mark_unknown_choices(std::slice::from_mut(&mut known), true);
     assert_eq!((known.multiple, known.choices_note), (Some(true), None));
 }
 

@@ -188,7 +188,7 @@ fn a_logstore_kept_in_another_region_is_read_at_that_regions_endpoint() {
     let here = at("ap-southeast-1.log.aliyuncs.com", None);
     let away = here.elsewhere(Some("us-west-1")).expect("another region");
     assert_eq!(away.url(Some("demo-project"), "/logstores/app-log").as_str(), "https://demo-project.us-west-1.log.aliyuncs.com/logstores/app-log");
-    assert_eq!(away.cache_identity() == here.cache_identity(), false, "its answers are cached apart");
+    assert!(away.cache_identity() != here.cache_identity(), "its answers are cached apart");
     assert!(here.elsewhere(Some("ap-southeast-1")).is_none(), "the connected region");
     assert!(here.elsewhere(None).is_none(), "a region not stored");
     assert!(here.elsewhere(Some("../x")).is_none(), "never a host made of a bad name");
@@ -418,7 +418,7 @@ mod insight_tests {
         let line = |level: &str, msg: &str| {
             let mut fields = serde_json::Map::new();
             fields.insert("content".into(), json!(json!({ "level": level, "context": "AuthService", "message": msg, "timestamp": "2026-11-29T10:25:01Z" }).to_string()));
-            Log { time: Some(1), source: None, topic: None, pack_id: None, pack_meta: None, tags: Default::default(), fields, index: None }
+            Log { time: Some(1), source: None, topic: None, pack_id: None, pack_meta: None, tags: Default::default(), fields, index: None, app_logs: None, app_logs_left_out: None, unpacked: None, unpacked_left_out: None }
         };
         let logs = [line("info", "Nest application successfully started"), line("error", "Redis connection refused"), line("error", "Redis connection refused"), line("warn", "token 42 expired")];
         let p = group_patterns(&logs);
@@ -426,6 +426,119 @@ mod insight_tests {
         assert_eq!(shapes, vec![("error Redis connection refused", 2), ("info Nest application successfully started", 1), ("warn token <n> expired", 1)]);
         // A line that is not a JSON object keeps the old signature.
         assert_eq!(pattern_of("{not json \"a\"}"), "{not json <str>}");
+    }
+
+    /// Owner 2026-12-01: a pm2 batch (several pino lines in one SLS log) is grouped line by line, each by its level name
+    /// and text, personal fields still hidden in each sample; an error summary keeps a batch's ERROR / FATAL lines.
+    #[test]
+    fn a_pm2_batch_is_grouped_line_by_line() {
+        static FIXTURES: &str = include_str!("../../../../src/workbench/vault/sls/fixtures/appLogs.json");
+        let shapes: Value = serde_json::from_str(FIXTURES).unwrap();
+        let log = |content: &str| {
+            let mut fields = serde_json::Map::new();
+            fields.insert("content".into(), json!(content));
+            Log { time: Some(1_796_096_612), source: None, topic: None, pack_id: None, pack_meta: None, tags: Default::default(), fields, index: None, app_logs: None, app_logs_left_out: None, unpacked: None, unpacked_left_out: None }
+        };
+        let batch = log(shapes["pm2Batch"].as_str().unwrap());
+        let p = group_patterns(&[batch]);
+        let shapes_of: Vec<(&str, u64)> = p.iter().map(|p| (p.pattern.as_str(), p.count)).collect();
+        assert_eq!(p.iter().map(|p| p.count).sum::<u64>(), 6, "{shapes_of:?}");
+        assert!(shapes_of.contains(&("35 [LoginConfigCacheManager] Cached login config data", 1)), "{shapes_of:?}");
+        assert!(shapes_of.contains(&("WARN [KafkaProducerService] producer not initialized, skipping message", 1)), "{shapes_of:?}");
+        // Each pattern takes its line's own time (ms in the line, seconds here).
+        assert!(p.iter().all(|p| p.first == Some(1_796_096_611)), "{:?}", p.iter().map(|p| p.first).collect::<Vec<_>>());
+        // The samples are each line, with player ids hidden as before.
+        let samples: String = p.iter().map(|p| p.sample.as_str()).collect::<Vec<_>>().join("\n");
+        assert!(!samples.contains("10000001"), "{samples}");
+        assert!(p.iter().all(|p| !p.sample.contains("\"message\":\"{")), "a sample is one line, not the batch");
+
+        let errors = log(&shapes["pm2Batch"].as_str().unwrap().replacen("{\\\"level\\\":40,", "{\\\"level\\\":50,", 1));
+        let (only_bad, counted) = grouped(&[errors], true);
+        assert_eq!(only_bad.iter().map(|p| p.pattern.as_str()).collect::<Vec<_>>(), ["ERROR [KafkaProducerService] producer not initialized, skipping message"]);
+        assert_eq!(counted, (1, 1));
+        // Without an ERROR line an error summary keeps the whole batch, line by line.
+        assert_eq!(grouped(&[log(shapes["pm2Batch"].as_str().unwrap())], true).0.iter().map(|p| p.count).sum::<u64>(), 6);
+        assert_eq!(batches_json((0, 0)), None);
+    }
+
+    fn content_log(content: &str) -> Log {
+        let mut fields = serde_json::Map::new();
+        fields.insert("content".into(), json!(content));
+        Log { time: Some(1_796_096_612), source: None, topic: None, pack_id: None, pack_meta: None, tags: Default::default(), fields, index: None, app_logs: None, app_logs_left_out: None, unpacked: None, unpacked_left_out: None }
+    }
+
+    fn loose_case(id: &str) -> String {
+        static LOOSE: &str = include_str!("../../../../src/workbench/vault/sls/fixtures/looseLogs.json");
+        let cases: Value = serde_json::from_str(LOOSE).unwrap();
+        cases["cases"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap()["text"].as_str().unwrap().to_owned()
+    }
+
+    /// Owner 2026-12-01: a msg Node's util.inspect printed is grouped by its own message: "Unknown error" and "Kafka
+    /// timeout" were one pattern (the object's shape), in a single log, behind a pm2 label and in a pm2 batch.
+    #[test]
+    fn a_msg_node_printed_is_grouped_by_its_message() {
+        static FIXTURES: &str = include_str!("../../../../src/workbench/vault/sls/fixtures/appLogs.json");
+        let shapes: Value = serde_json::from_str(FIXTURES).unwrap();
+        let owner = loose_case("ownerSingleLog");
+        let kafka = owner.replace("Unknown error", "Kafka timeout");
+        let labelled = format!("15:01:02 3|consumption-app  | {owner}");
+        let logs = [content_log(&owner), content_log(&kafka), content_log(&labelled), content_log(shapes["pm2BatchInspectMsg"].as_str().unwrap())];
+        let p = group_patterns(&logs);
+        let keys: Vec<(&str, u64)> = p.iter().map(|p| (p.pattern.as_str(), p.count)).collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("<n> Kafka timeout", 1),
+                ("<n> Unknown error", 1),
+                ("<n>:<n>:<n> <n>|consumption-app | Unknown error", 1),
+                ("ERROR Unknown error", 1),
+                ("INFO [Cache] miss", 1),
+            ],
+            "{keys:?}"
+        );
+    }
+
+    /// Owner 2026-12-01: when many sampled logs are util.inspect output cut short, patterns and error summaries say
+    /// JSON logging would keep whole objects: 5 of 20 is enough, 4 of 20 is not.
+    #[test]
+    fn advice_on_logs_node_cut_short_needs_five_and_a_fifth() {
+        let heavy = json!({ "level": 50, "msg": loose_case("truncatedHeavy") }).to_string();
+        let sample = |cut: usize| (0..20).map(|i| content_log(if i < cut { &heavy } else { "plain line" })).collect::<Vec<_>>();
+        let advice = cut_advice(&sample(5)).expect("advice");
+        assert!(advice["en"].as_str().unwrap().starts_with("5 of 20 sampled logs are Node util.inspect output cut short"), "{advice}");
+        assert!(advice["zh"].as_str().unwrap().contains("20 条里有 5 条"), "{advice}");
+        assert_eq!(cut_advice(&sample(4)), None);
+        // Five, but not a fifth of the sample.
+        assert_eq!(cut_advice(&(0..30).map(|i| content_log(if i < 5 { &heavy } else { "plain line" })).collect::<Vec<_>>()), None);
+        // Bare inspect text and a pm2 batch line count the same way.
+        let bare: Vec<Log> = (0..5).map(|_| content_log(&loose_case("truncatedHeavy"))).collect();
+        assert!(cut_advice(&bare).is_some());
+    }
+
+    /// A page of 100 logs (half the owner's single log, a quarter a long list, a quarter JS source) is read for an AI
+    /// (unpacked and grouped) in 20 ms at most, release build; a debug build only reports it.
+    #[test]
+    fn a_page_of_100_logs_is_unpacked_and_grouped_quickly() {
+        let (owner, list, source) = (loose_case("ownerSingleLog"), json!({ "msg": loose_case("array-150/inspect") }).to_string(), loose_case("neg/js-source"));
+        let logs: Vec<Log> = (0..100).map(|i| content_log(if i < 50 { &owner } else if i < 75 { &list } else { &source })).collect();
+        let runs: Vec<f64> = (0..20)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                for log in &logs {
+                    std::hint::black_box(applog::unpacked_json(&log.fields));
+                }
+                std::hint::black_box(grouped(&logs, false));
+                std::hint::black_box(cut_advice(&logs));
+                started.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        let mut sorted = runs.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        eprintln!("100 logs unpacked + grouped: median {median:.2} ms");
+        if !cfg!(debug_assertions) {
+            assert!(median < 20.0, "{median} ms");
+        }
     }
 
     /// CP UAT 2026-11-29 #40: sls_compare samples showed player identifiers and client IPs in plain text.
@@ -678,6 +791,37 @@ mod insight_tests {
         }
         assert_eq!(find(&t, &at("traced"), "ok", &[], Some(101)).await.unwrap_err().code, "INVALID_ARGS");
         assert_eq!(mock.requests().len(), before);
+    }
+
+    /// CP UAT 2026-12-01: the request id was logged under reqid, which the logstore does not index; its indexed trace_id
+    /// found nothing. With full text on, sls_find searches the quoted id there in the same window and says so. The
+    /// index is read once for several finds (the AI bridge's cache); fields the caller names get no fallback.
+    #[tokio::test]
+    async fn sls_find_falls_back_to_full_text_when_the_id_fields_find_nothing() {
+        fn gateway(req: &Req) -> Resp {
+            match req.path.split('?').next().unwrap_or("") {
+                "/logstores/gateway/index" => Resp::json(200, json!({ "line": {}, "keys": { "trace_id": { "type": "text" }, "level": { "type": "text" } } })),
+                "/logstores/notext/index" => Resp::json(200, json!({ "keys": { "trace_id": { "type": "text" } } })),
+                _ if q(req, "query").starts_with("\"req-77\"") => Resp::json(200, json!([{ "__time__": "1700000100", "__tag__:__pack_id__": "P-7", "__pack_meta__": "0|M|1|1", "reqid": "req-77", "trace_id": "tr-1" }])).with("x-log-progress", "Complete"),
+                _ => Resp::json(200, json!([])).with("x-log-progress", "Complete"),
+            }
+        }
+        let mock = serve(gateway).await;
+        let t = Target::at(&mock.url, None, None);
+        let out = find(&t, &at("gateway"), "req-77", &[], Some(5)).await.unwrap();
+        assert_eq!((out["fallback"].clone(), out["full_text"].clone(), out["query"].clone()), (json!("full_text"), json!(true), json!("\"req-77\"")), "{out}");
+        assert_eq!((out["field_query"].clone(), out["searched_fields"].clone()), (json!("trace_id: \"req-77\""), json!(["trace_id"])));
+        assert_eq!(out["logs"][0]["packId"], json!("P-7"));
+        let searched: Vec<String> = mock.requests().iter().filter(|r| q(r, "type") == "log").map(|r| q(r, "query")).collect();
+        assert_eq!(searched, ["trace_id: \"req-77\" | with_pack_meta", "\"req-77\" | with_pack_meta"], "the fields first, then full text, same window");
+        // A second id: the index is not read again.
+        find(&t, &at("gateway"), "req-78", &[], Some(5)).await.unwrap();
+        assert_eq!(mock.requests().iter().filter(|r| r.path.contains("/gateway/index")).count(), 1, "index read once");
+        // Fields named by the caller: searched as named, no fallback. No full-text index: none possible.
+        let named = find(&t, &at("gateway"), "req-77", &["level".into()], None).await.unwrap();
+        assert!(named.get("fallback").is_none() && named["logs"].as_array().unwrap().is_empty(), "{named}");
+        let bare = find(&t, &at("notext"), "req-77", &[], None).await.unwrap();
+        assert!(bare.get("fallback").is_none() && bare["full_text"] == json!(false), "{bare}");
     }
 
     #[test]

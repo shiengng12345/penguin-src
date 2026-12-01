@@ -708,12 +708,12 @@ fn sls_display_reads_what_the_log_page_keeps_and_changes_go_through_the_window()
         let shown = presenter(true);
         runtime().block_on(async {
             // Nothing kept yet: the log page's own defaults.
-            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": true, "timeFormat": "short", "json": "object", "colour": true, "hiddenTags": [] }));
+            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": true, "timeFormat": "short", "json": "object", "colour": true, "appLogs": "table", "hiddenTags": [] }));
             // Only the display part of the log page's store; a field kept with a value the page does not know reads as its default.
-            put("penguin.ops.local.v1", json!({ "system": "sls", "favourites": ["job"], "sls": { "history": ["*"], "display": { "wrap": false, "timeFormat": "iso", "hiddenTags": ["source", "__hostname__"], "json": "raw", "colour": false } } }));
-            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": false, "timeFormat": "iso", "json": "raw", "colour": false, "hiddenTags": ["source", "__hostname__"] }));
+            put("penguin.ops.local.v1", json!({ "system": "sls", "favourites": ["job"], "sls": { "history": ["*"], "display": { "wrap": false, "timeFormat": "iso", "hiddenTags": ["source", "__hostname__"], "json": "raw", "colour": false, "appLogs": "cards" } } }));
+            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": false, "timeFormat": "iso", "json": "raw", "colour": false, "appLogs": "cards", "hiddenTags": ["source", "__hostname__"] }));
             put("penguin.ops.local.v1", json!({ "sls": { "display": { "wrap": "yes", "timeFormat": "long", "colour": "no", "hiddenTags": [1, "topic"] } } }));
-            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": true, "timeFormat": "short", "json": "object", "colour": true, "hiddenTags": ["topic"] }));
+            assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await), json!({ "wrap": true, "timeFormat": "short", "json": "object", "colour": true, "appLogs": "table", "hiddenTags": ["topic"] }));
             put("penguin.ops.local.v1", json!("not json {"));
             assert_eq!(ok("settings_sls_display_get", call("settings_sls_display_get", json!({})).await)["timeFormat"], "short");
 
@@ -726,6 +726,7 @@ fn sls_display_reads_what_the_log_page_keeps_and_changes_go_through_the_window()
             assert_eq!(code(call("settings_sls_display_set", json!({ "wrap": "no" })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_sls_display_set", json!({ "hiddenTags": [""] })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_sls_display_set", json!({ "colour": "red" })).await), "INVALID_ARGS");
+            assert_eq!(code(call("settings_sls_display_set", json!({ "appLogs": "grid" })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_sls_display_set", json!({})).await), "INVALID_ARGS");
             assert!(shown.shown.lock().unwrap().is_empty());
             assert!(seen.lock().unwrap().is_empty());
@@ -760,6 +761,62 @@ fn sls_display_reads_what_the_log_page_keeps_and_changes_go_through_the_window()
             window(Err("timeFormat is short, full or iso"));
             let error = call("settings_sls_display_set", json!({ "wrap": false })).await.unwrap_err();
             assert!(error.message_en.contains("short, full or iso"), "{error:?}");
+        });
+    });
+}
+
+#[test]
+fn structure_report_reads_what_the_page_keeps_and_changes_go_through_the_window() {
+    isolated("structure_report_reads_what_the_page_keeps_and_changes_go_through_the_window", || {
+        setup();
+        let shown = presenter(true);
+        runtime().block_on(async {
+            // Nothing kept: no base, no aliases, no marks (nothing preset), the 卷册 layout.
+            let get = || call("settings_structure_report_get", json!({}));
+            assert_eq!(ok("get", get().await), json!({ "layout": "volume", "base": null, "aliases": {}, "ignored": [] }));
+            // Only the page's part of the Ops store.
+            put("penguin.ops.local.v1", json!({ "sls": { "display": { "wrap": false } }, "structure": { "layout": "ledger", "base": "SITE_B", "aliases": { "F1": "SITE_A" }, "ignored": [{ "site": "SITE_A", "service": "orders" }, { "site": "SITE_A", "service": "billing", "path": ["ALPHA_URL"] }] } }));
+            assert_eq!(ok("get", get().await), json!({ "layout": "ledger", "base": "SITE_B", "aliases": { "F1": "SITE_A" }, "ignored": [{ "site": "SITE_A", "service": "orders" }, { "site": "SITE_A", "service": "billing", "path": ["ALPHA_URL"] }] }));
+            // A value the page does not know reads as its default; a malformed mark or alias is dropped.
+            put("penguin.ops.local.v1", json!({ "structure": { "layout": "grid", "base": "", "aliases": { "F1": 3, "F2": "SITE_A" }, "ignored": [{ "service": "" }, { "site": 1, "service": "x" }, { "service": "y", "path": "A" }, { "service": "orders", "extra": 1 }] } }));
+            assert_eq!(ok("get", get().await), json!({ "layout": "volume", "base": null, "aliases": { "F2": "SITE_A" }, "ignored": [{ "service": "orders" }] }));
+            put("penguin.ops.local.v1", json!("not json {"));
+            assert_eq!(ok("get", get().await)["layout"], "volume");
+
+            // Refused before the owner is asked or the window is reached: a bad layout, nothing, a mark (the AI never
+            // changes 不用补), removing an alias (the AI never deletes), a path in an alias.
+            let seen = window(Ok(()));
+            let set = |args: Value| call("settings_structure_report_set", args);
+            let bad = set(json!({ "layout": "grid" })).await.unwrap_err();
+            assert_eq!(bad.code, "INVALID_ARGS");
+            assert_eq!(code(set(json!({})).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "ignored": [{ "service": "orders" }] })).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "aliases": { "remove": ["F1"] } })).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "aliases": { "set": {} } })).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "aliases": { "set": { "a/b": "SITE_A" } } })).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "aliases": { "set": { "F3": "..\\x" } } })).await), "INVALID_ARGS");
+            assert_eq!(code(set(json!({ "base": "" })).await), "INVALID_ARGS");
+            assert!(shown.shown.lock().unwrap().is_empty());
+            assert!(seen.lock().unwrap().is_empty());
+
+            // A change: the owner sees the aliases merged over the kept ones, then the window applies just what was asked.
+            put("penguin.ops.local.v1", json!({ "structure": { "base": "SITE_B", "aliases": { "F1": "SITE_A" } } }));
+            ok("set", set(json!({ "layout": "doc", "aliases": { "set": { "F2": "SITE_C" } } })).await);
+            let request = seen.lock().unwrap()[0].clone();
+            assert_eq!(request["op"], "structure_report");
+            assert_eq!(request["args"], json!({ "layout": "doc", "aliases": { "set": { "F2": "SITE_C" } } }));
+            let dialog = shown.shown.lock().unwrap()[0].clone();
+            assert_eq!(dialog.capability, "settings.structure_report_edit");
+            let (before, after) = dialog.summary.diff.expect("the change shows its diff");
+            let after: Value = serde_json::from_str(&after).unwrap();
+            assert!(before.contains("\"volume\""), "{before}");
+            assert_eq!(after["aliases"], json!({ "F1": "SITE_A", "F2": "SITE_C" }));
+            assert_eq!((after["layout"].clone(), after["base"].clone()), (json!("doc"), json!("SITE_B")));
+
+            // The window's own refusal comes back as it said it.
+            window(Err("layout is volume, handoff, ledger or doc"));
+            let error = set(json!({ "base": "SITE_A" })).await.unwrap_err();
+            assert!(error.message_en.contains("volume, handoff, ledger or doc"), "{error:?}");
         });
     });
 }

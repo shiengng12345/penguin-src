@@ -1,6 +1,7 @@
 //! Settings for the AI, one permission row per group: appearance and language, requests and history, a site ×
 //! environment's Client variables (request signing identities included), the Broker's connection defaults, how the
-//! log viewer (日志) shows logs, and prevent sleep (防止休眠: switched by the same Rust function as the menu and the
+//! log viewer (日志) shows logs, the 结构对比 page (Vault › 结构对比: layout, base site, site aliases; its 不用补 marks are
+//! read only), and prevent sleep (防止休眠: switched by the same Rust function as the menu and the
 //! shortcut, `runtime::commands::switch`; the AI never changes the shortcut).
 //! Read: allow. Change: ask. Never: AI permissions, the SASE gate, the confirm dialog, or a credential, except a
 //! request signing key, which has its own rows (`settings_signing_set`, `vault_copy_to_keychain`) and is write-only.
@@ -31,6 +32,8 @@ pub(crate) const BROKER_DEFAULTS_READ: Capability = crate::capability!(settings,
 pub(crate) const BROKER_DEFAULTS_EDIT: Capability = crate::capability!(settings, broker_defaults_edit, Ask);
 pub(crate) const SLS_DISPLAY_READ: Capability = crate::capability!(settings, sls_display_read, Allow);
 pub(crate) const SLS_DISPLAY_EDIT: Capability = crate::capability!(settings, sls_display_edit, Ask);
+pub(crate) const STRUCTURE_READ: Capability = crate::capability!(settings, structure_report_read, Allow);
+pub(crate) const STRUCTURE_EDIT: Capability = crate::capability!(settings, structure_report_edit, Ask);
 pub(crate) const PREVENT_SLEEP_READ: Capability = crate::capability!(settings, prevent_sleep_read, Allow);
 pub(crate) const PREVENT_SLEEP_EDIT: Capability = crate::capability!(settings, prevent_sleep_edit, Ask);
 
@@ -43,7 +46,7 @@ const CLIENT_HISTORY_KEY: &str = "penguin-max-history";
 const REST_HISTORY_KEY: &str = "penguin-rest-history-max";
 const HEADERS_KEY: &str = "penguin-default-headers";
 const BROKER_DEFAULTS_KEY: &str = "penguin.broker.connectionDefaults";
-/// The Ops pages' own store (src/workbench/vault/opsLocal.ts); only its `sls.display` is read here.
+/// The Ops pages' own store (src/workbench/vault/opsLocal.ts); only its `sls.display` and `structure` are read here.
 const OPS_LOCAL_KEY: &str = "penguin.ops.local.v1";
 /// The prevent-sleep shortcut Settings › 键盘快捷键 keeps (src/workbench/shell/preventSleep.ts): none kept is the
 /// default, "" is cleared.
@@ -54,7 +57,11 @@ const HISTORY_SIZES: [u64; 4] = [100, 200, 500, 1000];
 const HEADER_PROTOCOLS: [&str; 3] = ["grpc-web", "grpc", "sdk"];
 const TIME_FORMATS: [&str; 3] = ["short", "full", "iso"];
 const JSON_VIEWS: [&str; 2] = ["object", "raw"];
+const APP_LOG_VIEWS: [&str; 3] = ["table", "timeline", "cards"];
 const MAX_HIDDEN_TAGS: usize = 200;
+/// 结构对比's 样子: 卷册 / 交接单 / 对账单 / 文档.
+const STRUCTURE_LOOKS: [&str; 4] = ["volume", "handoff", "ledger", "doc"];
+const MAX_ALIASES: usize = 100;
 /// The value a Client environment keeps for a signing key held in the keychain (src/workbench/client/requestSigning.ts).
 const SIGNING_KEY_SET: &str = "(set: in Penguin on this machine)";
 const CODE: &str = "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$";
@@ -110,7 +117,37 @@ fn sls_display() -> Result<Value, String> {
     let kept = stored(OPS_LOCAL_KEY)?.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).map(|v| v["sls"]["display"].clone()).unwrap_or_default();
     let one_of = |name: &str, options: &[&str]| kept[name].as_str().filter(|v| options.contains(v)).unwrap_or(options[0]).to_owned();
     let hidden: Vec<&str> = kept["hiddenTags"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    Ok(json!({ "wrap": kept["wrap"].as_bool().unwrap_or(true), "timeFormat": one_of("timeFormat", &TIME_FORMATS), "json": one_of("json", &JSON_VIEWS), "colour": kept["colour"].as_bool().unwrap_or(true), "hiddenTags": hidden }))
+    Ok(json!({ "wrap": kept["wrap"].as_bool().unwrap_or(true), "timeFormat": one_of("timeFormat", &TIME_FORMATS), "json": one_of("json", &JSON_VIEWS), "colour": kept["colour"].as_bool().unwrap_or(true), "appLogs": one_of("appLogs", &APP_LOG_VIEWS), "hiddenTags": hidden }))
+}
+
+/// The 结构对比 page's settings as it reads them (opsLocal.ts `structureSettings`): each field kept, or its default
+/// (no base, no aliases, no marks: nothing is preset).
+fn structure_report() -> Result<Value, String> {
+    let kept = stored(OPS_LOCAL_KEY)?.and_then(|raw| serde_json::from_str::<Value>(&raw).ok()).map(|v| v["structure"].clone()).unwrap_or_default();
+    let layout = kept["layout"].as_str().filter(|v| STRUCTURE_LOOKS.contains(v)).unwrap_or(STRUCTURE_LOOKS[0]);
+    let base = kept["base"].as_str().filter(|b| !b.is_empty());
+    let aliases: Map<String, Value> = kept["aliases"].as_object().into_iter().flatten().filter(|(_, site)| site.is_string()).map(|(k, v)| (k.clone(), v.clone())).collect();
+    let name = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    let ignored: Vec<Value> = kept["ignored"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            name(&m["service"])
+                && (m.get("site").is_none_or(name))
+                && m.get("path").is_none_or(|p| p.as_array().is_some_and(|keys| keys.iter().all(name)))
+        })
+        .map(|m| {
+            let mut out = json!({ "service": m["service"] });
+            for field in ["site", "path"] {
+                if let Some(v) = m.get(field) {
+                    out[field] = v.clone();
+                }
+            }
+            out
+        })
+        .collect();
+    Ok(json!({ "layout": layout, "base": base, "aliases": aliases, "ignored": ignored }))
 }
 
 fn pulsar_name(value: &Value) -> bool {
@@ -391,6 +428,41 @@ async fn set_sls_display(mut args: Value) -> Result<Value, BridgeError> {
         args["hiddenTagsWas"] = was;
     }
     apply("sls_display", args).await
+}
+
+async fn set_structure_report(args: Value) -> Result<Value, BridgeError> {
+    // layout and base are checked by the schema; the window checks them again (opsLocal.ts `writeStructureSettings`).
+    some_change(&args)?;
+    if let Some(change) = args.get("aliases") {
+        let set = change["set"].as_object().filter(|m| !m.is_empty()).ok_or_else(|| BridgeError::invalid("aliases: set at least one folder → site"))?;
+        if set.len() > MAX_ALIASES {
+            return Err(BridgeError::invalid(format!("aliases: at most {MAX_ALIASES} at a time")));
+        }
+        for (folder, site) in set {
+            for name in [folder.as_str(), site.as_str().unwrap_or_default()] {
+                if !(1..=200).contains(&name.chars().count()) || name.contains(['/', '\\']) || name.starts_with('.') {
+                    return Err(BridgeError::invalid(format!("aliases: {name:?} is not a folder or site name (1-200 characters, no / or \\, not starting with .)")));
+                }
+            }
+        }
+    }
+    let diff = diff_of(&STRUCTURE_EDIT, structure_report, &args).map(|(before, _)| {
+        // Aliases are merged over the kept ones (never removed), so the owner sees the whole list after the change.
+        let mut next: Value = serde_json::from_str(&before).unwrap_or_default();
+        for (key, value) in args.as_object().into_iter().flatten() {
+            match key.as_str() {
+                "aliases" => {
+                    for (folder, site) in value["set"].as_object().into_iter().flatten() {
+                        next["aliases"][folder] = site.clone();
+                    }
+                }
+                _ => next[key] = value.clone(),
+            }
+        }
+        (before, serde_json::to_string_pretty(&next).unwrap_or_default())
+    });
+    authorize(&STRUCTURE_EDIT, None, None, confirm("修改结构对比设置", "Vault › 结构对比".into(), "change the 结构对比 page's layout / base site / site aliases", &args, diff)).await?;
+    apply("structure_report", args).await
 }
 
 /// A signing identity's service name: what the receiver's Vault calls it (`client_signing::valid_service`).
@@ -791,7 +863,7 @@ pub(crate) fn register() {
         name: "settings_sls_display_get",
         cap: SLS_DISPLAY_READ,
         ui: "db_get_app_value",
-        description: "日志 › 显示设置: how the log viewer shows logs: wrap (long lines wrap), timeFormat (short: 11月26日 00:30:01, full: 2026-11-26 00:30:01, iso: ISO 8601), json (a JSON value first shown as object or raw text), colour (true: 彩色, levels / HTTP statuses / value kinds coloured, error rows marked red, the histogram split by level; false: 黑白) and hiddenTags (the tags not shown above each log).",
+        description: "日志 › 显示设置: how the log viewer shows logs: wrap (long lines wrap), timeFormat (short: 11月26日 00:30:01, full: 2026-11-26 00:30:01, iso: ISO 8601), json (a JSON value first shown as object or raw text), colour (true: 彩色, levels / HTTP statuses / value kinds coloured, error rows marked red, the histogram split by level; false: 黑白), appLogs (several application logs in one SLS log, e.g. pm2 JSON mode: table, timeline or cards) and hiddenTags (the tags not shown above each log).",
         schema: empty,
         example: || json!({}),
         seconds: 10,
@@ -810,6 +882,7 @@ pub(crate) fn register() {
                     "timeFormat": { "type": "string", "enum": TIME_FORMATS, "description": "Log time: short (11月26日 00:30:01), full (2026-11-26 00:30:01) or iso (ISO 8601); omit to keep" },
                     "json": { "type": "string", "enum": JSON_VIEWS, "description": "How a value holding JSON is first shown: object (a tree) or raw (its text); omit to keep" },
                     "colour": { "type": "boolean", "description": "true: 彩色 (log levels, HTTP statuses and value kinds coloured, error rows marked, histogram split by level); false: 黑白; omit to keep" },
+                    "appLogs": { "type": "string", "enum": APP_LOG_VIEWS, "description": "How several application logs in one SLS log are shown: table (one line each), timeline or cards; omit to keep" },
                     "hiddenTags": {
                         "type": "array",
                         "maxItems": MAX_HIDDEN_TAGS,
@@ -822,6 +895,41 @@ pub(crate) fn register() {
         example: || json!({ "timeFormat": "full" }),
         seconds: 20,
         run: |a| Box::pin(set_sls_display(a)),
+    });
+    add(Spec {
+        name: "settings_structure_report_get",
+        cap: STRUCTURE_READ,
+        ui: "db_get_app_value",
+        description: "Vault › 结构对比 (补齐清单): the page's settings: layout (样子: volume 卷册, handoff 交接单, ledger 对账单, doc 文档), base (主站, the site every other site is compared against; null until the owner picks one), aliases (export folder → site, e.g. {\"A\": \"AP\"}) and ignored (不用补 marks {site, service, path?}: keys or whole services the owner said need not be added; read only). Pass base, aliases and ignored to config_structure_report to get the report the owner sees.",
+        schema: empty,
+        example: || json!({}),
+        seconds: 10,
+        run: |_| Box::pin(read(&STRUCTURE_READ, "读取结构对比设置", structure_report)),
+    });
+    add(Spec {
+        name: "settings_structure_report_set",
+        cap: STRUCTURE_EDIT,
+        ui: "db_set_app_value",
+        description: "Change Vault › 结构对比's settings; only the fields given change, and an open page follows at once: layout (样子), base (主站, a site of the export) and aliases.set (add or change export folder → site; never removes one). 不用补 marks are the owner's own: never changed here.",
+        schema: || {
+            let name = |d: &str| json!({ "type": "string", "minLength": 1, "maxLength": 200, "description": d });
+            object(
+                &[],
+                json!({
+                    "layout": { "type": "string", "enum": STRUCTURE_LOOKS, "description": "样子: volume (卷册), handoff (交接单), ledger (对账单) or doc (文档); omit to keep" },
+                    "base": name("主站: the site every other site is compared against; omit to keep"),
+                    "aliases": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": { "set": { "type": "object", "maxProperties": MAX_ALIASES, "additionalProperties": name("the site this export folder is"), "description": "export folder name → site" } },
+                        "description": "add or change folder→site; never removes",
+                    },
+                }),
+            )
+        },
+        example: || json!({ "layout": "ledger" }),
+        seconds: 20,
+        run: |a| Box::pin(set_structure_report(a)),
     });
     add(Spec {
         name: "prevent_sleep_get",

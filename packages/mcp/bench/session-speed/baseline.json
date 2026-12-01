@@ -1,0 +1,832 @@
+{
+  "measuredOn": "2026-12-01",
+  "node": "v24.19.0",
+  "iterations": 200,
+  "surface": {
+    "tools": 187,
+    "toolsListBytes": 286140,
+    "instructionsBytes": 246,
+    "namesBytes": 3250,
+    "descriptionsBytes": 78344,
+    "schemasBytes": 182114,
+    "annotationsBytes": 11364,
+    "footerTools": 167,
+    "footerBytes": 16593,
+    "reasonTools": 168,
+    "reasonBytes": 31025,
+    "legacyLogTools": 7,
+    "legacyLogBytes": 6150,
+    "largest": [
+      {
+        "name": "penguin_open",
+        "bytes": 6682
+      },
+      {
+        "name": "broker_save_connection",
+        "bytes": 5091
+      },
+      {
+        "name": "bot_send",
+        "bytes": 4575
+      },
+      {
+        "name": "call_method",
+        "bytes": 4470
+      },
+      {
+        "name": "sls_find",
+        "bytes": 4464
+      }
+    ],
+    "initializeMs": 114.3,
+    "toolsListMs": 5.1
+  },
+  "connection": {
+    "perCallConnect": {
+      "n": 200,
+      "p50": 0.1,
+      "p95": 0.37,
+      "max": 0.71
+    },
+    "heldConnection": {
+      "n": 200,
+      "p50": 0.01,
+      "p95": 0.01,
+      "max": 0.28
+    },
+    "handshakeOverheadP50Ms": 0.09
+  },
+  "latency": {
+    "mcp_health": {
+      "n": 200,
+      "p50": 0.33,
+      "p95": 0.61,
+      "max": 1.97,
+      "bridgeCallsPerToolCall": 0
+    },
+    "list_packages": {
+      "n": 200,
+      "p50": 0.29,
+      "p95": 0.42,
+      "max": 1,
+      "bridgeCallsPerToolCall": 0
+    },
+    "search_methods": {
+      "n": 200,
+      "p50": 0.34,
+      "p95": 0.78,
+      "max": 1.2,
+      "bridgeCallsPerToolCall": 0
+    },
+    "sites_list": {
+      "n": 200,
+      "p50": 0.28,
+      "p95": 0.55,
+      "max": 1.19,
+      "bridgeCallsPerToolCall": 1
+    },
+    "list_environments": {
+      "n": 200,
+      "p50": 0.25,
+      "p95": 0.48,
+      "max": 2.32,
+      "bridgeCallsPerToolCall": 1
+    },
+    "ai_permissions_read": {
+      "n": 200,
+      "p50": 0.22,
+      "p95": 0.41,
+      "max": 1.65,
+      "bridgeCallsPerToolCall": 1
+    },
+    "sls_find": {
+      "n": 200,
+      "p50": 0.32,
+      "p95": 0.99,
+      "max": 1.5,
+      "bridgeCallsPerToolCall": 1
+    },
+    "argocd_app": {
+      "n": 200,
+      "p50": 0.29,
+      "p95": 0.71,
+      "max": 2.09,
+      "bridgeCallsPerToolCall": 1
+    },
+    "jenkins_builds": {
+      "n": 200,
+      "p50": 0.4,
+      "p95": 1.58,
+      "max": 2.53,
+      "bridgeCallsPerToolCall": 1
+    },
+    "call_method": {
+      "n": 200,
+      "p50": 0.89,
+      "p95": 1.89,
+      "max": 4.93,
+      "bridgeCallsPerToolCall": 3
+    }
+  },
+  "scenarios": [
+    {
+      "id": "today-job",
+      "title": "调 CP UAT 一个接口 → 在 Penguin 打开它的 SLS 日志（今天这次）",
+      "works": true,
+      "callsToday": 4,
+      "naiveCalls": 4,
+      "deadEnds": 0,
+      "selfCorrecting": 1,
+      "resultBytes": 9711,
+      "textBytes": 4719,
+      "ms": 1.6,
+      "bridgeCalls": 6,
+      "waitS": 45,
+      "naiveSteps": [
+        {
+          "tool": "call_method",
+          "expect": "selfCorrecting",
+          "ms": 0.92,
+          "resultBytes": 3493,
+          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数"
+        },
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.66,
+          "resultBytes": 2222,
+          "note": "照 retry 重发；回答写明用了哪条 UAT（picked）和另一条的 id"
+        },
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.43,
+          "resultBytes": 3738,
+          "note": "id 只在 reqid：字段查空后自动全文找到，顶层给链接"
+        },
+        {
+          "tool": "penguin_open",
+          "expect": "ok",
+          "ms": 0.27,
+          "resultBytes": 258
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "call_method",
+          "expect": "selfCorrecting",
+          "ms": 0.48,
+          "resultBytes": 3493,
+          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数"
+        },
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.61,
+          "resultBytes": 2222,
+          "note": "照 retry 重发；回答写明用了哪条 UAT（picked）和另一条的 id"
+        },
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.27,
+          "resultBytes": 3738,
+          "note": "id 只在 reqid：字段查空后自动全文找到，顶层给链接"
+        },
+        {
+          "tool": "penguin_open",
+          "expect": "ok",
+          "ms": 0.24,
+          "resultBytes": 258
+        }
+      ]
+    },
+    {
+      "id": "env-same-site",
+      "title": "同站同名两条环境（一条带 x-env-tag）",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 1771,
+      "textBytes": 793,
+      "ms": 0.25,
+      "bridgeCalls": 1,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "resolve_environment",
+          "expect": "ok",
+          "ms": 0.27,
+          "resultBytes": 1771,
+          "note": "规则 A：用不带 x-env-tag 的那条，picked 写明原因和另一条的 id"
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "resolve_environment",
+          "expect": "ok",
+          "ms": 0.25,
+          "resultBytes": 1771,
+          "note": "规则 A：用不带 x-env-tag 的那条，picked 写明原因和另一条的 id"
+        }
+      ]
+    },
+    {
+      "id": "method-two-services",
+      "title": "同名方法分属两个服务",
+      "works": true,
+      "callsToday": 2,
+      "naiveCalls": 2,
+      "deadEnds": 0,
+      "selfCorrecting": 1,
+      "resultBytes": 4458,
+      "textBytes": 2262,
+      "ms": 0.96,
+      "bridgeCalls": 4,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "call_method",
+          "expect": "selfCorrecting",
+          "ms": 0.51,
+          "resultBytes": 3397,
+          "note": "AMBIGUOUS_METHOD + candidates"
+        },
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.55,
+          "resultBytes": 1061
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "call_method",
+          "expect": "selfCorrecting",
+          "ms": 0.44,
+          "resultBytes": 3397,
+          "note": "AMBIGUOUS_METHOD + candidates"
+        },
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.51,
+          "resultBytes": 1061
+        }
+      ]
+    },
+    {
+      "id": "reqid-fulltext",
+      "title": "请求 id 只在 reqid 字段：字段查空，全文能找到",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 3738,
+      "textBytes": 1734,
+      "ms": 0.23,
+      "bridgeCalls": 1,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.28,
+          "resultBytes": 3738,
+          "note": "trace_id 字段查空后自动全文找到（fallback: full_text）"
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.23,
+          "resultBytes": 3738,
+          "note": "trace_id 字段查空后自动全文找到（fallback: full_text）"
+        }
+      ]
+    },
+    {
+      "id": "late-log",
+      "title": "日志延迟入库（45 秒后才查得到）",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 2174,
+      "textBytes": 990,
+      "ms": 0.27,
+      "bridgeCalls": 1,
+      "waitS": 60,
+      "naiveSteps": [
+        {
+          "tool": "sls_find",
+          "expect": "deadEnd",
+          "ms": 0.25,
+          "resultBytes": 1744,
+          "note": "5 秒后查：none，没有可打开的查询链接"
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.27,
+          "resultBytes": 2174,
+          "note": "等 60 秒再查"
+        }
+      ]
+    },
+    {
+      "id": "call-then-trace",
+      "title": "环境唯一时：调接口 → 找日志 → 在 Penguin 打开",
+      "works": true,
+      "callsToday": 3,
+      "naiveCalls": 3,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 3507,
+      "textBytes": 1543,
+      "ms": 1.12,
+      "bridgeCalls": 5,
+      "waitS": 5,
+      "naiveSteps": [
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.57,
+          "resultBytes": 1061,
+          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR"
+        },
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.23,
+          "resultBytes": 2188
+        },
+        {
+          "tool": "penguin_open",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 258
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "call_method",
+          "expect": "ok",
+          "ms": 0.68,
+          "resultBytes": 1061,
+          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR"
+        },
+        {
+          "tool": "sls_find",
+          "expect": "ok",
+          "ms": 0.23,
+          "resultBytes": 2188
+        },
+        {
+          "tool": "penguin_open",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 258
+        }
+      ]
+    },
+    {
+      "id": "jenkins-page-choices",
+      "title": "Jenkins：要看部署任务能选哪些服务（Active Choices 要 page_choices）",
+      "works": true,
+      "callsToday": 2,
+      "naiveCalls": 3,
+      "deadEnds": 0,
+      "selfCorrecting": 1,
+      "resultBytes": 2047,
+      "textBytes": 841,
+      "ms": 0.39,
+      "bridgeCalls": 2,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "jenkins_list_jobs",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 633
+        },
+        {
+          "tool": "jenkins_builds",
+          "expect": "selfCorrecting",
+          "ms": 0.31,
+          "resultBytes": 2066,
+          "note": "Services 还没有选项，但回答说要加 page_choices，并给出可直接重发的参数"
+        },
+        {
+          "tool": "jenkins_builds",
+          "expect": "ok",
+          "ms": 0.23,
+          "resultBytes": 1414
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "jenkins_list_jobs",
+          "expect": "ok",
+          "ms": 0.19,
+          "resultBytes": 633
+        },
+        {
+          "tool": "jenkins_builds",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 1414
+        }
+      ]
+    },
+    {
+      "id": "pod-failure",
+      "title": "Pod 为什么挂（Argo + SLS）",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 2818,
+      "textBytes": 1085,
+      "ms": 0.87,
+      "bridgeCalls": 4,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "argocd_app",
+          "expect": "ok",
+          "ms": 0.25,
+          "resultBytes": 661
+        },
+        {
+          "tool": "argocd_pod",
+          "expect": "ok",
+          "ms": 0.24,
+          "resultBytes": 867
+        },
+        {
+          "tool": "argocd_events",
+          "expect": "ok",
+          "ms": 0.26,
+          "resultBytes": 451
+        },
+        {
+          "tool": "argocd_logs",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 510
+        },
+        {
+          "tool": "sls_error_summary",
+          "expect": "ok",
+          "ms": 0.23,
+          "resultBytes": 780
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "argocd_app",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 661
+        },
+        {
+          "tool": "argocd_pod",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 867
+        },
+        {
+          "tool": "argocd_logs",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 510
+        },
+        {
+          "tool": "sls_error_summary",
+          "expect": "ok",
+          "ms": 0.26,
+          "resultBytes": 780
+        }
+      ]
+    },
+    {
+      "id": "env-changes",
+      "title": "某环境最近改了什么（Argo 历史/差异 + Jenkins 构建）",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 4043,
+      "textBytes": 1676,
+      "ms": 0.84,
+      "bridgeCalls": 4,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "argocd_list_apps",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 492
+        },
+        {
+          "tool": "argocd_history",
+          "expect": "ok",
+          "ms": 0.19,
+          "resultBytes": 528
+        },
+        {
+          "tool": "argocd_diff",
+          "expect": "ok",
+          "ms": 0.26,
+          "resultBytes": 527
+        },
+        {
+          "tool": "jenkins_builds",
+          "expect": "ok",
+          "ms": 0.29,
+          "resultBytes": 2496
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "argocd_list_apps",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 492
+        },
+        {
+          "tool": "argocd_history",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 528
+        },
+        {
+          "tool": "argocd_diff",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 527
+        },
+        {
+          "tool": "jenkins_builds",
+          "expect": "ok",
+          "ms": 0.24,
+          "resultBytes": 2496
+        }
+      ]
+    },
+    {
+      "id": "pod-image-origin",
+      "title": "Pod 的镜像来自哪次 Jenkins 构建、哪个提交",
+      "works": true,
+      "callsToday": 2,
+      "naiveCalls": 2,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 1495,
+      "textBytes": 591,
+      "ms": 0.39,
+      "bridgeCalls": 2,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "argocd_pod",
+          "expect": "ok",
+          "ms": 0.22,
+          "resultBytes": 867
+        },
+        {
+          "tool": "jenkins_image_origin",
+          "expect": "ok",
+          "ms": 0.22,
+          "resultBytes": 628
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "argocd_pod",
+          "expect": "ok",
+          "ms": 0.21,
+          "resultBytes": 867
+        },
+        {
+          "tool": "jenkins_image_origin",
+          "expect": "ok",
+          "ms": 0.19,
+          "resultBytes": 628
+        }
+      ]
+    },
+    {
+      "id": "sls-error-summary",
+      "title": "某站点环境最近 1 小时最多的报错",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 780,
+      "textBytes": 305,
+      "ms": 0.22,
+      "bridgeCalls": 1,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "sls_error_summary",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 780
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "sls_error_summary",
+          "expect": "ok",
+          "ms": 0.22,
+          "resultBytes": 780
+        }
+      ]
+    },
+    {
+      "id": "grafana-alerts",
+      "title": "现在有哪些 Grafana 告警在响",
+      "works": true,
+      "callsToday": 1,
+      "naiveCalls": 1,
+      "deadEnds": 0,
+      "selfCorrecting": 0,
+      "resultBytes": 451,
+      "textBytes": 151,
+      "ms": 0.19,
+      "bridgeCalls": 1,
+      "waitS": 0,
+      "naiveSteps": [
+        {
+          "tool": "grafana_alerts",
+          "expect": "ok",
+          "ms": 0.2,
+          "resultBytes": 451
+        }
+      ],
+      "shortestSteps": [
+        {
+          "tool": "grafana_alerts",
+          "expect": "ok",
+          "ms": 0.19,
+          "resultBytes": 451
+        }
+      ]
+    }
+  ],
+  "targets": {
+    "surface/tools<=80KB": {
+      "phase": "P2",
+      "desc": "第一轮工具定义 ≤80 KB",
+      "expectedFailure": false
+    },
+    "surface/no-footer": {
+      "phase": "P2",
+      "desc": "不再每个工具重复权限尾注",
+      "expectedFailure": false
+    },
+    "surface/legacy-folded": {
+      "phase": "P2",
+      "desc": "7 个旧日志工具不再列出",
+      "expectedFailure": false
+    },
+    "surface/tool<200ms": {
+      "phase": "P0",
+      "desc": "单工具本地耗时 p95 <200 ms",
+      "expectedFailure": false
+    },
+    "surface/call_method-1-bridge": {
+      "phase": "P2",
+      "desc": "call_method 合并成 1 次桥接往返",
+      "expectedFailure": true
+    },
+    "today-job/calls<=4": {
+      "phase": "P1",
+      "desc": "回放里 ≤4 次调用做完",
+      "expectedFailure": false
+    },
+    "today-job/no-dead-end": {
+      "phase": "P1",
+      "desc": "0 次死路 / 反问",
+      "expectedFailure": false
+    },
+    "env-same-site/auto-pick-untagged": {
+      "phase": "P1",
+      "desc": "给了 site 时自动用不带 x-env-tag 的那条，并给出另一条的 id（主人决定 1=A）",
+      "expectedFailure": false
+    },
+    "env-same-site/env-id-listed": {
+      "phase": "P1",
+      "desc": "list_environments 每条带 environmentId",
+      "expectedFailure": false
+    },
+    "method-two-services/candidates-retryable": {
+      "phase": "P0",
+      "desc": "报错带候选 + 可直接重试的参数（不猜）",
+      "expectedFailure": false
+    },
+    "method-two-services/calls<=2": {
+      "phase": "P0",
+      "desc": "≤2 次调用",
+      "expectedFailure": false
+    },
+    "reqid-fulltext/find-falls-back": {
+      "phase": "P1",
+      "desc": "sls_find 字段查 0 条时自动全文，找到这条",
+      "expectedFailure": false
+    },
+    "reqid-fulltext/fallback-marked": {
+      "phase": "P1",
+      "desc": "回答标 fallback: \"full_text\"",
+      "expectedFailure": false
+    },
+    "late-log/empty-has-link": {
+      "phase": "P2",
+      "desc": "查空时给可直接打开的查询链接（之后只补查，不重发）",
+      "expectedFailure": false
+    },
+    "late-log/hit-top-link": {
+      "phase": "P1",
+      "desc": "命中时顶层给最佳命中的 openInPenguin",
+      "expectedFailure": false
+    },
+    "call-then-trace/business-status": {
+      "phase": "P2",
+      "desc": "调用回答认出业务失败（HTTP/gRPC OK 但 body 是 STATUS_INTERNAL_ERROR）",
+      "expectedFailure": false
+    },
+    "call-then-trace/call-has-logs": {
+      "phase": "P2",
+      "desc": "调用回答直接带日志命中或查询链接（call_and_trace）",
+      "expectedFailure": false
+    },
+    "call-then-trace/calls<=4": {
+      "phase": "P0",
+      "desc": "≤4 次调用",
+      "expectedFailure": false
+    },
+    "jenkins-page-choices/choices-or-hint": {
+      "phase": "P1-P3",
+      "desc": "第一次读就拿到选项，或明确提示加 page_choices",
+      "expectedFailure": false
+    },
+    "jenkins-page-choices/calls<=2": {
+      "phase": "P0",
+      "desc": "≤2 次调用",
+      "expectedFailure": false
+    },
+    "pod-failure/calls<=3": {
+      "phase": "P2",
+      "desc": "≤3 次调用（ops_pod_triage 一次给出）",
+      "expectedFailure": false
+    },
+    "pod-failure/one-answer": {
+      "phase": "P2",
+      "desc": "一次回答里同时有死因和报错日志",
+      "expectedFailure": false
+    },
+    "env-changes/calls<=3": {
+      "phase": "P2",
+      "desc": "≤3 次调用（ops_env_changes 一次给出）",
+      "expectedFailure": false
+    },
+    "pod-image-origin/calls<=2": {
+      "phase": "P0",
+      "desc": "≤2 次调用",
+      "expectedFailure": false
+    },
+    "sls-error-summary/calls<=1": {
+      "phase": "P0",
+      "desc": "1 次调用",
+      "expectedFailure": false
+    },
+    "grafana-alerts/calls<=1": {
+      "phase": "P0",
+      "desc": "1 次调用",
+      "expectedFailure": false
+    },
+    "pod-failure/partial-not-fatal": {
+      "phase": "P2",
+      "desc": "每部分单独报 ok/error/skipped，不会整次失败",
+      "expectedFailure": false
+    },
+    "env-changes/who-what-when": {
+      "phase": "P2",
+      "desc": "每条有时间、内容和链接，构建有触发人",
+      "expectedFailure": false
+    }
+  }
+}

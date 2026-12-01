@@ -8,8 +8,9 @@ import { ChevronDown, ChevronUp, Search } from 'lucide-react'
 import { SlideMark, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { ActionIcon, ArgoActionDialog, canRestart, type ArgoAction } from './ArgoActions'
+import { ArgoKindSheet } from './ArgoKindSheet'
 import { ArgoNodeDrawer } from './ArgoNodeDrawer'
-import { buildMap, keyOf, toneOf, type AppMap, type MapVersion, type MapWorkload, type Tone } from './argoTree'
+import { buildMap, keyOf, kindGroups, toneOf, type AppMap, type MapVersion, type MapWorkload, type Tone } from './argoTree'
 import { motionWanted, OUTCOME_MS, STAGGER_CAP, useEntrance, useLeave, useLeaving, useListMotion, useMoves, useTicked, type RowMotion } from './motion'
 import type { ArgoAppDetail, ArgoTreeNode, Place } from './opsApi'
 import { o } from './ops.strings'
@@ -57,9 +58,12 @@ const endOf = (tone: Tone | null): Ended | null => (tone === 'ok' ? 'pg-done' : 
 /** How a pod's square moves now (popping in, a pulse, a slide): the view it is drawn in says. */
 const PodIn = createContext<(key: string) => RowMotion>(() => ({ className: '' }))
 
-/** The cards a tree shows, in the order they rise: the app, then each workload and its live versions (not a folded one's). */
+/** The card of one kind of the fine resources (its ConfigMaps…). */
+const groupKey = (kind: string): string => `#kind:${kind}`
+/** The cards a tree shows, in the order they rise: the app, then each workload and its live versions (not a folded
+ *  one's), then a card a kind of the fine resources. */
 const cardKeys = (m: AppMap, folded?: ReadonlySet<string>): string[] =>
-  [APP_KEY, ...m.workloads.flatMap((w) => [keyOf(w.node), ...(folded?.has(keyOf(w.node)) ? [] : w.versions.map((v) => v.key))])]
+  [APP_KEY, ...m.workloads.flatMap((w) => [keyOf(w.node), ...(folded?.has(keyOf(w.node)) ? [] : w.versions.map((v) => v.key))]), ...kindGroups(m.others).map((g) => groupKey(g.kind))]
 const podKeys = (m: AppMap, folded?: ReadonlySet<string>): string[] => m.workloads.flatMap((w) => (folded?.has(keyOf(w.node)) ? [] : w.versions.flatMap((v) => v.pods.map(keyOf))))
 
 /** What the sheet shows: kept a moment after its node went away, so it fades out on it. */
@@ -103,11 +107,18 @@ const newest = (w: MapWorkload): string | null => w.versions.find((v) => v.node?
 /** Workloads rolling out: more than one live version still holding pods. */
 const rolling = (map: AppMap): MapWorkload[] => map.workloads.filter((w) => w.versions.filter((v) => v.pods.length > 0).length > 1)
 
-export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources(): void; /** Reads the app again; may give whether it was read. */ onChanged(): unknown; onSyncApp(): void }): ReactElement {
+export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources(): void; /** Reads the app again; may give whether it was read. */ onChanged(): unknown; onSyncApp(): void
+  /** A row of 资源 clicked: its sheet opens at once (its kind's, for a fine resource), and closing it calls `onJumpBack`. */
+  jump?: { kind: string; name: string; namespace: string; group: string } | null; onJumpBack?(): void }): ReactElement {
   const map = useMemo(() => buildMap(props.app.tree), [props.app.tree])
   const [style, setStyle] = useState<MapStyle>(savedStyle)
+  const [jumped] = useState(() => { const j = props.jump; return j ? [...map.byKey.values()].find((n) => n.kind === j.kind && n.name === j.name && n.namespace === j.namespace && n.group === j.group) ?? null : null })
+  const fromJump = useRef(jumped !== null)
+  const back = (): void => { if (fromJump.current) { fromJump.current = false; props.onJumpBack?.() } }
   // Nothing opens by itself: the sheet shows what was clicked.
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(jumped && !map.others.includes(jumped) ? keyOf(jumped) : null)
+  // A kind of the fine resources opened from its card: the list, and the one picked (`at`) beside it.
+  const [kindOpen, setKindOpen] = useState<{ kind: string; at: string | null } | null>(jumped && map.others.includes(jumped) ? { kind: jumped.kind, at: keyOf(jumped) } : null)
   const [show, setShow] = useState<Show>('all')
   const [acting, setActing] = useState<{ action: ArgoAction; node: ArgoTreeNode } | null>(null)
   const [openTab, setOpenTab] = useState<'logs' | 'events' | undefined>(undefined)
@@ -284,6 +295,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const closeSheet = (): void => {
     refocus.current = selected === null ? [] : [selected, map.parentOf.get(selected)].filter((key): key is string => key !== undefined)
     setSelected(null)
+    back()
   }
   // The confirmation fades out when it closes (cancelled, or done).
   const lastActing = useRef(acting)
@@ -325,7 +337,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const onAct = (action: ArgoAction, target: ArgoTreeNode): void => setActing({ action, node: target })
   const onSelect = (key: string): void => { setOpenTab(undefined); setSelected(key) }
   const onOpen = (key: string, tab: 'logs' | 'events'): void => { setOpenTab(tab); setSelected(key) }
-  const view = { map: shown, full: map, app: props.app, selected, onSelect, onAct, onOpen, onRefresh: refresh, onSyncApp: props.onSyncApp }
+  const view = { map: shown, full: map, app: props.app, selected, onSelect, onAct, onOpen, onRefresh: refresh, onSyncApp: props.onSyncApp, onKind: (kind: string) => setKindOpen({ kind, at: null }) }
   const under = (key: string, ancestor: string): boolean => {
     for (let at: string | undefined = map.parentOf.get(key), steps = 0; at !== undefined && steps <= map.byKey.size; at = map.parentOf.get(at), steps++) if (at === ancestor) return true
     return false
@@ -416,6 +428,8 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
       <Look.Provider value={{ query, hits: new Set(hits), lit: new Set([...hits, ...byState.workloads.filter((w) => hits.includes(keyOf(w.node))).flatMap((w) => w.versions.map((v) => v.key))]), current: currentKey, dim: hits.length > 0, press, working, ended }}>{style === 'tree' ? <Tree {...view} /> : <Rows {...view} onResources={props.onResources} />}</Look.Provider>
       {sheet && <ArgoNodeDrawer key={sheet.key} initialTab={sheet.tab} place={props.place} app={props.app.name} node={sheet.node} managed={props.app.resources.find((r) => r.kind === sheet.node.kind && r.name === sheet.node.name && r.group === sheet.node.group && r.namespace === sheet.node.namespace) ?? null} owner={sheet.owner} workload={sheet.workload} pods={sheet.pods} trouble={sheet.trouble}
         working={sheetKeys.some((key) => working.has(key))} ended={sheetKeys.map((key) => ended.get(key)).find(Boolean)} leaving={live === null} onAct={onAct} onClose={closeSheet} />}
+      {kindOpen && <ArgoKindSheet place={props.place} app={props.app} kind={kindOpen.kind} nodes={map.others.filter((n) => n.kind === kindOpen.kind)} at={kindOpen.at}
+        working={working} ended={ended} onAct={onAct} onClose={() => { setKindOpen(null); back() }} />}
       {asked && <Leaving leaving={acting === null}><ArgoActionDialog place={props.place} app={props.app.name} action={asked.action} node={asked.node} owner={map.byKey.get(map.parentOf.get(keyOf(asked.node)) ?? '') ?? null}
         onClose={() => setActing(null)} onDone={() => {
           // A restarted pod is replaced by a new one: the card that holds it (its version, or its workload) shows the work.
@@ -428,7 +442,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
 }
 
 /** `map`: what is shown (filtered); `full`: the whole map, so what a filter or the search gives back is not new. */
-interface ViewProps { map: AppMap; full: AppMap; app: ArgoAppDetail; selected: string | null; onSelect(key: string): void; onAct(action: ArgoAction, node: ArgoTreeNode): void; onOpen(key: string, tab: 'logs' | 'events'): void; onRefresh(): void; onSyncApp(): void }
+interface ViewProps { map: AppMap; full: AppMap; app: ArgoAppDetail; selected: string | null; onSelect(key: string): void; onAct(action: ArgoAction, node: ArgoTreeNode): void; onOpen(key: string, tab: 'logs' | 'events'): void; onRefresh(): void; onSyncApp(): void; /** Opens the sheet of one kind of the fine resources. */ onKind(kind: string): void }
 
 function Pods(props: { pods: ArgoTreeNode[]; map: AppMap; selected: string | null; onSelect(key: string): void; className?: string }): ReactElement | null {
   const look = useContext(Look)
@@ -498,11 +512,11 @@ function Band(props: { pods: ArgoTreeNode[]; map: AppMap; selected: string | nul
 
 interface FootButton { icon: ReactNode; label: string; onClick(): void; disabled?: boolean; testId: string; ariaLabel?: string }
 
-/** Every card's foot: two buttons, split down the middle. */
-function Foot(props: { buttons: [FootButton, FootButton] }): ReactElement {
+/** Every card's foot: two buttons split down the middle, or one across. */
+function Foot(props: { buttons: [FootButton, FootButton] | [FootButton] }): ReactElement {
   const look = 'flex h-8 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent'
   return (
-    <span className="-mx-3.5 mt-auto grid grid-cols-2 divide-x divide-[var(--pg-ly-line)] border-t border-[var(--pg-ly-line)]" data-testid="argo-map-actions">
+    <span className={cn('-mx-3.5 mt-auto grid divide-x divide-[var(--pg-ly-line)] border-t border-[var(--pg-ly-line)]', props.buttons.length === 2 ? 'grid-cols-2' : 'grid-cols-1')} data-testid="argo-map-actions">
       {props.buttons.map((b) => (
         <button key={b.testId} type="button" className={look} disabled={b.disabled} data-testid={b.testId} aria-label={b.ariaLabel ?? b.label}
           onClick={(event) => { event.stopPropagation(); b.onClick() }}>{b.icon}{b.label}</button>
@@ -569,7 +583,7 @@ function Tree(props: ViewProps): ReactElement {
   const cards = useRef(new Map<string, HTMLElement>())
   const [paths, setPaths] = useState<Wire[]>([])
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set())
-  const [open, setOpen] = useState<null | 'others' | 'olds'>(null)
+  const [open, setOpen] = useState<null | 'olds'>(null)
   // A workload unfolded here: its versions rise in again, one after another.
   const [revealed, setRevealed] = useState<{ key: string; n: number } | null>(null)
   const revealing = useEntrance(revealed?.n ?? 0)
@@ -589,7 +603,7 @@ function Tree(props: ViewProps): ReactElement {
   const edges = useMemo(() => map.workloads.flatMap((w) => [
     { from: APP_KEY, to: keyOf(w.node), bad: map.trouble.has(keyOf(w.node)), leaving: false },
     ...(folded.has(keyOf(w.node)) ? [] : versionsOf(w).map(({ item: v, leaving }) => ({ from: keyOf(w.node), to: v.key, bad: v.node ? map.trouble.has(v.key) : v.pods.some((p) => map.trouble.has(keyOf(p))), leaving }))),
-  ]), [map, props.full, folded, versions]) // eslint-disable-line react-hooks/exhaustive-deps
+  ]).concat(kindGroups(map.others).map((g) => ({ from: APP_KEY, to: groupKey(g.kind), bad: false, leaving: false }))), [map, props.full, folded, versions]) // eslint-disable-line react-hooks/exhaustive-deps
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
@@ -711,7 +725,22 @@ function Tree(props: ViewProps): ReactElement {
       motion={leaving ? undefined : versionIn(w, v, j)} move={moves.of(v.key)} leaving={leaving} dot={cardsIn.dot(v.key)} />))
     row += span
   })
-  const others = moves.of('#others')
+  // A card a kind of the fine resources, under the workloads: a few of its names, and the button that lists them all.
+  for (const g of kindGroups(map.others)) {
+    const key = groupKey(g.kind)
+    const move = moves.of(key)
+    const all = (): void => props.onKind(g.kind)
+    cells.push(
+      <div key={key} ref={ref(key)} style={{ gridColumn: 2, gridRow: row }}>
+        <div data-move={key} className={cn('relative z-[1]', move.className)} style={move.style}>
+          <Card id={key} kind={g.kind} badges={[]} name={o('argo.map.group', { n: g.nodes.length, kind: g.kind })} tone="ok" trouble={false} selected={false} onSelect={all} motion={cardIn(key)} dot={cardsIn.dot(key)}
+            band={<GroupBand nodes={g.nodes} />}
+            foot={<Foot buttons={[{ icon: <span aria-hidden="true">›</span>, label: o('argo.map.group_all'), onClick: all, testId: 'argo-map-group-all' }]} />} />
+        </div>
+      </div>,
+    )
+    row++
+  }
   const olds = moves.of('#olds')
   return (
     <PodIn.Provider value={podMotion(podsIn, moves)}>
@@ -738,12 +767,6 @@ function Tree(props: ViewProps): ReactElement {
             ]} />} />
         </div>
         {cells}
-        <div style={{ gridColumn: 2, gridRow: row }}>
-          <div data-move="#others" className={others.className} style={others.style}>
-            <Fold open={open === 'others'} onToggle={() => setOpen(open === 'others' ? null : 'others')} testId="argo-map-others"
-              label={map.others.length > 0 ? o('argo.map.others', { n: map.others.length }) : null} dot items={map.others.map((n) => `${n.kind} ${n.name}`)} />
-          </div>
-        </div>
         <div style={{ gridColumn: 3, gridRow: row }}>
           <div data-move="#olds" className={olds.className} style={olds.style}>
             <Fold open={open === 'olds'} onToggle={() => setOpen(open === 'olds' ? null : 'olds')} testId="argo-map-olds"
@@ -782,6 +805,20 @@ function Version(props: { v: MapVersion; w: MapWorkload; map: AppMap; row: numbe
           ]} />} />
       </div>
     </div>
+  )
+}
+
+/** A kind's card's middle: all fine, and its first names (the rest counted). */
+function GroupBand(props: { nodes: ArgoTreeNode[] }): ReactElement {
+  const first = props.nodes.slice(0, 2)
+  return (
+    <span className="mt-1.5 flex min-w-0 flex-col gap-1.5" data-testid="argo-map-group-band">
+      <span className="flex items-center gap-1.5 text-[11.5px] text-success"><span className="h-1.5 w-1.5 rounded-round bg-success" aria-hidden="true" />{o('argo.map.group_fine')}</span>
+      <span className="flex min-w-0 items-center gap-1 text-[11.5px]">
+        {first.map((n) => <span key={keyOf(n)} className="min-w-0 max-w-[45%] truncate rounded-tiny bg-[var(--pg-ly-well)] px-1.5 py-px text-muted-foreground" title={n.name}>{n.name}</span>)}
+        {props.nodes.length > first.length && <span className="shrink-0 text-muted-foreground">+{props.nodes.length - first.length}</span>}
+      </span>
+    </span>
   )
 }
 

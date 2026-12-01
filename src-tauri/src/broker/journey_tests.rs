@@ -240,7 +240,7 @@ fn entry(producer: &str, properties: &[(&str, &str)]) -> EntryAnswer {
 /// ids), and the partition only when both sides know one.
 #[tokio::test]
 async fn the_dead_letter_copy_is_matched_by_its_origin_in_both_client_forms() {
-    let book = vec![
+    let book = [
         entry("dlq", &[("ORIGIN_MESSAGE_ID", "(9,4,0,-1)")]),
         entry("dlq", &[("ORIGIN_MESSAGE_ID", "9:4:0")]),
         entry("dlq", &[("ORIGIN_MESSAGE_ID", "9:5:0")]),
@@ -272,7 +272,7 @@ async fn a_scan_stops_at_its_cap_and_says_it_is_not_complete() {
 /// 核对 on an UNKNOWN looks for the one producer this send used (a name made for it alone), nothing else.
 #[tokio::test]
 async fn verify_finds_the_send_by_its_own_producer_only() {
-    let book = vec![entry("someone-else", &[]), entry("penguin-panel-r1", &[])];
+    let book = [entry("someone-else", &[]), entry("penguin-panel-r1", &[])];
     let scan = scan_entries(&["persistent://t/ns/orders".into()], 50, |_, at| {
         let got = book.get(at as usize - 1).cloned();
         async move { Ok(got) }

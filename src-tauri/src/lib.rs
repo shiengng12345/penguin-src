@@ -110,6 +110,12 @@ pub(crate) mod bots;
 // -- agent tasks (the owner's agent CLIs, read-only) --
 #[cfg(not(fuzzing))]
 pub(crate) mod agent_tasks;
+// -- Penguin Skill (SKILL.md in the AI clients' own skill folders; installed and removed by the user only) --
+#[cfg(not(fuzzing))]
+pub(crate) mod penguin_skill;
+// -- 配置结构对比 (SRE keys-only medusa exports; read-only report) --
+#[cfg(not(fuzzing))]
+pub(crate) mod config_structure;
 
 #[cfg(not(fuzzing))]
 pub use packages::{InstalledPackage, ProtoFile};
@@ -393,6 +399,14 @@ pub fn run() {
             startup::run_product_services(|| {
                 mcp::sync_stable_mcp_server_on_startup(app.handle().clone());
             });
+            // An installed Penguin Skill is brought up to the one this version bundles (never installed by itself; one the
+            // owner uninstalled stays out). Off the main thread.
+            {
+                let version = app.package_info().version.to_string();
+                startup::run_product_services(move || {
+                    std::thread::spawn(move || penguin_skill::refresh_on_start(&version));
+                });
+            }
             // Bring back the repos the user chose to live-index — watchers are
             // killed on app exit, and before this nothing restarted them, so
             // every launch silently ran with a progressively staler graph.
@@ -493,6 +507,14 @@ pub fn run() {
             mcp::mcp_status,
             mcp::mcp_server_health,
             mcp::mcp_install_to_local_clients,
+            penguin_skill::penguin_skill_status,
+            penguin_skill::penguin_skill_install,
+            penguin_skill::penguin_skill_uninstall,
+            config_structure::config_structure_report,
+            config_structure::config_structure_pick,
+            config_structure::config_structure_save_text,
+            config_structure::config_structure_save_fill,
+            config_structure::config_structure_print,
             registry::write_registry_npmrc,
             registry::read_registry_npmrc_status,
             registry_search::registry_search_packages,
@@ -666,6 +688,8 @@ pub fn run() {
             ops::commands::sls_field_values,
             ops::commands::sls_context,
             ops::commands::ops_investigate,
+            ops::commands::ops_pod_triage,
+            ops::commands::ops_env_changes,
             ops::commands::sls_validate_query,
             ops::commands::sls_error_summary,
             ops::commands::sls_patterns,

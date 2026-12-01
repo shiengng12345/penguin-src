@@ -94,3 +94,10 @@ export function buildMap(tree: ArgoTreeNode[]): AppMap {
     byKey,
   }
 }
+
+/** The fine resources, one group a kind (ConfigMap, Secret, Service…), in the order `others` has them. */
+export function kindGroups(others: ArgoTreeNode[]): Array<{ kind: string; nodes: ArgoTreeNode[] }> {
+  const groups = new Map<string, ArgoTreeNode[]>()
+  for (const n of others) groups.set(n.kind, [...(groups.get(n.kind) ?? []), n])
+  return [...groups].map(([kind, nodes]) => ({ kind, nodes }))
+}

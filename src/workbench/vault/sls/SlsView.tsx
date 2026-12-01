@@ -11,13 +11,13 @@ import { OpenGrafana } from '../fixHere'
 import { STAGGER_CAP, useEntrance, useLeave, useListMotion, useSettle } from '../motion'
 import { errorCode, errorText, slsHistogram, slsIndex, slsLogs, type GrafanaArgoLink, type SlsHistogram, type SlsIndex, type SlsLog, type SlsLogs, type SlsSearch } from '../opsApi'
 import { SlsColour } from './slsColour'
-import { DEFAULT_SLS_DISPLAY, SLS_DISPLAY_EVENT, slsDisplay, slsLocal, writeSlsDisplay, writeSlsLocal, type SlsDisplay, type SlsLocal, type SlsSaved, type SlsTab, type SlsTime } from '../opsLocal'
+import { DEFAULT_SLS_DISPLAY, SLS_DISPLAY_EVENT, type AppLogLayout, slsDisplay, slsLocal, writeSlsDisplay, writeSlsLocal, type SlsDisplay, type SlsLocal, type SlsSaved, type SlsTab, type SlsTime } from '../opsLocal'
 import { o } from '../ops.strings'
 import { ProblemNote, Quiet } from '../parts'
 import { SlsContextSheet } from './SlsContext'
 import { SlsFind } from './SlsFind'
 import { LogRow, ValueMenu, chipsOf, nameColumns, type ValueActions, type ValuePick } from './SlsLogs'
-import { FindTerms } from './SlsObject'
+import { APP_LOG_WORDS, AppLogView, FindTerms } from './SlsObject'
 import { BAR, CHOICE, GroupHead, Pop, SQUARE, TypeBadge, dialogOpen, useArrive } from './slsParts'
 import { DEFAULT_TIME, addTerm, findQuery, findTerms, flatFields, appOfPod, consoleUrl, logKeys, logsCsv, logsJson, namespaceOf, pagerPages, queryKey, rememberTime, resolveTime } from './slsState'
 import { SlsTimePicker, mytRange, stamp, timeLabel } from './SlsTimePicker'
@@ -384,6 +384,7 @@ export function SlsView(props: {
   return (
     // Opacity only, so the menus and sheets inside stay where they are.
     <SlsColour.Provider value={colour}>
+    <AppLogView.Provider value={{ layout: display.appLogs ?? 'table', onLayout: (appLogs) => setDisplay({ ...display, appLogs }) }}>
     <div className={cn(entering && 'pg-message-in', 'relative flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 px-3 py-2')} hidden={!props.active} data-testid="sls-view" data-logstore={tab.logstore} data-colour={colour ? 'on' : 'off'}>
       <header className="flex flex-wrap items-center gap-1.5">
         {/* What is read: the site · environment it was opened for, the logstore, and the range read, in MYT. */}
@@ -500,6 +501,7 @@ export function SlsView(props: {
       {shownMenu && <ValueMenu pick={shownMenu} leaving={menu === null} page={shownPage} actions={actions} onClose={() => setMenu(null)} />}
       {context && <SlsContextSheet project={tab.project} logstore={tab.logstore} log={context} onClose={() => setContext(null)} />}
     </div>
+    </AppLogView.Provider>
     </SlsColour.Provider>
   )
 }
@@ -665,6 +667,10 @@ function DisplaySettings(props: { pop: { open: boolean; onOpenChange(open: boole
         <div className="flex flex-col gap-1 text-[13px]">{o('sls.display.json')}
           <Segmented<'object' | 'raw'> label={o('sls.display.json')} value={display.json ?? 'object'} onChange={(json) => props.onChange({ ...display, json })} testId={`${props.testId}-json`}
             options={[{ value: 'object', label: o('sls.object.object') }, { value: 'raw', label: o('sls.object.raw') }]} />
+        </div>
+        <div className="flex flex-col gap-1 text-[13px]">{o('sls.display.app_logs')}
+          <Segmented<AppLogLayout> label={o('sls.display.app_logs')} value={display.appLogs ?? 'table'} onChange={(appLogs) => props.onChange({ ...display, appLogs })} testId={`${props.testId}-app-logs`}
+            options={APP_LOG_WORDS.map((one) => ({ value: one.value, label: o(one.word) }))} />
         </div>
         <div className="flex flex-col gap-0.5 text-[13px]">{o('sls.display.tags')}
           {all.length === 0 && <span className="text-xs text-muted-foreground">{o('sls.display.tags_none')}</span>}

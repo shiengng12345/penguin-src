@@ -589,8 +589,10 @@ struct TlsEntry {
     port: u16,
     names: Arc<Mutex<Vec<String>>>,
     /// (name, credential) of every CONNECT.
-    auth_seen: Arc<Mutex<Vec<(String, Option<Vec<u8>>)>>>,
+    auth_seen: Arc<Mutex<Vec<NamedCredential>>>,
 }
+
+type NamedCredential = (String, Option<Vec<u8>>);
 
 impl TlsEntry {
     fn start(script: EntryScript) -> Self {

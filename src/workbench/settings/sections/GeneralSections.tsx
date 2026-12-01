@@ -26,6 +26,7 @@ import { ImportCompare, pickSummary } from './ImportCompare'
 import { applyImportFile, EXPORT_AREAS, EXPORT_CREDENTIALS, exportAllSettings, exportSettingsText, keepImportFailure, keepImportResult, latestImportBackup, pickImportFile, previewPastedSettings, reloadPenguin, takeImportFailure, takeImportResult, transferError, undoImport, defaultSide, type AiAllow, type AiLoosened, type CompareSide, type ExportChoice, type ImportBackup, type ImportPreview, type ImportResult, type ImportWarning, type SaseChange, type SettingsCounts } from '../settingsTransfer'
 import { a, capabilityLabel, moduleLabel } from '../../ai/ai.strings'
 import { AgentCliSheet } from '../../agentTasks/AgentCliSheet'
+import { SkillSheet } from './SkillSheet'
 import { McpIntroDialog } from '@/components/onboarding/ReleaseWelcomeDialog'
 import { TermsTextDialog } from '../../terms/TermsGate'
 import { termsStatus, type TermsView } from '../../terms/termsApi'
@@ -346,6 +347,9 @@ export function AiSection(): ReactElement {
 
       {/* Which of the tools above can run Agent 任务 (installed, signed in), and the default one. */}
       <AgentCliSheet />
+
+      {/* The Penguin Skill in the folders the AI tools read (owner 2026-12-01, mock A). */}
+      <SkillSheet />
 
       <Sheet label={s('ai.manual')} testId="ai-manual">
         <SheetHead icon={<SlidersHorizontal />} title={s('ai.manual')}>

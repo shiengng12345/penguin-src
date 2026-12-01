@@ -18,6 +18,7 @@ import { setLanguage } from '@/workbench/lib/i18n'
 import { en } from '@/workbench/lib/i18n/en'
 import { zh } from '@/workbench/lib/i18n/zh'
 import looseLogs from './fixtures/looseLogs.json'
+import appLogs from './fixtures/appLogs.json'
 import { EXPORT_CREDENTIALS } from '../../settings/settingsTransfer'
 import { applyAiSettings } from '../../settings/aiSettingsApply'
 import { listSites } from '../../sites/sitesApi'
@@ -352,7 +353,7 @@ describe('Ops › 日志', () => {
     await waitFor(() => expect(lastLogs().query).toBe('_namespace_: "payment" and not _namespace_: "payment"'))
     await waitFor(() => expect(within(view).getAllByTestId('sls-log').length).toBeGreaterThan(0))
     // A tag: its name in the query is __tag__:<name>.
-    fireEvent.click(within(within(view).getAllByTestId('sls-log')[0]!).getAllByTestId('sls-chip')[1]!)
+    fireEvent.click(within(within(view).getAllByTestId('sls-log')[0]!).getAllByTestId('sls-tag')[1]!)
     fireEvent.click(within(screen.getByTestId('sls-value-menu')).getByTestId('sls-menu-new-tab'))
     await waitFor(() => expect(screen.getAllByTestId('sls-tab')).toHaveLength(2))
     await waitFor(() => expect(lastLogs().query).toBe('__tag__:__hostname__: "host-0"'))
@@ -581,7 +582,8 @@ describe('Ops › 日志: a log that holds JSON', () => {
     const view = await open()
     const [a, b] = within(view).getAllByTestId('sls-log') as [HTMLElement, HTMLElement]
     expect(within(a).getByTestId('sls-object-label').textContent).toBe('2026-11-29T05:24:17.108Z API request / response:')
-    expect(within(a).getAllByTestId('sls-object-unpacked')).toHaveLength(2)
+    // The field itself was Node's text (its mark leads), and two JSON strings inside it were unpacked.
+    expect(within(a).getAllByTestId('sls-object-unpacked').map((one) => one.textContent)).toEqual(['Node print format, unpacked', 'Was a JSON string, unpacked', 'Was a JSON string, unpacked'])
     for (const line of ['action: "DepositEndpointHandler.createProposalV2"', 'timeTaken: "1446.506ms"', 'proposalId: "100"', 'merchantFee: 0']) expect(within(a).getByTestId('sls-object').textContent).toContain(line)
     expect(within(b).getByTestId('sls-object-label').textContent).toBe('/riskcontrol.DepositLimitService/CheckPlayerDepositLimit')
     for (const line of ['tokenPlayerId: undefined', 'loginTokenPlayerId: null', 'traceparent: [']) expect(within(b).getByTestId('sls-object').textContent).toContain(line)
@@ -599,6 +601,48 @@ describe('Ops › 日志: a log that holds JSON', () => {
     fireEvent.click(raw)
     fireEvent.click(within(screen.getByTestId('sls-value-menu')).getByTestId('sls-menu-copy'))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(looseLogs.shapeB))
+  })
+
+  it('several application logs in one log (pm2 JSON mode) show one a line, as a table, a timeline or cards; one log a line (after the fix) reads the same', async () => {
+    tauri.answer = answerSls({ sls_logs: () => ({ logs: [log(0, { fields: { _namespace_: 'fpms-nt', content: appLogs.pm2Batch } }), log(1, { fields: { _namespace_: 'fpms-nt', content: appLogs.afterFixPm2Text } })], count: 2, complete: true, processedRows: 2, elapsedMs: 3 }) })
+    const view = await open()
+    const [batch, after] = within(view).getAllByTestId('sls-log') as [HTMLElement, HTMLElement]
+    expect(within(batch).getByTestId('sls-app-logs-count').textContent).toBe('6 app logs')
+    expect(within(batch).getByTestId('sls-app-logs').dataset.layout).toBe('table')
+    const rows = (): HTMLElement[] => within(batch).getAllByTestId('sls-app-log')
+    expect(rows().map((one) => within(one).getByTestId('sls-app-log-level').textContent)).toEqual(['35', 'INFO', 'WARN', '35', 'WARN', 'INFO'])
+    expect(rows().map((one) => one.dataset.tone)).toEqual(['plain', 'info', 'warn', 'plain', 'warn', 'info'])
+    expect(rows()[0]!.textContent).toContain('11:43:31.226')
+    expect(rows()[0]!.textContent).toContain('[LoginConfigCacheManager] Cached login config data')
+    expect(batch.textContent).not.toContain('\\')
+    // [MKT] {…}: the text before the JSON as a label, the JSON as a preview; the RPC log's first line as its label.
+    expect(rows()[1]!.textContent).toMatch(/\[MKT\]\{ provider: "unknown"/)
+    // A row opens its fields; ⌘F opens the row that holds a match.
+    fireEvent.click(button(rows()[1]!, 'Open app log 2'))
+    expect(within(rows()[1]!).getByTestId('sls-object-inner-label').textContent).toBe('[MKT]')
+    expect(rows()[1]!.textContent).toContain('span_id: "89abcdef01234567"')
+    expect(button(rows()[5]!, 'Open app log 6').getAttribute('aria-expanded')).toBe('false')
+    const { input, count } = await findBox()
+    fireEvent.change(input, { target: { value: 'STATUS_SUCCESS' } })
+    await waitFor(() => expect(count()).toBe('1/1'))
+    expect(button(rows()[5]!, 'Fold app log 6').getAttribute('aria-expanded')).toBe('true')
+    expect(within(rows()[5]!).getAllByTestId('sls-object-inner-label').map((one) => one.textContent)).toContain('/auth.FrontendAuthService/PlayerLoginOrRegisterWithSMS')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    // The switch changes how they show, here and in 显示设置, and is kept.
+    fireEvent.click(within(within(batch).getByTestId('sls-app-logs-view')).getByRole('radio', { name: 'Timeline' }))
+    await waitFor(() => expect(within(batch).getByTestId('sls-app-logs').dataset.layout).toBe('timeline'))
+    expect(readLocal().sls?.display?.appLogs).toBe('timeline')
+    expect(rows()[2]!.textContent).toContain('[KafkaProducerService] producer not initialized, skipping message')
+    fireEvent.click(within(within(batch).getByTestId('sls-app-logs-view')).getByRole('radio', { name: 'Cards' }))
+    await waitFor(() => expect(within(batch).getByTestId('sls-app-logs').dataset.layout).toBe('cards'))
+    expect(rows()[3]!.textContent).toContain('kafkaMessage')
+    // 原文 is the content as it always was.
+    fireEvent.click(within(within(batch).getByTestId('sls-object-mode')).getByRole('radio', { name: 'Original text' }))
+    expect(within(batch).getAllByTestId('sls-value').find((one) => one.textContent?.startsWith('11:43:32'))!.textContent).toBe(appLogs.pm2Batch)
+    // After the fix, one log a line: the pm2 label, then the log, its time and level read the same way.
+    expect(within(after).getByTestId('sls-object-label').textContent).toBe('15:00:58 2|settlementServer')
+    expect(within(after).getByTestId('sls-object-app-log').textContent).toBe('15:00:57.445INFO')
+    expect(within(after).getByTestId('sls-object').textContent).toContain('msg: "Refreshed LIMIT_CONCURRENT_CALL_FUNCTIONS cache with 14 functions"')
   })
 
   it('原文 is the text as it always was, with its menu (copy gives the original); a value in the object has its own menu', async () => {
@@ -778,7 +822,7 @@ describe('Ops › 日志: a log that holds JSON', () => {
     expect((within(panel).getByTestId('sls-display-tag-source') as HTMLInputElement).checked).toBe(false)
     // And a change made on the page is kept the same way (one writer for both).
     fireEvent.click(within(within(panel).getByTestId('sls-display-time')).getByRole('radio', { name: 'ISO 8601' }))
-    expect(readLocal().sls?.display).toEqual({ wrap: true, timeFormat: 'iso', json: 'raw', colour: true, hiddenTags: ['source'] })
+    expect(readLocal().sls?.display).toEqual({ wrap: true, timeFormat: 'iso', json: 'raw', colour: true, appLogs: 'table', hiddenTags: ['source'] })
   })
 })
 
@@ -1205,7 +1249,7 @@ describe('Ops › 日志: colours', () => {
     // log 1 is an ERROR stack: the only red bar; INFO rows have none.
     expect(rows.map((row) => row.getAttribute('data-level'))).toEqual([null, 'bad', null, null])
     expect(rows[1]!.className).toContain('--pg-ly-log-bad')
-    const source = within(rows[0]!).getAllByTestId('sls-chip').find((chip) => chip.textContent === '10.0.0.0')!
+    const source = within(rows[0]!).getAllByTestId('sls-tag').find((chip) => chip.textContent === '10.0.0.0')!
     expect(source.className).toContain('--pg-ly-log-ip')
     const time = within(rows[0]!).getByTestId('sls-log-time')
     expect(time.children).toHaveLength(2)
@@ -1235,7 +1279,7 @@ describe('Ops › 日志: colours', () => {
     await waitFor(() => expect(view.getAttribute('data-colour')).toBe('off'))
     const rows = within(view).getAllByTestId('sls-log')
     expect(rows.every((row) => !row.hasAttribute('data-level'))).toBe(true)
-    expect(within(rows[0]!).getAllByTestId('sls-chip').every((chip) => !chip.className.includes('--pg-ly-log-'))).toBe(true)
+    expect(within(rows[0]!).getAllByTestId('sls-tag').every((chip) => !chip.className.includes('--pg-ly-log-'))).toBe(true)
     expect(within(rows[0]!).getByTestId('sls-log-time').children).toHaveLength(0)
     expect(within(view).queryAllByTestId('sls-bar-split')).toHaveLength(0)
     const asked = argsOf('sls_histogram').length

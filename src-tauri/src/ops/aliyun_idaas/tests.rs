@@ -238,7 +238,7 @@ async fn cancel_stops_the_polling() {
     let env = Env::new().await;
     env.set(|s| s.polls = vec![json!({"error": "authorization_pending"}); 1000]);
     start_login(false).await.unwrap();
-    until(|| env.sent("/api/v2/iauths_system/oauth2/token").len() >= 1).await;
+    until(|| !env.sent("/api/v2/iauths_system/oauth2/token").is_empty()).await;
     cancel_login();
     assert_eq!(login_state(), "cancelled");
     let polls = env.sent("/api/v2/iauths_system/oauth2/token").len();

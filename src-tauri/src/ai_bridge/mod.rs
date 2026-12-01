@@ -186,7 +186,16 @@ pub struct BridgeError {
     pub message_zh: String,
     pub message_en: String,
     pub retryable: bool,
+    /// What to do next, for an AI: `{ candidates: [...], fix: "<one sentence>", retry: {<ready arguments>} }`. Each
+    /// candidate may carry `set` (the arguments that pick it); `fill_retry` turns that into the candidate's own
+    /// `retry` (the call's arguments with `set` applied), and into the top-level `retry` when there is one candidate.
+    /// Boxed: a BridgeError sits in every tool future's Result, so it stays small (deep futures run on the stack).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Box<Value>>,
 }
+
+/// Arguments larger than this get no ready `retry` copies (a candidate's `set` still says what to change).
+const MAX_RETRY_ARGS: usize = 16 * 1024;
 
 impl BridgeError {
     pub fn new(code: &str, zh: impl Into<String>, en: impl Into<String>, retryable: bool) -> Self {
@@ -195,6 +204,35 @@ impl BridgeError {
             message_zh: redact::scrub_text(&zh.into()),
             message_en: redact::scrub_text(&en.into()),
             retryable,
+            details: None,
+        }
+    }
+    /// The same error with what an AI can do next: the `candidates` to pick from and the `fix`, one sentence.
+    pub fn with_details(mut self, candidates: Vec<Value>, fix: impl AsRef<str>) -> Self {
+        self.details = Some(Box::new(serde_json::json!({ "candidates": candidates, "fix": redact::scrub_text(fix.as_ref()) })));
+        self
+    }
+    /// Each candidate's `set` applied to the call's `args` (a null removes that argument) as its `retry`; with one
+    /// candidate that is also the top-level `retry`. Nothing when the error has no candidates or `args` is large.
+    pub(crate) fn fill_retry(&mut self, args: &Value) {
+        let Some(details) = self.details.as_deref_mut() else { return };
+        let (Some(base), true) = (args.as_object(), args.to_string().len() <= MAX_RETRY_ARGS) else { return };
+        let mut ready = Vec::new();
+        for candidate in details.get_mut("candidates").and_then(Value::as_array_mut).into_iter().flatten() {
+            let Some(set) = candidate.get("set").and_then(Value::as_object) else { continue };
+            let mut retry = base.clone();
+            for (key, value) in set {
+                if value.is_null() {
+                    retry.remove(key);
+                } else {
+                    retry.insert(key.clone(), value.clone());
+                }
+            }
+            candidate["retry"] = Value::Object(retry.clone());
+            ready.push(retry);
+        }
+        if let [only] = ready.as_slice() {
+            details["retry"] = Value::Object(only.clone());
         }
     }
     pub fn invalid(detail: impl AsRef<str>) -> Self {
@@ -715,7 +753,11 @@ pub(crate) async fn dispatch_traced(
     let marked = trace.open.lock().unwrap_or_else(|e| e.into_inner()).take();
     let open = match &mut result {
         Ok(data) => marked.or_else(|| open_link::for_result(tool_name, &link_args, data)),
-        Err(_) => None,
+        Err(error) => {
+            // An error naming candidates says, for each, this call's arguments ready to send again.
+            error.fill_retry(&link_args);
+            None
+        }
     };
     (result, Extra { cache, open })
 }

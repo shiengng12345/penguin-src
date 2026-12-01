@@ -1166,17 +1166,22 @@ pub fn sls_place(conn: &Connection, site: &str, env: &str) -> Result<SlsPlace, c
         let keys: Vec<String> = list_sites(conn).into_iter().map(|s| s.key).collect();
         return Err(if keys.is_empty() {
             missing(format!("没有站点 {site_in}。还没有任何站点：去 设置 › 站点与环境 添加"), format!("There is no site {site_in}. No site is set yet: add one in Settings › 站点与环境"))
+                .with_details(Vec::new(), "No site is set yet: the owner adds one in Settings › 站点与环境 (sites_upsert asks the owner first)")
         } else {
+            let candidates = keys.iter().map(|k| serde_json::json!({ "site": k, "set": { "site": k } })).collect();
             missing(format!("没有站点 {site_in}。现有站点：{}", keys.join("、")), format!("There is no site {site_in}. Sites: {}", keys.join(", ")))
+                .with_details(candidates, "Retry with one of these sites (each candidate's retry has it), or ask the owner which site is meant")
         });
     };
     let Some(env) = stored_env(conn, &site, env.trim()).map_err(BridgeError::internal)? else {
         let envs: Vec<String> = list_sites(conn).into_iter().find(|s| s.key == site).map(|s| s.environments.into_iter().map(|e| e.env).collect()).unwrap_or_default();
         let (zh, en) = if envs.is_empty() { ("还没有环境".to_owned(), "none yet".to_owned()) } else { (envs.join("、"), envs.join(", ")) };
+        let candidates = envs.iter().map(|e| serde_json::json!({ "site": site, "env": e, "set": { "site": site, "env": e } })).collect();
         return Err(missing(
             format!("{site} 没有 {env_in} 环境。{site} 现有：{zh}。去 设置 › 站点与环境 添加"),
             format!("{site} has no environment {env_in}. {site} has: {en}. Add it in Settings › 站点与环境"),
-        ));
+        )
+        .with_details(candidates, format!("Retry with one of {site}'s environments (each candidate's retry has it), or the owner adds {env_in} in Settings › 站点与环境")));
     };
     let list = sls_logstores(conn, &site, &env).map_err(BridgeError::internal)?;
     Ok((site, env, list))

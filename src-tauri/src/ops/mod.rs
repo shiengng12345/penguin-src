@@ -11,6 +11,7 @@
 pub mod argo_notice;
 pub mod argocd;
 pub mod commands;
+pub mod composite;
 pub mod grafana;
 pub mod http;
 pub mod investigate;

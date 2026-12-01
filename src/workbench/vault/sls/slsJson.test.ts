@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ExactNumber } from '../../lib/exactJson'
-import { ROOT, Unpacked, allFolds, firstFolds, foldsFor, jsonIn, linesAt, markPaths, pathTo, previewOf } from './slsJson'
+import { Batch, ROOT, UNPACK_DEPTH, Unpacked, allFolds, firstFolds, foldsFor, jsonIn, linesAt, markPaths, pathTo, previewOf } from './slsJson'
 
 // A made-up worker's log: a time and process before the JSON, and a record written as a JSON string inside it.
 const INNER = {
@@ -34,12 +34,12 @@ describe('a log value that holds JSON', () => {
     expect(message.severityText).toBe('WARN')
     expect(((message.attributes as Record<string, unknown>).err as Record<string, unknown>).stack).toContain('\n    at run')
     expect(root.process_id).toBe(9)
-    expect(jsonIn('{"id": 12345678901234567890, "list": [1, "{\\"a\\": 2}"]}')).toEqual({ label: null, value: { id: new ExactNumber('12345678901234567890'), list: [1, new Unpacked({ a: 2 })] } })
-    expect(jsonIn('  [{"id": 1}, 2]\n')).toEqual({ label: null, value: [{ id: 1 }, 2] })
-    expect(jsonIn('[[1, 2]]')).toEqual({ label: null, value: [[1, 2]] })
+    expect(jsonIn('{"id": 12345678901234567890, "list": [1, "{\\"a\\": 2}"]}')).toEqual({ label: null, kind: 'json', value: { id: new ExactNumber('12345678901234567890'), list: [1, new Unpacked({ a: 2 }, null, 'json', '{"a": 2}')] } })
+    expect(jsonIn('  [{"id": 1}, 2]\n')).toEqual({ label: null, kind: 'json', value: [{ id: 1 }, 2] })
+    expect(jsonIn('[[1, 2]]')).toEqual({ label: null, kind: 'json', value: [[1, 2]] })
     // The JSON after a word with braces of its own.
-    expect(jsonIn('user {id} failed: {"code": 7}')).toEqual({ label: 'user {id} failed:', value: { code: 7 } })
-    expect(jsonIn('ERROR something {"a":1}')).toEqual({ label: 'ERROR something', value: { a: 1 } })
+    expect(jsonIn('user {id} failed: {"code": 7}')).toEqual({ label: 'user {id} failed:', kind: 'json', value: { code: 7 } })
+    expect(jsonIn('ERROR something {"a":1}')).toEqual({ label: 'ERROR something', kind: 'json', value: { a: 1 } })
   })
 
   it('that holds no JSON object or list stays text', () => {
@@ -98,6 +98,57 @@ describe('a log value that holds JSON', () => {
     const chinese = jsonIn('{"a": {"b": {"msg": "支付失败"}}}')!.value
     expect(foldsFor(chinese, ['败']).size).toBe(0)
     expect(foldsFor(chinese, ['失败'])).toEqual(new Set([ROOT, pathTo('a'), pathTo('a', 'b')]))
+  })
+})
+
+describe('a JSON string inside an unpacked object', () => {
+  // Made up, shaped like the owner's log: an ERROR line whose JSON has a msg that is itself JSON, pretty-printed.
+  const MSG = { code: 'E_DEMO', order: { id: 'order-42', amount: '50' }, retries: [1, 2, 3], note: 'made up' }
+  const content = (msg: string): string => `ERROR ${JSON.stringify({ level: 'error', time: 1796108458987, msg, reqid: 'r-1' })}`
+  const msgOf = (text: string): unknown => (jsonIn(text)!.value as Record<string, unknown>).msg
+
+  it('is unpacked into an object, pretty-printed or on one line, objects and lists alike', () => {
+    for (const msg of [JSON.stringify(MSG, null, 2), JSON.stringify(MSG), `${JSON.stringify(MSG, null, 4)}\n`, JSON.stringify(MSG, null, 2).replace(/\n/g, '\r\n')]) {
+      const read = msgOf(content(msg))
+      expect(read, msg).toBeInstanceOf(Unpacked)
+      expect((read as Unpacked).value).toEqual(MSG)
+    }
+    expect((msgOf(content(JSON.stringify([MSG]))) as Unpacked).value).toEqual([MSG])
+    // An object Node's util.inspect wrote, the whole string: read as the object it stands for.
+    const inspected = msgOf(content("{\n  code: 'E_DEMO',\n  order: { id: 'order-42', amount: '50' },\n  retries: [ 1, 2, 3 ]\n}"))
+    expect((inspected as Unpacked).value).toEqual({ code: 'E_DEMO', order: { id: 'order-42', amount: '50' }, retries: [1, 2, 3] })
+  })
+
+  it('goes three strings deep at most, and leaves a string over 256 KB as text', () => {
+    // A string in a string in a string in a string: the first three are unpacked, the fourth stays the text it is.
+    let nested: unknown = { deepest: true }
+    for (let i = 0; i < UNPACK_DEPTH + 1; i += 1) nested = { inner: JSON.stringify(nested, null, 2) }
+    let at: unknown = jsonIn(JSON.stringify(nested))!.value
+    for (let i = 0; i < UNPACK_DEPTH; i += 1) {
+      const inner = (at as Record<string, unknown>).inner
+      expect(inner, `level ${i + 1}`).toBeInstanceOf(Unpacked)
+      at = (inner as Unpacked).value
+    }
+    expect(typeof (at as Record<string, unknown>).inner).toBe('string')
+    const big = JSON.stringify({ pad: 'x'.repeat(256 * 1024) })
+    expect(msgOf(content(big))).toBe(big)
+  })
+
+  it('counts a pm2 batch as a container, as applog.rs does: a line’s msg and two strings more are unpacked', () => {
+    // The shape of applog.rs's unpacks_a_json_msg_in_an_ai_answer_three_strings_deep_at_most, in a pm2 wrapper.
+    let deep: unknown = { deepest: true }
+    for (let i = 0; i < UNPACK_DEPTH + 1; i += 1) deep = { inner: JSON.stringify(deep, null, 2) }
+    const msg = JSON.stringify({ code: 'E_DEMO', deep }, null, 2)
+    const batch = [JSON.stringify({ level: 50, time: 1796108458987, msg }), JSON.stringify({ level: 30, msg: '[Cache] miss' })].join('\n')
+    const read = jsonIn(`22:08:37 0|app | ${JSON.stringify({ message: batch })}`)!.value as Record<string, unknown>
+    const first = (read.message as Batch).logs[0] as Record<string, unknown>
+    let at = ((first.msg as Unpacked).value as Record<string, unknown>).deep
+    for (let i = 0; i < 2; i += 1) {
+      const inner = (at as Record<string, unknown>).inner
+      expect(inner, `level ${i + 1}`).toBeInstanceOf(Unpacked)
+      at = (inner as Unpacked).value
+    }
+    expect(typeof (at as Record<string, unknown>).inner).toBe('string')
   })
 })
 

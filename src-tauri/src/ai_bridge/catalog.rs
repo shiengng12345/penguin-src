@@ -70,6 +70,7 @@ pub(crate) const READ_CAPABILITIES: &[&str] = &[
     "settings.signing_read",
     "settings.broker_defaults_read",
     "settings.sls_display_read",
+    "settings.structure_report_read",
     "settings.prevent_sleep_read",
     "agent_tasks.read",
 ];
@@ -110,6 +111,7 @@ pub(crate) const WRITE_CAPABILITIES: &[&str] = &[
     "settings.signing_edit",
     "settings.broker_defaults_edit",
     "settings.sls_display_edit",
+    "settings.structure_report_edit",
     "settings.prevent_sleep_edit",
 ];
 
@@ -117,6 +119,7 @@ pub(crate) const WRITE_CAPABILITIES: &[&str] = &[
 pub(crate) const NEXT: &[(&str, &[&str])] = &[
     (INDEX_TOOL, &["ops_investigate", "grafana_alert_summary", "sls_error_summary", "broker_list_connections", "sites_list"]),
     ("ai_permissions_read", &[INDEX_TOOL]),
+    ("settings_structure_report_get", &["config_structure_report"]),
     ("ai_audit_read", &[INDEX_TOOL, "ai_permissions_read"]),
     ("sites_list", &["argocd_list_apps", "vault_mounts", "list_environments", "sls_error_summary"]),
     ("list_environments", &["resolve_environment", "call_method"]),
@@ -310,7 +313,7 @@ pub(crate) fn index(rows: &[permissions::CapabilityRows], module_filter: Option<
 /// (crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED): the MCP server lists none of them while it is off.
 fn index_note(code_knowledge: bool) -> String {
     let knowledge = if code_knowledge { "knowledge_*, " } else { "" };
-    format!("Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself ({knowledge}call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\" (all of them are also in tools/list).")
+    format!("Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself ({knowledge}call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.")
 }
 
 /// The manifest's `modules` section.
@@ -326,7 +329,7 @@ mod tests {
         assert_eq!(note.contains("knowledge_*"), crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED, "{note}");
         assert_eq!(note, super::index_note(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED));
         // On: the note as it was before the switch, word for word. Off: no code knowledge in it at all.
-        assert_eq!(super::index_note(true), "Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself (knowledge_*, call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\" (all of them are also in tools/list).");
+        assert_eq!(super::index_note(true), "Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself (knowledge_*, call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.");
         assert!(!super::index_note(false).contains("knowledge"));
         assert!(super::index_note(false).contains("(call_method, search_methods, stream_read, log investigation)"));
     }

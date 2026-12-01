@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::{check_name, check_range, histogram, index, is_analytic, logs, query_problems, sql_rows, strip_ansi, Field, Index, Log, Search, Target};
+use super::{applog, check_name, check_range, histogram, index, is_analytic, logs, query_problems, sql_rows, strip_ansi, Field, Index, Log, Search, Target};
 use crate::ai_bridge::redact::scrub_text;
 use crate::ai_bridge::BridgeError;
 
@@ -239,6 +239,8 @@ fn json_message(text: &str) -> Option<String> {
     let Ok(Value::Object(o)) = serde_json::from_str::<Value>(text.trim()) else { return None };
     let said = |names: &[&str]| names.iter().find_map(|k| o.get(*k)).filter(|v| !v.is_null()).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
     let message = said(&["message", "msg"])?;
+    // A msg Node's util.inspect printed is named by its own message, not grouped by its shape.
+    let message = super::loose::loose_message(&message).unwrap_or(message);
     Some(match said(LEVEL) {
         Some(level) => format!("{level} {message}"),
         None => message,
@@ -275,20 +277,87 @@ impl Pattern {
 
 /// Logs grouped by signature, most frequent first.
 pub fn group_patterns(logs: &[Log]) -> Vec<Pattern> {
+    grouped(logs, false).0
+}
+
+/// A pm2 batch's application logs, each as `(its pattern, its own text, unix seconds)`; `errors`: only its ERROR /
+/// FATAL lines when it has any (an error summary's batch matched for them, not for its INFO neighbours).
+fn batch_entries(message: &str, errors: bool) -> Option<Vec<(String, String, Option<i64>)>> {
+    let lines = applog::batch_in_field(message)?;
+    let read: Vec<_> = lines.into_iter().map(|(text, o)| (applog::app_log_of(&o), text)).collect();
+    let bad = |a: &Option<applog::AppLog>| a.as_ref().is_some_and(|a| a.level.tone == applog::Tone::Bad);
+    let keep_bad = errors && read.iter().any(|(a, _)| bad(a));
+    Some(
+        read.into_iter()
+            .filter(|(a, _)| !keep_bad || bad(a))
+            .map(|(a, text)| match a {
+                // The level by name, kept whole (pino's 35 would else read as a number).
+                Some(a) if !a.text.is_empty() => {
+                    let said = super::loose::loose_message(&a.text).unwrap_or(a.text);
+                    (format!("{} {}", a.level.name.chars().take(20).collect::<String>(), pattern_of(&said)), text, a.at.map(|ms| ms.div_euclid(1000)))
+                }
+                a => (pattern_of(&json_message(&text).unwrap_or_else(|| text.clone())), text, a.and_then(|a| a.at).map(|ms| ms.div_euclid(1000))),
+            })
+            .collect(),
+    )
+}
+
+/// Patterns, with how many sampled logs were pm2 batches and the application logs they held (each grouped on its own,
+/// owner 2026-12-01: a batch is not one garbled pattern).
+pub(super) fn grouped(logs: &[Log], errors: bool) -> (Vec<Pattern>, (usize, usize)) {
     let mut by: BTreeMap<String, Pattern> = BTreeMap::new();
-    for log in logs {
-        let message = message_of(log);
-        let key = pattern_of(json_message(&message).or_else(|| super::loose::loose_message(&message)).as_deref().unwrap_or(&message));
-        let p = by.entry(key.clone()).or_insert_with(|| Pattern { pattern: key, count: 0, first: None, last: None, sample: sample_text(&message) });
+    let mut batches = (0, 0);
+    let mut count = |key: String, sample: &str, time: Option<i64>| {
+        let p = by.entry(key.clone()).or_insert_with(|| Pattern { pattern: key, count: 0, first: None, last: None, sample: sample_text(sample) });
         p.count += 1;
-        if let Some(t) = log.time {
+        if let Some(t) = time {
             p.first = Some(p.first.map_or(t, |f| f.min(t)));
             p.last = Some(p.last.map_or(t, |l| l.max(t)));
         }
+    };
+    for log in logs {
+        let message = message_of(log);
+        if let Some(entries) = batch_entries(&message, errors) {
+            batches = (batches.0 + 1, batches.1 + entries.len());
+            for (key, text, at) in entries {
+                count(key, &text, at.or(log.time));
+            }
+            continue;
+        }
+        count(pattern_of(json_message(&message).or_else(|| super::loose::loose_message(&message)).as_deref().unwrap_or(&message)), &message, log.time);
     }
     let mut out: Vec<Pattern> = by.into_values().collect();
     out.sort_by(|a, b| b.count.cmp(&a.count).then(a.pattern.cmp(&b.pattern)));
-    out
+    (out, batches)
+}
+
+/// Advice when many sampled logs are Node util.inspect output cut short (`[Object]`, `... N more items`): at least 5
+/// of them and a fifth of the sample. `None` otherwise.
+pub(super) fn cut_advice(logs: &[Log]) -> Option<Value> {
+    // What a log said: each pm2 batch line's msg, a JSON line's msg, else its text.
+    let said = |text: String| -> Vec<String> {
+        let msg = |o: &serde_json::Map<String, Value>| ["msg", "message"].iter().find_map(|k| o.get(*k)?.as_str().map(str::to_owned));
+        match applog::batch_in_field(&text) {
+            Some(lines) => lines.iter().filter_map(|(_, o)| msg(o)).collect(),
+            None => match serde_json::from_str::<Value>(text.trim()) {
+                Ok(Value::Object(o)) => msg(&o).into_iter().collect(),
+                _ => vec![text],
+            },
+        }
+    };
+    let cut = logs.iter().filter(|log| said(message_of(log)).iter().any(|t| super::loose::cut_short(t))).count();
+    let total = logs.len();
+    (cut >= 5 && cut * 5 >= total).then(|| {
+        json!({
+            "en": format!("{cut} of {total} sampled logs are Node util.inspect output cut short ([Object], ... more items); logging JSON (JSON.stringify or a JSON logger) would keep whole objects."),
+            "zh": format!("抽样的 {total} 条里有 {cut} 条是 Node 打印格式且被截断（[Object]、... more items），改为输出 JSON 日志可以保留完整对象。"),
+        })
+    })
+}
+
+/// What a sample's pm2 batches were split into, for an answer; `None` when it had none.
+pub(super) fn batches_json((logs, lines): (usize, usize)) -> Option<Value> {
+    (logs > 0).then(|| json!({ "sls_logs": logs, "app_logs": lines, "note": "pm2 batches were split: each application log in one is counted in its own pattern, so pattern counts are application logs" }))
 }
 
 pub struct Sample {
@@ -379,8 +448,8 @@ pub async fn patterns(t: &Target, w: &Where<'_>, query: Option<&str>, top: Optio
     let s = search(w, &q);
     let total = histogram(t, &s).await?;
     let sampled = sample(t, &s, MAX_SAMPLE).await?;
-    let groups = group_patterns(&sampled.logs);
-    let value = json!({
+    let (groups, batches) = grouped(&sampled.logs, false);
+    let mut value = json!({
         "query": q,
         "patterns": groups.iter().take(top as usize).map(Pattern::to_json).collect::<Vec<_>>(),
         "patterns_total": groups.len(),
@@ -393,6 +462,12 @@ pub async fn patterns(t: &Target, w: &Where<'_>, query: Option<&str>, top: Optio
         },
         "truncated": groups.len() > top as usize,
     });
+    if let Some(b) = batches_json(batches) {
+        value["sampling"]["batches"] = b;
+    }
+    if let Some(advice) = cut_advice(&sampled.logs) {
+        value["advice"] = advice;
+    }
     Ok(fit(value, &["/patterns"]))
 }
 
@@ -454,8 +529,8 @@ pub async fn error_summary(t: &Target, w: &Where<'_>, filter: Option<&str>, grou
         })
         .collect();
     let in_groups: u64 = rows.iter().map(|r| r["count"].as_u64().unwrap_or(0)).sum();
-    let patterns = group_patterns(&sampled.logs);
-    let value = json!({
+    let (patterns, batches) = grouped(&sampled.logs, true);
+    let mut value = json!({
         "filter": filter,
         "group_by": group,
         "total": total_n,
@@ -468,6 +543,12 @@ pub async fn error_summary(t: &Target, w: &Where<'_>, filter: Option<&str>, grou
         "counts_are": counts_note(&idx),
         "truncated": false,
     });
+    if let Some(b) = batches_json(batches) {
+        value["patterns_from"]["batches"] = b;
+    }
+    if let Some(advice) = cut_advice(&sampled.logs) {
+        value["advice"] = advice;
+    }
     Ok(fit(value, &["/top_patterns"]))
 }
 
@@ -604,7 +685,7 @@ pub async fn find(t: &Target, w: &Where<'_>, id: &str, fields: &[String], limit:
     if limit == 0 || limit > PAGE {
         return Err(BridgeError::invalid("limit is 1-100"));
     }
-    let idx = index(t, w.project, w.logstore).await?;
+    let idx = super::cached_index(t, w.project, w.logstore).await?;
     let known = all_fields(&idx);
     let searched: Vec<String> = if fields.is_empty() {
         known.iter().filter(|f| ID_FIELDS.iter().any(|n| f.name.eq_ignore_ascii_case(n))).map(|f| f.name.clone()).collect()
@@ -618,26 +699,44 @@ pub async fn find(t: &Target, w: &Where<'_>, id: &str, fields: &[String], limit:
     let query = if !searched.is_empty() {
         searched.iter().map(|f| format!("{}: {phrase}", field_ref(f))).collect::<Vec<_>>().join(" or ")
     } else if idx.full_text {
-        phrase
+        phrase.clone()
     } else {
         return Err(BridgeError::invalid(format!("this logstore indexes none of {} and has no full-text index: pass fields (sls_index lists them)", ID_FIELDS.join(", "))));
     };
-    // One past the limit says whether more exist (CP UAT 2026-11-29: exactly 7 logs, limit 7, said more).
-    let probe = (limit + 1).min(PAGE);
-    let mut page = logs(t, &search(w, &query), Some(probe), None, true).await?;
-    let mut more = page.logs.len() as u32 > limit;
-    if probe == limit && page.logs.len() as u32 == limit {
-        more = !logs(t, &search(w, &query), Some(1), Some(limit), true).await?.logs.is_empty();
-    }
-    page.logs.truncate(limit as usize);
-    Ok(json!({
+    let (mut page, mut more) = id_logs(t, w, &query, limit).await?;
+    let mut out = json!({
         "id": id,
         "query": query,
         "searched_fields": searched,
         "full_text": searched.is_empty(),
-        "logs": page.logs,
-        "complete": page.complete,
-        "more": more,
         "hint": "pass a log's packId / packMeta to sls_context for what was logged around it",
-    }))
+    });
+    // CP UAT 2026-12-01: the id was logged under reqid, a field this logstore does not index, so its indexed id fields
+    // found nothing. With full text on, the quoted id is searched there too, in the same window (fields the caller
+    // named are searched as named).
+    if fields.is_empty() && !searched.is_empty() && page.logs.is_empty() && idx.full_text {
+        (page, more) = id_logs(t, w, &phrase, limit).await?;
+        out["field_query"] = json!(query);
+        out["query"] = json!(phrase);
+        out["full_text"] = json!(true);
+        out["fallback"] = json!("full_text");
+        out["fallback_note"] = json!(format!("{} found nothing, so the id was searched in full text", searched.join(", ")));
+    }
+    out["logs"] = json!(page.logs);
+    out["complete"] = json!(page.complete);
+    out["more"] = json!(more);
+    Ok(out)
+}
+
+/// The newest `limit` logs `query` matches, and whether more exist: one past the limit decides (CP UAT 2026-11-29:
+/// exactly 7 logs, limit 7, said more).
+async fn id_logs(t: &Target, w: &Where<'_>, query: &str, limit: u32) -> Result<(super::Logs, bool), BridgeError> {
+    let probe = (limit + 1).min(PAGE);
+    let mut page = logs(t, &search(w, query), Some(probe), None, true).await?;
+    let mut more = page.logs.len() as u32 > limit;
+    if probe == limit && page.logs.len() as u32 == limit {
+        more = !logs(t, &search(w, query), Some(1), Some(limit), true).await?.logs.is_empty();
+    }
+    page.logs.truncate(limit as usize);
+    Ok((page, more))
 }

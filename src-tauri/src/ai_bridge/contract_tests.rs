@@ -167,6 +167,10 @@ const CONTRACTS: &[(&str, Fx)] = &[
     ("sls_context", Example),
     // ops
     ("ops_investigate", Example),
+    ("ops_pod_triage", Example),
+    ("ops_env_changes", Example),
+    // No export at the example's path: a structured BAD_PATH, nothing read.
+    ("config_structure_report", Example),
     // bot
     ("bot_list", Example),
     // agent tasks (read only: list, report)
@@ -251,6 +255,8 @@ const CONTRACTS: &[(&str, Fx)] = &[
     ("settings_broker_defaults_set", Example),
     ("settings_sls_display_get", Example),
     ("settings_sls_display_set", Example),
+    ("settings_structure_report_get", Example),
+    ("settings_structure_report_set", Example),
     // No keep-awake manager in the contract process: prevent_sleep_set fails plainly (and never wakes this Mac).
     ("prevent_sleep_get", Example),
     ("prevent_sleep_set", Example),

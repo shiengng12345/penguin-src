@@ -27,6 +27,8 @@ pub(crate) struct ClientEnv {
     pub site: String,
     pub name: String,
     pub vars: Vec<(String, String)>,
+    /// What an AI names this entry by (`environmentId`): stable, derived from what is saved (`assign_ids`).
+    pub env_id: String,
 }
 
 impl ClientEnv {
@@ -65,6 +67,19 @@ impl ClientEnv {
         out
     }
 
+    /// The headers that change where a call is routed (`x-env-tag`): every default header but the credential.
+    pub fn routing_headers(&self) -> Vec<(&'static str, String)> {
+        self.default_headers().into_iter().filter(|(k, _)| *k != "authorization").collect()
+    }
+
+    /// A variable's value as `redacted` shows it (a secret masked); null when the entry has no such variable.
+    fn shown(&self, key: &str) -> Value {
+        let Some((k, v)) = self.vars.iter().find(|(k, _)| k.trim().eq_ignore_ascii_case(key)) else { return Value::Null };
+        let mut row = json!([{ "key": k, "value": v }]);
+        redact_secrets(&mut row);
+        row[0]["value"].clone()
+    }
+
     /// The values `redacted` masks (TOKEN, keys...): what a call with this environment carries and an answer must not echo.
     pub fn secret_values(&self) -> Vec<String> {
         self.vars
@@ -83,6 +98,7 @@ impl ClientEnv {
         let mut variables: Value = self.vars.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect();
         redact_secrets(&mut variables);
         json!({
+            "environmentId": self.env_id,
             "protocol": self.protocol,
             "site": (!self.site.is_empty()).then_some(&self.site),
             "name": self.name,
@@ -142,7 +158,8 @@ fn environments_in(conn: &rusqlite::Connection, protocol: Option<&str>) -> Resul
             .map_err(|e| BridgeError::failed(e.to_string()))?;
         let Some(raw) = raw else { continue };
         let list: Value = serde_json::from_str(&raw).map_err(|_| BridgeError::failed(format!("the {p} environment list cannot be read")))?;
-        for env in list.as_array().into_iter().flatten() {
+        let start = out.len();
+        for (position, env) in list.as_array().into_iter().flatten().enumerate() {
             let name = env["name"].as_str().unwrap_or("").trim().to_string();
             if name.is_empty() {
                 continue;
@@ -155,16 +172,58 @@ fn environments_in(conn: &rusqlite::Connection, protocol: Option<&str>) -> Resul
                 .flatten()
                 .filter_map(|v| Some((v["key"].as_str()?.to_string(), v["value"].as_str().unwrap_or("").to_string())))
                 .collect();
-            out.push(ClientEnv { protocol: p, id: env["id"].as_str().unwrap_or("").to_string(), site, name, vars });
+            out.push(ClientEnv { protocol: p, id: env["id"].as_str().unwrap_or("").to_string(), site, name, vars, env_id: (position + 1).to_string() });
         }
+        assign_ids(p, &mut out[start..]);
     }
     Ok(out)
 }
 
-/// One environment by name (and site, needed when two sites share the name).
-pub(crate) fn find_env(protocol: &str, site: Option<&str>, name: &str) -> Result<ClientEnv, BridgeError> {
+/// Each entry of one protocol's list gets its `environmentId` from what is saved: `<protocol>:<saved id>` when the
+/// saved id is plain and no other entry of the list has it, else `<protocol>:<site>/<name>#<position in the list>`
+/// (`env_id` holds the position on the way in). Never a preset: an id is only ever read off the saved list.
+fn assign_ids(protocol: &str, list: &mut [ClientEnv]) {
+    let plain = |id: &str| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    let ids: Vec<String> = list.iter().map(|e| e.id.clone()).collect();
+    for env in list.iter_mut() {
+        env.env_id = if plain(&env.id) && ids.iter().filter(|id| **id == env.id).count() == 1 {
+            format!("{protocol}:{}", env.id)
+        } else {
+            format!("{protocol}:{}/{}#{}", if env.site.is_empty() { "-" } else { &env.site }, env.name, env.env_id)
+        };
+    }
+}
+
+/// What a call names its environment by: `environmentId`, else `environmentName` (and `site`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Want<'a> {
+    pub site: Option<&'a str>,
+    pub name: Option<&'a str>,
+    pub id: Option<&'a str>,
+}
+
+impl<'a> Want<'a> {
+    pub fn of(args: &'a Value) -> Self {
+        Self { site: str_arg(args, "site"), name: str_arg(args, "environmentName"), id: str_arg(args, "environmentId") }
+    }
+    pub fn named(&self) -> bool {
+        self.name.is_some() || self.id.is_some()
+    }
+    /// ` (CP/UAT)`, ` (grpc:abc)`: how a confirm summary names it.
+    fn label(&self) -> String {
+        match (self.id, self.name) {
+            (Some(id), _) => format!(" ({id})"),
+            (None, Some(n)) => format!(" ({}{n})", self.site.map(|s| format!("{s}/")).unwrap_or_default()),
+            _ => String::new(),
+        }
+    }
+}
+
+/// The environment a call names (`environmentId`, or `environmentName` and `site`), and `picked` when rule A chose it
+/// among several entries of that name (`pick_in`).
+pub(crate) fn find_env(protocol: &str, want: Want<'_>) -> Result<(ClientEnv, Option<Value>), BridgeError> {
     let conn = crate::db::open_product_db_shared().map_err(BridgeError::failed)?;
-    find_in(&conn, protocol, site, name)
+    pick_in(&conn, protocol, want)
 }
 
 /// Why `site` has no Client environment of `protocol` (named `env`, when given), checked in the order the owner
@@ -225,31 +284,140 @@ fn why_empty(conn: &rusqlite::Connection, protocol: Option<&str>, site: &str, en
     Ok(Some(json!({ "reason": "not_configured", "unconfigured": unconfigured, "message": message })))
 }
 
-fn find_in(conn: &rusqlite::Connection, protocol: &str, site: Option<&str>, name: &str) -> Result<ClientEnv, BridgeError> {
+/// Which entry a call means. By `environmentId`: that entry. By name (and site): the one entry of that name; when
+/// several have it on one site, at one address, and exactly one of them adds no routing header (`x-env-tag`), that
+/// one, with `picked` saying why and naming the others (owner rule A, 2026-12-01); otherwise AMBIGUOUS_ENVIRONMENT
+/// listing each candidate's id, what tells them apart (secret values masked) and the arguments that pick it.
+pub(crate) fn pick_in(conn: &rusqlite::Connection, protocol: &str, want: Want<'_>) -> Result<(ClientEnv, Option<Value>), BridgeError> {
+    let site = want.site.map(str::trim).filter(|s| !s.is_empty());
+    if let Some(id) = want.id {
+        return by_id(conn, protocol, id, want.name, site).map(|env| (env, None));
+    }
+    let name = want.name.map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| BridgeError::invalid("environmentName or environmentId is required"))?;
     let (all, unsited): (Vec<ClientEnv>, Vec<ClientEnv>) = environments_in(conn, Some(protocol))?.into_iter().partition(|e| !e.site.is_empty());
-    let site = site.map(str::trim).filter(|s| !s.is_empty());
-    let mut hits: Vec<&ClientEnv> = all
-        .iter()
-        .filter(|e| e.name.eq_ignore_ascii_case(name.trim()) && site.is_none_or(|s| e.site.eq_ignore_ascii_case(s)))
-        .collect();
+    let mut hits: Vec<&ClientEnv> = all.iter().filter(|e| e.name.eq_ignore_ascii_case(name) && site.is_none_or(|s| e.site.eq_ignore_ascii_case(s))).collect();
     match hits.len() {
-        1 => Ok(hits.remove(0).clone()),
-        0 if site.is_none() && unsited.iter().any(|e| e.name.eq_ignore_ascii_case(name.trim())) => Err(BridgeError::invalid(format!(
-            "{protocol} environment {} has no site (or its site was removed), so Penguin cannot use it; add the site and the environment in Settings › 站点与环境 and enter its variables there",
-            name.trim()
+        1 => Ok((hits.remove(0).clone(), None)),
+        0 if site.is_none() && unsited.iter().any(|e| e.name.eq_ignore_ascii_case(name)) => Err(BridgeError::invalid(format!(
+            "{protocol} environment {name} has no site (or its site was removed), so Penguin cannot use it; add the site and the environment in Settings › 站点与环境 and enter its variables there"
         ))),
         0 => {
-            if let Some(hint) = site.map(|s| why_empty(conn, Some(protocol), s, Some(name.trim()))).transpose()?.flatten() {
-                return Err(BridgeError::invalid(hint["message"].as_str().unwrap_or_default()));
+            if let Some(hint) = site.map(|s| why_empty(conn, Some(protocol), s, Some(name))).transpose()?.flatten() {
+                let mut error = BridgeError::invalid(hint["message"].as_str().unwrap_or_default());
+                if hint["reason"] == "site_not_found" {
+                    let candidates = hint["sites"].as_array().into_iter().flatten().map(|s| json!({ "site": s, "set": { "site": s } })).collect();
+                    error = error.with_details(candidates, "Retry with one of these sites (each candidate's retry has it), or ask the owner which site is meant");
+                }
+                return Err(error);
             }
             let known: Vec<String> = all.iter().map(|e| format!("{}/{}", e.site, e.name)).collect();
-            Err(BridgeError::invalid(format!("no {protocol} environment {}{}; environments: {}", site.map(|s| format!("{s}/")).unwrap_or_default(), name.trim(), known.join(", "))))
+            let candidates = all.iter().take(MAX_CANDIDATES).map(|e| json!({ "environmentId": e.env_id, "site": e.site, "name": e.name, "set": { "environmentId": e.env_id } })).collect();
+            Err(BridgeError::invalid(format!("no {protocol} environment {}{name}; environments: {}", site.map(|s| format!("{s}/")).unwrap_or_default(), known.join(", ")))
+                .with_details(candidates, "Retry with the environmentId of the environment you mean (each candidate's retry has it)"))
         }
-        _ => {
-            let sites: Vec<&str> = hits.iter().map(|e| e.site.as_str()).collect();
-            Err(BridgeError::invalid(format!("environment {} is on several sites ({}); pass site", name.trim(), sites.join(", "))))
+        _ => one_of(protocol, name, &hits),
+    }
+}
+
+/// Candidates listed in an error, at most.
+const MAX_CANDIDATES: usize = 20;
+
+fn by_id(conn: &rusqlite::Connection, protocol: &str, id: &str, name: Option<&str>, site: Option<&str>) -> Result<ClientEnv, BridgeError> {
+    let all = environments_in(conn, None)?;
+    let Some(env) = all.iter().find(|e| e.env_id == id) else {
+        let candidates = all.iter().filter(|e| e.protocol == protocol).take(MAX_CANDIDATES).map(|e| json!({ "environmentId": e.env_id, "site": e.site, "name": e.name, "set": { "environmentId": e.env_id } })).collect();
+        return Err(BridgeError::invalid(format!("no environment has environmentId {id}; list_environments gives each one's"))
+            .with_details(candidates, "Retry with an environmentId from list_environments (the candidates are this protocol's)"));
+    };
+    if env.protocol != protocol {
+        return Err(BridgeError::invalid(format!("environmentId {id} is a {} environment, not {protocol}", env.protocol))
+            .with_details(vec![json!({ "environmentId": id, "set": { "protocol": env.protocol } })], format!("Retry with protocol {}", env.protocol)));
+    }
+    if env.site.is_empty() {
+        return Err(BridgeError::invalid(format!(
+            "{protocol} environment {} has no site (or its site was removed), so Penguin cannot use it; add the site and the environment in Settings › 站点与环境 and enter its variables there",
+            env.name
+        )));
+    }
+    if name.is_some_and(|n| !n.trim().eq_ignore_ascii_case(&env.name)) || site.is_some_and(|s| !s.eq_ignore_ascii_case(&env.site)) {
+        return Err(BridgeError::invalid(format!("environmentId {id} is {}/{}, not {}{}", env.site, env.name, site.map(|s| format!("{s}/")).unwrap_or_default(), name.unwrap_or("").trim()))
+            .with_details(vec![json!({ "environmentId": id, "site": env.site, "name": env.name, "set": { "environmentName": env.name, "site": env.site } })], "Retry with environmentId alone, or with the name and site it has"));
+    }
+    Ok(env.clone())
+}
+
+/// Several entries of one name: rule A's pick, or AMBIGUOUS_ENVIRONMENT.
+fn one_of(protocol: &str, name: &str, hits: &[&ClientEnv]) -> Result<(ClientEnv, Option<Value>), BridgeError> {
+    let first = hits[0];
+    let one_site = hits.iter().all(|e| e.site.eq_ignore_ascii_case(&first.site));
+    let address = |e: &ClientEnv| e.url().and_then(origin);
+    let one_address = address(first).is_some() && hits.iter().all(|e| address(e) == address(first));
+    let plain: Vec<&ClientEnv> = hits.iter().copied().filter(|e| e.routing_headers().is_empty()).collect();
+    // The variables whose values are not the same in every entry: what tells them apart.
+    let mut keys: Vec<String> = Vec::new();
+    for (k, _) in hits.iter().flat_map(|e| e.vars.iter()) {
+        let k = k.trim().to_string();
+        if !keys.iter().any(|known| known.eq_ignore_ascii_case(&k)) && hits.iter().any(|e| e.var(&k) != first.var(&k)) {
+            keys.push(k);
         }
     }
+    let distinct = |e: &ClientEnv| Value::Object(keys.iter().map(|k| (k.clone(), e.shown(k))).collect());
+    let routing = |e: &ClientEnv| Value::Object(e.routing_headers().into_iter().map(|(k, v)| (k.to_string(), json!(v))).collect());
+    let place = format!("{}/{name}", first.site);
+    if one_site && one_address && plain.len() == 1 {
+        let chosen = plain[0].clone();
+        let others: Vec<Value> = hits
+            .iter()
+            .filter(|e| e.env_id != chosen.env_id)
+            .map(|e| json!({ "environmentId": e.env_id, "routingHeaders": routing(e), "distinct": distinct(e) }))
+            .collect();
+        let tags: Vec<String> = hits.iter().flat_map(|e| e.routing_headers()).map(|(k, v)| format!("{k}: {v}")).collect();
+        let why = format!(
+            "{} {protocol} entries are {place} at {}; only this one adds no routing header (the others add {}), so Penguin used it (owner rule A). To call another, pass its environmentId from others.",
+            hits.len(),
+            origin_text(first.url().unwrap_or_default()),
+            tags.join(", ")
+        );
+        let picked = json!({ "environmentId": chosen.env_id, "why": why, "distinct": distinct(&chosen), "others": others });
+        return Ok((chosen, Some(picked)));
+    }
+    let candidates: Vec<Value> = hits
+        .iter()
+        .take(MAX_CANDIDATES)
+        .map(|e| json!({
+            "environmentId": e.env_id,
+            "site": e.site,
+            "name": e.name,
+            "url": e.url().map(crate::ai_bridge::redact::scrub_all),
+            "routingHeaders": routing(e),
+            "distinct": distinct(e),
+            "set": { "environmentId": e.env_id },
+        }))
+        .collect();
+    if !one_site {
+        let sites: Vec<&str> = hits.iter().map(|e| e.site.as_str()).collect();
+        return Err(BridgeError::new(
+            "AMBIGUOUS_ENVIRONMENT",
+            format!("{name} 环境在多个站点上（{}）：传 site 或 environmentId", sites.join("、")),
+            format!("environment {name} is on several sites ({}); pass site or environmentId", sites.join(", ")),
+            false,
+        )
+        .with_details(candidates, "Retry with the site (or environmentId) of the one you mean; each candidate's retry has it"));
+    }
+    let reason = if !one_address {
+        "they are at different addresses"
+    } else if plain.is_empty() {
+        "every one adds a routing header"
+    } else {
+        "more than one adds no routing header"
+    };
+    Err(BridgeError::new(
+        "AMBIGUOUS_ENVIRONMENT",
+        format!("{place} 有 {} 条 {protocol} 环境，无法按规则自动选（{reason}）：传 environmentId", hits.len()),
+        format!("{place} has {} {protocol} entries and no rule picks one ({reason}); pass environmentId", hits.len()),
+        false,
+    )
+    .with_details(candidates, "Retry with the environmentId of the entry you mean (each candidate's retry has it); distinct shows how they differ"))
 }
 
 /// `headers` plus the environment's, where the caller set no header of that name.
@@ -293,11 +461,17 @@ fn list_in(conn: &rusqlite::Connection, protocol: Option<&str>, site: Option<&st
 
 async fn resolve(args: Value) -> Result<Value, BridgeError> {
     let protocol = protocol_arg(&args)?;
-    let name = str_arg(&args, "environmentName").ok_or_else(|| BridgeError::invalid("environmentName is required"))?.to_string();
-    let site = str_arg(&args, "site").map(str::to_owned);
-    authorize(&super::client::READ, None, None, summary(format!("读取 Client 环境 {name}"), "Client".into(), "resolve environment", String::new())).await?;
-    let env = find_env(protocol, site.as_deref(), &name)?;
-    Ok(env.redacted())
+    let want = Want::of(&args);
+    if !want.named() {
+        return Err(BridgeError::invalid("environmentName or environmentId is required"));
+    }
+    authorize(&super::client::READ, None, None, summary(format!("读取 Client 环境{}", want.label()), "Client".into(), "resolve environment", String::new())).await?;
+    let (env, picked) = find_env(protocol, want)?;
+    let mut out = env.redacted();
+    if let Some(picked) = picked {
+        out["picked"] = picked;
+    }
+    Ok(out)
 }
 
 async fn default_headers(args: Value) -> Result<Value, BridgeError> {
@@ -318,16 +492,16 @@ async fn default_headers(args: Value) -> Result<Value, BridgeError> {
 /// The check point of a call, before any app data is read: `client.call`; then the environment (if named), its
 /// address against the target.
 pub(crate) async fn check_call(protocol: &str, args: &Value, url: &str, title: String, preview: String) -> Result<Option<ClientEnv>, BridgeError> {
-    let name = str_arg(args, "environmentName");
-    let site = str_arg(args, "site");
-    if name.is_none() && origin(url).is_none() {
+    let want = Want::of(args);
+    if !want.named() && origin(url).is_none() {
         return Err(BridgeError::invalid("the url must be an http(s) or host:port address without user or password"));
     }
-    let named = name.map(|n| format!(" ({}{n})", site.map(|s| format!("{s}/")).unwrap_or_default())).unwrap_or_default();
-    let operation = if name.is_some() { "Client call with the environment's headers (TOKEN when it has one)" } else { "Client call" };
-    authorize(&super::client::CALL, None, None, summary(title.clone(), format!("{}{named}", origin_text(url)), operation, preview.clone())).await?;
-    let Some(name) = name else { return Ok(None) };
-    let env = find_env(protocol, site, name)?;
+    let operation = if want.named() { "Client call with the environment's headers (TOKEN when it has one)" } else { "Client call" };
+    authorize(&super::client::CALL, None, None, summary(title.clone(), format!("{}{}", origin_text(url), want.label()), operation, preview.clone())).await?;
+    if !want.named() {
+        return Ok(None);
+    }
+    let (env, _) = find_env(protocol, want)?;
     same_origin(url, &env)?;
     Ok(Some(env))
 }
@@ -411,7 +585,7 @@ async fn call(args: Value) -> Result<Value, BridgeError> {
 
 /// The environment a call used, as the recorded call names it.
 fn place(env: Option<&ClientEnv>) -> Value {
-    env.map(|e| json!({ "site": e.site, "name": e.name })).unwrap_or(Value::Null)
+    env.map(|e| json!({ "environmentId": e.env_id, "site": e.site, "name": e.name })).unwrap_or(Value::Null)
 }
 
 /// The credentials a call with `env` carries (its masked variables; for a signed call, its signing key too).
@@ -474,6 +648,7 @@ fn call_schema() -> Value {
                 "protocol": { "type": "string", "enum": PROTOCOLS, "description": "grpc and sdk run the Client sidecar with input; grpc-web uses request" },
                 "site": d(text(64), "Site key from sites_list; narrows environmentName when names repeat across sites"),
                 "environmentName": d(text(128), "Environment from list_environments; Penguin adds its headers and refuses other addresses"),
+                "environmentId": d(text(200), "The environment's environmentId from list_environments / resolve_environment (wins over environmentName and site)"),
                 "input": { "type": "string", "minLength": 2, "maxLength": MAX_SIDECAR_INPUT, "description": "grpc/sdk: the sidecar input as JSON text (url, servicePath or methodName, body, metadata); max 1 MiB" },
                 "request": {
                     "type": "object",
@@ -498,7 +673,7 @@ pub(crate) fn register() {
         name: "list_environments",
         cap: super::client::READ,
         ui: "db_get_app_value",
-        description: "The Client's environments (per protocol, per site), as Settings › 站点与环境 holds them: site, name, address and variable names. Secret values (TOKEN and the like) are masked; Penguin adds them itself when call_method names the environment.",
+        description: "The Client's environments (per protocol, per site), as Settings › 站点与环境 holds them: environmentId (stable; pass it to call_method and the other Client tools to name exactly this entry), site, name, address and variable names. Secret values (TOKEN and the like) are masked; Penguin adds them itself when call_method names the environment.",
         schema: || object(&[], json!({
             "protocol": { "type": "string", "enum": PROTOCOLS, "description": "Only this protocol's environments; omit for all three" },
             "site": d(text(64), "Only this site's environments (site key from sites_list); omit for all"),
@@ -511,10 +686,11 @@ pub(crate) fn register() {
         name: "resolve_environment",
         cap: super::client::READ,
         ui: "db_get_app_value",
-        description: "One Client environment by name (pass site when two sites have it): its address, variables with secret values masked, and the header names Penguin adds when call_method uses it.",
-        schema: || object(&["protocol", "environmentName"], json!({
+        description: "One Client environment by environmentId, or by name (pass site when two sites have it): its environmentId, address, variables with secret values masked, and the header names Penguin adds when call_method uses it. Several entries of that name on one site at one address, exactly one without a routing header (x-env-tag): that one, with picked { environmentId, why, others: each other entry's environmentId and what differs }. Any other ambiguity is AMBIGUOUS_ENVIRONMENT with error.details { candidates (environmentId, what differs, retry), fix }.",
+        schema: || object(&["protocol"], json!({
             "protocol": { "type": "string", "enum": PROTOCOLS, "description": "Protocol whose environment list to search" },
-            "environmentName": d(text(128), "Environment name as list_environments returns it, e.g. QAT"),
+            "environmentName": d(text(128), "Environment name as list_environments returns it, e.g. QAT (this or environmentId)"),
+            "environmentId": d(text(200), "The environmentId list_environments gives (wins over environmentName and site)"),
             "site": d(text(64), "Site key from sites_list; needed when two sites share the name"),
         })),
         example: || json!({ "protocol": "grpc", "environmentName": "QAT" }),
@@ -551,7 +727,11 @@ mod tests {
     use super::*;
 
     fn env(protocol: &'static str, vars: &[(&str, &str)]) -> ClientEnv {
-        ClientEnv { protocol, id: "e".into(), site: "CP".into(), name: "QAT".into(), vars: vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+        ClientEnv { protocol, id: "e".into(), site: "CP".into(), name: "QAT".into(), vars: vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), env_id: format!("{protocol}:e") }
+    }
+
+    fn find_in(conn: &rusqlite::Connection, protocol: &str, site: Option<&str>, name: &str) -> Result<ClientEnv, BridgeError> {
+        pick_in(conn, protocol, Want { site, name: Some(name), id: None }).map(|(env, _)| env)
     }
 
     #[test]
@@ -724,5 +904,96 @@ mod tests {
         let out = list_in(&conn, None, Some("AP")).unwrap();
         assert_eq!(out["hint"]["reason"], "no_environments", "{out}");
         assert!(out["hint"]["message"].as_str().unwrap().contains("Settings › 站点与环境 › AP"), "{out}");
+    }
+
+    const TWO_UAT: &str = r#"[
+        {"id":"uat-plain","name":"UAT","site":"CP","variables":[{"key":"URL","value":"uat.cp.example.test:443"},{"key":"TOKEN","value":"tok-a-not-real"}]},
+        {"id":"uat-blue","name":"UAT","site":"CP","variables":[{"key":"URL","value":"uat.cp.example.test:443"},{"key":"TOKEN","value":"tok-b-not-real"},{"key":"X_ENV_TAG","value":"uat-blue"}]}
+    ]"#;
+
+    fn pick(conn: &rusqlite::Connection, site: Option<&str>, name: Option<&str>, id: Option<&str>) -> Result<(ClientEnv, Option<Value>), BridgeError> {
+        pick_in(conn, "grpc", Want { site, name, id })
+    }
+
+    /// Owner decision A (2026-12-01): two CP/UAT entries at one address, one adding x-env-tag: the plain one is used and
+    /// the answer says so, naming the other by id and what differs (the token masked). Site given or not, same pick.
+    #[test]
+    fn same_site_same_name_picks_the_entry_without_a_routing_header() {
+        let conn = db(&["CP"], &[("CP", "UAT")], &[("penguin-grpc-environments", TWO_UAT)]);
+        for site in [Some("CP"), Some(" cp "), None] {
+            let (env, picked) = pick(&conn, site, Some("uat"), None).unwrap();
+            assert_eq!(env.env_id, "grpc:uat-plain", "{site:?}");
+            let picked = picked.expect("rule A says it picked");
+            assert_eq!(picked["environmentId"], "grpc:uat-plain");
+            assert!(picked["why"].as_str().unwrap().contains("x-env-tag: uat-blue"), "{picked}");
+            assert_eq!(picked["others"][0]["environmentId"], "grpc:uat-blue");
+            assert_eq!(picked["others"][0]["routingHeaders"], json!({ "x-env-tag": "uat-blue" }));
+            assert_eq!(picked["others"][0]["distinct"]["X_ENV_TAG"], "uat-blue");
+            let text = picked.to_string();
+            assert!(!text.contains("tok-a-not-real") && !text.contains("tok-b-not-real"), "secrets masked: {text}");
+            assert_eq!(picked["distinct"]["TOKEN"], crate::ai_bridge::redact::REDACTED, "a differing secret is named, never shown");
+        }
+        // The other one is reachable by its id, and an id names exactly that entry.
+        let (blue, none) = pick(&conn, None, None, Some("grpc:uat-blue")).unwrap();
+        assert_eq!((blue.var("X_ENV_TAG"), none), (Some("uat-blue"), None));
+        // list_environments / resolve_environment carry the id.
+        let listed = list_in(&conn, Some("grpc"), Some("CP")).unwrap();
+        let ids: Vec<&str> = listed["items"].as_array().unwrap().iter().map(|e| e["environmentId"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["grpc:uat-plain", "grpc:uat-blue"]);
+    }
+
+    #[test]
+    fn several_entries_no_rule_picks_answer_candidates_never_pass_site() {
+        let tagged = TWO_UAT.replace(r#"{"key":"TOKEN","value":"tok-a-not-real"}"#, r#"{"key":"TOKEN","value":"tok-a-not-real"},{"key":"X_ENV_TAG","value":"uat-green"}"#);
+        let elsewhere = TWO_UAT.replace(r#""uat.cp.example.test:443"},{"key":"TOKEN","value":"tok-a"#, r#""uat2.cp.example.test:443"},{"key":"TOKEN","value":"tok-a"#);
+        for (list, why) in [(tagged.as_str(), "every one adds a routing header"), (elsewhere.as_str(), "different addresses")] {
+            let conn = db(&["CP"], &[("CP", "UAT")], &[("penguin-grpc-environments", list)]);
+            let mut refused = pick(&conn, Some("CP"), Some("UAT"), None).unwrap_err();
+            assert_eq!(refused.code, "AMBIGUOUS_ENVIRONMENT", "{refused:?}");
+            assert!(refused.message_en.contains(why) && refused.message_en.contains("pass environmentId") && !refused.message_en.contains("pass site"), "{refused:?}");
+            refused.fill_retry(&json!({ "protocol": "grpc", "environmentName": "UAT", "site": "CP" }));
+            let details = refused.details.clone().unwrap();
+            let ids: Vec<&str> = details["candidates"].as_array().unwrap().iter().map(|c| c["environmentId"].as_str().unwrap()).collect();
+            assert_eq!(ids, ["grpc:uat-plain", "grpc:uat-blue"]);
+            assert_eq!(details["candidates"][1]["retry"], json!({ "protocol": "grpc", "environmentName": "UAT", "site": "CP", "environmentId": "grpc:uat-blue" }));
+            assert!(details.get("retry").is_none(), "two candidates: no single retry is guessed");
+            assert!(details["fix"].as_str().unwrap().contains("environmentId"));
+            assert!(!details.to_string().contains("tok-"), "{details}");
+        }
+        // Two sites: site or environmentId.
+        let two = r#"[{"id":"a","name":"QAT","site":"CP","variables":[{"key":"URL","value":"http://cp:1"}]},{"id":"b","name":"QAT","site":"AP","variables":[{"key":"URL","value":"http://ap:1"}]}]"#;
+        let conn = db(&["CP", "AP"], &[("CP", "QAT"), ("AP", "QAT")], &[("penguin-grpc-environments", two)]);
+        let refused = pick(&conn, None, Some("QAT"), None).unwrap_err();
+        assert!(refused.message_en.contains("several sites (CP, AP); pass site or environmentId"), "{refused:?}");
+        assert_eq!(pick(&conn, Some("AP"), Some("QAT"), None).unwrap().0.env_id, "grpc:b");
+    }
+
+    #[test]
+    fn environment_ids_come_from_what_is_saved() {
+        // A saved id twice (or not plain) falls back to site/name#position: still one id per entry, stable.
+        let dup = r#"[{"id":"x","name":"QAT","site":"CP","variables":[]},{"id":"x","name":"UAT","site":"CP","variables":[]},{"id":"has space","name":"DEV","site":"","variables":[]},{"name":"PRE","site":"CP","variables":[]}]"#;
+        let conn = db(&["CP"], &[], &[("penguin-grpc-environments", dup), ("penguin-sdk-environments", CP_QAT)]);
+        let ids: Vec<String> = environments_in(&conn, None).unwrap().into_iter().map(|e| e.env_id).collect();
+        assert_eq!(ids, ["grpc:CP/QAT#1", "grpc:CP/UAT#2", "grpc:-/DEV#3", "grpc:CP/PRE#4", "sdk:a"]);
+        // Wrong protocol, unknown id, id against another name: each says what to send instead.
+        let mut other = pick_in(&conn, "grpc", Want { id: Some("sdk:a"), ..Want::default() }).unwrap_err();
+        other.fill_retry(&json!({ "protocol": "grpc", "environmentId": "sdk:a" }));
+        assert_eq!(other.details.unwrap()["retry"], json!({ "protocol": "sdk", "environmentId": "sdk:a" }));
+        let unknown = pick_in(&conn, "grpc", Want { id: Some("grpc:nope"), ..Want::default() }).unwrap_err();
+        assert!(unknown.message_en.contains("no environment has environmentId grpc:nope"), "{unknown:?}");
+        assert_eq!(unknown.details.unwrap()["candidates"].as_array().unwrap().len(), 4);
+        let mismatch = pick_in(&conn, "grpc", Want { id: Some("grpc:CP/QAT#1"), name: Some("UAT"), site: None }).unwrap_err();
+        assert!(mismatch.message_en.contains("is CP/QAT, not UAT"), "{mismatch:?}");
+        assert!(pick_in(&conn, "grpc", Want { id: Some("grpc:-/DEV#3"), ..Want::default() }).unwrap_err().message_en.contains("has no site"));
+        assert!(pick_in(&conn, "grpc", Want::default()).unwrap_err().message_en.contains("environmentName or environmentId is required"));
+    }
+
+    #[test]
+    fn an_unknown_site_names_each_site_with_its_retry() {
+        let conn = db(&["CP", "AP"], &[("CP", "QAT"), ("AP", "QAT")], &[("penguin-grpc-environments", CP_QAT)]);
+        let mut refused = pick(&conn, Some("ZZ"), Some("QAT"), None).unwrap_err();
+        refused.fill_retry(&json!({ "protocol": "grpc", "environmentName": "QAT", "site": "ZZ" }));
+        let details = refused.details.unwrap();
+        assert_eq!(details["candidates"][1]["retry"], json!({ "protocol": "grpc", "environmentName": "QAT", "site": "AP" }));
     }
 }

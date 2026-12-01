@@ -1745,3 +1745,122 @@ fn an_argo_403_on_one_app_does_not_mark_the_address_rejected() {
     assert_eq!(super::tools::record_word_for(Endpoint::Vault, &err("FORBIDDEN")), Some("credentials_rejected"));
     assert_eq!(super::tools::record_word_for(Endpoint::ArgoCd, &Ok(json!([]))), Some("ok"));
 }
+
+/// Owner 2026-12-01 (docs/upgrade/sls-nested-logs-plan-2026-12-01.md): a pm2 batch (several pino lines in one SLS log)
+/// reaches an AI with each line as appLogs beside the untouched fields, inside the answer's size; the UI's own read is
+/// unchanged; a log too big with them keeps its fields and says how many were left out.
+#[tokio::test]
+async fn an_ai_gets_a_pm2_batchs_lines_as_app_logs_within_the_answers_size() {
+    static FIXTURES: &str = include_str!("../../../src/workbench/vault/sls/fixtures/appLogs.json");
+    let shapes: serde_json::Value = serde_json::from_str(FIXTURES).unwrap();
+    let batch = shapes["pm2Batch"].as_str().unwrap().to_owned();
+    let huge = "x".repeat(230 * 1024);
+    let (content, filler) = (batch.clone(), huge.clone());
+    let mock = serve(move |req: &Req| {
+        let row = |i: usize| json!({ "__time__": "1796096612", "__tag__:__pack_id__": format!("P-{i}"), "__pack_meta__": format!("0|M|{i}|0"), "content": content, "big": if i == 0 && req.path.contains("huge") { filler.as_str() } else { "" } });
+        if req.path.contains("context_log") {
+            return Resp::json(200, json!({ "logs": [row(1), row(2)], "back_lines": 1, "forward_lines": 1, "progress": "Complete" }));
+        }
+        Resp::json(200, json!([row(0), row(1), json!({ "__time__": "1796096612", "content": "plain line" })])).with("x-log-progress", "Complete")
+    })
+    .await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let args = json!({ "project": "demo-project", "logstore": "app-log", "from": 1_796_000_000, "to": 1_796_100_000, "query": "*" });
+    let ai = call_tool("sls_logs", args.clone(), &gate, &places).await.unwrap();
+    let logs = ai["logs"].as_array().unwrap();
+    assert_eq!(logs.len(), 3, "{ai}");
+    assert_eq!(logs[0]["fields"]["content"], json!(batch), "the fields stay as they were");
+    let app = logs[0]["appLogs"].as_array().expect("appLogs");
+    assert_eq!(app.iter().map(|a| a["levelName"].as_str().unwrap()).collect::<Vec<_>>(), ["35", "INFO", "WARN", "35", "WARN", "INFO"]);
+    assert_eq!((app[0]["timeMyt"].clone(), app[0]["field"].clone()), (json!("2026-12-01 11:43:31.226 MYT"), json!("content")));
+    assert!(logs[2].get("appLogs").is_none(), "a log that is no batch has none");
+    assert!(ai.to_string().len() <= 224 * 1024);
+    // The UI's own read: no appLogs.
+    let ui = run("sls_logs", args.clone(), &places).await.unwrap();
+    assert!(ui["logs"].as_array().unwrap().iter().all(|l| l.get("appLogs").is_none()), "{ui}");
+
+    // A first log over the size with them keeps its fields and says how many were left out; the rest wait for the next page.
+    let mut huge_args = args.clone();
+    huge_args["query"] = json!("huge");
+    let cut = call_tool("sls_logs", huge_args, &gate, &places).await.unwrap();
+    let first = &cut["logs"][0];
+    assert_eq!((first.get("appLogs"), first["appLogsLeftOut"].clone()), (None, json!(6)), "{}", first["appLogsLeftOut"]);
+    assert_eq!(first["fields"]["big"].as_str().map(str::len), Some(huge.len()));
+    assert_eq!((cut["logs"].as_array().unwrap().len(), cut["truncated"].clone()), (1, json!(true)));
+
+    // sls_context's logs carry them as well.
+    let context = call_tool("sls_context", json!({ "project": "demo-project", "logstore": "app-log", "packId": "P-0", "packMeta": "0|M|0|0" }), &gate, &places).await.unwrap();
+    assert!(context["logs"].as_array().unwrap().iter().all(|l| l["appLogs"].as_array().map(Vec::len) == Some(6)), "{context}");
+}
+
+/// Owner 2026-12-01: a field whose msg Node's util.inspect printed reaches an AI read as JSON (`unpacked`) beside the
+/// untouched field, from sls_logs and sls_context (sls_find shares its post-step); the UI's read has none; a first log
+/// too big leaves `unpacked` out before its appLogs.
+#[tokio::test]
+async fn an_ai_gets_fields_node_printed_as_unpacked_json_within_the_answers_size() {
+    static APP: &str = include_str!("../../../src/workbench/vault/sls/fixtures/appLogs.json");
+    static LOOSE: &str = include_str!("../../../src/workbench/vault/sls/fixtures/looseLogs.json");
+    let (app, loose): (serde_json::Value, serde_json::Value) = (serde_json::from_str(APP).unwrap(), serde_json::from_str(LOOSE).unwrap());
+    let case = |id: &str| loose["cases"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap().clone();
+    let owner = case("ownerSingleLog");
+    let (content, batch) = (owner["text"].as_str().unwrap().to_owned(), app["pm2BatchInspectMsg"].as_str().unwrap().to_owned());
+    // Huge: a pm2 batch, a msg of 100 KB Node printed, and 60 KB of filler: it fits without `unpacked` only.
+    let wide = json!({ "level": 50, "msg": format!("{{ a: '{}' }}", "x".repeat(100 * 1024)) }).to_string();
+    let filler = "y".repeat(60 * 1024);
+    let (c, b, w, f) = (content.clone(), batch.clone(), wide.clone(), filler.clone());
+    let mock = serve(move |req: &Req| {
+        if req.path.contains("huge") {
+            return Resp::json(200, json!([{ "__time__": "1796096612", "content": b, "wide": w, "big": f }, { "__time__": "1796096612", "content": c }])).with("x-log-progress", "Complete");
+        }
+        let row = |i: usize| json!({ "__time__": "1796096612", "__tag__:__pack_id__": format!("P-{i}"), "__pack_meta__": format!("0|M|{i}|0"), "content": c, "pm2": b });
+        if req.path.contains("context_log") {
+            return Resp::json(200, json!({ "logs": [row(1), row(2)], "back_lines": 1, "forward_lines": 1, "progress": "Complete" }));
+        }
+        Resp::json(200, json!([row(0), json!({ "__time__": "1796096612", "content": "{\"level\":30,\"msg\":\"fine\"}" })])).with("x-log-progress", "Complete")
+    })
+    .await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let args = json!({ "project": "demo-project", "logstore": "app-log", "from": 1_796_000_000, "to": 1_796_100_000, "query": "*" });
+    let ai = call_tool("sls_logs", args.clone(), &gate, &places).await.unwrap();
+    let logs = ai["logs"].as_array().unwrap();
+    assert_eq!(logs[0]["fields"]["content"], json!(content), "the field stays as it was");
+    assert_eq!(logs[0]["unpacked"], json!({ "content": { "from": "json", "value": owner["expect"]["json"] } }), "{ai}");
+    assert_eq!(logs[0]["appLogs"][0]["fields"]["msg"], case("screenshot/inspect")["expect"]["json"], "the batch's msg is the object");
+    assert!(logs[1].get("unpacked").is_none(), "plain JSON adds nothing");
+    let ui = run("sls_logs", args.clone(), &places).await.unwrap();
+    assert!(ui["logs"].as_array().unwrap().iter().all(|l| l.get("unpacked").is_none()), "{ui}");
+
+    let context = call_tool("sls_context", json!({ "project": "demo-project", "logstore": "app-log", "packId": "P-0", "packMeta": "0|M|0|0" }), &gate, &places).await.unwrap();
+    assert!(context["logs"].as_array().unwrap().iter().all(|l| l["unpacked"]["content"]["from"] == "json" && l["appLogs"].as_array().map(Vec::len) == Some(2)), "{context}");
+
+    let mut huge = args.clone();
+    huge["query"] = json!("huge");
+    let cut = call_tool("sls_logs", huge, &gate, &places).await.unwrap();
+    let first = &cut["logs"][0];
+    assert_eq!((first.get("unpacked"), first["unpackedLeftOut"].clone()), (None, json!(true)));
+    assert_eq!((first["appLogs"].as_array().map(Vec::len), first.get("appLogsLeftOut")), (Some(2), None), "appLogs stay while they fit");
+    assert!(cut.to_string().len() <= 224 * 1024 + 4096);
+}
+
+/// 11-30: an AI guessed for five minutes at a Services list that only page_choices fills. Without page_choices the
+/// answer names the Active Choices parameters left empty and the call that reads them; Penguin's own form gets none.
+#[tokio::test]
+async fn jenkins_builds_without_page_choices_says_how_to_read_active_choices() {
+    let mock = serve(|req: &Req| match req.path.split('?').next().unwrap_or("") {
+        "/job/DEMO/job/deploy/api/json" => Resp::json(200, json!({ "fullName": "DEMO/deploy", "buildable": true, "builds": [], "property": [{ "parameterDefinitions": [
+            { "name": "ENV", "type": "ChoiceParameterDefinition", "description": "", "choices": ["QAT", "UAT"], "defaultParameterValue": { "value": "QAT" } },
+            { "name": "Services", "type": "CascadeChoiceParameter", "description": "" },
+        ] }] })),
+        _ => Resp::text(404, ""),
+    })
+    .await;
+    let places = FakePlaces::new(&mock);
+    let out = tools::jenkins_builds(json!({ "job": "DEMO/deploy", "limit": 3 }), &places, false).await.unwrap();
+    assert_eq!(out["needsPageChoices"]["candidates"], json!(["Services"]), "{out}");
+    assert_eq!(out["needsPageChoices"]["retry"], json!({ "job": "DEMO/deploy", "limit": 3, "page_choices": true }));
+    assert!(out["parameters"][1]["choicesNote"].as_str().unwrap().contains("page_choices: true"), "{out}");
+    let form = tools::jenkins_builds(json!({ "job": "DEMO/deploy" }), &places, true).await.unwrap();
+    assert!(form.get("needsPageChoices").is_none());
+}

@@ -282,14 +282,18 @@ test("penguin_open is listed for the AI; recording a call's view is internal to 
   assert.doesNotMatch(bridgeSummaryText({}, { tool: "x", truncated: false, bytes: 2 }), /open in Penguin/);
 });
 
-test("every bridged tool is listed with a reason argument, except internal ones", () => {
+test("every bridged tool is listed, except internal ones; write tools take a reason, read tools no longer list one", () => {
   const defs = mod.bridgeToolDefs();
   const names = defs.map((d) => d.name);
   for (const tool of mod.BRIDGE_MANIFEST.tools) {
     if (tool.mcpName === tool.name) assert.ok(names.includes(tool.name), tool.name);
     else assert.ok(!names.includes(tool.name), `${tool.name} is reached through ${tool.mcpName}`);
   }
-  for (const def of defs) assert.equal(def.inputSchema.properties.reason.type, "string");
+  // Session speed Phase 2 (owner 12-01): read-only tools drop the reason schema (31 KB of repeats); a reason sent
+  // anyway is still split off and audited. No description repeats the permission footer any more.
+  const access = new Map(mod.BRIDGE_MANIFEST.tools.map((t) => [t.name, t.access]));
+  for (const def of defs) assert.equal(def.inputSchema.properties?.reason?.type, access.get(def.name) === "write" ? "string" : undefined, def.name);
+  for (const def of defs) assert.doesNotMatch(def.description, /Runs inside the Penguin app \(open it first\)/, def.name);
   assert.deepEqual(mod.splitReason({ a: 1, reason: "  why " }), { reason: "why", rest: { a: 1 } });
   assert.deepEqual(mod.splitReason({ a: 1, reason: 5 }), { rest: { a: 1 } });
   assert.equal(mod.splitReason({ reason: ` ${"r".repeat(500)} ` }).reason.length, 500);
@@ -416,7 +420,7 @@ test("MCP server for an Agent 任务 run: carries the run id, lists and serves r
     await mcp.init();
     const names = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
     const access = new Map(mod.BRIDGE_MANIFEST.tools.map((t) => [t.name, t.access]));
-    for (const name of names) assert.ok(access.get(name) === "read" || name === "mcp_health" || name === "penguin_login_status", `${name} is listed for a run`);
+    for (const name of names) assert.ok(access.get(name) === "read" || ["mcp_health", "penguin_login_status", "penguin_update_status", "penguin_guide"].includes(name), `${name} is listed for a run`);
     for (const name of ["install_package", "argocd_restart_pod", "call_method", "stream_read", "vault_write"]) assert.ok(!names.includes(name), name);
     for (const name of ["argocd_restart_pod", "call_method", "install_package"]) {
       const r = await mcp.request("tools/call", { name, arguments: {} });
@@ -443,7 +447,8 @@ test("MCP server: code knowledge is turned off for AI clients: not listed, a cal
     const names = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
     const codeKnowledge = new Set(mod.KNOWLEDGE_TOOL_DEFS.map((t) => t.name));
     assert.deepEqual(names.filter((name) => codeKnowledge.has(name)), [], "no code-knowledge tool is listed");
-    for (const { name } of mod.LOG_INVESTIGATION_TOOL_DEFS) assert.ok(names.includes(name), `${name}: the SLS log-investigation tools stay`);
+    // Folded out of tools/list (owner 12-01, sls_* covers them), still served by name (below).
+    for (const { name } of mod.LOG_INVESTIGATION_TOOL_DEFS) assert.ok(!names.includes(name), `${name}: folded out of tools/list`);
     // The refusal does not depend on SASE: it comes before the gate, so connecting SASE would not change it.
     gateFile(dir, { phase: "blocked", open: false });
     for (const name of ["knowledge_explore", "knowledge_capabilities", "get_node", "knowledge.search"]) {
@@ -512,6 +517,48 @@ test("MCP server: environments and calls run in the app; no token passes through
     assert.notEqual(prod.result.isError, true, prod.result.content[0].text);
     const calls = seen.filter((m) => m.t === "call" && m.tool.startsWith("client_call"));
     assert.deepEqual(calls.map((m) => [m.tool, m.args.environmentName]), [["client_call", "QAT"], ["client_call", "PROD"]]);
+  } finally {
+    server.close();
+    mcp.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Session speed P1 (2026-12-01): the app's error details reach the model, an ambiguous environment's candidates carry
+// call_method's own arguments ready to send again, and a call names the entry it resolved by environmentId.
+test("MCP server: an ambiguous environment answers candidates with ready call_method retries; a call pins its environmentId", async () => {
+  const dir = tempDir();
+  const home = join(dir, "h");
+  mkdirSync(home);
+  gateFile(dir, {});
+  const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home }, await serverFromSource(dir));
+  const set = (id) => ({ environmentId: id, set: { environmentId: id }, retry: { protocol: "grpc", environmentId: id } });
+  const ambiguous = { code: "AMBIGUOUS_ENVIRONMENT", message_zh: "x", message_en: "CP/UAT has 2 grpc entries and no rule picks one; pass environmentId", retryable: false, details: { candidates: [set("grpc:a"), set("grpc:b")], fix: "Retry with the environmentId of the entry you mean" } };
+  const picked = { protocol: "grpc", site: "CP", name: "UAT", url: "http://uat.example:9090", environmentId: "grpc:b", picked: { environmentId: "grpc:b", why: "rule A", others: [{ environmentId: "grpc:a" }] }, variables: [], defaultHeaderNames: [] };
+  const { server, seen } = await fakeApp(dir, (msg) => {
+    if (msg.tool === "resolve_environment") return msg.args.environmentId ? { t: "result", ok: true, data: picked } : { t: "result", ok: false, error: ambiguous };
+    if (msg.tool === "client_call") return { t: "result", ok: true, data: { code: 0, stdout: JSON.stringify({ statusCode: 0, body: {}, headers: {} }), stderr: "" } };
+    return { t: "result", ok: false, error: { code: "UNKNOWN_TOOL", message_zh: "x", message_en: "x", retryable: false } };
+  });
+  try {
+    await mcp.init();
+    const args = { protocol: "grpc", environmentName: "UAT", site: "CP", servicePath: "/a.B/C", body: "{}" };
+    const r = await mcp.request("tools/call", { name: "call_method", arguments: args });
+    assert.equal(r.result.isError, true);
+    const { error } = toolJson(r);
+    assert.equal(error.code, "AMBIGUOUS_ENVIRONMENT");
+    assert.equal(error.details.fix, ambiguous.details.fix);
+    assert.deepEqual(error.details.candidates.map((c) => c.retry), [{ ...args, environmentId: "grpc:a" }, { ...args, environmentId: "grpc:b" }], "call_method's arguments, not resolve_environment's");
+    assert.equal(error.details.retry, undefined, "two candidates: none is guessed");
+    assert.ok(!seen.some((m) => m.t === "call" && m.tool === "client_call"), "nothing was sent");
+
+    const ok = await mcp.request("tools/call", { name: "call_method", arguments: error.details.candidates[1].retry });
+    assert.notEqual(ok.result.isError, true, ok.result.content[0].text);
+    const call = seen.find((m) => m.t === "call" && m.tool === "client_call");
+    assert.deepEqual([call.args.environmentId, call.args.site, call.args.environmentName], ["grpc:b", "CP", "UAT"], "the app is told exactly which entry");
+    const answer = toolJson(ok);
+    assert.equal(answer.environmentId, "grpc:b");
+    assert.equal(answer.picked.why, "rule A");
   } finally {
     server.close();
     mcp.close();
@@ -726,7 +773,11 @@ test("MCP server: a method in two services lists every candidate; one match (or 
       assert.equal(r.result.isError, true, name);
       const { error } = toolJson(r);
       assert.equal(error.code, "AMBIGUOUS_METHOD", `${name}: ${error.message}`);
-      assert.deepEqual(error.details.candidates, candidates, name);
+      assert.deepEqual(error.details.candidates.map(({ retry: _retry, ...c }) => c), candidates, name);
+      // Each candidate carries this call's arguments ready to send again, with its package and service (never a guess).
+      for (const [i, c] of error.details.candidates.entries()) assert.deepEqual(c.retry, { protocol: "grpc-web", ...args, packageName: candidates[i].packageName, serviceName: candidates[i].serviceName }, name);
+      assert.equal(error.details.retry, undefined, `${name}: two candidates, no single retry`);
+      assert.match(error.details.fix, /packageName and serviceName/, name);
     }
     let r = await call("client_plan_call", { ...ambiguous, url: "http://x" });
     const problems = toolJson(r).problems.join("\n");
@@ -823,7 +874,8 @@ test("MCP server: every listed tool carries readOnly / openWorld hints derived f
     assert.equal(hints("sites_list").openWorldHint, false);
     assert.deepEqual([hints("call_method").readOnlyHint, hints("call_method").openWorldHint], [false, true]);
     assert.deepEqual([hints("list_methods").readOnlyHint, hints("list_methods").openWorldHint], [true, false]);
-    assert.equal(hints("capture_log_investigation").readOnlyHint, false);
+    assert.equal(hints("penguin_guide").readOnlyHint, true);
+    assert.equal(hints("bot_send").readOnlyHint, false, "a stub keeps its hints");
     assert.equal(hints("mcp_health").title, "Penguin MCP health", "a tool's own annotations are kept");
   } finally {
     mcp.close();
