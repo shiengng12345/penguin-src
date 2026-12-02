@@ -373,6 +373,32 @@ pub(crate) fn refresh_on_start_at(home: &Path, app_version: &str) -> Vec<(&'stat
         .collect()
 }
 
+/// The skill folder an MCP client (as `mcp.rs` names it) reads; Claude Desktop and Antigravity have none here.
+fn skill_client_for_mcp(name: &str) -> Option<&'static str> {
+    match name {
+        "Claude Code" => Some("claude_code"),
+        "Codex CLI" | "Gemini CLI" => Some("agents"),
+        _ => None,
+    }
+}
+
+/// MCP setup also installs the skill (owner 2026-12-01: on by default) for each client it configured, unless the
+/// user uninstalled it there. A copy already present is left to `refresh_on_start`; a folder holding files Penguin
+/// did not write is skipped, never overwritten. Returns (client, "installed" | "skipped: <why>") for each attempt.
+pub(crate) fn install_with_mcp_at(home: &Path, app_version: &str, mcp_clients: &[String]) -> Vec<(&'static str, String)> {
+    let Ok(_guard) = LOCK.lock() else { return Vec::new() };
+    let state = read_state(home);
+    CLIENTS
+        .iter()
+        .filter(|c| mcp_clients.iter().any(|m| skill_client_for_mcp(m) == Some(c.id)))
+        .filter(|c| !state.uninstalled.contains(c.id) && read_manifest(&skill_dir(home, c)).is_none())
+        .map(|c| match write_bundle(&skill_dir(home, c), app_version, false) {
+            Ok(()) => (c.id, "installed".to_string()),
+            Err(e) => (c.id, format!("skipped: {e}")),
+        })
+        .collect()
+}
+
 /// Call once at app start (off the main thread): brings every installed copy up to the bundled version.
 pub(crate) fn refresh_on_start(app_version: &str) {
     let Some(home) = crate::app_paths::home_dir() else { return };

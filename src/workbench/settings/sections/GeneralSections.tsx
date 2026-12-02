@@ -272,6 +272,8 @@ export function AiSection(): ReactElement {
   const [installing, setInstalling] = useState(false)
   const [installError, setInstallError] = useState<unknown>(null)
   const [pendingReload, setPendingReload] = useState(false)
+  // MCP setup also installs the Penguin Skill: re-read its rows after.
+  const [skillRead, setSkillRead] = useState(0)
   const [tab, setTab] = useState<SnippetTab>('file')
   const refresh = useCallback(async () => {
     setHealth('checking')
@@ -290,6 +292,7 @@ export function AiSection(): ReactElement {
       if (result.failedClients.length > 0) setInstallError(result.failedClients.join('\n'))
     } catch (failure) { setInstallError(failure) }
     setInstalling(false)
+    setSkillRead((n) => n + 1)
     void refresh()
   }
   const { sentence, tone } = mcpSentence(status, health, pendingReload)
@@ -349,7 +352,7 @@ export function AiSection(): ReactElement {
       <AgentCliSheet />
 
       {/* The Penguin Skill in the folders the AI tools read (owner 2026-12-01, mock A). */}
-      <SkillSheet />
+      <SkillSheet key={skillRead} />
 
       <Sheet label={s('ai.manual')} testId="ai-manual">
         <SheetHead icon={<SlidersHorizontal />} title={s('ai.manual')}>

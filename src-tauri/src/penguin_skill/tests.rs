@@ -305,3 +305,32 @@ fn skill_content_follows_the_plan() {
     let guide = include_str!("../../../packages/mcp/skills/penguin/guide.txt").trim();
     assert!(guide.chars().count() <= 600 && guide.contains("penguin_guide") && !guide.contains('\n'));
 }
+
+#[test]
+fn mcp_setup_installs_the_skill_for_the_clients_it_configured_unless_uninstalled() {
+    let home = fake_home("mcp");
+    let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    // Clients without a skill folder here install nothing.
+    assert!(install_with_mcp_at(&home, "2.0.1", &names(&["Claude Desktop", "Antigravity"])).is_empty());
+    assert!(!home.join(".claude").exists() && !home.join(".agents").exists());
+
+    // Codex and Gemini CLI share one folder: one install.
+    let out = install_with_mcp_at(&home, "2.0.1", &names(&["Claude Code", "Codex CLI", "Gemini CLI"]));
+    assert_eq!(out, vec![("claude_code", "installed".to_string()), ("agents", "installed".to_string())]);
+    assert!(status(&home, "2.0.1", "claude_code").installed && status(&home, "2.0.1", "agents").installed);
+    // Already there: left alone (refresh_on_start updates it).
+    assert!(install_with_mcp_at(&home, "2.0.1", &names(&["Claude Code", "Codex CLI"])).is_empty());
+
+    // Uninstalled by the user: never put back by MCP setup.
+    uninstall_at(&home, "2.0.1", "claude_code").unwrap();
+    assert!(install_with_mcp_at(&home, "2.0.1", &names(&["Claude Code"])).is_empty());
+    assert!(!skill(&home, "claude_code").join("SKILL.md").exists());
+
+    // Someone else's penguin skill in the folder: skipped, their file kept.
+    let other = fake_home("mcp-other");
+    fs::create_dir_all(skill(&other, "claude_code")).unwrap();
+    fs::write(skill(&other, "claude_code").join("SKILL.md"), "mine").unwrap();
+    let out = install_with_mcp_at(&other, "2.0.1", &names(&["Claude Code"]));
+    assert!(out[0].1.starts_with("skipped:"), "{out:?}");
+    assert_eq!(fs::read_to_string(skill(&other, "claude_code").join("SKILL.md")).unwrap(), "mine");
+}

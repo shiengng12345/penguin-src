@@ -1619,7 +1619,16 @@ fn mcp_install_to_local_clients_blocking<R: tauri::Runtime>(
     let node = bundled_node
         .or_else(detect_node_path)
         .ok_or("Node.js not detected for MCP tool manifest validation")?;
-    install_local_clients_for_runtime(&node, &server)
+    let result = install_local_clients_for_runtime(&node, &server)?;
+    // The Penguin Skill comes with MCP setup (startup, the settings button, the welcome dialog), never from an AI tool.
+    if let Some(home) = crate::app_paths::home_dir() {
+        let configured: Vec<String> = result.changed_clients.iter().chain(&result.unchanged_clients).cloned().collect();
+        let version = app.package_info().version.to_string();
+        for (client, outcome) in crate::penguin_skill::install_with_mcp_at(&home, &version, &configured) {
+            eprintln!("[penguin-skill] {client}: {outcome}");
+        }
+    }
+    Ok(result)
 }
 
 pub(crate) fn install_local_clients_for_runtime(node: &Path, server: &Path) -> Result<McpInstallResult, String> {
