@@ -4,12 +4,13 @@
    Approved by the owner on 2026-11-24 (docs/upgrade/settings-redesign/prototype.html, variant A).
    The new look (ui-premium/RULES.md, 12-30) maps the surfaces onto its own: navigation and tree are the side surface,
    canvas and cards the main one, split by 1 px lines; the soft fill is the hover grey. No shadow and no dotted canvas on
-   a data page: only popups and menus cast one. */
+   a data page: only popups and menus cast one. In dark the tree is the main surface (owner 2027-01-01: no half grey, half
+   black window), so its chosen and hovered rows have surfaces of their own. */
 @layer properties, legacy, theme, base, components, utilities;
 
 .pg-layered {
-  --pg-ly-nav: #262626; --pg-ly-tree: #262626; --pg-ly-canvas: #0E0E0F; --pg-ly-sheet: #0E0E0F; --pg-ly-well: #1C1C1D;
-  --pg-ly-line: #2E2E2E; --pg-ly-line-soft: #303030;
+  --pg-ly-nav: #161617; --pg-ly-tree: #0E0E0F; --pg-ly-tree-on: var(--pg-sel); --pg-ly-tree-hover: var(--pg-hover); --pg-ly-canvas: #0E0E0F; --pg-ly-sheet: #0E0E0F; --pg-ly-well: #1C1C1D;
+  --pg-ly-line: #262628; --pg-ly-line-soft: #262628;
   --pg-ly-info: #8cc4d8; --pg-ly-info-soft: #1e3640; --pg-ly-violet: #c3a8ef; --pg-ly-violet-soft: #31264a; --pg-ly-gold: #f2b33d;
   --pg-ly-code: #0e0e10; --pg-ly-code-ink: #e6e6ea;
   /* The lines of a chart (Grafana in Ops), told apart in each theme; the grid behind them. */
@@ -43,6 +44,7 @@
   --pg-shadow-card: none; --pg-shadow-pop: var(--pg-shadow-popup); --radius-card: 8px;
 }
 [data-theme="light"] .pg-layered, .pg-layered[data-theme="light"], [data-theme="penguin"] .pg-layered, .pg-layered[data-theme="penguin"] {
+  --pg-ly-tree-on: var(--pg-ly-sheet); --pg-ly-tree-hover: color-mix(in oklab, var(--pg-ly-sheet) 50%, transparent);
   /* The same log colours, deep enough for a white or cream card. */
   --pg-ly-log-info: #0a5fc2; --pg-ly-log-warn: #8a5800; --pg-ly-log-bad: #c0262d; --pg-ly-log-ok: #176f32;
   --pg-ly-log-num: #7b3fc4; --pg-ly-log-ip: #0a6f68; --pg-ly-log-time: #4b5b70; --pg-ly-log-str: #3d6b2a; --pg-ly-log-path: #0b65a0;

@@ -376,7 +376,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
           <span className="min-w-0 flex-1 truncate">{name}</span>
         </button>
         <button type="button" aria-pressed={fav} aria-label={o(fav ? 'sls.stores.unstar' : 'sls.stores.star', { name })} onClick={() => star(name)} data-testid="sls-logstore-star"
-          className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-control hover:bg-card/60', fav ? 'text-[var(--pg-ly-gold)]' : 'text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100')}>
+          className={cn('grid h-5 w-5 shrink-0 place-items-center rounded-control hover:bg-[var(--pg-ly-tree-hover)]', fav ? 'text-[var(--pg-ly-gold)]' : 'text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100')}>
           <Star className={cn('h-3 w-3', fav && 'fill-current')} aria-hidden="true" />
         </button>
       </li>
@@ -590,8 +590,8 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
 
 /** One line of the side list (V1, approved 2026-11-28): the logstore's name in the tree's own type, ★ at the right. */
 const STORE_ROW = 'relative flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12.5px] transition-colors'
-const STORE_ON = 'bg-card font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-[2px] before:rounded-round before:bg-primary'
-const STORE_OFF = 'text-foreground/85 hover:bg-card/50'
+const STORE_ON = 'bg-[var(--pg-ly-tree-on)] font-semibold text-foreground before:absolute before:inset-y-1 before:left-0 before:w-[2px] before:rounded-round before:bg-primary'
+const STORE_OFF = 'text-foreground/85 hover:bg-[var(--pg-ly-tree-hover)]'
 
 const flip = (now: ReadonlySet<string>, id: string): ReadonlySet<string> => { const next = new Set(now); if (!next.delete(id)) next.add(id); return next }
 
@@ -629,7 +629,7 @@ function PlaceTree(props: { sites: readonly Site[]; find: string; openEnvs: Read
         return (
           <div key={site} role="group" aria-label={site}>
             <button type="button" aria-expanded={siteOpen} onClick={() => setFoldedSites((now) => flip(now, site))} data-testid={`sls-tree-site-${site}`}
-              className="flex h-7 w-full items-center gap-1.5 rounded-control pl-1 pr-1.5 text-left text-[12.5px] font-semibold hover:bg-card/50">
+              className="flex h-7 w-full items-center gap-1.5 rounded-control pl-1 pr-1.5 text-left text-[12.5px] font-semibold hover:bg-[var(--pg-ly-tree-hover)]">
               <ChevronDown aria-hidden="true" className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', !siteOpen && '-rotate-90')} />
               <Monogram name={site} size="xs" />
               <span className="truncate">{site}</span>
@@ -652,7 +652,7 @@ function PlaceTree(props: { sites: readonly Site[]; find: string; openEnvs: Read
                           </span>
                         ) : (
                           <button type="button" aria-expanded={unfolded} onClick={() => props.onFlip(one.id)} data-testid="sls-tree-env" title={tn('ops.sls.tree.count', one.list.length)}
-                            className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12.5px] hover:bg-card/50">
+                            className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12.5px] hover:bg-[var(--pg-ly-tree-hover)]">
                             <ChevronDown aria-hidden="true" className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', !unfolded && '-rotate-90')} />
                             {dot}
                             <span className={cn('min-w-0 flex-1 truncate', unfolded && 'font-semibold')}>{one.env}</span>
@@ -664,7 +664,7 @@ function PlaceTree(props: { sites: readonly Site[]; find: string; openEnvs: Read
                           ? <a href={settingsRouteHash({ section: 'sites', site, env: one.env })} aria-label={o('sls.tree.setup_label', { place })} data-testid="sls-tree-env-setup"
                               className="absolute right-1 top-1/2 -translate-y-1/2 rounded-tiny px-1 text-[11px] font-medium text-primary no-underline opacity-0 transition-opacity hover:underline focus-visible:opacity-100 group-hover:opacity-100">{o('sls.tree.setup')}</a>
                           : one.list.length > 1 && <button type="button" onClick={() => { for (const it of one.list) props.onOpen(it, { site, env: one.env }) }} data-testid="sls-env-open-all" aria-label={o('sls.tree.open_all_label', { place, n: one.list.length })}
-                              className="absolute right-1 top-1/2 -translate-y-1/2 rounded-tiny px-1 text-[11px] font-medium text-primary opacity-0 transition-opacity hover:bg-card focus-visible:opacity-100 group-hover:opacity-100">{o('sls.tree.open_all')}</button>}
+                              className="absolute right-1 top-1/2 -translate-y-1/2 rounded-tiny px-1 text-[11px] font-medium text-primary opacity-0 transition-opacity hover:bg-[var(--pg-ly-tree-on)] focus-visible:opacity-100 group-hover:opacity-100">{o('sls.tree.open_all')}</button>}
                       </div>
                       {unfolded && (
                         <ul className="pg-ly-open mb-1 ml-[11px] border-l border-[var(--pg-ly-line)] pl-1">{one.hits.map((it) => {

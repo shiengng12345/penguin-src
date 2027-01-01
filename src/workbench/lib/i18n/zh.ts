@@ -3511,7 +3511,6 @@ export const zh: Record<keyof typeof en, string> = {
   "ops.argo.op_stopping": "正在停止",
   "ops.argo.sync_failed": "上次同步失败",
   "ops.argo.diff_count": "和 Git 不一致：{n} 个资源",
-  "ops.argo.where": "{site} · {env}",
   "ops.argo.sync": "同步",
   "ops.argo.diff_unexplained": "当前返回的内容无法解释不同步",
   "ops.argo.diff_ignore": "忽略的差异",

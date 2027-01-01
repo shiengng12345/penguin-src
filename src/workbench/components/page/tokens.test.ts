@@ -32,9 +32,9 @@ describe('the rules table\'s colours', () => {
     expect([value(light, '--color-foreground'), value(light, '--color-muted-foreground'), value(lightTokens, '--pg-ink-3')]).toEqual(['#18181B', '#63636B', '#9A9AA2'])
     expect([value(dark, '--color-foreground'), value(dark, '--color-muted-foreground'), value(darkTokens, '--pg-ink-3')]).toEqual(['#F2F2F2', '#A1A1A6', '#6E6E73'])
     expect([value(lightTokens, '--pg-side'), value(lightTokens, '--pg-main'), value(lightTokens, '--pg-sel'), value(light, '--color-border')]).toEqual(['#F7F7F8', '#FFFFFF', '#E9E9EB', '#E4E4E7'])
-    expect([value(darkTokens, '--pg-side'), value(darkTokens, '--pg-main'), value(darkTokens, '--pg-sel'), value(dark, '--color-border')]).toEqual(['#262626', '#0E0E0F', '#393939', '#2E2E2E'])
+    expect([value(darkTokens, '--pg-side'), value(darkTokens, '--pg-main'), value(darkTokens, '--pg-sel'), value(dark, '--color-border')]).toEqual(['#161617', '#0E0E0F', '#2A2A2C', '#262628'])
     // The palette says the same: main is the page and its cards, the selected block is muted / accent.
-    for (const [palette, main, sel] of [[light, '#FFFFFF', '#E9E9EB'], [dark, '#0E0E0F', '#393939']] as const) {
+    for (const [palette, main, sel] of [[light, '#FFFFFF', '#E9E9EB'], [dark, '#0E0E0F', '#2A2A2C']] as const) {
       for (const key of ['--color-background', '--color-card', '--color-popover']) expect(value(palette, key), key).toBe(main)
       for (const key of ['--color-muted', '--color-accent', '--color-secondary']) expect(value(palette, key), key).toBe(sel)
     }
@@ -71,6 +71,14 @@ describe('the rules table\'s colours', () => {
       expect(hover, selector).not.toBe(side)
     }
     expect(value(body(TOKENS, '.pg-workbench.pg-workbench'), '--sidebar-hover')).toBe('var(--pg-hover-side)')
+  })
+
+  it('dark: the side is one small step from the main, and a chosen tree row is seen on the tree (owner 2027-01-01)', () => {
+    const grey = (hex: string): number => parseInt(hex.slice(1, 3), 16)
+    expect(grey(value(darkTokens, '--pg-side')!) - grey(value(darkTokens, '--pg-main')!)).toBeLessThanOrEqual(8)
+    const layered = body(LAYERED, '.pg-layered')
+    expect([value(layered, '--pg-ly-nav'), value(layered, '--pg-ly-tree')]).toEqual([value(darkTokens, '--pg-side'), value(darkTokens, '--pg-main')])
+    expect([value(layered, '--pg-ly-tree-on'), value(layered, '--pg-ly-tree-hover')]).toEqual(['var(--pg-sel)', 'var(--pg-hover)'])
   })
 
   it('JSON: keys, strings, numbers and true/false, light and dark, in the editor too', () => {

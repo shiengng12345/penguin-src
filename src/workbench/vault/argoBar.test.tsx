@@ -103,6 +103,18 @@ describe('the Argo app header stays on top', () => {
     expect(word(screen.getByTestId('argo-resources'), 'ops.argo.state_Synced')).toBe('pg-tick')
   })
 
+  it('the place is said once (the page head), the three facts stand on the tabs\' row, and only what is wrong has a coloured block', async () => {
+    tauri.answer = (cmd) => (cmd === 'argocd_list_apps' ? [row('Healthy')] : cmd === 'argocd_app' ? detail('Healthy') : undefined)
+    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    const bar = await screen.findByTestId('argo-app-bar')
+    expect(bar.textContent).not.toContain(`${PLACE.site} · ${PLACE.env}`)
+    expect(screen.getByTestId('argo-tabs').parentElement!.contains(screen.getByTestId('argo-last-sync'))).toBe(true)
+    fireEvent.click(within(screen.getByTestId('argo-tabs')).getByRole('tab', { name: 'Resources' }))
+    for (const li of screen.getByTestId('argo-resources').querySelectorAll<HTMLElement>(':scope > li')) {
+      for (const mark of [li.children[1]!, li.children[2]!]) expect(mark.className).toContain('bg-transparent')
+    }
+  })
+
   it('同步 only opens the confirmation: nothing is written before it is confirmed', async () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     const bar = await screen.findByTestId('argo-app-bar')

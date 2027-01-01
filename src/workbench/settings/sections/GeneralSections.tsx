@@ -39,7 +39,7 @@ const THEME_WORDS = {
 // Written out here because the dark palette is the page's default and cannot be asked for on an element inside another
 // theme.
 const THEME_LOOK: Record<(typeof THEMES)[number]['id'], { nav: string; canvas: string; sheet: string; sel: string; line: string; ink: string; accent: string }> = {
-  dark: { nav: '#262626', canvas: '#0E0E0F', sheet: '#0E0E0F', sel: '#393939', line: '#2E2E2E', ink: '#F2F2F2', accent: '#F2F2F2' },
+  dark: { nav: '#161617', canvas: '#0E0E0F', sheet: '#0E0E0F', sel: '#2A2A2C', line: '#262628', ink: '#F2F2F2', accent: '#F2F2F2' },
   light: { nav: '#F7F7F8', canvas: '#FFFFFF', sheet: '#FFFFFF', sel: '#E9E9EB', line: '#E4E4E7', ink: '#18181B', accent: '#18181B' },
   penguin: { nav: '#f0e5d6', canvas: '#fffdfa', sheet: '#fffdfa', sel: '#e8dac6', line: '#e4d8c7', ink: 'oklch(0.3 0.012 280)', accent: 'oklch(0.3 0.012 280)' },
 }

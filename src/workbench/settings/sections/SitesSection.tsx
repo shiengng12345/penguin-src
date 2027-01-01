@@ -112,7 +112,7 @@ function Menu(props: { label: string; items: MenuItem[]; testId: string; large?:
   return (
     <div className="relative shrink-0">
       <button ref={trigger} type="button" aria-label={props.label} aria-haspopup="menu" aria-expanded={open} onClick={toggle} data-testid={props.testId}
-        className={cn(ICON_BUTTON, props.large ? 'h-8 w-8 bg-card shadow-[var(--pg-ly-shadow)]' : 'h-6 w-6', open ? 'bg-card text-foreground' : !props.large && 'opacity-60 hover:opacity-100')}>
+        className={cn(ICON_BUTTON, props.large ? 'h-8 w-8 bg-card shadow-[var(--pg-ly-shadow)]' : 'h-6 w-6', open ? 'bg-[var(--pg-ly-tree-on)] text-foreground' : !props.large && 'opacity-60 hover:opacity-100')}>
         <MoreHorizontal className={props.large ? 'h-4 w-4' : 'h-3.5 w-3.5'} aria-hidden="true" />
       </button>
       {/* On document.body, outside the page's scope: the scope's class again, so the menu is the same raised card. */}
@@ -304,7 +304,7 @@ function SiteList(props: {
                   {draggable && <Grip label={s('sites.move', { name: site.key })} onStart={() => setDrag({ kind: 'site', key: site.key })} onEnd={end} onStep={(by) => stepSite(site.key, by)} testId={`site-grip-${site.key}`} />}
                   {/* While searching every site is shown open, so a click there would only fold it out of sight for later. */}
                   <button type="button" aria-expanded={open} aria-disabled={needle !== '' || undefined} onClick={() => { if (!needle) toggle(site.key) }} data-testid={`site-${site.key}`}
-                    className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control pl-1 pr-1.5 text-left text-sm font-semibold hover:bg-card/50">
+                    className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control pl-1 pr-1.5 text-left text-sm font-semibold hover:bg-[var(--pg-ly-tree-hover)]">
                     <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', !open && '-rotate-90')} />
                     <Monogram name={site.key} />
                     <span className="truncate">{site.key}</span>
@@ -323,7 +323,7 @@ function SiteList(props: {
                     {site.environments.length === 0 && (
                       <>
                         <p className="px-2.5 pb-1 pt-1 text-[12.5px] text-muted-foreground">{s('sites.no_envs')}</p>
-                        <button type="button" className={cn(TREE_ROW, 'text-[12.5px] text-muted-foreground hover:bg-card/50 hover:text-foreground')} onClick={() => props.onAddEnv(site.key)} data-testid={`env-add-${site.key}`}>
+                        <button type="button" className={cn(TREE_ROW, 'text-[12.5px] text-muted-foreground hover:bg-[var(--pg-ly-tree-hover)] hover:text-foreground')} onClick={() => props.onAddEnv(site.key)} data-testid={`env-add-${site.key}`}>
                           <Plus className="h-3.5 w-3.5" aria-hidden="true" />{s('sites.add_env')}
                         </button>
                       </>

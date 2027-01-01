@@ -135,7 +135,7 @@ export function ArgoPane(props: { place: Place; argoUrl: string | null; onChecke
   return (
     // Narrow, the list sits over the app and the two scroll as one page: the app (its map) is not a thin strip under the list.
     <div className="flex min-h-0 min-w-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-      <ListColumn pinFind testId="argo-list" title={o('argo.list_title', { site: place.site })}
+      <ListColumn pinFind oneLine testId="argo-list" title={o('argo.list_title', { site: place.site })}
         detail={apps.state === 'ok' ? summary : place.env}
         find={{ value: find, label: o('argo.find'), onChange: setFind }} action={<RefreshButton onClick={load} busy={apps.state === 'loading'} />}
         findExtra={<button type="button" aria-expanded={filterOpen} onClick={toggleFilter} data-testid="argo-filter-button"
@@ -335,13 +335,12 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
   const drift = app.resources.filter((r) => r.sync === 'OutOfSync').length
   return (
     // A fade, not a rise: it holds the dialogs and the map's sheet, and a moving transform would be their containing block.
-    <section ref={pageRef} className={cn('flex flex-col gap-5', arrived && 'pg-swap-fade')} data-testid="argo-app">
+    <section ref={pageRef} className={cn('flex flex-col gap-4', arrived && 'pg-swap-fade')} data-testid="argo-app">
       {/* Stays at the top while the page scrolls (owner 2026-11-30): 刷新 reads this app and the list again; 同步 opens
           the confirmation and carries the follow of a sync started here. How the app stands is the two pills (no
           sentence under the bar: owner 2026-12-07); their words roll in when they change. */}
       <header ref={barPin} className="pg-argo-bar" data-testid="argo-app-bar">
         <h1 className="pg-argo-bar-name">{app.name}</h1>
-        <span className="pg-argo-bar-where">{o('argo.where', { site: props.place.site, env: props.place.env })}</span>
         <StatusPill testId="argo-bar-health" tone={app.health === 'Healthy' ? 'ok' : app.health === 'Progressing' ? 'warn' : app.health === 'Degraded' || app.health === 'Missing' ? 'bad' : 'neutral'} live={app.health === 'Progressing'}><Tick value={o(`argo.state_${app.health}` as OpsKey)} /></StatusPill>
         <StatusPill testId="argo-bar-sync" tone={app.sync === 'Synced' ? 'ok' : app.sync === 'OutOfSync' ? 'warn' : 'neutral'}><Tick value={o(`argo.state_${app.sync}` as OpsKey)} /></StatusPill>
         <div className="pg-argo-bar-acts">
@@ -354,27 +353,29 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
         </div>
       </header>
       <TriageCard kind="release" target={releaseTarget} triage={triage} drafts={[]} />
-      {/* Three facts side by side, the same size. */}
-      <dl className="pg-ly-sheet grid grid-cols-3 divide-x divide-[var(--pg-ly-line-soft)] text-sm max-md:grid-cols-1 max-md:divide-x-0 max-md:divide-y">
-        <div className="px-4 py-3"><dt className="text-xs text-muted-foreground">{o('argo.current_rev')}</dt><dd className="mt-0.5 font-mono text-[15px] font-semibold">{app.revision ?? '—'}</dd></div>
-        <div className="px-4 py-3"><dt className="text-xs text-muted-foreground">{o('argo.last_sync')}</dt>
-          <dd className={cn('pg-ly-display mt-0.5 text-[15px] font-semibold', opFailed && 'text-destructive')} data-testid="argo-last-sync">
-            {/* A space between word and time, so a copy or a screen reader does not run them together. */}
-            {opWord ? <><Tick value={o(opWord)} />{syncedAgo && <>{' '}<span className="ml-1 text-[13px] font-normal text-muted-foreground">{syncedAgo}</span></>}</> : syncedAgo || '—'}
-          </dd>
-          {/* Why the last sync failed: Argo CD's own words, 3 lines at most here, all of them on hover. */}
-          {opFailed && app.operationMessage && <dd className={cn(whyIn && 'pg-swap-in', 'mt-1 line-clamp-3 break-words text-[12.5px] text-muted-foreground')} title={app.operationMessage} data-testid="argo-last-sync-why">{app.operationMessage}</dd>}
-        </div>
-        <div className="px-4 py-3"><dt className="text-xs text-muted-foreground">{o('argo.sync_mode')}</dt><dd className="pg-ly-display mt-0.5 text-[15px] font-semibold">{app.autoSync ? o('argo.auto') : o('argo.manual')}</dd></div>
-      </dl>
-      <nav ref={tabsRef} className="relative inline-flex self-start rounded-control border border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] p-[3px]" role="tablist" data-testid="argo-tabs">
-        <SlideMark thumb={thumb} className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-tip border border-solid border-border bg-[var(--pg-main)]" />
-        {tabs.map((one) => (
-          <button key={one} type="button" role="tab" aria-selected={tab === one} onClick={() => setTab(one)} title={one === 'diff' && drift > 0 ? o('argo.diff_count', { n: drift }) : undefined}
-            className={cn('relative z-[1] rounded-tip px-3.5 py-[5px] text-[12.5px] font-medium transition-colors', tab === one ? cn('text-foreground', !thumb && 'bg-[var(--pg-main)]') : 'text-muted-foreground hover:text-foreground')}>
-            {o(`argo.tab_${one}` as OpsKey)}{one === 'diff' && drift > 0 && <span className="ml-1.5 text-[11px] text-[var(--pg-ly-warn-ink)]" aria-hidden="true" data-testid="argo-diff-count"><Tick value={drift} /></span>}</button>
-        ))}
-      </nav>
+      {/* One row: the tabs (underlined, as the Broker's), and three quiet facts at its right end (owner 2027-01-01). */}
+      <div className="-mt-3 flex flex-wrap items-end justify-between gap-x-3.5 gap-y-2 border-b border-[var(--pg-ly-line-soft)]">
+        <nav ref={tabsRef} className="relative -mb-px flex flex-wrap gap-x-5 max-[1500px]:gap-x-4" role="tablist" data-testid="argo-tabs">
+          <SlideMark thumb={thumb} className="pointer-events-none absolute bottom-0 left-0 h-0.5 bg-foreground" />
+          {tabs.map((one) => (
+            <button key={one} type="button" role="tab" aria-selected={tab === one} onClick={() => setTab(one)} title={one === 'diff' && drift > 0 ? o('argo.diff_count', { n: drift }) : undefined}
+              className={cn('border-b-2 pb-[9px] pt-2 text-[13px] transition-colors', tab === one && !thumb ? 'border-foreground' : 'border-transparent', tab === one ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground hover:text-foreground')}>
+              {o(`argo.tab_${one}` as OpsKey)}{one === 'diff' && drift > 0 && <span className="ml-1.5 text-[11px] text-[var(--pg-ly-warn-ink)]" aria-hidden="true" data-testid="argo-diff-count"><Tick value={drift} /></span>}</button>
+          ))}
+        </nav>
+        <dl className="flex flex-wrap gap-x-3.5 gap-y-1 pb-[9px] text-[12.5px] [&>div]:flex [&>div]:items-baseline [&>div]:gap-[5px] [&>div]:whitespace-nowrap [&_dt]:text-muted-foreground">
+          <div><dt>{o('argo.current_rev')}</dt><dd className="font-mono font-semibold">{app.revision ?? '—'}</dd></div>
+          <div><dt>{o('argo.last_sync')}</dt>
+            <dd className={cn('font-semibold', opFailed && 'text-destructive')} data-testid="argo-last-sync">
+              {/* A space between word and time, so a copy or a screen reader does not run them together. */}
+              {opWord ? <><Tick value={o(opWord)} />{syncedAgo && <>{' '}<span className="font-normal text-muted-foreground">{syncedAgo}</span></>}</> : syncedAgo || '—'}
+            </dd>
+          </div>
+          <div><dt>{o('argo.sync_mode')}</dt><dd className="font-semibold">{app.autoSync ? o('argo.auto') : o('argo.manual')}</dd></div>
+        </dl>
+      </div>
+      {/* Why the last sync failed: Argo CD's own words, 3 lines at most here, all of them on hover. */}
+      {opFailed && app.operationMessage && <p className={cn(whyIn && 'pg-swap-in', '-mt-1.5 line-clamp-3 break-words text-[12.5px] text-muted-foreground')} title={app.operationMessage} data-testid="argo-last-sync-why">{app.operationMessage}</p>}
       {/* A tab's content crossfades in when the tab changes (a fade: the map's sheet and dialogs are inside it). */}
       <div key={tab} className={cn('flex min-w-0 flex-col', swapped && 'pg-swap-fade')} data-testid="argo-tab-body">
       {tab === 'overview' && (
@@ -399,6 +400,9 @@ function AppDetail(props: { place: Place; name: string; argoUrl: string | null; 
   )
 }
 
+/** The kinds stand in one column, wide enough for HorizontalPodAutoscaler; the reason under a name starts below the name. */
+const KIND_COLUMN = 'w-[148px] max-md:w-[104px]'
+
 const resourceKey = (r: ArgoAppDetail['resources'][number]): string => `${r.kind}/${r.namespace}/${r.name}`
 
 function Resources(props: { rows: ArgoAppDetail['resources']; tree: ArgoAppDetail['tree']; onOpen(r: ArgoAppDetail['resources'][number]): void; place: Place; app: string; focus?: { kind?: string; name: string } }): ReactElement {
@@ -410,17 +414,17 @@ function Resources(props: { rows: ArgoAppDetail['resources']; tree: ArgoAppDetai
   // Rows rise in when the list shows, one new on a re-read pops in, and a state that changed rolls its words in.
   const motion = useListMotion('argo-resources', props.rows.map(resourceKey))
   return (
-    <ul className="pg-ly-sheet divide-y divide-[var(--pg-ly-line-soft)] overflow-hidden text-sm" data-testid="argo-resources">
+    <ul className="divide-y divide-[var(--pg-ly-line-soft)] border-b border-[var(--pg-ly-line-soft)] text-sm" data-testid="argo-resources">
       {props.rows.map((r) => {
         const enter = motion.row(resourceKey(r))
         // The name, and under it Kubernetes' own reason (it was squeezed into the pill): one line, all of it on hover.
         // Both sit in the name's button, so a narrow window's 44 px tap height holds the two lines instead of parting them.
         const named = <>
-          <span className="block truncate underline-offset-2 group-hover/name:underline"><Tag className="mr-2">{r.kind}</Tag>{r.name}</span>
-          {r.message && r.health !== 'Healthy' && <span className="block truncate text-xs text-muted-foreground" title={r.message} data-testid="argo-resource-why">{r.message}</span>}
+          <span className="block truncate underline-offset-2 group-hover/name:underline"><span className={cn(KIND_COLUMN, 'mr-2 inline-block truncate align-bottom text-xs leading-5 text-muted-foreground')} title={r.kind}>{r.kind}</span>{r.name}</span>
+          {r.message && r.health !== 'Healthy' && <span className="block truncate pl-[156px] text-xs text-muted-foreground max-md:pl-[112px]" title={r.message} data-testid="argo-resource-why">{r.message}</span>}
         </>
         return (
-          <li key={resourceKey(r)} style={enter.style} className={cn(enter.className, 'grid grid-cols-[1fr_auto_auto] items-center gap-3 px-4 py-2', focused(r) && 'bg-[var(--pg-ly-well)] ring-2 ring-inset ring-primary')} data-focused={focused(r) ? 'true' : undefined}>
+          <li key={resourceKey(r)} style={enter.style} className={cn(enter.className, 'grid min-h-9 grid-cols-[1fr_auto_88px] items-center gap-3 py-1.5', focused(r) && '-mx-2 bg-[var(--pg-ly-well)] px-2 ring-2 ring-inset ring-primary')} data-focused={focused(r) ? 'true' : undefined}>
             <div className="min-w-0">
               {r.health === 'Missing' && WORKLOAD_KINDS.includes(r.kind)
                 ? <button type="button" aria-expanded={unfolded === resourceKey(r)} onClick={() => setUnfolded(unfolded === resourceKey(r) ? null : resourceKey(r))} data-testid="argo-resource-missing"
@@ -428,8 +432,9 @@ function Resources(props: { rows: ArgoAppDetail['resources']; tree: ArgoAppDetai
                 : live(r) ? <button type="button" onClick={() => props.onOpen(r)} data-testid="argo-resource-open" className="group/name block w-full text-left">{named}</button>
                   : named}
             </div>
-            <StatusPill tone={r.health === 'Degraded' || r.health === 'Missing' ? 'bad' : r.health === 'Progressing' ? 'warn' : r.health === 'Healthy' ? 'ok' : 'neutral'} dot><Tick value={r.health ? o(`argo.state_${r.health}` as OpsKey) : '—'} /></StatusPill>
-            <Tag tone={r.sync === 'OutOfSync' ? 'warn' : 'neutral'}><Tick value={r.sync ? o(`argo.state_${r.sync}` as OpsKey) : '—'} /></Tag>
+            {/* Only what is wrong stands out: a healthy or synced one is plain words, one Argo CD does not judge has no mark. */}
+            <StatusPill className={r.health === 'Healthy' ? 'bg-transparent px-0 font-normal' : r.health ? undefined : 'invisible'} tone={r.health === 'Degraded' || r.health === 'Missing' ? 'bad' : r.health === 'Progressing' ? 'warn' : r.health === 'Healthy' ? 'ok' : 'neutral'} dot><Tick value={r.health ? o(`argo.state_${r.health}` as OpsKey) : '—'} /></StatusPill>
+            <Tag tone={r.sync === 'OutOfSync' ? 'warn' : 'neutral'} className={cn('justify-self-end', r.sync !== 'OutOfSync' && 'bg-transparent px-0 font-normal')}><Tick value={r.sync ? o(`argo.state_${r.sync}` as OpsKey) : '—'} /></Tag>
             {unfolded === resourceKey(r) && <div className="col-span-3 pt-1"><WorkloadLine place={props.place} app={props.app} node={r} /></div>}
           </li>
         )
@@ -443,11 +448,11 @@ function HistoryList(props: { rows: ArgoHistory[]; now: number }): ReactElement 
   const motion = useListMotion('argo-history', props.rows.map((h) => String(h.id)))
   if (props.rows.length === 0) return <p className="text-sm text-muted-foreground">{o('argo.no_history')}</p>
   return (
-    <ul className="pg-ly-sheet divide-y divide-[var(--pg-ly-line-soft)] overflow-hidden text-sm" data-testid="argo-history">
+    <ul className="divide-y divide-[var(--pg-ly-line-soft)] border-b border-[var(--pg-ly-line-soft)] text-sm" data-testid="argo-history">
       {props.rows.map((h) => {
         const enter = motion.row(String(h.id))
         return (
-          <li key={h.id} style={enter.style} className={cn(enter.className, 'flex items-center gap-4 px-4 py-2')}>
+          <li key={h.id} style={enter.style} className={cn(enter.className, 'flex min-h-9 items-center gap-4 py-1.5')}>
             <span className="font-mono">{h.revision.slice(0, 7)}</span>
             <span className="min-w-0 flex-1 truncate text-muted-foreground">{h.path || h.repo}</span>
             <span className="text-xs text-muted-foreground">#{h.id}，{ago(h.deployedAt, props.now)}</span>

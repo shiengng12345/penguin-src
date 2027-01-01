@@ -15,7 +15,6 @@
   border-bottom: 1px solid var(--pg-ly-line-soft);
 }
 .pg-argo-bar-name { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
-.pg-argo-bar-where { font-size: 13px; color: var(--color-muted-foreground); white-space: nowrap; }
 .pg-argo-bar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
 /* Under the bar, pinned too (owner 2026-12-06: search and filter bars): a tab's own tools (the map's find and filter,
@@ -29,6 +28,12 @@
   margin: -8px -32px;
   padding: 8px 32px;
   background: var(--pg-ly-canvas);
+}
+/* Wide, the map's sentence and its view switch stand in the empty right end of the tools' row, and still scroll away
+   (the tools' row stays): pulled up by its 30px and the map's 14px gap, above its background, below the app's bar. */
+.pg-argo-lead { min-height: 30px; margin-top: -6px; }
+@media (min-width: 1800px) {
+  .pg-argo-lead { position: relative; z-index: 19; flex-wrap: nowrap; margin-top: -44px; margin-left: auto; max-width: calc(100% - 680px); }
 }
 /* The Logs tab's lines: as tall as what is in sight under the pinned rows (the page says how much: usePinned), less the
    gap above them and the page's foot, so their top is never under those rows. */

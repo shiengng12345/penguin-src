@@ -360,28 +360,13 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   // An action on the sheet's node, or on what holds it, shows in the sheet too: the card under its scrim is not seen.
   const sheetKeys = sheet ? [keyOf(sheet.node), map.parentOf.get(keyOf(sheet.node)), sheet.workload ? keyOf(sheet.workload) : undefined].filter((key): key is string => key !== undefined) : []
   return (
-    <div ref={mapBox} className="flex flex-col gap-5" data-testid="argo-map" data-style={style}>
-      <div className={cn('flex flex-wrap items-center gap-3', filtering && '-mb-2')}>
-        <p className={cn('flex min-w-0 flex-1 items-center gap-2 text-[15px]', bad > 0 && 'font-medium text-destructive')} data-testid="argo-map-lead">
-          <span className={cn('h-2 w-2 shrink-0 rounded-round', DOT[bad > 0 ? 'bad' : stuck.length > 0 || roll.length > 0 || busy > 0 ? 'busy' : 'ok'])} aria-hidden="true" /><Tick value={lead} />
-          {bad === 0 && stuckAt && canSeeWhy && <button type="button" className="shrink-0 text-foreground underline underline-offset-[3px]" onClick={() => onOpen(keyOf(stuckAt.node), 'events')} data-testid="argo-map-stuck-why">{o('argo.map.see_why')}</button>}
-        </p>
-        <div ref={styleRef} role="radiogroup" aria-label={o('argo.map.style')} className="relative inline-flex rounded-round bg-[var(--pg-ly-well)] p-[3px]">
-          <SlideMark thumb={styleThumb} className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-round border border-solid border-border bg-[var(--pg-main)]" />
-          {(['tree', 'rows'] as const).map((one) => (
-            <button key={one} type="button" role="radio" aria-checked={style === one} onClick={() => pick(one)} data-testid={`argo-map-style-${one}`}
-              className={cn('relative z-[1] rounded-round px-3 py-[3px] text-[12.5px] transition-colors', style === one ? cn('font-semibold text-foreground', !styleThumb && 'bg-[var(--pg-main)]') : 'text-muted-foreground hover:text-foreground')}>
-              {o(`argo.map.style_${one}`)}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div ref={mapBox} className="flex flex-col gap-3.5" data-testid="argo-map" data-style={style}>
       <SlowRead seconds={slow} className="max-w-[560px]" />
       {/* The find and the filter stay pinned under the app's bar as the map scrolls under them (owner 2026-12-06):
-          argo.css .pg-argo-tools. The sentence and the style switch above them scroll away: they are read once. */}
+          argo.css .pg-argo-tools. The sentence and the style switch scroll away. */}
       {filtering && (
         <div ref={tools} className="pg-argo-tools flex flex-wrap items-center gap-1.5" data-testid="argo-map-tools">
-        <div role="search" className="relative flex h-[30px] min-w-[220px] flex-1 items-center sm:max-w-[320px]" data-testid="argo-map-find">
+        <div role="search" className="relative flex h-[30px] min-w-[160px] flex-1 items-center max-md:h-11 sm:max-w-[260px]" data-testid="argo-map-find">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           {/* Enter / Shift+Enter go to the next / previous one; Esc empties it and leaves. */}
           <input ref={findBox} type="text" value={find} onChange={(event) => typeFind(event.target.value)} aria-label={o('argo.map.find')} data-testid="argo-map-find-input"
@@ -390,7 +375,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
               if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1) }
               if (event.key === 'Escape') { event.preventDefault(); typeFind(''); event.currentTarget.blur() }
             }}
-            className={cn('h-full w-full rounded-round border border-[var(--pg-ly-line)] bg-card pl-8 text-[12.5px] outline-none transition-colors focus:border-primary', query === '' ? 'pr-3' : 'pr-[104px]')} />
+            className={cn('h-full w-full rounded-control border border-[var(--pg-ly-line)] bg-card pl-8 text-[12.5px] outline-none transition-colors focus:border-primary', query === '' ? 'pr-3' : 'pr-[104px]')} />
           {query !== '' && (
             <span className="pg-pop-in absolute right-1 flex items-center gap-0.5">
               <span className={cn('px-1 font-mono text-[11.5px] tabular-nums', hits.length === 0 ? 'text-destructive' : 'text-muted-foreground')} role="status" aria-live="polite" data-testid="argo-map-find-count">
@@ -404,17 +389,34 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
             </span>
           )}
         </div>
-        <div role="radiogroup" aria-label={o('argo.map.show')} className="flex flex-wrap gap-1.5" data-testid="argo-map-filter">
+        <div role="radiogroup" aria-label={o('argo.map.show')} className="flex flex-wrap gap-0.5" data-testid="argo-map-filter">
           {SHOWS.map((one) => (
             <button key={one} type="button" role="radio" aria-checked={show === one} onClick={() => setShow(one)} data-testid={`argo-map-show-${one}`} disabled={one !== 'all' && counts[one] === 0}
-              className={cn('inline-flex items-center gap-1.5 rounded-round border px-2.5 py-[3px] text-[12.5px] transition-colors disabled:opacity-40',
-                show === one ? 'border-foreground bg-card font-semibold text-foreground' : 'border-[var(--pg-ly-line)] text-muted-foreground hover:text-foreground')}>
+              className={cn('inline-flex h-[30px] items-center gap-1.5 rounded-control px-2.5 text-[12.5px] transition-colors disabled:opacity-40',
+                show === one ? 'bg-[var(--pg-sel)] font-semibold text-foreground' : 'text-muted-foreground hover:text-foreground')}>
               {one !== 'all' && <Mark tone={one} />}{o(`argo.map.show_${one}`)}<span className="tabular-nums text-muted-foreground"><Tick value={counts[one]} /></span>
             </button>
           ))}
         </div>
         </div>
       )}
+      {/* Read once, so it scrolls away. Where the window is wide it stands at the right end of the pinned row above
+          (argo.css .pg-argo-lead), otherwise on a row of its own. */}
+      <div className={cn('flex flex-wrap items-center gap-x-3.5 gap-y-1', filtering && 'pg-argo-lead')}>
+        <p className={cn('flex min-w-0 flex-1 items-center gap-2 text-[13px]', bad > 0 && 'font-medium text-destructive')} data-testid="argo-map-lead">
+          <span className={cn('h-2 w-2 shrink-0 rounded-round', DOT[bad > 0 ? 'bad' : stuck.length > 0 || roll.length > 0 || busy > 0 ? 'busy' : 'ok'])} aria-hidden="true" /><span className="min-w-0 truncate" title={lead}><Tick value={lead} /></span>
+          {bad === 0 && stuckAt && canSeeWhy && <button type="button" className="shrink-0 text-foreground underline underline-offset-[3px]" onClick={() => onOpen(keyOf(stuckAt.node), 'events')} data-testid="argo-map-stuck-why">{o('argo.map.see_why')}</button>}
+        </p>
+        <div ref={styleRef} role="radiogroup" aria-label={o('argo.map.style')} className="relative inline-flex shrink-0 rounded-control bg-[var(--pg-ly-well)] p-[3px]">
+          <SlideMark thumb={styleThumb} className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-tip border border-solid border-border bg-[var(--pg-main)]" />
+          {(['tree', 'rows'] as const).map((one) => (
+            <button key={one} type="button" role="radio" aria-checked={style === one} onClick={() => pick(one)} data-testid={`argo-map-style-${one}`}
+              className={cn('relative z-[1] rounded-tip px-3 py-[3px] text-[12.5px] transition-colors', style === one ? cn('font-semibold text-foreground', !styleThumb && 'bg-[var(--pg-main)]') : 'text-muted-foreground hover:text-foreground')}>
+              {o(`argo.map.style_${one}`)}
+            </button>
+          ))}
+        </div>
+      </div>
       {/* A filter or a search that leaves no workload says so above the map, which stays as it is (its folds, and what
           has already risen in) for when they come back. */}
       {shown.workloads.length === 0 && map.workloads.length > 0 && <p className="pg-swap-in text-sm text-muted-foreground" data-testid="argo-map-none">{o('argo.map.show_none')}</p>}
@@ -544,10 +546,11 @@ function Card(props: { id: string; kind: string; badges: (string | null)[]; name
   const current = look.current === props.id
   const body = (
     <>
-      <span className="flex items-center gap-2 text-[11.5px] text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">{props.kind}</span>
+      <span className="flex items-center gap-[5px] text-[11.5px] text-muted-foreground">
+        {/* The kind is whole; where it is tight the age gives way first. */}
+        <span className="max-w-full flex-[1_0_auto] truncate">{props.kind}</span>
         {/* Kept in place by their order, so one that changed (第 26 版 → 第 27 版) rolls its words in. */}
-        {badges.map((i, n) => <span key={n} className="shrink-0 rounded-tiny bg-[var(--pg-ly-well)] px-1.5 text-[11px]"><Tick value={i} /></span>)}
+        {badges.map((i, n) => <span key={n} className={cn('text-[11px]', n === badges.length - 1 ? 'shrink-0' : 'min-w-0 truncate')}>{n > 0 && <span aria-hidden="true">· </span>}<Tick value={i} /></span>)}
       </span>
       <span className="mt-1 flex items-center gap-2"><span className="min-w-0 truncate text-[13px] font-semibold" title={props.name}>{props.name}</span><Mark tone={props.trouble ? 'bad' : props.tone} className={props.dot} /></span>
       {props.foot ? <>{props.band}{props.foot}</> : <span className="mb-3 mt-auto flex flex-col" data-testid="argo-map-no-actions">{props.band}</span>}
@@ -754,7 +757,7 @@ function Tree(props: ViewProps): ReactElement {
         scrollbar where scrollbars show, and narrow the columns a moment. */}
     <div className="overflow-x-auto overflow-y-hidden pb-1">
       {/* `content-start`: a height held while cards come up into it (`moves.hold`) is left empty below, the rows as they are. */}
-      <div ref={box} className="relative grid min-w-[780px] grid-cols-3 content-start items-start gap-x-12 gap-y-4" style={{ minHeight: moves.hold }} data-testid="argo-map-tree">
+      <div ref={box} className="relative grid min-w-[700px] grid-cols-3 content-start items-start gap-x-9 gap-y-4" style={{ minHeight: moves.hold }} data-testid="argo-map-tree">
         <svg ref={svg} className="pointer-events-none absolute inset-0 h-full w-full overflow-visible" aria-hidden="true">
           {paths.map((p) => (
             <g key={p.key} data-wire={p.ends} data-bad={p.bad || undefined} className={p.leaving ? 'pg-sls-fade-out' : p.gone ? 'pg-wire-out' : p.fresh ? 'pg-wire-in' : undefined}>

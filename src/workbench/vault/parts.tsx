@@ -116,7 +116,9 @@ export function ListColumn(props: { title?: string; detail?: ReactNode; find?: {
   findExtra?: ReactNode; under?: ReactNode
   /** Narrow, where the list scrolls with the page: the find box stays at the top while the list is in view (owner
    *  2026-12-06). The filter it opens scrolls away with the rows: pinned too, it would cover most of them. */
-  pinFind?: boolean }): ReactElement {
+  pinFind?: boolean
+  /** The quiet line stands beside the title, not under it. */
+  oneLine?: boolean }): ReactElement {
   const pin = usePinned<HTMLDivElement>(props.find?.value)
   const titled = props.title !== undefined
   const find = props.find && (
@@ -133,10 +135,10 @@ export function ListColumn(props: { title?: string; detail?: ReactNode; find?: {
   return (
     <aside data-testid={props.testId} className="flex w-[var(--pg-list-w,300px)] shrink-0 flex-col border-r border-solid border-border bg-background max-md:w-full max-md:border-r-0">
       {titled && (
-        <div className="flex items-start gap-2 px-4 pb-2 pt-4">
-          <div className="min-w-0 flex-1">
+        <div className={cn('flex gap-2 px-4 pb-2 pt-4', props.oneLine ? 'items-center' : 'items-start')}>
+          <div className={cn('min-w-0 flex-1', props.oneLine && 'flex items-baseline gap-2')}>
             <h2 className="truncate text-[14.5px] font-[650]">{props.title}</h2>
-            {props.detail && <p className="mt-0.5 truncate text-xs text-muted-foreground">{props.detail}</p>}
+            {props.detail && <p className={cn('truncate text-xs text-muted-foreground', !props.oneLine && 'mt-0.5')}>{props.detail}</p>}
           </div>
           {props.action}
         </div>
