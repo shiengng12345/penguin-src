@@ -43,10 +43,6 @@
       "reason": "official Node.js v22.23.1 darwin-x64 bin/node (tarball sha256 b8da981b… matches nodejs.org SHASUMS256.txt), the same runtime in the x86_64 build"
     },
     {
-      "sha256": "70f07450fb3930b2819eecba71cff488a086173549c6bd6181071a3101dd6851",
-      "reason": "the app icon (src-tauri/icons/icon.icns, the new penguin logo, unchanged from the installed build): its compressed image bytes happen to contain kB_"
-    },
-    {
       "sha256": "8bed4a6ffc146b38294c6cc0472a3881c7e4869ea388eae826899dd1621cb7cb",
       "reason": "the menu bar build of Contents/MacOS/penguin (tray-1220-1640): two hits are ARM64 machine code in __TEXT,__text, not text: file offset 0x444ab4 is `bl` (bytes 4b425f94, in a serde_json visitor) and 0xd923a4 is `ldp x11, x24, [x19, #0x1f0]` (bytes 6b625fa9, in ops::sls::get), checked with llvm-objdump; any other build of the binary has another sha256 and is scanned in full"
     }

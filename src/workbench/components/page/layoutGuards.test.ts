@@ -55,6 +55,9 @@ function cssTableOptOuts(text: string): string[] {
     .map(([, selector]) => selector!.trim())
 }
 
+// A chart card's few numbers, names left and numbers right as the owner approved (2027-01-02). Not a page's table. Shrink only.
+const OWN_TABLE_LOOK = ['src/workbench/vault/grafana/GrafanaPanel.tsx']
+
 // Pages that still draw the kit's horizontal Tabs, each to be moved to InnerTabs by its line. Shrink only.
 const NOT_YET_MOVED: string[] = []
 
@@ -85,7 +88,7 @@ describe('second levels are columns', () => {
     expect(page.indexOf(order)).toBeLessThan(page.indexOf('@layer components {'))
     expect(page, 'the one rule, in the components layer, for workbench tables only').toMatch(/@layer components \{[\s\S]*\.pg-workbench table :is\(th, td\):not\(:last-child\):not\(\.penguin-legacy \*\) \{\s*border-right: 1px solid[\s\S]*\.pg-workbench table :is\(th, td\):not\(\.penguin-legacy \*\) \{\s*text-align: center;/)
     const opting = sources('src/workbench').filter((file) => tableOptOuts(readFileSync(file, 'utf8')).length > 0)
-    expect(opting, 'a table cell or column sets its own alignment or drops its lines').toEqual([])
+    expect(opting, 'a table cell or column sets its own alignment or drops its lines').toEqual(OWN_TABLE_LOOK)
     // The kit's own "rows start level inside a centred column" rule is part of the look, not an opt-out.
     const styles = sources('src/workbench', /\.css$/).flatMap((file) => cssTableOptOuts(readFileSync(file, 'utf8')).filter((selector) => !/\[data-pg-fit\]/.test(selector)).map((selector) => `${file}: ${selector}`))
     expect(styles, 'a stylesheet re-aligns table cells or removes their lines').toEqual([])

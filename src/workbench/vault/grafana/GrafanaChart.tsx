@@ -80,13 +80,16 @@ export function GrafanaChart(props: { series: readonly Series[]; unit: string | 
     let plot: uPlot | null = null
     let resize: ResizeObserver | null = null
     let gone = false
+    let frame = 0
     void import('uplot').then(({ default: UPlot }) => {
       if (gone) return
       plot = new UPlot(opts, data, el)
-      resize = new ResizeObserver(() => plot?.setSize({ width: Math.max(el.clientWidth, 120), height: Math.max(el.clientHeight, 80) }))
+      // On the next frame: drawn inside the observer, the browser reports a "ResizeObserver loop", which fills the error log.
+      const fit = (): void => plot!.setSize({ width: Math.max(el.clientWidth, 120), height: Math.max(el.clientHeight, 80) })
+      resize = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit) })
       resize.observe(el)
     }).catch(() => undefined)
-    return () => { gone = true; resize?.disconnect(); plot?.destroy() }
+    return () => { gone = true; cancelAnimationFrame(frame); resize?.disconnect(); plot?.destroy() }
     // The data is rebuilt from props.series each render; redraw when the series, limit, unit or theme change.
   }, [props.series, props.limit, props.unit, theme]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -99,7 +102,8 @@ export function GrafanaChart(props: { series: readonly Series[]; unit: string | 
     }).filter(Boolean)].join(' · ')
     : null
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col" data-testid={props.testId}>
+    // min-w-0: a chart keeps to its card when the window gets narrower (its canvas would hold the old width).
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col" data-testid={props.testId}>
       {readout && <div className="pointer-events-none absolute right-1 top-0 z-10 rounded-tip bg-[var(--pg-ly-sheet)]/90 px-1.5 font-mono text-[11px] text-muted-foreground" data-testid="grafana-chart-readout">{readout}</div>}
       <div ref={box} role="img" aria-label={props.summary} className="min-h-0 flex-1" />
     </div>

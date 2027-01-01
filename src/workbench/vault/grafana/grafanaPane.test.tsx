@@ -282,6 +282,12 @@ describe('the dashboard, its variables and its panels', () => {
     await waitFor(() => expect(screen.getByTestId('grafana-verdict').textContent).toBe('Watch'))
     expect(screen.queryByTestId('grafana-verdict-big')).toBeNull()
     expect(screen.queryByTestId('grafana-verdict-counts')).toBeNull()
+    // The word stands on the title's row, pinned with it; only a chart that needs a look keeps a colour block.
+    expect(screen.getByTestId('grafana-picker').contains(screen.getByTestId('grafana-verdict'))).toBe(true)
+    expect([0, 1, 2].map((i) => screen.getByTestId(`grafana-panel-${i}-tag`).classList.contains('bg-transparent'))).toEqual([false, true, true])
+    // A chart can get narrower than what it drew (a window made smaller), and its second sentence starts after a space.
+    expect(screen.getByTestId('grafana-panel-0-chart')).toHaveClass('min-w-0')
+    expect(EN['ops.grafana.read.far']).toMatch(/^ Far/)
     // The variable chips carry the variables' labels.
     expect(screen.getByTestId('grafana-var-cluster').textContent).toContain('Which database')
     expect(screen.queryByTestId('grafana-var-datasource')).toBeTruthy()

@@ -11,7 +11,7 @@
 // Penguin session, its cards and the top line show that at once, marked 「x 分钟前」 once a minute old, with 更新中… in
 // the top bar until the new whole read lands; so does a page shown again after a minute or more away (read again at once).
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { Bell, Bot, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, LayoutGrid, Star } from 'lucide-react'
+import { Bell, Bot, Check, ChevronDown, ChevronRight, Circle, CircleAlert, ExternalLink, Star } from 'lucide-react'
 
 import { askToLeave, EmptyScene, notify, PRIMARY_BUTTON, StatusPill, Tile, usePinned, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
@@ -360,8 +360,8 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
     body = (
       <CoverageContext.Provider value={coverage}>
         {coverage && coverageLine && <CoverageLine view={coverage} line={coverageLine} rangeWord={rangeWord} onRetry={() => setCoverageAgain((n) => n + 1)} />}
-        <Verdict reads={reads} total={panels.length} motion={rise.row(VERDICT)} line={coverageLine?.state ?? null} old={lineOld} />
-        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1" data-testid="grafana-panels">
+        {/* Thin lines between the charts, no boxes; each brings its own space above, so the list starts at the row's line. */}
+        <div className="-mt-3 grid grid-cols-2 gap-x-8 max-md:grid-cols-1" data-testid="grafana-panels">
           {panels.map((panel, i) => (
             <PanelCard key={`${uid}-${String(panel.id ?? i)}`} panel={panel} plan={planPanel(panel, values, sources, span)} span={span} limiter={limiter}
               href={`${boardHref}&viewPanel=${encodeURIComponent(String(panel.id ?? ''))}`} onRead={onRead[i]!} testId={`grafana-panel-${i}`} judged={panel.id === null || panel.id === undefined ? undefined : judgedById.get(String(panel.id))}
@@ -386,7 +386,7 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
         {bodyKind !== 'down' && (
           // Pinned at the top of the page as the panels scroll under it (owner 2026-12-06): -top-4 undoes the page's top
           // padding; opaque and across the side padding, so what scrolls under it is hidden. Above a chart's readout (z-10).
-          <div ref={picker} className={cn('sticky -top-4 z-20 -mx-6 -my-2 flex flex-col gap-2.5 bg-[var(--pg-ly-canvas)] px-6 py-2 max-md:-mx-4 max-md:px-4', pickerIn)} data-testid="grafana-picker">
+          <div ref={picker} className={cn('sticky -top-4 z-20 -mx-6 -mt-2 flex flex-col gap-2 border-b border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-canvas)] px-6 pb-2.5 pt-2 max-md:-mx-4 max-md:px-4', pickerIn)} data-testid="grafana-picker">
           {/* The dashboard is the page's title (like a Jenkins job's): click it to change dashboard. */}
           <div className="flex flex-wrap items-center gap-2.5">
             <DashboardPicker hits={hits ?? []} uid={uid} title={title} local={local} open={picking} onOpenChange={setPicking}
@@ -399,6 +399,7 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
                 <Star className={cn('h-[18px] w-[18px]', (local.favourites ?? []).includes(uid) && 'fill-current text-[var(--pg-ly-gold)]', starred === uid && 'pg-dot-flash')} aria-hidden="true" />
               </button>
             )}
+            {bodyKind === 'cards' && <Verdict reads={reads} total={panels.length} motion={rise.row(VERDICT)} line={coverageLine?.state ?? null} old={lineOld} />}
             <span className="flex-1" />
             {uid && <RangeChip range={range} onPick={pickRange} enter={brought} />}
             {uid && <span className={cn(brought, 'text-xs text-muted-foreground')} data-testid="grafana-auto">{o('grafana.pick.auto', { n: REFRESH_SECONDS })}</span>}
@@ -410,7 +411,6 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
           </div>
           {uid && values && vars.some((v) => !v.hidden) && (
             <div className="flex flex-wrap items-center gap-2" data-testid="grafana-vars">
-              <span className="text-xs text-muted-foreground">{o('grafana.pick.which')}</span>
               {vars.filter((v) => !v.hidden).map((v) => (
                 <VarChip key={v.name} v={v} entry={values[v.name]} readOnly={resolved?.readOnly.includes(v.name) ?? false} onChoose={(next) => choose(v.name, next)} late={opened.current} />
               ))}
@@ -484,7 +484,7 @@ function AlertLine(props: { alerts: AlertsState; firstSeen: ReadonlySet<string> 
   const { shown: listed, leaving } = useLeave(listing)
   // Closed from inside, the list gives the focus back to the button that opened it.
   const seeButton = useRef<HTMLButtonElement>(null)
-  if (alerts.state === 'loading') return <div className="h-[58px]" aria-hidden="true" />
+  if (alerts.state === 'loading') return <div className="-mt-1.5 h-[22px]" aria-hidden="true" />
   const age = lasted(old.reduce((max, a) => Math.max(max, now - (Date.parse(a.startsAt) || now)), 0))
   const see = (words: string): ReactElement => (
     <button ref={seeButton} type="button" className={MORE} aria-expanded={listing} onClick={() => setListing(!listing)} data-testid="grafana-alerts-see">
@@ -503,7 +503,7 @@ function AlertLine(props: { alerts: AlertsState; firstSeen: ReadonlySet<string> 
           sub={alerts.lastOk !== null ? o('grafana.alerts.down_sub', { time: clock(alerts.lastOk) }) : o('grafana.alerts.down_never')}
           more={<button type="button" className={MORE} onClick={props.onFix} data-testid="grafana-alerts-fix">{o('grafana.alerts.settings')}<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /></button>} />
       ) : fresh.length === 0 ? (
-        <Line tone="ok" icon={<Check className={flash} />} title={o('grafana.alerts.calm')} testId="grafana-alerts-calm" enter={enter}
+        <Line tone="ok" icon={<Circle className={cn('fill-current', flash)} />} title={o('grafana.alerts.calm')} testId="grafana-alerts-calm" enter={enter}
           sub={old.length > 0 ? o('grafana.alerts.calm_old', { n: old.length, age }) : o('grafana.alerts.calm_none')} still={old.length > 0 ? age : undefined}
           more={old.length > 0 ? see(o('grafana.alerts.see', { n: old.length })) : null} />
       ) : (
@@ -545,11 +545,13 @@ const MORE = 'inline-flex shrink-0 items-center gap-0.5 rounded-control px-1.5 p
 function Line(props: { tone: LayerTone; /** Its mark (pulsing when the line's state changed). */ icon: ReactElement; title: string; sub?: string; /** From here on `sub` says how long (a clock's words, not rolled). */ still?: string; more?: ReactNode; testId: string
   /** How it comes in. */ enter?: string }): ReactElement {
   const hot = props.tone === 'bad'
+  // Nothing new: one quiet line, no box.
+  const calm = props.tone === 'ok'
   return (
-    <section role="status" className={cn(props.enter, 'flex min-h-[58px] items-center gap-3 rounded-card px-3.5 py-2.5', hot ? 'border border-destructive/35 bg-[var(--pg-ly-bad-soft)]' : 'pg-ly-sheet')} data-testid={props.testId}>
-      <Tile icon={props.icon} tone={props.tone} className={cn(hot && 'bg-destructive text-white')} />
-      <div className="min-w-0 flex-1">
-        <b className={cn('block text-sm', hot && 'text-destructive')}><Rolling text={props.title} /></b>
+    <section role="status" className={cn(props.enter, 'flex items-center', calm ? '-mt-1.5 min-h-[22px] gap-2' : 'min-h-[58px] gap-3 rounded-card px-3.5 py-2.5', hot ? 'border border-destructive/35 bg-[var(--pg-ly-bad-soft)]' : !calm && 'pg-ly-sheet')} data-testid={props.testId}>
+      <Tile icon={props.icon} tone={props.tone} className={calm ? 'h-2 w-2 bg-transparent text-success [&>svg]:h-2 [&>svg]:w-2' : cn(hot && 'bg-destructive text-white')} />
+      <div className={cn('min-w-0 flex-1', calm && 'flex items-baseline gap-x-2.5 max-md:flex-wrap')}>
+        <b className={cn('block', calm ? 'shrink-0 text-[13px]' : 'text-sm', hot && 'text-destructive')}><Rolling text={props.title} /></b>
         {props.sub && <p className="truncate text-[12.5px] text-muted-foreground" title={props.sub}><Rolling text={props.sub} still={props.still} /></p>}
       </div>
       {props.more}
@@ -696,13 +698,12 @@ function DashboardPicker(props: { hits: GrafanaHit[]; uid: string | null; title:
   const retitled = useEntrance(props.title)
   return (
     <Drop open={props.open} onOpenChange={props.onOpenChange} testId="grafana-dashboard" wide label={`${o('grafana.pick.dashboard')} ${props.title}`.trim()}
-      className="group flex max-w-[640px] items-center gap-3 rounded-card py-1 pl-1 pr-2.5 text-left hover:bg-[var(--pg-ly-well)]"
+      className="group -ml-2 flex max-w-[640px] items-center rounded-control py-0.5 pl-2 pr-1 text-left hover:bg-[var(--pg-ly-well)]"
       trigger={<>
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-card bg-[var(--pg-ly-info-soft)] text-[var(--pg-ly-info)]"><LayoutGrid className="h-5 w-5" aria-hidden="true" /></span>
         {/* Keyed by the title: words only (nothing in it holds state), so a new title is a new piece that swaps in. */}
-        <span key={props.title} className={cn('flex min-w-0 flex-col leading-tight', retitled && 'pg-swap-in')} data-testid="grafana-dashboard-title">
-          <span className="flex min-w-0 items-center gap-1.5"><b className="truncate text-[20px] font-semibold">{props.title || o('grafana.pick.no_board')}</b><ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground', TURN, props.open && 'rotate-180')} aria-hidden="true" /></span>
-          <span className="truncate text-xs text-muted-foreground">{props.uid === null ? tn('ops.grafana.pick.count', props.hits.length) : `${folder ? o('grafana.pick.folder', { folder }) : o('grafana.pick.dashboard')} · ${o('grafana.pick.change')}`}</span>
+        <span key={props.title} className={cn('flex min-w-0 items-baseline gap-2.5 leading-tight', retitled && 'pg-swap-in')} data-testid="grafana-dashboard-title">
+          <span className="flex min-w-0 items-center gap-1.5"><b className="truncate text-[19px] font-semibold">{props.title || o('grafana.pick.no_board')}</b><ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground', TURN, props.open && 'rotate-180')} aria-hidden="true" /></span>
+          <span className="truncate text-xs text-muted-foreground">{props.uid === null ? tn('ops.grafana.pick.count', props.hits.length) : folder && o('grafana.pick.folder', { folder })}</span>
         </span>
       </>}>
       <DashboardList {...props} find={find} onFind={setFind} autoFocus />
@@ -772,7 +773,7 @@ function VarChip(props: { v: GrafanaVar; entry: Values[string] | undefined; read
   // A value that changed (picked here, or moved by the variable it depends on) rolls in; the chip clips the roll.
   const rolled = useEntrance(shown)
   const chip = cn('inline-flex h-8 max-w-[320px] items-stretch overflow-hidden rounded-control border border-[var(--pg-ly-line)] bg-card text-[12.5px]', pop && 'pg-item-new')
-  const inner = <><i className="flex items-center border-r border-[var(--pg-ly-line)] px-2 not-italic text-muted-foreground">{v.label}</i><b className="flex min-w-0 items-center gap-1 px-2 font-semibold"><span key={shown} className={cn('truncate', rolled && 'pg-tick')} data-testid={`grafana-var-${v.name}-value`}>{shown}</span>{!props.readOnly && <ChevronDown className={cn('h-3.5 w-3.5 shrink-0', TURN, open && 'rotate-180')} aria-hidden="true" />}</b></>
+  const inner = <><i className="flex items-center pl-2 not-italic text-muted-foreground">{v.label}</i><b className="flex min-w-0 items-center gap-1 px-2 font-semibold"><span key={shown} className={cn('truncate', rolled && 'pg-tick')} data-testid={`grafana-var-${v.name}-value`}>{shown}</span>{!props.readOnly && <ChevronDown className={cn('h-3.5 w-3.5 shrink-0', TURN, open && 'rotate-180')} aria-hidden="true" />}</b></>
   if (props.readOnly) return <span className={chip} title={o('grafana.pick.read_only')} data-testid={`grafana-var-${v.name}`}>{inner}</span>
   const needle = find.trim().toLowerCase()
   const list = needle ? options.filter((one) => one.text.toLowerCase().includes(needle)) : options
@@ -816,7 +817,7 @@ function RangeChip(props: { range: Range; onPick(key: RangeKey): void; /** How i
   return (
     <Drop open={open} onOpenChange={setOpen} testId="grafana-range" label={`${o('grafana.pick.time')} ${shown}`}
       className={cn(props.enter, 'inline-flex h-8 items-stretch overflow-hidden rounded-control border border-[var(--pg-ly-line)] bg-card text-[12.5px] hover:bg-[var(--pg-ly-well)]')}
-      trigger={<><i className="flex items-center border-r border-[var(--pg-ly-line)] px-2 not-italic text-muted-foreground">{o('grafana.pick.time')}</i><b className="flex items-center gap-1 whitespace-nowrap px-2 font-semibold"><span key={shown} className={rolled || undefined} data-testid="grafana-range-value">{shown}</span><ChevronDown className={cn('h-3.5 w-3.5', TURN, open && 'rotate-180')} aria-hidden="true" /></b></>}>
+      trigger={<><i className="flex items-center pl-2 not-italic text-muted-foreground">{o('grafana.pick.time')}</i><b className="flex items-center gap-1 whitespace-nowrap px-2 font-semibold"><span key={shown} className={rolled || undefined} data-testid="grafana-range-value">{shown}</span><ChevronDown className={cn('h-3.5 w-3.5', TURN, open && 'rotate-180')} aria-hidden="true" /></b></>}>
       <ul className="p-1.5">
         {(Object.keys(RANGES) as RangeKey[]).map((key, i) => (
           <li key={key}><Choice on={!('since' in props.range) && props.range.key === key} multi={false} autoFocus={i === 0} onPick={() => { props.onPick(key); setOpen(false) }}>{rangeWord(key)}</Choice></li>
@@ -856,7 +857,7 @@ function Verdict(props: { reads: Record<string, ReadKind>; total: number; /** It
   const more = unread > 0 ? tn('ops.grafana.read.more', unread) : null
   const aged = !old ? null : unread > 0 ? tn('ops.grafana.old.some', old.n, { ago: old.ago }) : old.n >= counted ? old.ago : tn('ops.grafana.old.rest', old.n, { ago: old.ago })
   return (
-    <section className={cn(props.motion.className, 'flex flex-wrap items-center gap-x-3 gap-y-1 px-1')} style={props.motion.style} data-testid="grafana-verdict" data-tone={tone}>
+    <section className={cn(props.motion.className, 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1')} style={props.motion.style} data-testid="grafana-verdict" data-tone={tone}>
       {/* The word rolls when the page's standing changes. */}
       <StatusPill tone={tone} dot><Tick value={word} /></StatusPill>
       {alone && <b className={cn(told, 'text-[15px]')} data-testid="grafana-verdict-big">{o('grafana.verdict.unsure_big')}</b>}

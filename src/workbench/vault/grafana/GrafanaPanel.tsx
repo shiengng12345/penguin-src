@@ -257,10 +257,9 @@ export function PanelCard(props: {
   const landed = useEntrance(answered === null ? '' : `${holds}/${answered.n}`)
   const arrived = !landed || answered === null ? undefined : answered.n === 0 ? 'pg-swap-in' : answered.n % 2 === 1 ? 'pg-route-a' : 'pg-route-b'
   return (
-    // The sheet's look as classes (the kit's `pg-ly-sheet` rule outranks them): the moving light's border and the
-    // ring of a panel a link named are then drawn.
+    // A thin line under it, no box (owner 2027-01-02); the ring of a panel a link named stands a little outside it.
     <article ref={card} style={props.motion?.style} data-testid={props.testId} data-kind={kind} data-focused={props.focused ? 'true' : undefined} data-working={working ? 'true' : undefined} data-kept={answer.state === 'ok' && answer.kept ? 'true' : undefined} aria-label={title} aria-busy={working || undefined}
-      className={cn(props.motion?.className, BELOW_PINS, 'flex h-[300px] min-w-0 flex-col rounded-card border bg-card px-3.5 pb-2 pt-2.5 shadow-[var(--pg-ly-shadow)]', props.focused && 'ring-2 ring-primary', working && 'pg-working relative overflow-hidden')}>
+      className={cn(props.motion?.className, BELOW_PINS, 'flex h-[274px] min-w-0 flex-col border-b border-[var(--pg-ly-line-soft)] pb-2 pt-3', props.focused && 'rounded-control ring-2 ring-primary ring-offset-4 ring-offset-[var(--pg-ly-canvas)]', working && 'pg-working relative overflow-hidden')}>
       <header className="flex min-w-0 items-center gap-2">
         <h3 className="shrink-0 truncate text-sm font-bold" title={title}>{title}</h3>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={[description, limitWords].filter(Boolean).join(' · ')} data-testid={`${props.testId}-what`}>
@@ -268,7 +267,8 @@ export function PanelCard(props: {
         </span>
         <AgeTag text={age} testId={`${props.testId}-age`} />
         {/* The tag's word rolls when what the card reads changes (never when the same answer is read again). */}
-        <StatusPill tone={TONE[kind]} testId={`${props.testId}-tag`}><Tick value={tagWord(kind)} /></StatusPill>
+        {/* Only a chart that needs a look keeps a colour block; the rest is a quiet word. */}
+        <StatusPill tone={TONE[kind]} testId={`${props.testId}-tag`} className={TONE[kind] === 'ok' || TONE[kind] === 'neutral' ? 'bg-transparent px-0 font-medium' : undefined}><Tick value={tagWord(kind)} /></StatusPill>
       </header>
       {/* Keyed by what it holds, so a different content is a new piece that comes in once; the same one read again
           stays as it is (a chart is never taken down and put back by this key). */}
@@ -318,13 +318,15 @@ function CompactTable(props: { data: PanelData | null; fmt(value: number): strin
   const rows = table
     ? table.rows.map((row) => row.slice(0, 4).map((cell) => (typeof cell === 'number' ? props.fmt(cell) : cell ?? '')))
     : data.series.map((s) => { const v = lastOf(s); return [s.name, v === null ? '' : props.fmt(v)] })
+  // Names left, numbers right, no line between (owner 2027-01-02; the one named exception in layoutGuards.test.ts).
+  const side = columns.map((_, i) => (i > 0 && (!table || table.rows.some((row) => typeof row[i] === 'number')) ? 'text-right' : 'text-left'))
   return (
     <div className="mt-1.5 min-h-0 flex-1 overflow-hidden" data-testid="grafana-compact-table">
-      <table className="w-full table-fixed text-[12px]">
-        <thead><tr className="text-left text-muted-foreground">{columns.map((c, i) => <th key={i} className="truncate border-b border-[var(--pg-ly-line-soft)] px-1.5 py-1 font-medium">{c}</th>)}</tr></thead>
+      <table className="w-full table-fixed border-collapse text-[12px]">
+        <thead><tr className="text-muted-foreground">{columns.map((c, i) => <th key={i} className={cn('truncate border-b border-r-0 border-[var(--pg-ly-line-soft)] px-1.5 py-1 font-medium first:pl-0 last:pr-0', side[i])}>{c}</th>)}</tr></thead>
         <tbody>
           {rows.slice(0, SHOWN_ROWS).map((row, r) => (
-            <tr key={r}>{row.map((cell, i) => <td key={i} className={cn('truncate border-b border-[var(--pg-ly-line-soft)] px-1.5 py-1', i > 0 && 'font-mono')}>{String(cell)}</td>)}</tr>
+            <tr key={r}>{row.map((cell, i) => <td key={i} className={cn('truncate border-b border-r-0 border-[var(--pg-ly-line-soft)] px-1.5 py-1 first:pl-0 last:pr-0', side[i], i > 0 && 'font-mono')}>{String(cell)}</td>)}</tr>
           ))}
         </tbody>
       </table>
