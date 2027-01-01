@@ -113,18 +113,18 @@ beforeEach(() => {
 })
 
 describe('a tab for a site · environment', () => {
-  it('says the place, the logstore and the range read in MYT in its header', async () => {
+  it('says the place beside the query, names the logstore for a screen reader, and gives the range read in MYT on the time button', async () => {
     await openFromTree()
     expect((await screen.findByTestId('sls-view-place')).textContent).toBe('CP · QAT')
     expect(screen.getByTestId('sls-view-title').textContent).toBe('api-qat')
-    await waitFor(() => expect(screen.getByTestId('sls-view-range').textContent).toMatch(/^\d\d-\d\d \d\d:\d\d – (\d\d-\d\d )?\d\d:\d\d MYT \(UTC\+8\)$/))
+    await waitFor(() => expect(screen.getByTestId('sls-time').title).toMatch(/^\d\d-\d\d \d\d:\d\d – (\d\d-\d\d )?\d\d:\d\d MYT \(UTC\+8\)$/))
   })
 
   it('a link with site and env opens its tab with the place', async () => {
     await start()
     act(() => openTarget({ module: 'sls', project: 'demo-qat-logs', logstore: 'api-qat', site: 'CP', env: 'QAT', from: 1_700_000_000, to: 1_700_003_600 }))
     expect((await screen.findByTestId('sls-view-place')).textContent).toBe('CP · QAT')
-    await waitFor(() => expect(screen.getByTestId('sls-view-range').textContent).toBe('11-15 06:13 – 07:13 MYT (UTC+8)'))
+    await waitFor(() => expect(screen.getByTestId('sls-time').title).toBe('11-15 06:13 – 07:13 MYT (UTC+8)'))
   })
 
   it('查不到: read in full and nothing matched, a blue note above the list naming the place and the range', async () => {

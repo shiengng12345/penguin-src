@@ -193,7 +193,7 @@ export function ClientSidebar(props: ClientSidebarProps): ReactElement {
                                       title={streaming ? t('sidebar.streamingTitle') : method.fullName}
                                       onClick={() => props.onSelectMethod(pkg, service, method)}
                                     >
-                                      <Zap className="h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+                                      <Zap className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                                       <span className="truncate text-xs">{method.name}{streaming ? t('sidebar.streaming') : ''}</span>
                                     </button>
                                   </li>

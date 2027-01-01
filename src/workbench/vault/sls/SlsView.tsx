@@ -1,7 +1,8 @@
-// One open logstore, as the SLS console's 原始日志 page: the header (name, time, auto refresh, indexed fields, saved
-// queries, display settings, copy link), the query, the histogram (a bar or a dragged stretch narrows the time),
-// the fields column and the logs with their toolbar and pager. Read only: nothing here can change SLS.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
+// One open logstore, as the SLS console's 原始日志 page: the query with its time and auto refresh, the histogram (a bar
+// or a dragged stretch narrows the time), and the logs with their toolbar (display settings, indexed fields, saved
+// queries, copy link) and pager. The logstore's name is on its tab, the exact range in the time button's tooltip.
+// Read only: nothing here can change SLS.
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Download, Gauge, ListTree, Search, Settings2, Share2, Star, Trash2, History } from 'lucide-react'
 
 import { Segmented, Switch, notify } from '../../components/page'
@@ -487,43 +488,16 @@ export function SlsView(props: {
     <SlsColour.Provider value={colour}>
     <AppLogView.Provider value={{ layout: display.appLogs ?? 'table', onLayout: (appLogs) => setDisplay({ ...display, appLogs }) }}>
     <div className={cn(entering && 'pg-message-in', 'relative flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 px-3 py-2')} hidden={!props.active} data-testid="sls-view" data-logstore={tab.logstore} data-colour={colour ? 'on' : 'off'}>
-      <header className="flex flex-wrap items-center gap-1.5">
-        {/* What is read: the site · environment it was opened for, the logstore, and the range read, in MYT. */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-          {tab.place && <span className="shrink-0 rounded-control border border-primary/40 bg-[var(--pg-ly-accent-soft)] px-1.5 text-[12px] font-bold leading-5 text-[var(--pg-ly-accent-ink)]" data-testid="sls-view-place">{`${tab.place.site} · ${tab.place.env}`}</span>}
-          <h2 className="pg-ly-display min-w-0 truncate text-[15px] font-bold" data-testid="sls-view-title">{tab.logstore}</h2>
-          {ran && <span className="whitespace-nowrap font-mono text-[12px] tabular-nums text-muted-foreground" data-testid="sls-view-range">{mytRange(ran.from, ran.to)}</span>}
-        </div>
-        <span className="flex-1" />
-        <SlsTimePicker time={time} recent={local.times ?? []} onChange={(next) => run({ time: next })} />
-        <Pop {...popOf('auto')} testId="sls-auto" label={o('sls.auto.title')} title={o('sls.auto.title')} align="right" className={cn(SQUARE, auto > 0 && 'w-auto gap-1 px-2 text-primary')}
+      {/* What is read, for a screen reader: the logstore's name is otherwise on its tab only. */}
+      <h2 className="sr-only" data-testid="sls-view-title">{tab.logstore}</h2>
+      <QueryBar draft={draft} history={local.history ?? []} pop={popOf('history')} onDraft={setDraft} onRun={(query) => run(query === undefined ? {} : { query })} look={searchLook}
+        place={tab.place ? `${tab.place.site} · ${tab.place.env}` : null}>
+        <SlsTimePicker time={time} range={ran ? mytRange(ran.from, ran.to) : undefined} recent={local.times ?? []} onChange={(next) => run({ time: next })} />
+        <Pop {...popOf('auto')} testId="sls-auto" label={o('sls.auto.title')} title={o('sls.auto.title')} align="right" className={cn(SQUARE, 'h-[28px] w-[28px]', auto > 0 && 'w-auto gap-1 px-2 text-primary')}
           trigger={<><Gauge aria-hidden="true" />{auto > 0 && <span className="text-xs font-semibold">{o('sls.auto.every', { n: auto })}</span>}</>}>
           {AUTO.map((n) => <button key={n} type="button" data-choice className={cn(CHOICE, auto === n && 'font-semibold')} aria-pressed={auto === n} onClick={() => { setAuto(n); setPop(null) }} data-testid={`sls-auto-${n}`}>{n === 0 ? o('sls.auto.off') : o('sls.auto.every', { n })}</button>)}
         </Pop>
-        <Pop {...popOf('index')} testId="sls-index" label={o('sls.index.title')} align="right" className={cn(BAR, 'h-[26px] text-[12px]')} panelClassName="w-[300px]"
-          trigger={<><ListTree aria-hidden="true" />{o('sls.index.title')}<ChevronDown aria-hidden="true" /></>}>
-          {index.state === 'loading' && <Quiet>{o('common.loading')}</Quiet>}
-          {index.state === 'error' && <ProblemNote error={index.error} onRetry={() => { setIndex({ state: 'loading' }); setIndexTry((n) => n + 1) }} />}
-          {index.state === 'ok' && (
-            <>
-              <p className="px-2 py-1 text-xs text-muted-foreground" data-testid="sls-index-fulltext">{index.value.fullText ? o('sls.index.full_text_on') : o('sls.index.full_text_off')}</p>
-              {flatFields(index.value.fields).map((field) => (
-                <div key={field.name} className="flex items-center gap-2 px-2 py-1 text-[12.5px]" data-testid="sls-index-field">
-                  <TypeBadge type={field.type} /><span className="min-w-0 flex-1 truncate font-mono">{field.name}</span>{field.alias && <span className="truncate text-xs text-muted-foreground">{field.alias}</span>}
-                </div>
-              ))}
-            </>
-          )}
-        </Pop>
-        <SavedQueries pop={popOf('saved')} saved={local.saved ?? []} current={{ project: tab.project, logstore: tab.logstore, query: draft, time }}
-          onSave={(saved) => write((current) => ({ ...current, saved: [saved, ...(current.saved ?? [])] }))}
-          onDelete={(at) => write((current) => ({ ...current, saved: (current.saved ?? []).filter((_, i) => i !== at) }))}
-          onOpen={(saved) => { setPop(null); if (saved.project === tab.project && saved.logstore === tab.logstore) run({ query: saved.query, time: saved.time }); else props.onOpenSaved(saved) }} />
-        <DisplaySettings pop={popOf('display')} testId="sls-display" display={display} tags={seenTags} onChange={setDisplay} />
-        <button type="button" className={SQUARE} aria-label={o('sls.copy_link')} title={o('sls.copy_link')} onClick={copyLink} data-testid="sls-copy-link"><Share2 aria-hidden="true" /></button>
-      </header>
-
-      <QueryBar draft={draft} history={local.history ?? []} pop={popOf('history')} onDraft={setDraft} onRun={(query) => run(query === undefined ? {} : { query })} look={searchLook} />
+      </QueryBar>
 
       {/* 重试 is the owner's search (what the box holds); by itself the note reads as the timer does: what ran, on the page shown. */}
       {quietRetry
@@ -546,7 +520,27 @@ export function SlsView(props: {
               <button type="button" data-choice className={CHOICE} onClick={() => download('json')} disabled={shownLogs.length === 0} data-testid="sls-download-json">{o('sls.logs.download_json')}</button>
               <button type="button" data-choice className={CHOICE} onClick={() => download('csv')} disabled={shownLogs.length === 0} data-testid="sls-download-csv">{o('sls.logs.download_csv')}</button>
             </Pop>
-            <DisplaySettings pop={popOf('display-bar')} testId="sls-display-bar" small display={display} tags={seenTags} onChange={setDisplay} />
+            <DisplaySettings pop={popOf('display')} testId="sls-display" display={display} tags={seenTags} onChange={setDisplay} />
+            <Pop {...popOf('index')} testId="sls-index" label={o('sls.index.title')} align="right" className={cn(BAR, 'h-[22px] text-[12px]')} panelClassName="w-[300px]"
+              trigger={<><ListTree aria-hidden="true" />{o('sls.index.title')}<ChevronDown aria-hidden="true" /></>}>
+              {index.state === 'loading' && <Quiet>{o('common.loading')}</Quiet>}
+              {index.state === 'error' && <ProblemNote error={index.error} onRetry={() => { setIndex({ state: 'loading' }); setIndexTry((n) => n + 1) }} />}
+              {index.state === 'ok' && (
+                <>
+                  <p className="px-2 py-1 text-xs text-muted-foreground" data-testid="sls-index-fulltext">{index.value.fullText ? o('sls.index.full_text_on') : o('sls.index.full_text_off')}</p>
+                  {flatFields(index.value.fields).map((field) => (
+                    <div key={field.name} className="flex items-center gap-2 px-2 py-1 text-[12.5px]" data-testid="sls-index-field">
+                      <TypeBadge type={field.type} /><span className="min-w-0 flex-1 truncate font-mono">{field.name}</span>{field.alias && <span className="truncate text-xs text-muted-foreground">{field.alias}</span>}
+                    </div>
+                  ))}
+                </>
+              )}
+            </Pop>
+            <SavedQueries pop={popOf('saved')} saved={local.saved ?? []} current={{ project: tab.project, logstore: tab.logstore, query: draft, time }}
+              onSave={(saved) => write((current) => ({ ...current, saved: [saved, ...(current.saved ?? [])] }))}
+              onDelete={(at) => write((current) => ({ ...current, saved: (current.saved ?? []).filter((_, i) => i !== at) }))}
+              onOpen={(saved) => { setPop(null); if (saved.project === tab.project && saved.logstore === tab.logstore) run({ query: saved.query, time: saved.time }); else props.onOpenSaved(saved) }} />
+            <button type="button" className={cn(SQUARE, 'h-[22px] w-[22px]')} aria-label={o('sls.copy_link')} title={o('sls.copy_link')} onClick={copyLink} data-testid="sls-copy-link"><Share2 aria-hidden="true" /></button>
             <span className="flex-1" />
             <Pager page={page} pages={pages} total={total} currentPageOnly={countUnavailable} perPage={perPage} onPage={goPage} look={pageLook} sizeLook={sizeLook}
               onPerPage={(size) => { setPerPage(size); write((current) => ({ ...current, perPage: size })); goPage(1, size, reverse, 'size') }} />
@@ -613,25 +607,28 @@ export function SlsView(props: {
   )
 }
 
-function QueryBar(props: { draft: string; history: readonly string[]; pop: { open: boolean; onOpenChange(open: boolean): void }; onDraft(text: string): void; onRun(query?: string): void; /** The search's state on its button (motion.ts useSettle). */ look: string }): ReactElement {
+function QueryBar(props: { draft: string; history: readonly string[]; pop: { open: boolean; onOpenChange(open: boolean): void }; onDraft(text: string): void; onRun(query?: string): void; /** The search's state on its button (motion.ts useSettle). */ look: string
+  /** The site · environment the tab was opened for. */ place: string | null; /** The time and auto refresh, before 查询 (they wrap under the query when it would get too short). */ children: ReactNode }): ReactElement {
   const area = useRef<HTMLTextAreaElement>(null)
   // One line that grows with what is typed (a query never holds a line break).
   // i18n-ignore: CSS
   useEffect(() => { const el = area.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 140)}px` } }, [props.draft])
   return (
-    <div className="flex items-stretch gap-1.5">
+    <div className="flex flex-wrap items-stretch gap-1.5">
+      {props.place && <span className="shrink-0 self-center rounded-control border border-primary/40 bg-[var(--pg-ly-accent-soft)] px-1.5 text-[12px] font-bold leading-5 text-[var(--pg-ly-accent-ink)]" data-testid="sls-view-place">{props.place}</span>}
       <Pop {...props.pop} testId="sls-history" label={o('sls.query.history')} title={o('sls.query.history')} className={cn(SQUARE, 'h-full min-h-[28px]')} panelClassName="w-[min(560px,80vw)]" trigger={<History aria-hidden="true" />}>
         <GroupHead>{o('sls.query.history')}</GroupHead>
         {props.history.length === 0 && <p className="px-2.5 py-1 text-xs text-muted-foreground">{o('sls.query.history_none')}</p>}
         {props.history.map((query) => <button key={query} type="button" data-choice className={cn(CHOICE, 'font-mono text-[12px]')} onClick={() => { props.pop.onOpenChange(false); props.onRun(query) }} data-testid="sls-history-item"><span className="truncate">{query}</span></button>)}
       </Pop>
-      <label className="flex min-h-[28px] min-w-0 flex-1 items-start gap-2 rounded-control border-[1.5px] border-[var(--pg-ly-line)] bg-card px-2 py-[2.5px] focus-within:border-primary/60">
+      <label className="flex min-h-[28px] min-w-[240px] flex-1 items-start gap-2 rounded-control border-[1.5px] border-[var(--pg-ly-line)] bg-card px-2 py-[2.5px] focus-within:border-primary/60">
         <span aria-hidden="true" className="select-none border-r border-[var(--pg-ly-line-soft)] pr-2 font-mono text-[12.5px] leading-5 text-muted-foreground">1</span>
         <textarea ref={area} rows={1} aria-label={o('sls.query.label')} value={props.draft} spellCheck={false} data-testid="sls-query"
           onChange={(event) => props.onDraft(event.target.value.replace(/\n/g, ' '))}
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); props.onRun() } }}
           className="min-w-0 flex-1 resize-none border-0 bg-transparent p-0 font-mono text-[12.5px] leading-5 outline-none" />
       </label>
+      <div className="flex shrink-0 items-start gap-1.5">{props.children}</div>
       <button type="button" className={cn('inline-flex shrink-0 items-center gap-1.5 rounded-control bg-primary px-3 text-[12.5px] font-semibold text-primary-foreground hover:bg-primary/85', props.look)} onClick={() => props.onRun()} data-testid="sls-run">
         <Search className="h-3.5 w-3.5" aria-hidden="true" />{o('sls.query.run')}
       </button>
@@ -694,7 +691,7 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
         {complete !== null && <span className={cn('text-xs font-semibold', complete ? 'text-[var(--pg-ly-ok-ink)]' : 'text-[var(--pg-ly-warn-ink)]')} data-testid="sls-complete">{complete ? o('sls.hist.complete') : o('sls.hist.incomplete')}</span>}
       </div>
       {/* Paler while the owner's search is read, as the logs are. */}
-      {drawn && <div className={cn('relative mt-1 flex select-none items-end gap-[3px] transition-opacity duration-150 motion-reduce:transition-none', chartDenied ? 'min-h-[44px]' : 'ml-9 h-[44px]', props.busy && buckets.length > 0 && 'opacity-60')} role="group" aria-label={o('sls.hist.bars')} onMouseLeave={() => undefined}>
+      {drawn && <div className={cn('relative mt-1 flex select-none items-end gap-[3px] transition-opacity duration-150 motion-reduce:transition-none', chartDenied ? 'min-h-[28px]' : 'ml-9 h-[28px]', props.busy && buckets.length > 0 && 'opacity-60')} role="group" aria-label={o('sls.hist.bars')} onMouseLeave={() => undefined}>
         {!chartDenied && <div aria-hidden="true" className="absolute -left-9 bottom-0 top-[-4px] flex w-8 flex-col justify-between text-right text-[10px] text-muted-foreground"><span>{short(max)}</span><span>0</span></div>}
         {props.hist?.state === 'loading' && <span className="m-auto text-xs text-muted-foreground">{o('common.loading')}</span>}
         {/* The role may read the logs but not their chart: the count stands, the chart says why it is not drawn. */}
@@ -704,12 +701,12 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
             <RoleSwitch error={chartDenied} className={LINK} chart />
           </span>
         )}
-        {/* Bars of a chart, not touch targets: the narrow window's 44 px minimum width (page.css) would push 30 of them past the edge. */}
+        {/* Bars of a chart, not touch targets: the narrow window's 44 px minimums (page.css) would push 30 of them past the edge and over the legend. */}
         {buckets.map((bucket, i) => (
           <button key={i} type="button" data-testid="sls-bar" aria-label={split ? o('sls.hist.bar_levels', { from: stamp(bucket.from), to: stamp(bucket.to), n: bucket.count, bad: split.buckets[i]!.bad, warn: split.buckets[i]!.warn }) : tn('ops.sls.hist.bar', bucket.count, { from: stamp(bucket.from), to: stamp(bucket.to) })}
             onMouseDown={(event) => { event.preventDefault(); setDrag({ a: i, b: i }) }} onMouseEnter={() => drag && setDrag({ ...drag, b: i })}
             onClick={(event) => { if (event.detail === 0) props.onNarrow(bucket.from, bucket.to) }}
-            className={cn('flex h-full min-w-[2px]! flex-1 flex-col p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50', inDrag(i) && 'bg-[var(--pg-ly-accent-soft)]')}>
+            className={cn('flex h-full min-h-0! min-w-[2px]! flex-1 flex-col p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50', inDrag(i) && 'bg-[var(--pg-ly-accent-soft)]')}>
             {/* Drawn anew for each search (a bare mark, nothing kept in it), so a search right after another grows too. */}
             {split ? (
               // Errors at the bottom, warnings over them, the rest on top; a hairline between. A bar SLS has not read whole is paler.
@@ -734,8 +731,6 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
 function Pager(props: { page: number; pages: number; total: number | null; currentPageOnly: boolean; perPage: number; onPage(page: number): void; onPerPage(size: number): void
   /** The read of a page on its number, and of a page size on its choice (useSettle). */ look: string; sizeLook: string }): ReactElement {
   const [jump, setJump] = useState('')
-  // The same count as the histogram's, rolling in as that one does.
-  const countArrive = useArrive(props.total, 'pg-tick')
   const go = (): void => { const n = Number.parseInt(jump, 10); if (Number.isFinite(n) && n >= 1) { props.onPage(Math.min(n, props.pages)); setJump('') } }
   const cell = 'grid h-5 min-w-5 place-items-center rounded-control px-1 tabular-nums text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-40'
   return (
@@ -749,7 +744,8 @@ function Pager(props: { page: number; pages: number; total: number | null; curre
           </select>
         </span>
       </label>
-      <span key={props.total} data-testid="sls-count" className={countArrive || undefined}>{props.total === null ? o('sls.hist.count_unavailable') : o(props.currentPageOnly ? 'sls.page.received' : 'sls.page.total', { n: props.total.toLocaleString() })}</span>
+      {/* The total is on the chart's line; said here only when it is not known, as what this page holds. */}
+      {props.currentPageOnly && props.total !== null && <span data-testid="sls-count">{o('sls.page.received', { n: props.total.toLocaleString() })}</span>}
       <nav className="flex items-center gap-0.5" aria-label={o('sls.page.pages')}>
         <button type="button" className={cell} disabled={props.page <= 1} aria-label={o('sls.page.prev')} onClick={() => props.onPage(props.page - 1)} data-testid="sls-page-prev">‹</button>
         {pagerPages(props.page, props.pages).map((n, i) => (n === null
@@ -767,12 +763,12 @@ function Pager(props: { page: number; pages: number; total: number | null; curre
   )
 }
 
-function DisplaySettings(props: { pop: { open: boolean; onOpenChange(open: boolean): void }; testId: string; small?: boolean; display: SlsDisplay; tags: readonly string[]; onChange(display: SlsDisplay): void }): ReactElement {
+function DisplaySettings(props: { pop: { open: boolean; onOpenChange(open: boolean): void }; testId: string; display: SlsDisplay; tags: readonly string[]; onChange(display: SlsDisplay): void }): ReactElement {
   const { display } = props
   const hidden = new Set(display.hiddenTags)
   const all = [...new Set([...props.tags, ...display.hiddenTags])]
   return (
-    <Pop {...props.pop} testId={props.testId} label={o('sls.display.title')} title={o('sls.display.title')} align="right" className={cn(SQUARE, props.small && 'h-[22px] w-[22px]')} panelClassName="w-[420px] max-w-[90vw]" trigger={<Settings2 aria-hidden="true" />}>
+    <Pop {...props.pop} testId={props.testId} label={o('sls.display.title')} title={o('sls.display.title')} align="right" className={cn(SQUARE, 'h-[22px] w-[22px]')} panelClassName="w-[420px] max-w-[90vw]" trigger={<Settings2 aria-hidden="true" />}>
       <div className="flex flex-col gap-2.5 p-1.5">
         <label className="flex items-center justify-between gap-2 text-[13px]">{o('sls.display.wrap')}<Switch label={o('sls.display.wrap')} checked={display.wrap} onChange={(wrap) => props.onChange({ ...display, wrap })} /></label>
         <div className="flex flex-col gap-1 text-[13px]">{o('sls.display.colour')}
@@ -825,7 +821,7 @@ function SavedQueries(props: { pop: { open: boolean; onOpenChange(open: boolean)
   const names = savedKeys(props.saved)
   const savedMotion = useListMotion('sls-saved', names)
   return (
-    <Pop {...props.pop} testId="sls-saved" label={o('sls.saved.title')} title={o('sls.saved.title')} align="right" className={SQUARE} panelClassName="w-[360px]" trigger={<Star aria-hidden="true" />}>
+    <Pop {...props.pop} testId="sls-saved" label={o('sls.saved.title')} title={o('sls.saved.title')} align="right" className={cn(SQUARE, 'h-[22px] w-[22px]')} panelClassName="w-[360px]" trigger={<Star aria-hidden="true" />}>
       <form className="flex flex-col gap-1.5 p-1.5" onSubmit={(event) => { event.preventDefault(); props.onSave({ ...props.current, name: name.trim() || props.current.query || '*' }); setName('') }}>
         <span className="text-xs text-muted-foreground">{o('sls.saved.save_lead')}</span>
         <div className="flex gap-1.5">

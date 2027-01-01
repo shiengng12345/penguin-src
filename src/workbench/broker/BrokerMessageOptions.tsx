@@ -61,8 +61,6 @@ export function BrokerMessageOptions(props: {
           autoComplete="off"
         />
       </FormField>
-      {/* Where the source's Delivery control was (scheduled send is not ported): its row's space, empty, so what follows stays put. */}
-      <div aria-hidden="true" data-testid="broker-delivery-space" className="h-[60px] shrink-0" />
       <DeclaredSchema draft={draft} dispatch={dispatch} />
     </Disclosure>
   )
@@ -78,8 +76,8 @@ export function BrokerProperties(props: {
   const { dispatch, draft } = props
   const rows = draft.properties
   return (
-    <div className="shrink-0 border-b border-border" role="group" aria-label={t('broker.send.properties')} data-testid="broker-properties">
-      <div className="flex h-10 items-center justify-between border-b border-border px-3 max-md:h-auto max-md:min-h-12 max-md:flex-wrap">
+    <div className="shrink-0 divide-y divide-border border-b border-border" role="group" aria-label={t('broker.send.properties')} data-testid="broker-properties">
+      <div className="flex min-h-10 flex-wrap items-center justify-between px-3 max-md:min-h-12">
         <span className="text-xs font-semibold text-foreground">{t('broker.send.properties')}</span>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" onClick={() => dispatch({ type: 'traceparent_generated', value: newTraceparent() })}>

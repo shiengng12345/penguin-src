@@ -57,4 +57,25 @@ describe('Pop opens to the side where it is not cut off', () => {
     fireEvent.click(screen.getByTestId('pop'))
     expect(screen.getByTestId('pop-panel').dataset.side).toBe('right')
   })
+
+  it('is no taller than the room under its button in what clips it, so a long one scrolls inside', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'clip' ? new DOMRect(0, 0, 1600, 320) : rect(400, 40)
+    })
+    render(<Harness />)
+    fireEvent.click(screen.getByTestId('pop'))
+    expect(screen.getByTestId('pop-panel').style.maxHeight).toContain('286px')
+  })
+
+  it('slides back into what clips it when it fits on neither side', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.testid === 'clip') return rect(100, 500)
+      if (this.hasAttribute('data-pop-panel')) return rect(0, 420)
+      return rect(300, 40)
+    })
+    render(<Harness align="right" />)
+    fireEvent.click(screen.getByTestId('pop'))
+    // Its right edge at 340 would put its left edge at -80, 180 px past the box; 8 px of air on top.
+    expect(screen.getByTestId('pop-panel').style.marginRight).toBe('-188px')
+  })
 })

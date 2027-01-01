@@ -108,9 +108,10 @@ export function ResizablePanels(props: {
         aria-valuenow={Math.round(shown * 100)}
         tabIndex={0}
         className={cn(
-          'relative z-10 w-1 shrink-0 cursor-col-resize max-lg:hidden',
+          'relative z-10 w-px shrink-0 cursor-col-resize max-lg:hidden',
           'bg-border transition-colors hover:bg-primary/40 active:bg-primary/60 focus-visible:bg-primary/60 focus-visible:outline-none',
-          'after:absolute after:inset-y-0 after:-left-1 after:-right-1',
+          // A hairline to see, 13 px to grab; the grabbed width shows on hover and focus.
+          'after:absolute after:inset-y-0 after:-left-1.5 after:-right-1.5 after:transition-colors hover:after:bg-primary/15 focus-visible:after:bg-primary/30',
         )}
         onMouseDown={onMouseDown}
         onKeyDown={(event) => {
@@ -157,7 +158,7 @@ export function EnvInput(props: { value: string; onChange: (value: string) => vo
         className={cn('absolute inset-0 w-full bg-transparent px-3 outline-none', chips ? 'text-transparent caret-foreground' : 'text-foreground')}
       />
       {/* In flow, so the field is as wide as what it shows, up to the cap. */}
-      <span aria-hidden="true" data-testid={chips ? 'client-url-chips' : undefined} className={cn('pointer-events-none relative block truncate whitespace-pre px-3 leading-[32px]', chips ? 'text-center' : 'invisible')}>
+      <span aria-hidden="true" data-testid={chips ? 'client-url-chips' : undefined} className={cn('pointer-events-none relative block truncate whitespace-pre px-3 leading-[32px] max-md:leading-[44px]', chips ? 'text-center' : 'invisible')}>
         {chips
           ? parts.map((part, index) => part.variable
             ? <VariableChip key={`${index}:${props.attention ?? 0}`} text={part.text} testId="client-url-chip" valueOf={props.valueOf} isEmpty={props.isEmpty} attention={props.attention} onMouseDown={(event, name, empty) => {
@@ -199,7 +200,7 @@ export function PathInput(props: { value: string; onChange: (value: string) => v
         onChange={props.onChange}
         className={cn('h-full w-full min-w-0 bg-transparent outline-none', shown ? 'text-transparent caret-foreground' : 'text-foreground')}
       />
-      {shown && <span aria-hidden="true" data-testid="client-path-shown" className="pointer-events-none absolute inset-0 truncate text-left leading-[32px] text-foreground [direction:rtl]"><bdi>{envVarParts(props.value).map((part, index) => part.variable ? <VariableChip key={index} text={part.text} testId="client-path-chip" valueOf={props.valueOf} isEmpty={props.isEmpty} onMouseDown={(event) => { event.preventDefault(); event.currentTarget.closest('[data-pg-path-input]')?.querySelector('input')?.focus() }} /> : <span key={index}>{part.text}</span>)}</bdi></span>}
+      {shown && <span aria-hidden="true" data-testid="client-path-shown" className="pointer-events-none absolute inset-0 truncate text-left leading-[32px] text-foreground max-md:leading-[44px] [direction:rtl]"><bdi>{envVarParts(props.value).map((part, index) => part.variable ? <VariableChip key={index} text={part.text} testId="client-path-chip" valueOf={props.valueOf} isEmpty={props.isEmpty} onMouseDown={(event) => { event.preventDefault(); event.currentTarget.closest('[data-pg-path-input]')?.querySelector('input')?.focus() }} /> : <span key={index}>{part.text}</span>)}</bdi></span>}
     </span>
   )
 }

@@ -34,11 +34,6 @@ export function BrokerObserve(props: {
         />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3" data-testid="broker-observe-body">
-        {/* Investigation is not part of Penguin. Its block (a status line, a note and, with no outcome, a picture:
-            18, 18 and 96 px) keeps its place here, empty, so what follows sits where the layout puts it. */}
-        <div aria-hidden="true" className="h-[18px] shrink-0" data-testid="broker-observe-reserved" />
-        <div aria-hidden="true" className="h-[18px] shrink-0" />
-        {props.outcome === null && <div aria-hidden="true" className="h-24 shrink-0" />}
         {props.outcome}
         {props.elsewhere}
         {props.reads}

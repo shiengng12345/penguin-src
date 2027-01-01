@@ -1,7 +1,8 @@
 import { useState, type ReactElement, type ReactNode } from 'react'
 import { History } from 'lucide-react'
 
-import { Hint, InfoNote, SectionCard, TEXT_BUTTON, notify, useAction } from '../components/page'
+import { Hint, InfoNote, SectionCard, notify, useAction } from '../components/page'
+import { Button } from '../features/workbench/ui'
 import { brokerApi, OPEN_CONFIRM } from './brokerApi'
 import { t } from '../lib/i18n'
 import type { DraftAsk } from './addressedDraft'
@@ -136,15 +137,16 @@ function LatestMessageButton(
   )
   return (
     <span className="flex items-center gap-1.5">
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        size="sm"
         data-testid="broker-use-latest"
-        className={TEXT_BUTTON}
+        className="h-8 px-2 text-xs"
         disabled={load.busy || !props.adminReads}
         onClick={() => void load.run(false)}
       >
-        <History />{t('broker.template.use')}
-      </button>
+        <History className="mr-1.5 h-3.5 w-3.5" />{t('broker.template.use')}
+      </Button>
       {/* It reads the newest message by position, an admin read. */}
       <Hint>{props.adminReads ? t('broker.template.help') : t('broker.noAdmin.latest')}</Hint>
       {askFirst && <OpenConfirm onConfirm={() => void load.run(true)} />}

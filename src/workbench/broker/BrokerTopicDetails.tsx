@@ -1,7 +1,7 @@
 import type { ReactElement, ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 
-import { DataTable, Facts, InfoNote, SectionCard, TEXT_BUTTON, clientPage, type Column } from '../components/page'
+import { DataTable, Hint, TEXT_BUTTON, clientPage, type Column } from '../components/page'
 import type { BrokerSupport, BrokerTopicState } from './brokerApi'
 import { formatNumber, t, tOr } from '../lib/i18n'
 import {
@@ -17,7 +17,7 @@ const nativeLabel = (key: string): string => tOr(`broker.native.${key}`, key)
 
 function Tile(props: { label: string; children: ReactNode }): ReactElement {
   return (
-    <div className="pg-card flex min-w-0 flex-col justify-between gap-1 px-3 py-2" data-testid="broker-state-tile">
+    <div className="flex min-w-0 flex-col border-l border-border px-4" data-testid="broker-state-tile">
       <div className="text-xs leading-[18px] text-muted-foreground">{props.label}</div>
       <div className="text-lg font-semibold leading-6 tabular-nums">{props.children}</div>
     </div>
@@ -47,13 +47,9 @@ export function BrokerStatusBar(props: { state: BrokerTopicState; onReload(): vo
           <RefreshCw />{t('broker.state.reload')}
         </button>
       </div>
-      {/* Five across only where five fit; a word like Subscriptions is never cut. */}
-      <div className="@container">
-        <div
-          className="grid grid-cols-3 gap-2 @[34rem]:grid-cols-5"
-          aria-label={t('broker.state.summary')}
-          role="group"
-        >
+      {/* A line stands before each number; the one that starts a row has its line cut off, wherever the row breaks. */}
+      <div className="overflow-hidden">
+        <div className="-ml-[17px] flex flex-wrap gap-y-2" aria-label={t('broker.state.summary')} role="group">
           <Tile label={t('broker.status.rateIn')}>{nativeCell(RATE_IN, state.native[RATE_IN])}</Tile>
           <Tile label={t('broker.status.rateOut')}>{nativeCell(RATE_OUT, state.native[RATE_OUT])}</Tile>
           <Tile label={t('broker.status.backlog')}>{numberOf(summary.backlog_messages)}</Tile>
@@ -61,6 +57,31 @@ export function BrokerStatusBar(props: { state: BrokerTopicState; onReload(): vo
           <Tile label={t('broker.state.subscriptions')}>{countOf(summary.subscriptions)}</Tile>
         </div>
       </div>
+    </div>
+  )
+}
+
+function Section(props: { title: string; help?: string; children: ReactNode }): ReactElement {
+  return (
+    <section aria-label={props.title} className="flex flex-col gap-1 pt-3">
+      <h3 className="flex items-center gap-1.5 text-sm font-semibold leading-6">{props.title}{props.help !== undefined && <Hint>{props.help}</Hint>}</h3>
+      {props.children}
+    </section>
+  )
+}
+
+/** Name left, value right, a line each; two columns where the pane (not the window) has the room. */
+function Values(props: { items: Array<[string, ReactNode]> }): ReactElement {
+  return (
+    <div className="@container">
+      <dl className="grid grid-cols-[minmax(0,1fr)] gap-x-6 @[700px]:grid-cols-2">
+        {props.items.map(([label, value]) => (
+          <div key={label} className="flex min-h-[30px] min-w-0 items-center justify-between gap-3 border-b border-border">
+            <dt className="min-w-0 break-words text-xs leading-5 text-muted-foreground">{label}</dt>
+            <dd className="shrink-0 text-sm font-medium tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   )
 }
@@ -85,15 +106,15 @@ export function BrokerTopicDetails(props: { connectionId: string; state: BrokerT
           mode="state"
         />
       )}
-      <InfoNote>{t('broker.state.deliveryNote')}</InfoNote>
-      <SectionCard title={t('broker.state.nativeTitle')} description={t('broker.state.nativeHelp')}>
-        <Facts items={[[t('broker.state.messagesIn'), numberOf(summary.messages_in_total)], ...facts]} />
+      <p className="text-xs leading-[18px] text-muted-foreground">{t('broker.state.deliveryNote')}</p>
+      <Section title={t('broker.state.nativeTitle')} help={t('broker.state.nativeHelp')}>
+        <Values items={[[t('broker.state.messagesIn'), numberOf(summary.messages_in_total)], ...facts]} />
         {/* Kafka's fact, on hold: on Pulsar this would only ever say unsupported. */}
         {summary.consumer_group_lag.support === 'supported' && (
-          <Facts items={[[t('broker.state.lag'), numberOf(summary.consumer_group_lag)]]} />
+          <Values items={[[t('broker.state.lag'), numberOf(summary.consumer_group_lag)]]} />
         )}
-      </SectionCard>
-      <SectionCard title={t('broker.state.publishers')}>
+      </Section>
+      <Section title={t('broker.state.publishers')}>
         {publishers === null ? <Unsupported /> : (
           <NativeTable
             label={t('broker.state.publishers')}
@@ -104,8 +125,8 @@ export function BrokerTopicDetails(props: { connectionId: string; state: BrokerT
             itemName={[t('broker.state.publisher_one'), t('broker.state.publisher_other')]}
           />
         )}
-      </SectionCard>
-      <SectionCard title={t('broker.state.subscriptions')}>
+      </Section>
+      <Section title={t('broker.state.subscriptions')}>
         {subscriptions === null ? <Unsupported /> : (
           <NativeTable
             label={t('broker.state.subscriptions')}
@@ -116,7 +137,7 @@ export function BrokerTopicDetails(props: { connectionId: string; state: BrokerT
             itemName={[t('broker.state.subscription_one'), t('broker.state.subscription_other')]}
           />
         )}
-      </SectionCard>
+      </Section>
     </>
   )
 }

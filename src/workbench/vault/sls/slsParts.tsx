@@ -86,6 +86,10 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
   // The side it opens to: the one asked for, unless the panel would be cut there by what scrolls or clips around it
   // (the log list's edge), then the other one.
   const [side, setSide] = useState<'left' | 'right'>(props.align ?? 'left')
+  // And no taller than the room under its button there: a long one scrolls inside instead of being cut.
+  const [room, setRoom] = useState<number | null>(null)
+  // Where neither side fits, it slides along its button until it is whole again.
+  const [slide, setSlide] = useState(0)
   useLayoutEffect(() => {
     if (!open) { setSide(props.align ?? 'left'); return }
     const panel = box.current?.querySelector<HTMLElement>(':scope > [data-pop-panel]')
@@ -96,11 +100,13 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
       if ([style.overflowX, style.overflow].some((one) => one && one !== 'visible')) { clip = at.getBoundingClientRect(); break }
     }
     const button = box.current.getBoundingClientRect()
-    const width = panel.getBoundingClientRect().width
+    const width = Math.max(panel.offsetWidth, panel.getBoundingClientRect().width)
+    setRoom(Math.max(160, clip.bottom - button.bottom - 14))
     const fitsLeftward = button.right - width >= clip.left
     const fitsRightward = button.left + width <= clip.right
     const asked = props.align ?? 'left'
     setSide(asked === 'right' ? (fitsLeftward || !fitsRightward ? 'right' : 'left') : (fitsRightward || !fitsLeftward ? 'left' : 'right'))
+    setSlide(fitsLeftward || fitsRightward ? 0 : 8 + (asked === 'right' ? clip.left - (button.right - width) : button.left + width - clip.right))
   }, [open, shown, props.align])
   useEffect(() => {
     if (!open) return
@@ -120,7 +126,7 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
       {shown && (
         // Leaving: not clicked, focused or typed into (a second Enter must not pick again); it shrinks toward its button.
         // What scrolls is inside the panel that moves, not the panel itself.
-        <div aria-hidden={leaving || undefined} inert={leaving} data-pop-panel data-side={side} className={cn('pg-ly-sheet pg-ly-open absolute top-full z-40 mt-1.5 flex max-h-[min(560px,75vh)] flex-col overflow-hidden', leaving && 'pg-leave', side === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left', props.panelClassName ?? 'min-w-[220px] max-w-[min(420px,90vw)]')} data-testid={`${props.testId}-panel`}>
+        <div aria-hidden={leaving || undefined} inert={leaving} data-pop-panel data-side={side} className={cn('pg-ly-sheet pg-ly-open absolute top-full z-40 mt-1.5 flex max-h-[min(560px,75vh)] flex-col overflow-hidden', leaving && 'pg-leave', side === 'right' ? 'right-0 origin-top-right' : 'left-0 origin-top-left', props.panelClassName ?? 'min-w-[220px] max-w-[min(420px,90vw)]')} style={room === null ? undefined : { maxHeight: `min(560px, 75vh, ${room}px)`, [side === 'right' ? 'marginRight' : 'marginLeft']: slide ? -slide : undefined }} data-testid={`${props.testId}-panel`}>
           <div className="flex min-h-0 flex-col overflow-y-auto p-1.5">{props.children}</div>
         </div>
       )}

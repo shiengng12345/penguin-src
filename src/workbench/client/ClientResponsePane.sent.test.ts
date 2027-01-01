@@ -23,11 +23,20 @@ describe('ClientResponsePane "Sent" group', () => {
     const group = markup.slice(markup.indexOf('data-testid="client-sent-identity"'))
     expect(group).toContain('>penguin-0190-x<')
     expect(group).toContain('>auto<')
-    for (const name of ['requestId', 'x-penguin-id', 'reqId']) expect(group).toContain(`>${name}:<`)
+    // One id under three names is one row, all three names in its tooltip.
+    expect(group).toContain('title="requestId, x-penguin-id, reqId">requestId:<')
+    for (const name of ['x-penguin-id', 'reqId']) expect(group).not.toContain(`>${name}:<`)
     // The target's own headers stay in their own list, untouched.
     const response = markup.slice(markup.indexOf('aria-label="Response headers"'), markup.indexOf('data-testid="client-sent-identity"'))
     expect(response).toContain('x-penguin-http-status')
     expect(response).not.toContain('penguin-0190-x')
+  })
+
+  it('keeps a row for each value, and for an own value beside an added one', () => {
+    const other = pane({ ...record, sent_identity_headers: { ...sent, reqId: 'mine' } })
+    expect(other).toContain('title="requestId, x-penguin-id">requestId:<')
+    expect(other).toContain('>reqId:<')
+    expect(pane({ ...record, sent_identity_headers: { ...sent, source: { ...sent.source, reqId: 'user' } } })).toContain('>reqId:<')
   })
 
   it('shows nothing for a malformed field (one parser: parseSentIdentityHeaders)', () => {

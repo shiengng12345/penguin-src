@@ -56,12 +56,15 @@ const SECTION_LABEL = 'text-xs font-semibold text-foreground'
 /** How long the floating "Copied" toast stays up. */
 const COPIED_FEEDBACK_MS = 1500
 
+/** One key column for the response's and the sent headers; a longer name widens its own row only. */
+const HEADER_ROW = 'grid w-full min-w-0 grid-cols-[minmax(24ch,max-content)_minmax(0,1fr)_max-content] items-center gap-3 px-1 py-0.5 text-left font-mono text-xs transition-colors hover:bg-muted/60'
+
 type CopyRow = (text: string, what: string, event: MouseEvent<HTMLElement>) => void
 
 /**
  * The identity headers the call sent (requestId, x-penguin-id, reqId), as a compact "Sent" group under the target's
  * response headers: it is what we sent, not what the target answered. Each value copies on click; "auto" marks a
- * value Penguin added.
+ * value Penguin added. Names sent with the same value are one row (the others are in the name's tooltip).
  */
 export function SentIdentityGroup(props: { sent: SentIdentityHeaders; onCopy: CopyRow }): ReactElement {
   return (
@@ -71,10 +74,12 @@ export function SentIdentityGroup(props: { sent: SentIdentityHeaders; onCopy: Co
         {IDENTITY_HEADER_NAMES.filter((key) => props.sent[key] !== null).map((key) => {
           const value = props.sent[key]!
           const source = props.sent.source[key]
+          const same = IDENTITY_HEADER_NAMES.filter((name) => props.sent[name] === value && props.sent.source[name] === source)
+          if (same[0] !== key) return null
           return (
             <li key={key}>
-              <button type="button" title={t('resp.clickCopy')} onClick={(event) => props.onCopy(value, t('resp.sentHeader', { key }), event)} className="grid w-full min-w-0 grid-cols-[max-content_minmax(0,1fr)_max-content] items-center gap-3 px-1 py-0.5 text-left font-mono text-xs transition-colors hover:bg-muted/60">
-                <span className="whitespace-nowrap text-foreground">{key}:</span>
+              <button type="button" title={t('resp.clickCopy')} onClick={(event) => props.onCopy(value, t('resp.sentHeader', { key }), event)} className={HEADER_ROW}>
+                <span className="whitespace-nowrap text-foreground" title={same.length > 1 ? same.join(', ') : undefined}>{key}:</span>
                 <span className="truncate text-muted-foreground" title={value}>{value}</span>
                 {source && <span className="rounded-tip bg-muted px-1.5 font-sans text-xs text-muted-foreground" title={source === 'auto' ? t('resp.addedBy') : t('resp.ownHeader')}>{source}</span>}
               </button>
@@ -191,7 +196,7 @@ export function ClientResponsePane(props: ClientResponsePaneProps): ReactElement
 
   return (
     <section className="flex min-w-0 flex-1 flex-col overflow-hidden" aria-label={t('resp.response')}>
-      <div className="flex shrink-0 items-center gap-3 border-b border-border bg-card px-4 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-card px-4 py-2">
         <div className="flex shrink-0 items-center gap-1.5">
           {error ? <AlertCircle className="h-3.5 w-3.5 text-destructive" aria-hidden="true" /> : <CheckCircle2 className="h-3.5 w-3.5 text-success" aria-hidden="true" />}
           <Badge variant={error ? 'destructive' : 'success'} className="cursor-default whitespace-nowrap text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring" data-testid="client-status-chip" data-error={error ? 'true' : undefined} tabIndex={0} title={callDetails} aria-describedby="client-call-details">
@@ -209,8 +214,7 @@ export function ClientResponsePane(props: ClientResponsePaneProps): ReactElement
           {result.duration_ms}ms
         </div>
         {signing && <Badge variant="outline" className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground" data-testid="client-signing-state" title={t('hmac.resultNote')}>{t(`hmac.result.${signing}`)}</Badge>}
-        <span className="flex-1" />
-        <Button variant="outline" size="sm" className="h-7 shrink-0 gap-1.5 px-2.5 text-xs" onClick={() => setWireOpen(true)} data-testid="client-wire-open">
+        <Button variant="outline" size="sm" className="ml-auto h-7 shrink-0 gap-1.5 px-2.5 text-xs" onClick={() => setWireOpen(true)} data-testid="client-wire-open">
           <ListTree className="h-3.5 w-3.5" aria-hidden="true" />{t('wire.open')}
         </Button>
       </div>
@@ -248,7 +252,7 @@ export function ClientResponsePane(props: ClientResponsePaneProps): ReactElement
             <ul className="grid gap-y-1" aria-label={t('resp.responseHeaders')}>
               {headers.map(([key, value]) => (
                 <li key={key}>
-                  <button type="button" title={t('resp.clickCopy')} onClick={(event) => copyRow(value, t('resp.header', { key }), event)} className="grid w-full min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-3 px-1 py-0.5 text-left font-mono text-xs transition-colors hover:bg-muted/60">
+                  <button type="button" title={t('resp.clickCopy')} onClick={(event) => copyRow(value, t('resp.header', { key }), event)} className={HEADER_ROW}>
                     <span className="whitespace-nowrap text-foreground">{key}:</span>
                     <span className="truncate text-muted-foreground" title={value}>{value}</span>
                   </button>

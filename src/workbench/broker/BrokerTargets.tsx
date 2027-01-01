@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react'
-import { Hash, RefreshCw, RotateCcw, Search, X } from 'lucide-react'
+import { RefreshCw, RotateCcw, Search, X } from 'lucide-react'
 
 import { filterOptions } from '../features/workbench/Dropdown'
 import { CENTERED_INPUT } from './BrokerParts'
-import { FilterSelect, INPUT, TEXT_BUTTON } from '../components/page'
+import { INPUT, TEXT_BUTTON } from '../components/page'
 import { t } from '../lib/i18n'
 import { cn } from '../features/workbench/cn'
 import { Button } from '../features/workbench/ui'
@@ -36,15 +36,11 @@ export function BrokerTargets(props: {
   )
   return (
     <aside className="flex h-full w-full min-w-0 flex-col border-r border-border bg-card" aria-label={t('broker.targets.title')} data-testid="broker-targets">
-      <div className="flex h-[var(--pg-client-bar-h)] shrink-0 items-center border-b border-border px-2">
-        <FilterSelect
-          label={t('broker.targets.show')}
-          value="topics"
-          namedWithChoice
-          className="w-full"
-          onChange={() => undefined}
-          options={[{ value: 'topics', label: t('broker.targets.topics'), icon: <Hash aria-hidden="true" /> }]}
-        />
+      <div className="flex h-[var(--pg-client-bar-h)] shrink-0 items-center gap-2 border-b border-border px-3">
+        <h3 className="text-xs font-semibold text-foreground">{t('broker.targets.topics')}</h3>
+        <span className="min-w-5 rounded-round bg-muted px-1.5 text-center text-xs font-medium leading-5 tabular-nums text-muted-foreground" title={t('broker.targets.loaded', { n: topics.length })} data-testid="broker-targets-count">
+          {topics.length}
+        </span>
       </div>
       {/* No hint text inside the box: the magnifier says what it is, its name is for a screen reader. */}
       <label className="relative block shrink-0 border-b border-border p-2">
@@ -60,11 +56,6 @@ export function BrokerTargets(props: {
         />
       </label>
       <TopicList {...props} topics={filterOptions(topics, find).map((one) => one.value)} />
-      <div className="flex h-client-bar shrink-0 items-center justify-between gap-2 border-t border-border px-3 text-xs text-muted-foreground" data-testid="broker-targets-foot">
-        <span data-testid="broker-targets-count">
-          {t('broker.targets.loaded', { n: topics.length })}
-        </span>
-      </div>
     </aside>
   )
 }

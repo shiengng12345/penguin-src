@@ -176,7 +176,7 @@ function SearchForm(props: {
     onChange({ topics: fields.topics.map((topic, at) => at === index ? text : topic) })
   return (
     <form
-      className="pg-card flex flex-col gap-3 p-4"
+      className="flex max-w-[1180px] flex-col gap-3.5 pb-1 pt-3"
       data-testid="broker-search-form"
       onSubmit={(event) => {
         event.preventDefault()
@@ -184,53 +184,55 @@ function SearchForm(props: {
       }}
     >
       <p className="m-0 text-xs leading-5 text-muted-foreground">{t('broker.search.intro')}</p>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-sm font-medium leading-5">{t('broker.search.connection')}</span>
-        <FilterSelect
-          label={t('broker.search.connection')}
-          value={fields.connectionId}
-          onChange={(connectionId) => onChange({ connectionId })}
-          className={`${FILTER_BOX} max-w-full`}
-          options={props.connections.map((one) => { const place = placeOf(sites, one.id); return { value: one.id, label: place === null ? one.name : `${one.name} (${placeName(place)})` } })}
-        />
+      <div className="grid grid-cols-1 items-start gap-3.5 min-[1000px]:grid-cols-[260px_minmax(0,1fr)]">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <span className="text-sm font-medium leading-5">{t('broker.search.connection')}</span>
+          <FilterSelect
+            label={t('broker.search.connection')}
+            value={fields.connectionId}
+            onChange={(connectionId) => onChange({ connectionId })}
+            className={`${FILTER_BOX} max-w-full`}
+            options={props.connections.map((one) => { const place = placeOf(sites, one.id); return { value: one.id, label: place === null ? one.name : `${one.name} (${placeName(place)})` } })}
+          />
+        </div>
+        <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+          <legend className="p-0 pb-1.5 text-sm font-medium leading-5">{t('broker.search.topics')}</legend>
+          {fields.topics.map((topic, index) => (
+            <div key={index} className="flex min-w-0 items-center gap-2">
+              <input
+                className={`${INPUT} min-w-0 flex-1 font-mono text-[13px]`}
+                aria-label={t('broker.search.topics')}
+                data-testid="broker-search-topic"
+                value={topic}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setTopic(index, event.target.value)}
+              />
+              {fields.topics.length > 1 && (
+                <button
+                  type="button"
+                  className={ICON_BUTTON}
+                  aria-label={t('broker.search.removeTopic')}
+                  onClick={() => onChange({ topics: fields.topics.filter((_, at) => at !== index) })}
+                >
+                  <X aria-hidden="true" className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          ))}
+          {fields.topics.length < MOST_TOPICS && (
+            <button
+              type="button"
+              className={`${TEXT_BUTTON} self-start`}
+              data-testid="broker-search-add-topic"
+              onClick={() => onChange({ topics: [...fields.topics, ''] })}
+            >
+              <Plus />{t('broker.search.addTopic')}
+            </button>
+          )}
+        </fieldset>
       </div>
-      <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
-        <legend className="p-0 pb-1.5 text-sm font-medium leading-5">{t('broker.search.topics')}</legend>
-        {fields.topics.map((topic, index) => (
-          <div key={index} className="flex min-w-0 items-center gap-2">
-            <input
-              className={`${INPUT} min-w-0 flex-1 font-mono text-[13px]`}
-              aria-label={t('broker.search.topics')}
-              data-testid="broker-search-topic"
-              value={topic}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => setTopic(index, event.target.value)}
-            />
-            {fields.topics.length > 1 && (
-              <button
-                type="button"
-                className={ICON_BUTTON}
-                aria-label={t('broker.search.removeTopic')}
-                onClick={() => onChange({ topics: fields.topics.filter((_, at) => at !== index) })}
-              >
-                <X aria-hidden="true" className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        ))}
-        {fields.topics.length < MOST_TOPICS && (
-          <button
-            type="button"
-            className={`${TEXT_BUTTON} self-start`}
-            data-testid="broker-search-add-topic"
-            onClick={() => onChange({ topics: [...fields.topics, ''] })}
-          >
-            <Plus />{t('broker.search.addTopic')}
-          </button>
-        )}
-      </fieldset>
-      <div className="grid grid-cols-1 gap-3 min-[560px]:grid-cols-2">
+      <div className="grid grid-cols-1 items-end gap-3.5 min-[560px]:grid-cols-2 min-[1000px]:grid-cols-[210px_210px_160px_minmax(0,1fr)_auto]">
         <FormField label={t('broker.search.from')} help={t('broker.search.windowHelp')} className="max-w-none">
           <input
             type="datetime-local"
@@ -249,8 +251,6 @@ function SearchForm(props: {
             onChange={(event) => onChange({ to: event.target.value })}
           />
         </FormField>
-      </div>
-      <div className="grid grid-cols-1 items-start gap-3 min-[560px]:grid-cols-[minmax(0,180px)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-1.5">
           <span className="text-sm font-medium leading-5">{t('broker.search.kind')}</span>
           <FilterSelect
@@ -271,23 +271,23 @@ function SearchForm(props: {
             onChange={(event) => onChange({ value: event.target.value })}
           />
         </FormField>
+        <div className="flex h-[34px] items-center max-md:h-11">
+          {props.running
+            ? (
+              // Keyed, so the click's default action cannot land on a submit button reused in its place: that restarted the search.
+              <button key="stop" type="button" className={TEXT_BUTTON} data-testid="broker-search-stop" onClick={props.onStop}>
+                <Square />{t('broker.search.stopButton')}
+              </button>
+            )
+            : (
+              <button key="start" type="submit" className={PRIMARY_BUTTON} data-testid="broker-search-start" disabled={noAdmin}>
+                <Search />{t('broker.search.start')}
+              </button>
+            )}
+        </div>
       </div>
       {noAdmin && <NeedsAdmin kind="search" />}
       {props.problem !== null && <FormMessage error>{say({ key: props.problem })}</FormMessage>}
-      <div className="flex flex-wrap items-center gap-2">
-        {props.running
-          ? (
-            // Keyed, so the click's default action cannot land on a submit button reused in its place: that restarted the search.
-            <button key="stop" type="button" className={TEXT_BUTTON} data-testid="broker-search-stop" onClick={props.onStop}>
-              <Square />{t('broker.search.stopButton')}
-            </button>
-          )
-          : (
-            <button key="start" type="submit" className={PRIMARY_BUTTON} data-testid="broker-search-start" disabled={noAdmin}>
-              <Search />{t('broker.search.start')}
-            </button>
-          )}
-      </div>
     </form>
   )
 }

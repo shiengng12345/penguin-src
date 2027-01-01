@@ -28,7 +28,7 @@ export function BrokerReadPanels(props: {
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="broker-read-panels">
       {view !== 'state' && (
-        <div className="flex flex-col border-y border-border" data-testid="broker-dead-letter">
+        <div className="-mt-3 flex flex-col border-b border-border" data-testid="broker-dead-letter">
           {/* A plain topic's dead-letter topic has no fixed name: nothing here knows it. */}
           <SwitchRow
             label={t('broker.deadLetter.title')}
@@ -37,9 +37,6 @@ export function BrokerReadPanels(props: {
             disabled
             onChange={() => undefined}
           />
-          {/* Naming the dead-letter topic is a catalog link, not part of Penguin. Its line (18 px and its 8 px foot)
-              keeps its place, empty, so what follows sits where the layout puts it. */}
-          <div aria-hidden="true" className="h-[26px] shrink-0" data-testid="broker-dead-letter-reserved" />
         </div>
       )}
       {view === 'state' && !connection.adminReads && <NeedsAdmin kind="state" />}

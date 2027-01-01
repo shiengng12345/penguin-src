@@ -21,6 +21,9 @@ import { bindPulsar, useSites, type Site } from '../sites/sitesApi'
 import { statusWord } from '../sites/statusWord'
 import { RouteScene, useSaseLink, type SceneRow } from '../vault/RouteScene'
 
+/** Beside Open, the one button a row is for: no box until the pointer is on it. */
+const QUIET_BUTTON = cn(ROW_BUTTON, 'border-transparent bg-transparent text-muted-foreground hover:text-foreground')
+
 export interface PulsarGroup { site: string | null; rows: Array<{ connection: BrokerConnection; place: PulsarPlace | null }> }
 
 /** The Pulsars under the owner's sites, in the sites' own order and each site's environments' order (a site with
@@ -80,16 +83,16 @@ function PulsarRow(props: {
           </span>
         )}
         {!archived && (
-          <button type="button" className={ROW_BUTTON} onClick={() => props.onSending(connection, !stopped)}>
+          <button type="button" className={QUIET_BUTTON} onClick={() => props.onSending(connection, !stopped)}>
             {stopped ? t('broker.connection.resume') : t('broker.connection.stop')}
           </button>
         )}
         {!archived && (
-          <button type="button" className={ROW_BUTTON} disabled={props.check?.state === 'checking'} onClick={props.onCheck} data-testid={`broker-pulsar-${connection.id}-check`}>
+          <button type="button" className={QUIET_BUTTON} disabled={props.check?.state === 'checking'} onClick={props.onCheck} data-testid={`broker-pulsar-${connection.id}-check`}>
             {t('broker.pulsar.check')}
           </button>
         )}
-        <a className={cn(ROW_BUTTON, 'no-underline')} href={settings} data-testid={`broker-pulsar-${connection.id}-settings`}>{t('broker.more.settings')}</a>
+        <a className={cn(QUIET_BUTTON, 'no-underline')} href={settings} data-testid={`broker-pulsar-${connection.id}-settings`}>{t('broker.more.settings')}</a>
         {!archived && <a className={cn(ROW_PRIMARY_BUTTON, 'pg-ly-press no-underline')} href={connectionHref(connection.id)} data-testid={`broker-pulsar-${connection.id}-open`}>{t('broker.pulsar.open')}</a>}
       </div>
     </div>
@@ -138,7 +141,7 @@ export function BrokerPulsars(): ReactElement {
   const testable = read !== null && !('error' in read) ? read.connections.filter((one) => one.status !== 'ARCHIVED').map((one) => one.id) : null
   const checks = usePulsarChecks(testable, brokerApi.checkConnection, reload)
   const checkButton = (ids: readonly string[], label: string, testId: string): ReactElement => (
-    <button type="button" className={ROW_BUTTON} aria-label={label} disabled={ids.every((id) => checks.checkOf(id)?.state === 'checking')} onClick={() => checks.check(ids)} data-testid={testId}>
+    <button type="button" className={QUIET_BUTTON} aria-label={label} disabled={ids.every((id) => checks.checkOf(id)?.state === 'checking')} onClick={() => checks.check(ids)} data-testid={testId}>
       {t('broker.pulsar.checkAll')}
     </button>
   )

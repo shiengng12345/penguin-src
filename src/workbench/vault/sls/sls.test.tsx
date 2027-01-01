@@ -214,7 +214,9 @@ describe('Ops › 日志', () => {
     expect(argsOf('sls_logs')).toEqual([{ ...search, line: 20, offset: 0, reverse: true }])
     expect(within(view).getByTestId('sls-total').textContent).toBe('Logs: 93')
     expect(within(view).getByTestId('sls-complete').textContent).toBe('Exact result')
-    expect(within(view).getByTestId('sls-count').textContent).toBe('93 in all')
+    // The total is said once, on the chart's line; 显示设置 has one button.
+    expect(within(view).queryByTestId('sls-count')).toBeNull()
+    expect(within(view).getAllByRole('button', { name: 'Display settings' })).toHaveLength(1)
     // Tabs are remembered.
     expect(readLocal().sls?.tabs?.map((tab) => tab.logstore)).toEqual(['payment-service-prod'])
   })

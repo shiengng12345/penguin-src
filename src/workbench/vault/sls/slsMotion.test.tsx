@@ -560,20 +560,20 @@ describe('running a search', () => {
     await waitFor(() => expect(classOf(within(view).getByTestId('sls-per-page-frame'))).toContain('pg-fail'))
   })
 
-  it('while a search is read its bars are paler, as its logs are; the count under the logs rolls in with the one above', async () => {
+  it('while a search is read its bars are paler, as its logs are; the new count rolls in', async () => {
     const view = await open()
-    expect(classOf(within(view).getByTestId('sls-count'))).toContain('pg-tick')
+    expect(classOf(within(view).getByTestId('sls-total'))).toContain('pg-tick')
     await pass(MARKS_GONE)
-    expect(classOf(within(view).getByTestId('sls-count'))).not.toContain('pg-tick')
+    expect(classOf(within(view).getByTestId('sls-total'))).not.toContain('pg-tick')
     const counts = held<unknown>()
     tauri.answer = answerSls({ sls_histogram: () => counts.promise })
     fireEvent.click(within(view).getByTestId('sls-run'))
     const barsRow = (): Element => within(view).getAllByTestId('sls-bar')[0]!.parentElement!
     expect(classOf(barsRow())).toContain('opacity-60')
     await act(async () => { counts.give({ ...(answerSls()('sls_histogram', { args: argsOf('sls_histogram').at(-1)! }) as object), total: 120 }) })
-    await waitFor(() => expect(within(view).getByTestId('sls-count').textContent).toContain('120'))
+    await waitFor(() => expect(within(view).getByTestId('sls-total').textContent).toContain('120'))
     expect(classOf(barsRow())).not.toContain('opacity-60')
-    expect(classOf(within(view).getByTestId('sls-count'))).toContain('pg-tick')
+    expect(classOf(within(view).getByTestId('sls-total'))).toContain('pg-tick')
   })
 
   it('the count rolls in when it changes; the timer\'s same count moves nothing', async () => {

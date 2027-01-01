@@ -159,7 +159,7 @@ describe('a role SLS refuses', () => {
     expect(note.dataset.code).toBe('ROLE_DENIED')
     expect(screen.queryByTestId('ops-role-switch')).toBeNull()
     expect(screen.getByTestId('sls-total').textContent).toBe('Total unavailable')
-    expect(screen.getByTestId('sls-count').textContent).toBe('Total unavailable')
+    expect(screen.queryByTestId('sls-count')).toBeNull()
     // Nothing read, nothing drawn: the chart's card holds only that line, with no axis, ticks or empty plot.
     const chart = screen.getByTestId('sls-histogram')
     expect(chart.textContent).toBe('Total unavailable')
@@ -194,7 +194,7 @@ describe('a role SLS refuses', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByTestId('ops-role-switch-dialog')).toBeNull()
     expect(screen.getByTestId('sls-total').textContent).toBe('Logs: 474')
-    expect(screen.getByTestId('sls-count').textContent).toContain('474')
+    expect(screen.queryByTestId('sls-count')).toBeNull()
     expect(screen.queryByTestId('sls-problem')).toBeNull()
     await waitFor(() => expect(screen.getAllByTestId('sls-log').length).toBe(3))
     expect(screen.queryAllByTestId('sls-bar')).toEqual([])
@@ -231,7 +231,7 @@ describe('a role SLS refuses', () => {
     await open()
     expect((await screen.findByTestId('sls-problem')).textContent).not.toMatch(/AccessKey/)
     expect(screen.getByTestId('sls-total').textContent).toBe('Total unavailable')
-    expect(screen.getByTestId('sls-count').textContent).toBe('Total unavailable')
+    expect(screen.queryByTestId('sls-count')).toBeNull()
     // The chart's read alone failed: the logs stay, counted as far as they were read.
     const failed: OpsError = { code: 'QUERY_ERROR', message_zh: '查询语句写错了', message_en: 'The query is not valid', retryable: false }
     tauri.answer = answerSls({ sls_histogram: () => { throw failed } })
@@ -246,7 +246,7 @@ describe('a role SLS refuses', () => {
     vi.setSystemTime(NOW)
     tauri.answer = answerSls({ sls_histogram: () => ({ buckets: [{ from: NOW_S - 900, to: NOW_S, count: 474, complete: true }], total: 474, complete: true }) })
     await open()
-    await waitFor(() => expect(screen.getByTestId('sls-count').textContent).toBe('474 in all'))
+    await waitFor(() => expect(screen.getByTestId('sls-total').textContent).toBe('Logs: 474'))
     const pagesShown = (): Array<string | null> => Array.from(screen.getByTestId('sls-pager').querySelectorAll('[data-testid^="sls-page-"]')).map((one) => one.getAttribute('data-testid'))
     const pages = pagesShown()
     fireEvent.click(screen.getByTestId('sls-auto'))
@@ -255,7 +255,6 @@ describe('a role SLS refuses', () => {
     await pass(5000)
     expect((await screen.findByTestId('sls-problem')).dataset.code).toBe('ROLE_DENIED')
     expect(screen.getByTestId('sls-total').textContent).toBe('Logs: 474')
-    expect(screen.getByTestId('sls-count').textContent).toBe('474 in all')
     expect(pagesShown()).toEqual(pages)
     expect(screen.getAllByTestId('sls-log').length).toBe(3)
   })

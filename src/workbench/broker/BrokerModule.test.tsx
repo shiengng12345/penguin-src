@@ -836,8 +836,22 @@ describe('inside a Pulsar', () => {
     const tiles = screen.getAllByTestId('broker-state-tile').map((tile) => tile.textContent)
     expect(tiles).toContain('In per second2.5')
     expect(tiles).toContain('Backlog22')
+    // Nothing empty is kept above what was observed.
+    expect(screen.getByTestId('broker-observe-body').querySelector(':scope > [aria-hidden="true"]')).toBeNull()
     expect(called('broker_open_topic')[0]).toMatchObject({ topic: 'orders', confirmed: false })
     expect(called('broker_get_topic_workspace')).toHaveLength(1)
+  })
+
+  it('the Body row holds how the message is written and what acts on it; as text the body is one named field', async () => {
+    render(<BrokerPages path={['topic', 'c1', ORDERS, 'state']} />)
+    const head = await screen.findByTestId('broker-body-head')
+    for (const name of ['Use latest message', 'Format']) expect(within(head).getByRole('button', { name })).toBeTruthy()
+    fireEvent.click(within(head).getByRole('button', { name: /^How to write the message/ }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Text' }))
+    const body = await screen.findByRole('textbox', { name: 'Body' })
+    fireEvent.change(body, { target: { value: 'plain words' } })
+    expect((body as HTMLTextAreaElement).value).toBe('plain words')
+    expect(within(head).queryByRole('button', { name: 'Format' })).toBeNull()
   })
 
   it('an idle topic asks before it is read, and is read once the person says so', async () => {

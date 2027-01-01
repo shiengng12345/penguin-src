@@ -18,7 +18,7 @@ import { MYT, PRESETS, isRelative, parseStamp, resolveTime, sameTime, wall } fro
 const pad = (n: number): string => String(n).padStart(2, '0')
 /** `2026-11-26 00:30:01`, MYT (as every time the page shows, `wall`). */
 export const stamp = (seconds: number): string => wall(seconds).toISOString().slice(0, 19).replace('T', ' ')
-/** A range as a tab's header says it: `11-28 21:45 – 22:00 MYT (UTC+8)`, the end's date only on another day. */
+/** A range as the time button's tooltip says it: `11-28 21:45 – 22:00 MYT (UTC+8)`, the end's date only on another day. */
 export function mytRange(from: number, to: number): string {
   const [a, b] = [stamp(from), stamp(to)]
   return `${a.slice(5, 16)} – ${b.slice(a.slice(0, 10) === b.slice(0, 10) ? 11 : 5, 16)} MYT (UTC+8)`
@@ -176,13 +176,13 @@ function TimeDialog(props: { time: SlsTime; recent: readonly SlsTime[]; onApply(
   )
 }
 
-export function SlsTimePicker(props: { time: SlsTime; recent: readonly SlsTime[]; onChange(time: SlsTime): void }): ReactElement {
+export function SlsTimePicker(props: { time: SlsTime; /** The range last read, exact and in MYT: the button's tooltip. */ range?: string; recent: readonly SlsTime[]; onChange(time: SlsTime): void }): ReactElement {
   const [open, setOpen] = useState(false)
   const { shown, leaving } = useLeave(open)
   const label = mark(props.time)
   return (
     <>
-      <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={`${o('sls.time.title')} ${timeLabel(props.time)}`} className={cn(BAR, 'h-[26px] max-w-[340px] text-[12px]')} onClick={() => setOpen(true)} data-testid="sls-time">
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} title={props.range} aria-label={`${o('sls.time.title')} ${timeLabel(props.time)}`} className={cn(BAR, 'h-[28px] max-w-[340px] text-[12px]')} onClick={() => setOpen(true)} data-testid="sls-time">
         <Clock aria-hidden="true" />{label && <span className="rounded-tiny bg-[var(--pg-ly-well)] px-1.5 text-[11px] font-semibold text-muted-foreground">{label}</span>}<span className="truncate" data-testid="sls-time-label">{timeLabel(props.time)}</span><ChevronDown aria-hidden="true" />
       </button>
       {shown && <TimeDialog leaving={leaving} time={props.time} recent={props.recent} onClose={() => setOpen(false)} onApply={(time) => { props.onChange(time); setOpen(false) }} />}
