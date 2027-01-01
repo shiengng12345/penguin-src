@@ -1,0 +1,56 @@
+{
+  "app": {
+    "auto_sync": true,
+    "conditions": [
+      {
+        "message": "Failed sync attempt: one or more objects failed to apply (dummy text)",
+        "type": "SyncError"
+      }
+    ],
+    "health": "Degraded",
+    "name": "alpha-shop-api",
+    "namespace": "alpha-qat",
+    "operation": {
+      "finished_at": "2026-12-22T06:12:19Z",
+      "message": "one or more synchronization tasks completed unsuccessfully, reason: failed to create typed patch object (alpha-qat/shop-worker; apps/v1, Kind=Deployment): .spec.template.spec.containers[name=\"shop-worker\"].env: duplicate entries for key [name=\"EXAMPLE_KEY\"]. Retrying attempt #11 at 6:15AM.",
+      "phase": "Running"
+    },
+    "source": {
+      "path": "apps/shop-api/qat",
+      "repo_url": "https://git.example.net/alpha/shop-deploy.git",
+      "target_revision": "main"
+    },
+    "sync": "OutOfSync",
+    "sync_revision": "89abcdef0123456789abcdef0123456789abcdef"
+  },
+  "ok": true,
+  "resources": [
+    {
+      "health": "Missing",
+      "image": null,
+      "kind": "Deployment",
+      "name": "shop-worker",
+      "namespace": "alpha-qat",
+      "replicas": null,
+      "sync": "OutOfSync"
+    },
+    {
+      "health": "Degraded",
+      "image": "registry.example.net/alpha/shop-api:1.4.2",
+      "kind": "Deployment",
+      "name": "shop-api",
+      "namespace": "alpha-qat",
+      "replicas": 1,
+      "sync": "Synced"
+    },
+    {
+      "health": "Healthy",
+      "image": "registry.example.net/alpha/shop-cache:7.2.1",
+      "kind": "StatefulSet",
+      "name": "shop-cache",
+      "namespace": "alpha-qat",
+      "replicas": 1,
+      "sync": "Unknown"
+    }
+  ]
+}

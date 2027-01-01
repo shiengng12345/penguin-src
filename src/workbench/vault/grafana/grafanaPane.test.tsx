@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { keep as keepInCache, resetOpsCache } from '../opsCache'
 
 const tauri = vi.hoisted(() => ({
@@ -177,16 +177,82 @@ describe('the dashboard, its variables and its panels', () => {
     expect(plan.kind === 'query' && plan.queries.map((q) => q.datasource)).toEqual([{ uid: 'p2', type: 'prometheus' }, { uid: 'p1', type: 'prometheus' }])
   })
 
-  it('runs at most N tasks at once and drops one cancelled while it waits', async () => {
+  it('gives the turn of a task that throws before it returns a promise back', async () => {
+    const run = makeLimiter(1)
+    const started: number[] = []
+    run(() => { started.push(1); throw new Error('thrown') })
+    run(async () => { started.push(2) })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(started).toEqual([1, 2])
+  })
+
+  it('a waiting ask of a card in view starts before the read-ahead asks queued earlier, also one that came into view while it waited; a running one is never stopped', async () => {
+    const run = makeLimiter(1)
+    const started: string[] = []
+    const end = new Map<string, () => void>()
+    const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+    const add = (name: string, first: () => boolean): void => { run(() => { started.push(name); return new Promise<void>((resolve) => end.set(name, resolve)) }, first) }
+    let cameIntoView = false
+    add('ahead running', () => false)
+    add('ahead 1', () => false)
+    add('ahead 2', () => cameIntoView)
+    add('in view', () => true)
+    // The running read-ahead keeps its turn.
+    expect(started).toEqual(['ahead running'])
+    end.get('ahead running')!(); await settle()
+    expect(started).toEqual(['ahead running', 'in view'])
+    // 'ahead 2' comes into view while it waits: it moves before 'ahead 1'.
+    cameIntoView = true
+    end.get('in view')!(); await settle()
+    expect(started).toEqual(['ahead running', 'in view', 'ahead 2'])
+    end.get('ahead 2')!(); await settle()
+    expect(started).toEqual(['ahead running', 'in view', 'ahead 2', 'ahead 1'])
+  })
+
+  it('runs at most N tasks at once, in order; one cancelled while it runs gives its turn back at once, yet never more than 2N are unfinished', async () => {
     const run = makeLimiter(2)
     const started: number[] = []
-    const gates: Array<() => void> = []
-    const task = (n: number) => () => { started.push(n); return new Promise<void>((resolve) => gates.push(resolve)) }
-    run(task(1)); run(task(2)); const cancel = run(task(3)); run(task(4))
+    const end = new Map<number, () => void>()
+    const cancel = new Map<number, () => void>()
+    // Promises not finished yet (a cancelled task's request still runs to its end), and the most at any time.
+    let unfinished = 0
+    let most = 0
+    const add = (...ns: number[]): void => ns.forEach((n) => cancel.set(n, run(() => {
+      started.push(n)
+      most = Math.max(most, (unfinished += 1))
+      return new Promise<void>((resolve) => end.set(n, () => { unfinished -= 1; resolve() }))
+    })))
+    const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+    const drop = async (...ns: number[]): Promise<void> => { ns.forEach((n) => cancel.get(n)!()); await settle() }
+    const finish = async (...ns: number[]): Promise<void> => { ns.forEach((n) => end.get(n)!()); await settle() }
+
+    add(1, 2, 3, 4, 5)
     expect(started).toEqual([1, 2])
-    cancel()
-    gates[0]!()
-    await waitFor(() => expect(started).toEqual([1, 2, 4]))
+    // One cancelled while it waits is dropped; two cancelled while they run give their turns to the next in line.
+    await drop(5, 1, 2)
+    expect(started).toEqual([1, 2, 3, 4])
+    // Wave two: 3 and 4 cancelled while they run. Four requests are still out, so 6 and 7 wait for one of them to end.
+    add(6, 7)
+    await drop(3, 4)
+    expect(started).toEqual([1, 2, 3, 4])
+    await finish(1)
+    expect(started).toEqual([1, 2, 3, 4, 6])
+    await finish(2)
+    expect(started).toEqual([1, 2, 3, 4, 6, 7])
+    // Wave three: 6 and 7 cancelled while they run; 8 waits until a cancelled one ends.
+    add(8)
+    await drop(6, 7)
+    expect(started).toEqual([1, 2, 3, 4, 6, 7])
+    await finish(3)
+    expect(started).toEqual([1, 2, 3, 4, 6, 7, 8])
+    // The cancelled ones ending give back no more turns: still two at once, the rest in line.
+    await finish(4, 6, 7)
+    add(9, 10, 11)
+    await settle()
+    expect(started).toEqual([1, 2, 3, 4, 6, 7, 8, 9])
+    await finish(8)
+    expect(started).toEqual([1, 2, 3, 4, 6, 7, 8, 9, 10])
+    expect(most).toBe(4)
   })
 
   it('opens the remembered dashboard, queries each drawable panel and says what the page shows', async () => {
@@ -212,11 +278,102 @@ describe('the dashboard, its variables and its panels', () => {
     const verdict = screen.getByTestId('grafana-verdict')
     expect(verdict.dataset.tone).toBe('warn')
     // The coverage check settles after the panels; under load the verdict reads "unsure" until it does.
-    await waitFor(() => expect(screen.getByTestId('grafana-verdict-big').textContent).toBe('1 charts need a look'))
-    expect(screen.getByTestId('grafana-verdict-counts').textContent).toBe('3 charts: 1 steady, 1 to watch, 1 without data')
+    // One word, no sentence and no counts (owner 2026-12-07): each card says its own.
+    await waitFor(() => expect(screen.getByTestId('grafana-verdict').textContent).toBe('Watch'))
+    expect(screen.queryByTestId('grafana-verdict-big')).toBeNull()
+    expect(screen.queryByTestId('grafana-verdict-counts')).toBeNull()
     // The variable chips carry the variables' labels.
     expect(screen.getByTestId('grafana-var-cluster').textContent).toContain('Which database')
     expect(screen.queryByTestId('grafana-var-datasource')).toBeTruthy()
+  })
+
+  it('opened on what was read last, the same definition and sources read fresh ask nothing more: one whole-dashboard read, one query a card', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    // A board without variables, as the SLS ones are.
+    const plain = { ...DASHBOARD, templating: { list: [] }, panels: DASHBOARD.panels.slice(0, 2).map((p) => ({ ...p, datasource: { uid: 'p1' }, targets: [{ refId: 'A', expr: p.id === 1 ? 'cpu' : 'iops' }] })) }
+    keepInCache(`grafana:sources:${URL}`, SOURCES)
+    keepInCache(`grafana:board:${URL}:db1`, { dashboard: plain, folderTitle: 'DB', folderUid: 'f1' })
+    keepInCache(`grafana:vars:${URL}:db1:{}`, { values: {}, readOnly: [] })
+    const base = answerGrafana()
+    tauri.answer = (cmd, args) => (cmd === 'grafana_dashboard' ? { dashboard: plain, folderTitle: 'DB', folderUid: 'f1' } : base(cmd, args))
+    render(<GrafanaPane grafanaUrl={URL} />)
+    // The fresh definition and sources have landed, and the cards hold their answers.
+    await waitFor(() => expect(plainOf('grafana_dashboard')).toHaveLength(1))
+    await waitFor(() => expect(screen.getByTestId('grafana-panel-0').dataset.kind).toBe('spike'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(plainOf('grafana_datasources')).toHaveLength(1)
+    expect(plainOf('grafana_dashboard_read')).toHaveLength(1)
+    expect(argsOf('grafana_query').map((a) => (a.queries as Array<Record<string, unknown>>)[0]!.expr)).toEqual(['cpu', 'iops'])
+  })
+
+  it('the same with variables, when Grafana now lists one more database than was remembered: still one whole-dashboard read and one query a card', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    // Remembered when Grafana listed one database fewer; db-1 is the one chosen.
+    const remembered = await resolveVariables(readVariables(DASHBOARD), {}, SOURCES, { from: 0, to: 1 }, async (_ds, label) => (label === 'Env' ? ['UAT', 'PROD'] : ['db-1']))
+    keepInCache(`grafana:sources:${URL}`, SOURCES)
+    keepInCache(`grafana:board:${URL}:db1`, { dashboard: DASHBOARD, folderTitle: 'DB', folderUid: 'f1' })
+    keepInCache(`grafana:vars:${URL}:db1:{}`, remembered)
+    tauri.answer = answerGrafana()
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(argsOf('grafana_label_values')).toHaveLength(2))
+    await waitFor(() => expect(screen.getByTestId('grafana-panel-0').dataset.kind).toBe('spike'))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    // The fresh list is taken (db-2 is offered now), and nothing is asked again for it.
+    fireEvent.click(screen.getByTestId('grafana-var-cluster'))
+    expect(within(screen.getByTestId('grafana-var-cluster-panel')).getAllByTestId('grafana-var-option').map((one) => one.textContent)).toEqual(['db-1', 'db-2'])
+    expect(plainOf('grafana_dashboard_read')).toHaveLength(1)
+    expect(argsOf('grafana_query').map((a) => (a.queries as Array<Record<string, unknown>>)[0]!.expr)).toEqual(['cpu{instance="db-1"}', 'iops{instance="db-1"}'])
+  })
+
+  it('every card empty with no place known keeps the one warning sentence', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    const base = answerGrafana()
+    // No chart has data, and grafana_coverage is not answered: no place is known, so no coverage line can say it.
+    tauri.answer = (cmd, args) => (cmd === 'grafana_query' ? { results: { A: { status: 200, frames: [] } } } : base(cmd, args))
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getByTestId('grafana-verdict-big').textContent).toBe(EN['ops.grafana.verdict.unsure_big']))
+    expect(screen.getByTestId('grafana-verdict').dataset.tone).toBe('warn')
+    expect(screen.queryByTestId('grafana-coverage')).toBeNull()
+  })
+
+  it('a page with data draws no coverage line; a covered page with no data still does', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    const base = answerGrafana()
+    let empty = ['iops']
+    tauri.answer = (cmd, args) => {
+      if (cmd === 'grafana_dashboard') return { dashboard: { ...DASHBOARD, panels: DASHBOARD.panels.slice(0, 2) }, folderTitle: 'DB', folderUid: 'f1' }
+      if (cmd === 'grafana_coverage') return { place: { site: 'CP', env: 'QAT' }, datasources: [{ uid: 'p1', name: 'prom-sg', type: 'prometheus', state: 'covered', reason: null, zh: '', en: '' }] }
+      const expr = cmd === 'grafana_query' ? String(((args.args as Record<string, unknown>).queries as Array<Record<string, unknown>>)[0]!.expr) : ''
+      if (empty.some((name) => expr.startsWith(name))) return { results: { A: { status: 200, frames: [] } } }
+      return base(cmd, args)
+    }
+    // CPU has data, IOPS none: no line. The empty card names the covered place, so the check has landed.
+    const first = render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getByTestId('grafana-panel-1-sentence').textContent).toBe(EN['ops.grafana.cov.panel_covered'].replace('{place}', 'CP · QAT')))
+    await waitFor(() => expect(screen.getByTestId('grafana-panel-0').dataset.kind).toBe('spike'))
+    await waitFor(() => expect(screen.queryByTestId('grafana-coverage')).toBeNull())
+    first.unmount()
+    // Every card empty and the source covers the place: the line still says it is truly empty (and the word row adds no sentence).
+    resetOpsCache()
+    empty = ['cpu', 'iops']
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getByTestId('grafana-coverage').dataset.state).toBe('empty'))
+    expect(screen.queryByTestId('grafana-verdict-big')).toBeNull()
+  })
+
+  it('every card empty with a coverage line (cannot connect) adds no sentence: the line says it', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    const base = answerGrafana()
+    tauri.answer = (cmd, args) => {
+      if (cmd === 'grafana_dashboard') return { dashboard: { ...DASHBOARD, panels: DASHBOARD.panels.slice(0, 2) }, folderTitle: 'DB', folderUid: 'f1' }
+      if (cmd === 'grafana_coverage') return { place: { site: 'CP', env: 'QAT' }, datasources: [{ uid: 'p1', name: 'prom-sg', type: 'prometheus', state: 'down', reason: 'timeout', zh: '连不上', en: 'cannot connect' }] }
+      if (cmd === 'grafana_query') return { results: { A: { status: 200, frames: [] } } }
+      return base(cmd, args)
+    }
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getByTestId('grafana-coverage').dataset.state).toBe('down'))
+    await waitFor(() => expect(screen.getByTestId('grafana-verdict').dataset.tone).toBe('warn'))
+    expect(screen.queryByTestId('grafana-verdict-big')).toBeNull()
   })
 
   // CP UAT 2026-11-29 r6 / r11: Ready=1 was "over its limit", Ready=0 "steady". A state panel says its state.
@@ -286,6 +443,96 @@ describe('the dashboard, its variables and its panels', () => {
     first.unmount()
     render(<GrafanaPane grafanaUrl={URL} />)
     expect(await screen.findByTestId('grafana-panels')).toBeTruthy()
+  })
+})
+
+describe('the cards a screen ahead are read before a scroll', () => {
+  // A stand-in for the browser's watcher: each one keeps its options and the card it watches.
+  type Watcher = { options: IntersectionObserverInit; el: Element | null; report(entries: Array<{ isIntersecting: boolean }>): void; off: boolean }
+  let watchers: Watcher[] = []
+  beforeEach(() => {
+    watchers = []
+    vi.stubGlobal('IntersectionObserver', class {
+      private readonly w: Watcher
+      constructor(report: Watcher['report'], options: IntersectionObserverInit = {}) { this.w = { options, el: null, report, off: false }; watchers.push(this.w) }
+      observe(el: Element): void { this.w.el = el }
+      disconnect(): void { this.w.off = true }
+    })
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ grafana: { [URL]: { dashboard: 'db1' } } }))
+    tauri.answer = answerGrafana()
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
+  const NEAR = '100% 0px'
+  const VIEW = '0px'
+  /** Card `i` comes within `margin` of the view. */
+  const come = async (i: number, margin: string): Promise<void> => {
+    // The card's watcher is set up in an effect; report only once it is live, or the report is lost.
+    await waitFor(() => expect(watchers.some((w) => !w.off && w.el === screen.getByTestId(`grafana-panel-${i}`) && w.options.rootMargin === margin)).toBe(true))
+    const card = screen.getByTestId(`grafana-panel-${i}`)
+    await act(async () => { watchers.filter((w) => !w.off && w.el === card && w.options.rootMargin === margin).forEach((w) => w.report([{ isIntersecting: true }])) })
+  }
+  const asks = (expr: string): number => argsOf('grafana_query').filter((a) => String((a.queries as Array<Record<string, unknown>>)[0]!.expr).startsWith(expr)).length
+
+  it('each card is watched twice on the page that scrolls it, a screen above and below the view and the view itself; nothing is asked before', async () => {
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getAllByTestId(/^grafana-panel-\d+$/)).toHaveLength(4))
+    const pane = screen.getByTestId('grafana-pane')
+    expect(watchers.filter((w) => w.el === screen.getByTestId('grafana-panel-0')).map((w) => [w.options.root, w.options.rootMargin])).toEqual([[pane, NEAR], [pane, VIEW]])
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(argsOf('grafana_query')).toEqual([])
+    await come(0, NEAR)
+    await waitFor(() => expect(asks('cpu')).toBe(1))
+    expect(asks('iops')).toBe(0)
+  })
+
+  it('near only, a card asks once and keeps its answer through the beat; come into view, it asks again only when that answer is over 30 seconds old', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getAllByTestId(/^grafana-panel-\d+$/)).toHaveLength(4))
+    // Both a screen below the view: each asks once.
+    await come(0, NEAR)
+    await come(1, NEAR)
+    await waitFor(() => expect([asks('cpu'), asks('iops')]).toEqual([1, 1]))
+    // 10 seconds on, the first comes into view: its answer is fresh, so it is not asked again.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await come(0, VIEW)
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect([asks('cpu'), asks('iops')]).toEqual([1, 1])
+    // The beat: the card in view follows it; the one only near keeps its answer.
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000) })
+    await waitFor(() => expect(asks('cpu')).toBe(2))
+    expect(asks('iops')).toBe(1)
+    // 40 seconds after it asked, the second comes into view: its answer is old, so it asks again, once.
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+    await come(1, VIEW)
+    await waitFor(() => expect(asks('iops')).toBe(2))
+    await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+    expect([asks('cpu'), asks('iops')]).toEqual([2, 2])
+  })
+
+  it('the six turns busy, a card that comes into view while its ask waits starts before the read-ahead cards queued before it', async () => {
+    // Eight cards that each ask once; no answer comes until the test lets one through.
+    const panels = Array.from({ length: 8 }, (_, i) => ({ id: i + 1, type: 'timeseries', title: `M${i}`, datasource: { uid: '${datasource}' }, targets: [{ refId: 'A', expr: `m${i}{instance="$cluster"}` }], gridPos: { x: 0, y: i * 8 } }))
+    const held = new Map<string, () => void>()
+    const grafana = answerGrafana()
+    tauri.answer = (cmd, args) => {
+      if (cmd === 'grafana_dashboard') return { dashboard: { ...DASHBOARD, panels }, folderTitle: 'DB', folderUid: 'f1' }
+      if (cmd !== 'grafana_query') return grafana(cmd, args)
+      const expr = String(((args.args as Record<string, unknown>).queries as Array<Record<string, unknown>>)[0]!.expr)
+      return new Promise((resolve) => held.set(expr.slice(0, 2), () => resolve({ results: { A: { status: 200, frames: [frame(flat(20))] } } })))
+    }
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(screen.getAllByTestId(/^grafana-panel-\d+$/)).toHaveLength(8))
+    for (let i = 0; i < 8; i += 1) await come(i, NEAR)
+    await waitFor(() => expect(asks('m5')).toBe(1))
+    expect([asks('m6'), asks('m7')]).toEqual([0, 0])
+    // Card 7 comes into view (its read-ahead ask is under 30 seconds old: not asked again, it moves up).
+    await come(7, VIEW)
+    await act(async () => { held.get('m0')!() })
+    await waitFor(() => expect(asks('m7')).toBe(1))
+    expect(asks('m6')).toBe(0)
+    await act(async () => { held.get('m1')!() })
+    await waitFor(() => expect(asks('m6')).toBe(1))
   })
 })
 
@@ -439,13 +686,37 @@ describe('opened from a penguin://open/grafana link', () => {
     const query = argsOf('grafana_query').at(-1)!
     expect(Number(query.from)).toBeGreaterThanOrEqual(before - 6 * 3_600_000 - 1000)
     expect(Number(query.from)).toBeLessThanOrEqual(Date.now() - 6 * 3_600_000 + 1000)
+    // Only now-6h and no end: opened by the range's name, the question a pick of 6 hours asks (F6 shares its answers).
+    expect(screen.getByTestId('grafana-range-value').textContent).toBe(EN['ops.grafana.range.6h'])
     expect(argsOf('grafana_query').some((one) => JSON.stringify(one.queries).includes('db-2'))).toBe(true)
     expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled()
     expect(tauri.calls.map((c) => c.cmd).filter((cmd) => !cmd.startsWith('db_') && /_(set|write|trigger|abort|sync|restart|rollback|delete|destroy|send)(_|$)/.test(cmd))).toEqual([])
   })
+
+  // F6: a link that names no specific time opens on the range's name (the AI's links carry its own `to=now`).
+  it.each([
+    ['&from=now-1h&to=now', EN['ops.grafana.range.1h']],
+    ['', EN['ops.grafana.range.3h']],
+    ['&from=now-2h', null],
+  ])('a link with %j opens on its range by name, or as a window from its time', async (time, named) => {
+    resetOpenTargets()
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'vault' }))
+    const answer = answerGrafana()
+    tauri.answer = (cmd, args) => {
+      if (cmd === 'sites_list') return []
+      if (cmd === 'grafana_url_get') return URL
+      if (cmd === 'ops_credential_status') return { set: true, username: null, kind: 'token', secret: 'glsa_fixture', securityToken: null }
+      return answer(cmd, args)
+    }
+    render(<OpsModule active />)
+    expect(openLink(`penguin://open/grafana?uid=db1${time}`, 'ai')).toBe(true)
+    const shown = await screen.findByTestId('grafana-range-value')
+    if (named) expect(shown.textContent).toBe(named)
+    else expect(shown.textContent).toBe(EN['ops.grafana.range.since'].replace('{time}', new Date(Date.now() - 2 * 3_600_000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })))
+  })
 })
 
-describe('opened from a pushed alert card (penguin://open/grafana?alert=…)', () => {
+describe('opened from a grafana?alert= link or an alert card an earlier build sent (penguin://open/grafana?alert=…)', () => {
   it('opens Grafana at that alert and asks; 告警初诊 starts only on the owner\'s 开始初诊, read-only; nothing else', async () => {
     resetOpenTargets()
     setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'vault', place: { site: 'CP', env: 'UAT' } }))

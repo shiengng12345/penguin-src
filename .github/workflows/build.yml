@@ -53,10 +53,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # Cross-build vendors the target-arch Node + better-sqlite3 .node (the
-          # arm64 runner also builds the x64 artifact) — see vendor-knowledge-runtime.mjs.
+          # Cross-build vendors the target-arch Node (the arm64 runner also builds
+          # the x64 artifact) — see vendor-penguin-runtime.mjs.
           PENGUIN_TARGET_ARCH: ${{ matrix.arch }}
         run: env -u CI pnpm exec tauri build ${{ matrix.args }}
+
+      # Release gate, before anything is renamed or published: no trace of the retired code-index feature in the
+      # source, the built app (binaries read as strings), the web assets it embeds, or the MCP tools/list.
+      - name: No retired-feature markers in what ships
+        run: >-
+          node scripts/check-no-kb-markers.mjs --source .
+          --bundle "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Penguin.app"
+          --dist dist
+          --mcp packages/mcp/dist/index.js
 
       - name: Rename updater artifacts with arch
         run: |

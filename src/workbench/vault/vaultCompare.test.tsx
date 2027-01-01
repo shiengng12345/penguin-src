@@ -7,16 +7,18 @@ const tauri = vi.hoisted(() => ({
 }))
 const storageAtStart = vi.hoisted(() => (cmd: string): unknown => (cmd === 'db_list_app_values' ? {} : cmd.startsWith('db_list_') ? [] : cmd.startsWith('db_count_') ? 0 : undefined))
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? storageAtStart(cmd) }),
+  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? (cmd === 'ops_capabilities' ? CAN.direct : storageAtStart(cmd)) }),
 }))
 
+// What Rust answers for a place reached directly (every operation direct), unless a test says otherwise.
+import { PLACES as CAN } from '@/test/capability-fixtures'
 import { deletePersistedValue } from '@/lib/app-persistence'
 import { MERGED_KEY } from '../components/json/JsonDiff'
 import { en as EN } from '../lib/i18n/en'
 import { setLanguage } from '../lib/i18n'
 import { resetOpsCache } from './opsCache'
 import { OPS_LOCAL_KEY } from './opsLocal'
-import { RECENT_KEY, VaultCompare, type VaultLoc } from './VaultCompare'
+import { copyInto, RECENT_KEY, VaultCompare, type VaultLoc } from './VaultCompare'
 
 const PLACES = [{ site: 'CP', env: 'QAT' }, { site: 'AP', env: 'UAT' }]
 const LEFT: VaultLoc = { site: 'CP', env: 'QAT', mount: 'FPMS-NT-V2', path: 'admin/local' }
@@ -84,6 +86,23 @@ describe('VaultCompare', () => {
     })
   })
 
+  it('a copy to a side where the secret is new and Rust sends a new secret through the platform asks its 原因 and sends it', async () => {
+    tauri.answer = (cmd, args) => {
+      const a = (args.args ?? {}) as Record<string, unknown>
+      if (cmd === 'ops_capabilities') return args.site === 'AP' ? CAN.platformOnly : CAN.direct
+      if (cmd === 'vault_read' && a.site === 'AP') return null
+      return answerTwo(cmd, args)
+    }
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    for (const chip of screen.getAllByRole('button', { name: new RegExp(EN['json.copy_right']) })) fireEvent.click(chip)
+    fireEvent.click(within(screen.getByTestId('vault-compare-pending')).getByRole('button', { name: EN['ops.compare.review_save'] }))
+    fireEvent.change(await screen.findByTestId('vault-review-reason-input'), { target: { value: '把 CP 的配置带到 AP' } })
+    fireEvent.click(screen.getByTestId('vault-save'))
+    await waitFor(() => expect(callsOf('vault_write')).toHaveLength(1))
+    expect(callsOf('vault_write')[0]).toEqual({ site: 'AP', env: 'UAT', mount: 'PMS-V1', path: 'admin-api/uat', cas: 0, data: L_DATA, reason: '把 CP 的配置带到 AP' })
+  })
+
   it('copies what only the right has to the left, and that writes the left', async () => {
     render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
     await waitFor(() => screen.getByTestId('json-diff'))
@@ -93,6 +112,82 @@ describe('VaultCompare', () => {
     fireEvent.click(screen.getByTestId('vault-save'))
     await waitFor(() => expect(callsOf('vault_write')).toHaveLength(1))
     expect(callsOf('vault_write')[0]).toMatchObject({ site: 'CP', env: 'QAT', mount: 'FPMS-NT-V2', path: 'admin/local', cas: 12, data: { ...L_DATA, LEGACY: 'old' } })
+  })
+
+  it('keeps a key copied to the left on the row it was drawn on: both sides number in order, nothing jumps to the end (final check F3)', async () => {
+    tauri.answer = (cmd, args) => {
+      const a = args.args as Record<string, unknown>
+      if (cmd === 'vault_read') return a.site === 'CP' ? secret('x', { A: '1', B: '2' }, 1) : secret('x', { A: '1', NEW: 'n', B: '2' }, 1)
+      return undefined
+    }
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    const paths = (side: 'L' | 'R') => screen.getAllByTestId(`diff-${side}`).map((row) => row.dataset.path)
+    const numbers = (side: 'L' | 'R') => screen.getAllByTestId(`diff-${side}`).map((row) => Number(row.querySelector('.vc-num')!.textContent))
+    const right = paths('R')
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(EN['json.copy_left']) }))
+    expect(paths('R')).toEqual(right)
+    expect(paths('L')).toEqual(right)
+    expect(numbers('L')).toEqual([1, 2, 3, 4, 5])
+    expect(numbers('R')).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('puts a list item only the right has into the middle of the left\'s list, the items after it kept (not written over)', async () => {
+    tauri.answer = (cmd, args) => {
+      const a = args.args as Record<string, unknown>
+      if (cmd === 'vault_read') return a.site === 'CP' ? secret('x', { HOSTS: ['a.example.net', 'c.example.net'] }, 3) : secret('x', { HOSTS: ['a.example.net', 'b.example.net', 'c.example.net'] }, 1)
+      if (cmd === 'vault_write') return { version: 4 }
+      return undefined
+    }
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(EN['json.copy_left']) }))
+    fireEvent.click(within(screen.getByTestId('vault-compare-pending')).getByRole('button', { name: EN['ops.compare.review_save'] }))
+    await waitFor(() => screen.getByTestId('vault-review'))
+    // The review agrees: one added, nothing changed.
+    expect(screen.getByTestId('vault-diff-counts').textContent).toMatch(/0 changed.*1 added.*0 removed/)
+    fireEvent.click(screen.getByTestId('vault-save'))
+    await waitFor(() => expect(callsOf('vault_write')).toHaveLength(1))
+    expect(callsOf('vault_write')[0]).toMatchObject({ site: 'CP', cas: 3, data: { HOSTS: ['a.example.net', 'b.example.net', 'c.example.net'] } })
+  })
+
+  it('copies a list item of another kind over the one at its place, not in beside it (recheck S1)', async () => {
+    tauri.answer = (cmd, args) => {
+      const a = args.args as Record<string, unknown>
+      if (cmd === 'vault_read') return a.site === 'CP' ? secret('x', { H: ['a', { x: 1 }, 'c'] }, 3) : secret('x', { H: ['a', 's', 'c'] }, 1)
+      if (cmd === 'vault_write') return { version: 2 }
+      return undefined
+    }
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(EN['json.copy_right']) })[0]!)
+    fireEvent.click(within(screen.getByTestId('vault-compare-pending')).getByRole('button', { name: EN['ops.compare.review_save'] }))
+    await waitFor(() => screen.getByTestId('vault-review'))
+    expect(screen.getByTestId('vault-diff-counts').textContent).toMatch(/1 changed.*0 added.*0 removed/)
+    fireEvent.click(screen.getByTestId('vault-save'))
+    await waitFor(() => expect(callsOf('vault_write')).toHaveLength(1))
+    expect(callsOf('vault_write')[0]).toMatchObject({ site: 'AP', cas: 1, data: { H: ['a', { x: 1 }, 'c'] } })
+  })
+
+  it('copies a changed value of an entry that stands at another place there into that entry, not past the end (recheck K2)', async () => {
+    const o = (host: string, port: number) => ({ host: `${host}.example.net`, port })
+    tauri.answer = (cmd, args) => {
+      const a = args.args as Record<string, unknown>
+      if (cmd === 'vault_read') return a.site === 'CP' ? secret('x', { H: [o('n', 1), o('a', 1), o('b', 2)] }, 3) : secret('x', { H: [o('a', 1), o('b', 1)] }, 1)
+      if (cmd === 'vault_write') return { version: 2 }
+      return undefined
+    }
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    // b's port, line H[2].port on the left, stands across from H[1].port on the right.
+    fireEvent.contextMenu(screen.getAllByTestId('diff-L').find((cell) => cell.dataset.path === 'H[2].port')!)
+    fireEvent.click(within(screen.getByTestId('json-row-menu')).getByRole('menuitem', { name: EN['json.copy_to_right'] }))
+    fireEvent.click(within(screen.getByTestId('vault-compare-pending')).getByRole('button', { name: EN['ops.compare.review_save'] }))
+    await waitFor(() => screen.getByTestId('vault-review'))
+    expect(screen.getByTestId('vault-diff-counts').textContent).toMatch(/1 changed.*0 added.*0 removed/)
+    fireEvent.click(screen.getByTestId('vault-save'))
+    await waitFor(() => expect(callsOf('vault_write')).toHaveLength(1))
+    expect(callsOf('vault_write')[0]).toMatchObject({ site: 'AP', cas: 1, data: { H: [o('a', 1), o('b', 2)] } })
   })
 
   it('refuses a copy that would drop keys on the other side (a block replaced by another shape)', async () => {
@@ -105,6 +200,14 @@ describe('VaultCompare', () => {
     await waitFor(() => screen.getByTestId('json-diff'))
     fireEvent.click(screen.getAllByRole('button', { name: new RegExp(EN['json.copy_right']) })[0]!)
     expect(screen.queryByTestId('vault-compare-pending')).toBeNull()
+  })
+
+  it('fills the height its page leaves (the page does not scroll under the compare\'s toolbar)', async () => {
+    render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    await waitFor(() => screen.getByTestId('json-diff'))
+    expect(screen.getByTestId('vault-compare')).toHaveClass('flex-1', 'min-h-0')
+    expect(screen.getByTestId('json-diff')).toHaveClass('flex-1', 'min-h-0')
+    expect(screen.getByTestId('compare-card')).toHaveClass('flex-1')
   })
 
   it('swaps the sides', async () => {
@@ -154,6 +257,8 @@ describe('VaultCompare', () => {
       return answerTwo(cmd, args)
     }
     const { rerender } = render(<VaultCompare places={PLACES} left={LEFT} right={RIGHT} onLocs={() => undefined} />)
+    // The sides are read once what can be done at their places is known: the first read is out by then.
+    await waitFor(() => expect(release).not.toBeNull())
     rerender(<VaultCompare places={PLACES} left={{ ...LEFT, path: 'admin/qat' }} right={RIGHT} onLocs={() => undefined} />)
     await waitFor(() => screen.getByTestId('json-diff'))
     release!()
@@ -173,5 +278,27 @@ describe('VaultCompare', () => {
     render(<VaultCompare places={PLACES} left={LEFT} right={{ site: '', env: '', mount: '', path: '' }} onLocs={locs} />)
     fireEvent.click(screen.getAllByTestId('recent-compare')[0]!)
     expect(locs).toHaveBeenCalledWith(LEFT, RIGHT)
+  })
+})
+
+describe('copyInto (copy all to one side)', () => {
+  it('copies all of a 3,000-key side into a new secret at once, fast (final review perf-compare-copy-all-cubic)', () => {
+    const items = Array.from({ length: 3000 }, (_, i) => ({ at: [`KEY_${i}`], value: { url: `https://k${i}.example.net`, n: i } }))
+    const start = performance.now()
+    const { next, refused } = copyInto({}, new Map(), items, new Set())
+    expect(performance.now() - start).toBeLessThan(1500)
+    expect(refused).toBe(0)
+    expect(next.size).toBe(3000)
+    // Over a side that has every key already: replaced, nothing refused.
+    const full = Object.fromEntries(items.map((one) => [one.at[0]!, { url: 'old', n: -1 }]))
+    const again = performance.now()
+    expect(copyInto(full, new Map(), items, new Set()).refused).toBe(0)
+    expect(performance.now() - again).toBeLessThan(1500)
+  })
+  it('still refuses only the item that would drop a key, and keeps the rest and what already waited', () => {
+    const waiting = new Map([['["C"]', { at: ['C'], value: 3 }]])
+    const { next, refused } = copyInto({ A: { k: 'v' } }, waiting, [{ at: ['A'], value: [1] }, { at: ['B'], value: 2 }], new Set())
+    expect(refused).toBe(1)
+    expect([...next.values()]).toEqual([{ at: ['C'], value: 3 }, { at: ['B'], value: 2 }])
   })
 })

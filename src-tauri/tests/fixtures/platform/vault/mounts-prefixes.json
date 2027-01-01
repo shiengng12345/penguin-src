@@ -1,0 +1,13 @@
+{
+  "mounts": [
+    {
+      "mount": "shared/",
+      "version": 2
+    }
+  ],
+  "ok": true,
+  "prefixes": [
+    "team-a/",
+    "team-b/"
+  ]
+}

@@ -1,5 +1,5 @@
-// Settings' address: `#settings/<section>`, for 站点与环境 `#settings/sites/<site>/<env>`, and for one cell of 连接与凭据
-// `#settings/connections/<vault|argocd>/<site>/<env>`.
+// Settings' address: `#settings/<section>`, for 站点与环境 `#settings/sites/<site>/<env>`, for one cell of 连接与凭据
+// `#settings/connections/<vault|argocd>/<site>/<env>`, and for the 平台 card's form (换令牌) `#settings/connections/platform`.
 
 export const SECTIONS = [
   'sites', 'appearance', 'connections', 'requests', 'ai', 'ai-permissions', 'ai-audit', 'sase', 'lark-login', 'data', 'shortcuts',
@@ -14,6 +14,8 @@ export interface SettingsRoute {
   env: string | null
   /** 连接与凭据: the system whose cell for `site` · `env` opens. */
   system?: CellSystem
+  /** 连接与凭据: the 平台 card's form opens (with the new token's field when a token is saved: 换令牌). */
+  platform?: true
 }
 
 export type CellSystem = 'vault' | 'argocd'
@@ -38,10 +40,12 @@ export function parseSettingsRoute(hash: string): SettingsRoute {
     const env = decode(parts[4])
     if (site !== null && env !== null) return { section, site, env, system: parts[2] as CellSystem }
   }
+  if (section === 'connections' && parts[2] === 'platform' && parts.length === 3) return { section, site: null, env: null, platform: true }
   return { section, site: null, env: null }
 }
 
 export function settingsRouteHash(route: Partial<SettingsRoute> & { section: SettingsSection }): string {
+  if (route.section === 'connections' && route.platform) return '#settings/connections/platform'
   if (route.section === 'connections' && route.system && route.site && route.env) {
     return `#settings/connections/${route.system}/${encodeURIComponent(route.site)}/${encodeURIComponent(route.env)}`
   }

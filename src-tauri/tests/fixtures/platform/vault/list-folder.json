@@ -1,0 +1,12 @@
+{
+  "dirs": [
+    "app-config/"
+  ],
+  "is_secret": false,
+  "keys": [
+    "app-config",
+    "app-config-new",
+    "old-deleted"
+  ],
+  "ok": true
+}

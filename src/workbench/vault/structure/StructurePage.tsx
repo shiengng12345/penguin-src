@@ -7,10 +7,10 @@ import { createPortal } from 'react-dom'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { Ban, Copy, Download, Folder, ListChecks, Search, Upload, X } from 'lucide-react'
 
-import { EmptyScene, notify, PRIMARY_BUTTON, Segmented, TEXT_BUTTON } from '../../components/page'
+import { EmptyScene, notify, PRIMARY_BUTTON, Segmented, TEXT_BUTTON, usePinned } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { copyTextToClipboard } from '../../lib/clipboard'
-import { languageTag } from '../../lib/i18n'
+import { languageTag, tn } from '../../lib/i18n'
 import { motionWanted, useEntrance } from '../motion'
 import { o, useOpsLanguage, type OpsKey } from '../ops.strings'
 import { STRUCTURE_LOOKS, STRUCTURE_SETTINGS_EVENT, structureSettings, writeStructureLocal, type StructureLook, type StructureMark } from '../opsLocal'
@@ -111,6 +111,7 @@ export function StructurePage(): ReactElement {
   const counts = useMemo(() => Object.fromEntries(others.map((one) => [one, report ? siteView(report, one, marks).total : 0])), [others, report, marks])
   const hero = useCountUp(full?.total ?? 0)
   const look = settings.layout
+  const band = usePinned<HTMLElement>(filter, look)
   const swap = useEntrance(`${look}|${site ?? ''}`)
   const pill = useEntrance(bump)
   const chosen = report?.baseChosen === true
@@ -228,7 +229,7 @@ export function StructurePage(): ReactElement {
             </div>
             {chosen && (
               <div className="st-primary-actions">
-                <button type="button" className={TEXT_BUTTON} data-testid="structure-copy-sre" onClick={() => copy(sreText(full), o('structure.copied_sre', { site, n: full.total }))}><Copy aria-hidden="true" />{o('structure.copy_sre')}</button>
+                <button type="button" className={TEXT_BUTTON} data-testid="structure-copy-sre" onClick={() => copy(sreText(full), tn('ops.structure.copied_sre', full.total, { site }))}><Copy aria-hidden="true" />{o('structure.copy_sre')}</button>
                 <div className="st-menu-anchor">
                   <button type="button" className={PRIMARY_BUTTON} aria-haspopup="menu" aria-expanded={menu} data-testid="structure-export" onClick={() => setMenu(!menu)}><Download aria-hidden="true" />{o('structure.export')}</button>
                   {menu && (
@@ -254,7 +255,7 @@ export function StructurePage(): ReactElement {
             <div className="st-hero">
               <div className="st-hero-wrap"><span className="st-hero-number" data-testid="structure-total">{hero}</span><span className="st-hero-unit">{o('structure.hero_unit')}</span></div>
               <div className="st-facts">
-                <span>{o('structure.fact_services', { n: full.services.length })}</span>
+                <span>{tn('ops.structure.fact_services', full.services.length)}</span>
                 {full.whole > 0 && <><span className="st-divider" /><span className="st-fact-whole"><span className="st-dot" />{o('structure.fact_whole', { n: full.whole })}</span></>}
                 <span className="st-divider" /><span>{o('structure.fact_base')} <span className="st-mono st-strong">{report.base}</span></span>
               </div>
@@ -270,7 +271,7 @@ export function StructurePage(): ReactElement {
           )}
         </section>
         {chosen && <>
-          <section className="st-toolband">
+          <section ref={band} className="st-toolband">
             <div className="st-search">
               <label className="st-search-label" htmlFor="structure-filter"><Search aria-hidden="true" />{o('structure.filter')}</label>
               <div className="st-search-box">
@@ -331,7 +332,7 @@ export function StructurePage(): ReactElement {
             </span>
             <span className="st-findings-summary">
               <span>{o('structure.findings_extra')} <strong>{found.extraTotal}</strong></span>
-              <span>{o('structure.findings_near')} <strong>{o('structure.findings_groups', { n: found.near.length })}</strong></span>
+              <span>{o('structure.findings_near')} <strong>{tn('ops.structure.findings_groups', found.near.length)}</strong></span>
             </span>
           </button>
           <div className="st-findings-collapse">

@@ -27,6 +27,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { setLanguage } from "@/workbench/lib/i18n";
 import { useAppStore } from "@/lib/store";
+import { expectPinnedIn, pinLook } from "@/test/pinned";
 import { followRestStore, hydrateRestStore, resetRestStoreForTests } from "./rest-store";
 import { RestPage } from "./RestPage";
 import { openLink, resetOpenTargets } from "@/workbench/openLink";
@@ -244,9 +245,13 @@ describe("the redesigned REST page (2026-11-29)", () => {
   });
 
   it("⌘K finds by name and URL, says how many, a method narrows it; a pasted URL opens unsaved until 保存", async () => {
+    pinLook();
     render(<RestPage onClose={() => undefined} />);
     fireEvent.keyDown(document, { key: "k", metaKey: true });
     const input = await screen.findByTestId("rest-find-input");
+    // The box and the method chips stay at the top of the popup's body while the list scrolls (owner 2026-12-06).
+    const bar = screen.getByTestId("rest-find-bar");
+    expectPinnedIn(bar, bar.parentElement);
     fireEvent.change(input, { target: { value: "orders" } });
     expect(screen.getByTestId("rest-find-count").textContent).toBe("找到 2 个 · 共 5 个");
     fireEvent.click(within(screen.getByTestId("rest-find")).getByRole("radio", { name: "GET" }));

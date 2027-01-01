@@ -17,6 +17,17 @@ export function tinted(text: string, colour: boolean): ReactNode {
     : part))
 }
 
+/** 查不到 (info, blue) or 范围不完整 (warn, amber): one line over the list saying what the list below is. */
+export function SlsNote(props: { tone: 'info' | 'warn'; title: string; children: ReactNode; action?: ReactNode; testId: string }): ReactElement {
+  return (
+    <div role="status" data-testid={props.testId} className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--pg-ly-line-soft)] px-3 py-2 text-[12.5px] leading-[18px]', props.tone === 'warn' ? 'bg-[var(--pg-ly-warn-soft)]' : 'bg-[var(--pg-ly-info-soft)]')}>
+      <b className={props.tone === 'warn' ? 'text-[var(--pg-ly-warn-ink)]' : 'text-[var(--pg-ly-info)]'}>{props.title}</b>
+      <span className="min-w-0 flex-1 text-foreground">{props.children}</span>
+      {props.action}
+    </div>
+  )
+}
+
 /** A narrow window: no side list (it is `max-md:hidden`). */
 export const narrow = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches
 export const CHOICE = 'flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[13px] outline-none hover:bg-[var(--pg-ly-well)] focus-visible:bg-[var(--pg-ly-well)] focus-visible:ring-2 focus-visible:ring-ring/40'
@@ -58,6 +69,14 @@ export function arrows(event: KeyboardEvent<HTMLElement>): void {
   items[next]!.focus()
 }
 
+/** In a modal dialog that is not around `box`: one opened from inside a panel (a refusal's 切换角色) and drawn elsewhere
+ *  on the page. A press or Escape there is the dialog's own, and must not close the panel under it (which would take
+ *  the dialog away with it). */
+const inDialogOver = (box: HTMLElement | null, target: EventTarget | null): boolean => {
+  const dialog = target instanceof Element ? target.closest('[aria-modal="true"]') : null
+  return dialog !== null && !dialog.contains(box)
+}
+
 /** A button that opens a panel under it; outside click or Escape closes it (focus back on the button). */
 export function Pop(props: { trigger: ReactNode; label: string; title?: string; className: string; open: boolean; onOpenChange(open: boolean): void; children: ReactNode; testId: string; align?: 'left' | 'right'; panelClassName?: string }): ReactElement {
   const box = useRef<HTMLDivElement>(null)
@@ -85,12 +104,12 @@ export function Pop(props: { trigger: ReactNode; label: string; title?: string; 
   }, [open, shown, props.align])
   useEffect(() => {
     if (!open) return
-    const away = (event: MouseEvent): void => { if (!box.current?.contains(event.target as Node)) onOpenChange(false) }
+    const away = (event: MouseEvent): void => { if (!box.current?.contains(event.target as Node) && !inDialogOver(box.current, event.target)) onOpenChange(false) }
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
   }, [open, onOpenChange])
   const escape = (event: KeyboardEvent): void => {
-    if (event.key !== 'Escape' || !open) return
+    if (event.key !== 'Escape' || !open || inDialogOver(box.current, event.target)) return
     event.stopPropagation()
     onOpenChange(false)
     box.current?.querySelector<HTMLElement>('[aria-expanded]')?.focus()

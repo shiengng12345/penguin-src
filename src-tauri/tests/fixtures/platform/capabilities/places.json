@@ -1,0 +1,3062 @@
+{
+  "both": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": false,
+    "token": "valid",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "direct": {
+    "argocd": {
+      "route": "direct",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": false,
+    "token": "valid",
+    "vault": {
+      "route": "direct",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "direct"
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "expired": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": true,
+    "token": "expired",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "expiredOnly": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": true,
+    "token": "expired",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_EXPIRED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform token has expired: tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform token has expired, so everything through the platform has stopped: press Replace token in Settings › Connections and credentials › Platform",
+            "message_zh": "平台令牌已经过期，经过平台的操作都停了：请到 设置 › 连接与凭据 › 平台 点「换令牌」",
+            "retryable": false
+          }
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "platformOnly": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": false,
+    "token": "valid",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "rejected": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": true,
+    "token": "rejected",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "direct"
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "direct"
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "rejectedOnly": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": true,
+    "token": "rejected",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_TOKEN_REJECTED",
+            "details": {
+              "candidates": [],
+              "fix": "The platform refused the platform token (revoked, unused for 14 days, or mistyped): tell the user to replace it in Penguin: Settings › Connections and credentials › Platform › Replace token (换令牌). Do not retry: nothing goes through the platform until then."
+            },
+            "message_en": "The platform does not accept this platform token. It may have been revoked, stopped after 14 days unused, or been mistyped. Replace it in Settings › Connections and credentials › Platform",
+            "message_zh": "平台不认这个平台令牌：可能被撤销了、14 天没用自动停了，或者填错了。请到 设置 › 连接与凭据 › 平台 换令牌",
+            "retryable": false
+          }
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": false
+    }
+  },
+  "viewOnly": {
+    "argocd": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "argocd_list_apps",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_app",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_pod",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_workload",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "argocd_history",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_manifest",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_manifest",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "kinds",
+          "op": "argocd_events",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Pod",
+            "Deployment",
+            "ReplicaSet",
+            "Rollout",
+            "RestateDeployment",
+            "StatefulSet",
+            "Job",
+            "CronJob"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_events",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_logs",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "kinds",
+          "op": "argocd_restart",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_NOT_ALLOWED",
+            "message_en": "The platform does not allow this token to do this in this platform environment, and no direct connection is added here",
+            "message_zh": "平台不允许这个令牌在这个平台环境做这件事，而这里未添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "kinds": [
+            "Deployment"
+          ],
+          "of": "otherKinds",
+          "op": "argocd_restart",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_diff",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_links",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_sync_resource",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_rollback",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "argocd_restart_pod",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": true
+    },
+    "env": "qat",
+    "reason": {
+      "max": 500,
+      "min": 5
+    },
+    "restartKinds": {
+      "direct": [
+        "Deployment",
+        "StatefulSet",
+        "DaemonSet",
+        "Rollout"
+      ],
+      "platform": [
+        "Deployment"
+      ]
+    },
+    "site": "alpha",
+    "stopped": false,
+    "token": "valid",
+    "vault": {
+      "route": "platform",
+      "rows": [
+        {
+          "of": "any",
+          "op": "vault_mounts",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_list",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_read_values",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_versions",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "any",
+          "op": "vault_compare_keys",
+          "platform": true,
+          "via": "platform"
+        },
+        {
+          "of": "new",
+          "op": "vault_write",
+          "platform": true,
+          "via": "none",
+          "why": {
+            "code": "PLATFORM_NOT_ALLOWED",
+            "message_en": "The platform does not allow this token to do this in this platform environment, and no direct connection is added here",
+            "message_zh": "平台不允许这个令牌在这个平台环境做这件事，而这里未添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "existing",
+          "op": "vault_write",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_patch",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_delete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_undelete",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        },
+        {
+          "of": "any",
+          "op": "vault_destroy",
+          "platform": false,
+          "via": "none",
+          "why": {
+            "code": "NO_DIRECT",
+            "message_en": "The platform does not do this, and no direct connection is added here: to do it, add this place's direct connection in Settings › Connections and credentials",
+            "message_zh": "平台不做这件事，而这里未添加直连：要做它，请到 设置 › 连接与凭据 给这个地方添加直连",
+            "retryable": false
+          }
+        }
+      ],
+      "viewOnly": true
+    }
+  }
+}

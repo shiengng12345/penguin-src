@@ -1979,6 +1979,922 @@
           "c2"
         ]
       }
+    },
+    {
+      "name": "variables: a data source regex only picks whole names (a capturing and a named group, saved by name)",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "templating": {
+            "list": [
+              {
+                "name": "ds1",
+                "type": "datasource",
+                "query": "prometheus",
+                "regex": "/^(arms)-prom-/",
+                "current": {
+                  "value": "arms-prom-uat"
+                }
+              },
+              {
+                "name": "ds2",
+                "type": "datasource",
+                "query": "prometheus",
+                "regex": "/(?<text>kube)-state/",
+                "current": {
+                  "value": "kube-state-uat"
+                }
+              }
+            ]
+          }
+        },
+        {},
+        [
+          {
+            "uid": "u-prod",
+            "name": "arms-prom-prod",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "u-uat",
+            "name": "arms-prom-uat",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-kube",
+            "name": "kube-state-uat",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-logs",
+            "name": "arms-prom-logs",
+            "type": "loki",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {},
+        []
+      ],
+      "expected": {
+        "values": {
+          "ds1": {
+            "values": [
+              "u-uat"
+            ],
+            "options": [
+              {
+                "text": "arms-prom-prod",
+                "value": "u-prod"
+              },
+              {
+                "text": "arms-prom-uat",
+                "value": "u-uat"
+              }
+            ],
+            "allValue": null
+          },
+          "ds2": {
+            "values": [
+              "u-kube"
+            ],
+            "options": [
+              {
+                "text": "kube-state-uat",
+                "value": "u-kube"
+              }
+            ],
+            "allValue": null
+          }
+        },
+        "readOnly": []
+      }
+    },
+    {
+      "name": "variables: Kubernetes Pod board (made-up names), the saved data source",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "title": "Kubernetes Pod",
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-east-(prod|test)/",
+                "includeAll": false,
+                "current": {
+                  "text": "gateway-east-prod",
+                  "value": "u-prod"
+                }
+              },
+              {
+                "name": "account",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "qryType": 3,
+                  "query": "query_result(count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\")))"
+                },
+                "regex": "/account=\"(Alpha-PROD|Alpha-QAT|Beta-PROD|Beta-QAT)\"/",
+                "current": {
+                  "text": "Alpha-PROD",
+                  "value": "Alpha-PROD"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "qryType": 3,
+                  "query": "query_result(count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_$account\"}))"
+                },
+                "regex": "/unique_cluster_name=\"([^\"]+)\"/",
+                "current": {
+                  "text": "east-prod-1",
+                  "value": "east-prod-1"
+                }
+              },
+              {
+                "name": "kubeDatasource",
+                "type": "datasource",
+                "query": "aliyun-kubernetes-datasource",
+                "regex": "/^k8s-c0ffee/",
+                "hide": 2,
+                "includeAll": false,
+                "current": {
+                  "text": "",
+                  "value": ""
+                }
+              },
+              {
+                "name": "namespace",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": false,
+                "current": {
+                  "text": "ns-a",
+                  "value": "ns-a"
+                },
+                "query": {
+                  "qryType": 1,
+                  "query": "label_values(kube_pod_created{unique_cluster_account=~\"Resource_$account\", unique_cluster_name=~\"$cluster\"},namespace)"
+                }
+              },
+              {
+                "name": "node",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": true,
+                "multi": true,
+                "allValue": ".*",
+                "current": {
+                  "text": "All",
+                  "value": "$__all"
+                },
+                "query": {
+                  "qryType": 1,
+                  "query": "label_values(kube_pod_info{namespace=\"$namespace\", unique_cluster_account=~\"Resource_$account\", unique_cluster_name=~\"$cluster\"},node)"
+                }
+              },
+              {
+                "name": "pod",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": true,
+                "multi": true,
+                "allValue": ".*",
+                "current": {
+                  "text": [
+                    "All"
+                  ],
+                  "value": [
+                    "$__all"
+                  ]
+                },
+                "query": {
+                  "query": "label_values(kube_pod_info{namespace=\"$namespace\",node=~\"${node}.*\"}, pod)"
+                }
+              }
+            ]
+          }
+        },
+        {},
+        [
+          {
+            "uid": "u-prod",
+            "name": "gateway-east-prod",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "u-test",
+            "name": "gateway-east-test",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-west",
+            "name": "gateway-west-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-k8s-metrics",
+            "name": "k8s-c0ffee-metrics",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-logs",
+            "name": "gateway-east-prod-logs",
+            "type": "loki",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {
+          "u-prod|namespace|kube_pod_created{unique_cluster_account=~\"Resource_Alpha-PROD\", unique_cluster_name=~\"east-prod-1\"}": [
+            "ns-a",
+            "ns-b"
+          ],
+          "u-prod|node|kube_pod_info{namespace=\"ns-a\", unique_cluster_account=~\"Resource_Alpha-PROD\", unique_cluster_name=~\"east-prod-1\"}": [
+            "node-1",
+            "node-2"
+          ],
+          "u-prod|pod|kube_pod_info{namespace=\"ns-a\",node=~\".*.*\"}": [
+            "pod-1",
+            "pod-2"
+          ],
+          "u-test|namespace|kube_pod_created{unique_cluster_account=~\"Resource_Beta-QAT\", unique_cluster_name=~\"east-qat-1\"}": [
+            "ns-q"
+          ],
+          "u-test|node|kube_pod_info{namespace=\"ns-q\", unique_cluster_account=~\"Resource_Beta-QAT\", unique_cluster_name=~\"east-qat-1\"}": [
+            "node-q1"
+          ],
+          "u-test|pod|kube_pod_info{namespace=\"ns-q\",node=~\".*.*\"}": [
+            "pod-q1"
+          ]
+        },
+        [],
+        {
+          "u-prod|count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\"))": [
+            "{account=\"Beta-PROD\"} 1 1700010800000",
+            "{account=\"Alpha-PROD\"} 3 1700010800000",
+            "{account=\"Beta-QAT\"} 2 1700010800000",
+            "{account=\"Gamma-PROD\"} 1 1700010800000"
+          ],
+          "u-prod|count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_Alpha-PROD\"})": [
+            "{unique_cluster_name=\"east-prod-1\"} 5 1700010800000",
+            "{unique_cluster_name=\"east-prod-2\"} 4 1700010800000"
+          ],
+          "u-test|count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\"))": [
+            "{account=\"Beta-QAT\"} 2 1700010800000",
+            "{account=\"Alpha-QAT\"} 1 1700010800000"
+          ],
+          "u-test|count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_Beta-QAT\"})": [
+            "{unique_cluster_name=\"east-qat-1\"} 2 1700010800000"
+          ]
+        }
+      ],
+      "expected": {
+        "values": {
+          "datasource": {
+            "values": [
+              "u-prod"
+            ],
+            "options": [
+              {
+                "text": "gateway-east-prod",
+                "value": "u-prod"
+              },
+              {
+                "text": "gateway-east-test",
+                "value": "u-test"
+              }
+            ],
+            "allValue": null
+          },
+          "account": {
+            "values": [
+              "Alpha-PROD"
+            ],
+            "options": [
+              {
+                "text": "Beta-PROD",
+                "value": "Beta-PROD"
+              },
+              {
+                "text": "Alpha-PROD",
+                "value": "Alpha-PROD"
+              },
+              {
+                "text": "Beta-QAT",
+                "value": "Beta-QAT"
+              }
+            ],
+            "allValue": null
+          },
+          "cluster": {
+            "values": [
+              "east-prod-1"
+            ],
+            "options": [
+              {
+                "text": "east-prod-1",
+                "value": "east-prod-1"
+              },
+              {
+                "text": "east-prod-2",
+                "value": "east-prod-2"
+              }
+            ],
+            "allValue": null
+          },
+          "kubeDatasource": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "namespace": {
+            "values": [
+              "ns-a"
+            ],
+            "options": [
+              {
+                "text": "ns-a",
+                "value": "ns-a"
+              },
+              {
+                "text": "ns-b",
+                "value": "ns-b"
+              }
+            ],
+            "allValue": null
+          },
+          "node": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "node-1",
+                "value": "node-1"
+              },
+              {
+                "text": "node-2",
+                "value": "node-2"
+              }
+            ],
+            "allValue": ".*"
+          },
+          "pod": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "pod-1",
+                "value": "pod-1"
+              },
+              {
+                "text": "pod-2",
+                "value": "pod-2"
+              }
+            ],
+            "allValue": ".*"
+          }
+        },
+        "readOnly": []
+      }
+    },
+    {
+      "name": "variables: Kubernetes Pod board (made-up names), the test data source chosen",
+      "fn": "resolveVariables",
+      "args": [
+        {
+          "title": "Kubernetes Pod",
+          "templating": {
+            "list": [
+              {
+                "name": "datasource",
+                "type": "datasource",
+                "query": "prometheus",
+                "regex": "/^gateway-east-(prod|test)/",
+                "includeAll": false,
+                "current": {
+                  "text": "gateway-east-prod",
+                  "value": "u-prod"
+                }
+              },
+              {
+                "name": "account",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "qryType": 3,
+                  "query": "query_result(count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\")))"
+                },
+                "regex": "/account=\"(Alpha-PROD|Alpha-QAT|Beta-PROD|Beta-QAT)\"/",
+                "current": {
+                  "text": "Alpha-PROD",
+                  "value": "Alpha-PROD"
+                }
+              },
+              {
+                "name": "cluster",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "query": {
+                  "qryType": 3,
+                  "query": "query_result(count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_$account\"}))"
+                },
+                "regex": "/unique_cluster_name=\"([^\"]+)\"/",
+                "current": {
+                  "text": "east-prod-1",
+                  "value": "east-prod-1"
+                }
+              },
+              {
+                "name": "kubeDatasource",
+                "type": "datasource",
+                "query": "aliyun-kubernetes-datasource",
+                "regex": "/^k8s-c0ffee/",
+                "hide": 2,
+                "includeAll": false,
+                "current": {
+                  "text": "",
+                  "value": ""
+                }
+              },
+              {
+                "name": "namespace",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": false,
+                "current": {
+                  "text": "ns-a",
+                  "value": "ns-a"
+                },
+                "query": {
+                  "qryType": 1,
+                  "query": "label_values(kube_pod_created{unique_cluster_account=~\"Resource_$account\", unique_cluster_name=~\"$cluster\"},namespace)"
+                }
+              },
+              {
+                "name": "node",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": true,
+                "multi": true,
+                "allValue": ".*",
+                "current": {
+                  "text": "All",
+                  "value": "$__all"
+                },
+                "query": {
+                  "qryType": 1,
+                  "query": "label_values(kube_pod_info{namespace=\"$namespace\", unique_cluster_account=~\"Resource_$account\", unique_cluster_name=~\"$cluster\"},node)"
+                }
+              },
+              {
+                "name": "pod",
+                "type": "query",
+                "datasource": {
+                  "type": "prometheus",
+                  "uid": "${datasource}"
+                },
+                "regex": "",
+                "includeAll": true,
+                "multi": true,
+                "allValue": ".*",
+                "current": {
+                  "text": [
+                    "All"
+                  ],
+                  "value": [
+                    "$__all"
+                  ]
+                },
+                "query": {
+                  "query": "label_values(kube_pod_info{namespace=\"$namespace\",node=~\"${node}.*\"}, pod)"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "datasource": [
+            "u-test"
+          ]
+        },
+        [
+          {
+            "uid": "u-prod",
+            "name": "gateway-east-prod",
+            "type": "prometheus",
+            "isDefault": true
+          },
+          {
+            "uid": "u-test",
+            "name": "gateway-east-test",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-west",
+            "name": "gateway-west-prod",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-k8s-metrics",
+            "name": "k8s-c0ffee-metrics",
+            "type": "prometheus",
+            "isDefault": false
+          },
+          {
+            "uid": "u-logs",
+            "name": "gateway-east-prod-logs",
+            "type": "loki",
+            "isDefault": false
+          }
+        ],
+        {
+          "from": 1700000000000,
+          "to": 1700010800000
+        },
+        {
+          "u-prod|namespace|kube_pod_created{unique_cluster_account=~\"Resource_Alpha-PROD\", unique_cluster_name=~\"east-prod-1\"}": [
+            "ns-a",
+            "ns-b"
+          ],
+          "u-prod|node|kube_pod_info{namespace=\"ns-a\", unique_cluster_account=~\"Resource_Alpha-PROD\", unique_cluster_name=~\"east-prod-1\"}": [
+            "node-1",
+            "node-2"
+          ],
+          "u-prod|pod|kube_pod_info{namespace=\"ns-a\",node=~\".*.*\"}": [
+            "pod-1",
+            "pod-2"
+          ],
+          "u-test|namespace|kube_pod_created{unique_cluster_account=~\"Resource_Beta-QAT\", unique_cluster_name=~\"east-qat-1\"}": [
+            "ns-q"
+          ],
+          "u-test|node|kube_pod_info{namespace=\"ns-q\", unique_cluster_account=~\"Resource_Beta-QAT\", unique_cluster_name=~\"east-qat-1\"}": [
+            "node-q1"
+          ],
+          "u-test|pod|kube_pod_info{namespace=\"ns-q\",node=~\".*.*\"}": [
+            "pod-q1"
+          ]
+        },
+        [],
+        {
+          "u-prod|count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\"))": [
+            "{account=\"Beta-PROD\"} 1 1700010800000",
+            "{account=\"Alpha-PROD\"} 3 1700010800000",
+            "{account=\"Beta-QAT\"} 2 1700010800000",
+            "{account=\"Gamma-PROD\"} 1 1700010800000"
+          ],
+          "u-prod|count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_Alpha-PROD\"})": [
+            "{unique_cluster_name=\"east-prod-1\"} 5 1700010800000",
+            "{unique_cluster_name=\"east-prod-2\"} 4 1700010800000"
+          ],
+          "u-test|count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\"))": [
+            "{account=\"Beta-QAT\"} 2 1700010800000",
+            "{account=\"Alpha-QAT\"} 1 1700010800000"
+          ],
+          "u-test|count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~\"Resource_Beta-QAT\"})": [
+            "{unique_cluster_name=\"east-qat-1\"} 2 1700010800000"
+          ]
+        }
+      ],
+      "expected": {
+        "values": {
+          "datasource": {
+            "values": [
+              "u-test"
+            ],
+            "options": [
+              {
+                "text": "gateway-east-prod",
+                "value": "u-prod"
+              },
+              {
+                "text": "gateway-east-test",
+                "value": "u-test"
+              }
+            ],
+            "allValue": null
+          },
+          "account": {
+            "values": [
+              "Beta-QAT"
+            ],
+            "options": [
+              {
+                "text": "Beta-QAT",
+                "value": "Beta-QAT"
+              },
+              {
+                "text": "Alpha-QAT",
+                "value": "Alpha-QAT"
+              }
+            ],
+            "allValue": null
+          },
+          "cluster": {
+            "values": [
+              "east-qat-1"
+            ],
+            "options": [
+              {
+                "text": "east-qat-1",
+                "value": "east-qat-1"
+              }
+            ],
+            "allValue": null
+          },
+          "kubeDatasource": {
+            "values": [],
+            "options": [],
+            "allValue": null
+          },
+          "namespace": {
+            "values": [
+              "ns-q"
+            ],
+            "options": [
+              {
+                "text": "ns-q",
+                "value": "ns-q"
+              }
+            ],
+            "allValue": null
+          },
+          "node": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "node-q1",
+                "value": "node-q1"
+              }
+            ],
+            "allValue": ".*"
+          },
+          "pod": {
+            "values": [
+              "$__all"
+            ],
+            "options": [
+              {
+                "text": "pod-q1",
+                "value": "pod-q1"
+              }
+            ],
+            "allValue": ".*"
+          }
+        },
+        "readOnly": []
+      }
+    },
+    {
+      "name": "query_result: each number series of results.A as text, the metric name in front, labels sorted",
+      "fn": "queryResultTexts",
+      "args": [
+        {
+          "results": {
+            "A": {
+              "status": 200,
+              "state": "ok",
+              "frames": [
+                {
+                  "schema": {
+                    "fields": [
+                      {
+                        "name": "Time",
+                        "type": "time",
+                        "typeInfo": {
+                          "frame": "time.Time"
+                        }
+                      },
+                      {
+                        "name": "Value",
+                        "type": "number",
+                        "labels": {
+                          "zone": "a",
+                          "__name__": "cpu_seconds_total",
+                          "account": "Beta-PROD"
+                        }
+                      }
+                    ]
+                  },
+                  "data": {
+                    "values": [
+                      [
+                        1700010800000
+                      ],
+                      [
+                        3
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "schema": {
+                    "fields": [
+                      {
+                        "name": "Time",
+                        "type": "time",
+                        "typeInfo": {
+                          "frame": "time.Time"
+                        }
+                      },
+                      {
+                        "name": "Value",
+                        "type": "number",
+                        "labels": {
+                          "account": "Alpha-PROD"
+                        }
+                      }
+                    ]
+                  },
+                  "data": {
+                    "values": [
+                      [
+                        1700010800000
+                      ],
+                      [
+                        1.5
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "schema": {
+                    "fields": [
+                      {
+                        "name": "Value",
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "data": {
+                    "values": [
+                      [
+                        7
+                      ]
+                    ]
+                  }
+                },
+                {
+                  "schema": {
+                    "fields": [
+                      {
+                        "name": "Time",
+                        "type": "time",
+                        "typeInfo": {
+                          "frame": "time.Time"
+                        }
+                      },
+                      {
+                        "name": "Value",
+                        "type": "number",
+                        "labels": {
+                          "b": "2",
+                          "a": "1"
+                        }
+                      },
+                      {
+                        "name": "Other",
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "data": {
+                    "values": [
+                      [
+                        1700010800000
+                      ],
+                      [
+                        null
+                      ],
+                      [
+                        "x"
+                      ]
+                    ]
+                  }
+                }
+              ]
+            },
+            "B": {
+              "frames": [
+                {
+                  "schema": {
+                    "fields": [
+                      {
+                        "name": "Time",
+                        "type": "time",
+                        "typeInfo": {
+                          "frame": "time.Time"
+                        }
+                      },
+                      {
+                        "name": "Value",
+                        "type": "number",
+                        "labels": {
+                          "account": "not-A"
+                        }
+                      }
+                    ]
+                  },
+                  "data": {
+                    "values": [
+                      [
+                        1700010800000
+                      ],
+                      [
+                        1
+                      ]
+                    ]
+                  }
+                }
+              ]
+            }
+          },
+          "window": {
+            "from": "2023-11-15T01:13:20Z",
+            "to": "2023-11-15T01:13:20Z"
+          }
+        }
+      ],
+      "expected": [
+        "cpu_seconds_total{account=\"Beta-PROD\", zone=\"a\"} 3 1700010800000",
+        "{account=\"Alpha-PROD\"} 1.5 1700010800000",
+        "{} 7 0",
+        "{a=\"1\", b=\"2\"} 0 1700010800000"
+      ]
+    },
+    {
+      "name": "query_result: a failed query lists nothing",
+      "fn": "queryResultTexts",
+      "args": [
+        {
+          "results": {
+            "A": {
+              "status": 400,
+              "state": "failed",
+              "errorKind": "query",
+              "error": "parse error"
+            }
+          }
+        }
+      ],
+      "expected": []
     }
   ]
 }

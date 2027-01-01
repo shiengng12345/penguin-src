@@ -1,0 +1,9 @@
+{
+  "data": {
+    "API_KEY": "dummy-value-0",
+    "SERVICE_URL": "https://service.example.net"
+  },
+  "masked": false,
+  "ok": true,
+  "version": 1
+}

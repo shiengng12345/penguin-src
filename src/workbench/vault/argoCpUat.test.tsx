@@ -30,20 +30,22 @@ beforeEach(() => {
 })
 
 describe('Argo CD after the CP UAT read-only test', () => {
-  it('an app with missing resources and no pods offers its missing resources first, never the logs', async () => {
+  it('an app whose resources were never created says so on its map and opens the resources; no sentence, no logs offer', async () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
-    const verdict = await screen.findByTestId('argo-verdict')
-    const first = within(verdict).getByTestId('argo-next-step')
-    expect(first.textContent).toBe('See the 69 missing resources')
-    expect(within(verdict).queryByText('See the logs')).toBeNull()
-    fireEvent.click(first)
-    // The diff lists what Git wants and does not run.
-    expect(await screen.findByTestId('argo-diff')).toBeTruthy()
+    const empty = await screen.findByTestId('argo-map-empty')
+    expect(empty.textContent).toContain('69')
+    expect(screen.queryByTestId('argo-verdict')).toBeNull()
+    expect(screen.queryByTestId('argo-next-step')).toBeNull()
+    expect(screen.queryByText('See the logs')).toBeNull()
+    // The Diff tab counts what Git wants and does not run.
+    expect(screen.getByTestId('argo-diff-count').textContent).toBe('69')
+    fireEvent.click(within(empty).getByTestId('argo-map-see-missing'))
+    expect(within(await screen.findByTestId('argo-resources')).getAllByTestId('argo-resource-missing')).toHaveLength(69)
   })
 
   it('a diff whose two sides are the same says it cannot explain the OutOfSync, with the compare settings and the raw states', async () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
-    fireEvent.click(within(await screen.findByTestId('argo-verdict')).getByTestId('argo-next-step'))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Diff' }))
     const note = await screen.findByTestId('argo-diff-unexplained')
     expect(note.textContent).toContain('What Argo CD returned does not explain why this is out of sync')
     expect(note.textContent).toContain('ServerSideDiff=true')

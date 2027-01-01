@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "text": "container does-not-exist is not valid for pod shop-api-6d5f7c9b8d-x2k4q",
+      "time": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "lines": [
+    "container does-not-exist is not valid for pod shop-api-6d5f7c9b8d-x2k4q"
+  ],
+  "ok": true,
+  "previous": false
+}

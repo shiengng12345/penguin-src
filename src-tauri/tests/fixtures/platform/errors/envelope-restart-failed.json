@@ -1,0 +1,16 @@
+{
+  "audit_id": "00000000000000000000000000000302",
+  "ok": false,
+  "results": [
+    {
+      "app": "demo-app",
+      "error": "failed",
+      "kind": "Deployment",
+      "name": "does-not-exist",
+      "namespace": "demo-app",
+      "ok": false,
+      "reason": "not_in_app"
+    }
+  ],
+  "status": "failed"
+}

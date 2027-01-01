@@ -51,6 +51,15 @@ fn a_new_terms_version_asks_again() {
     assert!(current(&users, "ou_a").is_some());
 }
 
+/// The acceptance text changed on 2026-12-23 (Vault values may reach the AI when the owner allows it).
+#[test]
+fn the_2026_12_acceptance_is_asked_again() {
+    let mut users = Users::new();
+    accept_into(&mut users, "ou_a", None, 1);
+    users.get_mut("ou_a").unwrap().terms_version = "2026-12".into();
+    assert!(current(&users, "ou_a").is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn the_file_is_private_and_a_shared_one_is_ignored() {

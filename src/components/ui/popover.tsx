@@ -28,7 +28,7 @@ function PopoverContent({
   return (
     <div
       className={cn(
-        "absolute z-50 mt-1 min-w-[8rem] rounded-lg border border-border bg-popover p-1 shadow-xl animate-in fade-in-0 zoom-in-95",
+        "absolute z-50 mt-1 pg-pop-in min-w-[8rem] rounded-card border border-border bg-popover p-1 shadow-[var(--pg-shadow-popup)]",
         align === "center" && "left-1/2 -translate-x-1/2",
         align === "end" && "right-0",
         className

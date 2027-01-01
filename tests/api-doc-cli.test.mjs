@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { runCli } from "../packages/knowledge-cli/dist/index.js";
-import { runApiDocCommand } from "../packages/knowledge-cli/dist/api-doc-command.js";
+import { runCli } from "../packages/cli/dist/index.js";
+import { runApiDocCommand } from "../packages/cli/dist/api-doc-command.js";
 import { ApiDocPreviewStore, renderApiDocumentation } from "../packages/api-doc-generator/dist/index.js";
 
 function adapter() {

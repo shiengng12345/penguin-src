@@ -1,4 +1,4 @@
-// Node-only helpers for the ~/.penguin tree, shared by the knowledge CLI and
+// Node-only helpers for the ~/.penguin tree, shared by the penguin CLI and
 // (progressively) the MCP server — exported via the "@penguin/core/node"
 // subpath so the browser bundle never sees node:fs. These were previously
 // copy-pasted per consumer (CLI mirrored mcp/{config,penguin-paths,runners}),
@@ -20,6 +20,12 @@ export function penguinRoot(): string {
   if (existsSync(next)) return next;
   if (existsSync(legacy)) return legacy;
   return next;
+}
+
+/** Where SLS evidence notes, investigation state and API doc previews live. The folder name is historical and kept
+ * so nothing a user already has there moves or becomes unreadable. */
+export function penguinNotesRoot(): string {
+  return join(homedir(), ".penguin", "knowledge"); // marker-scan: allowed (historical data folder, never moved)
 }
 
 export interface PenguinEnvironmentEntry {

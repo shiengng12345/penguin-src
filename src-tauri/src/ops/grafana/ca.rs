@@ -161,8 +161,8 @@ impl ServerCertVerifier for Recorder {
 fn unreachable(host: &str) -> BridgeError {
     BridgeError::new(
         "UNREACHABLE",
-        format!("连不上 Grafana（{host}）。SASE 已打开但可能还没连上，请在 SASE 里点连接后重试"),
-        format!("Cannot reach Grafana ({host}). SASE is open but may not be connected yet; connect it in SASE and retry"),
+        format!("连不上 Grafana（{host}）：请确认连着公司网络（SASE、WireGuard 都行）后重试"),
+        format!("Cannot reach Grafana ({host}): check you are on the company network (SASE or WireGuard), then retry"),
         true,
     )
 }

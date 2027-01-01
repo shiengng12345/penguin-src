@@ -1,0 +1,12 @@
+{
+  "audit_id": "00000000000000000000000000000107",
+  "ok": true,
+  "results": [
+    {
+      "mount": "kv-main",
+      "path": "team/app-config-new",
+      "version": 2
+    }
+  ],
+  "status": "done"
+}

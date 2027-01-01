@@ -277,7 +277,10 @@ fn rendered_html_tells_the_control() {
     let radios = read_controls(r#"<input json="x" otherid="i0" name="P" value="x" type="radio" checked="checked"><label>X</label><input json="x" name="value" value="x" type="hidden"><input json="y" name="P" value="y" type="radio"><label>Y</label><input json="y" name="" value="y" type="hidden">"#);
     assert_eq!((radios.control, radios.choices, radios.value.as_str()), (Some("select"), vec!["x".to_owned(), "y".to_owned()], "x"));
     let text = read_controls(&format!(r#"<input name="value" value="main" class="setting-input">{EMPTY_BOX}"#));
-    assert_eq!((text.control, text.value.as_str(), text.extra_empty), (Some("text"), "main", true));
+    assert_eq!((text.control, text.value.as_str(), text.extra_empty, text.multiline), (Some("text"), "main", true, false));
+    // A script's <textarea> (a whole env.yaml): its line breaks are part of the value.
+    let area = read_controls("<textarea name=\"value\" class=\"setting-input\">a: 1\nb: 2</textarea>");
+    assert_eq!((area.control, area.value.as_str(), area.multiline), (Some("text"), "a: 1\nb: 2", true));
     assert_eq!(read_controls("<p>just words</p>").control, None);
     // A script's own HTML in single quotes (common in Groovy), or none.
     let quoted = read_controls("<input name='value' value='feat/x' class='setting-input'>");

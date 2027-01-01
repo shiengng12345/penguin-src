@@ -37,7 +37,7 @@ test("terms not accepted refuse every tool but the three", () => withDir((dir) =
   for (const name of ["call_method", "broker_send_execute", "sls_logs", "penguin_tools", "vault_read", "search_methods"]) {
     const error = mod.termsRefusal(name, { dir });
     assert.equal(error?.code, "TERMS_REQUIRED", name);
-    assert.equal(error.message_zh, "请先在 Penguin 里阅读并同意使用须知");
+    assert.equal(error.message_zh, "请先在 Penguin 窗口里阅读并同意使用须知（点菜单栏的 Penguin 图标 › 打开 Penguin 窗口）");
   }
   for (const name of ["mcp_health", "penguin_login_status", "penguin_update_status"]) {
     assert.equal(mod.termsRefusal(name, { dir }), undefined, name);
@@ -54,13 +54,13 @@ test("accepted, an older app without the field, a build without the sign-in, or 
   assert.equal(mod.termsRefusal("call_method", { dir }), undefined, "fixture build");
 }));
 
-test("the server asks update, then sign-in, then terms, then SASE; nothing accepts the terms", () => {
+test("the server asks update, then sign-in, then terms (no network gate); nothing accepts the terms", () => {
   const index = readFileSync(join(root, "packages/mcp/src/index.ts"), "utf8");
   const update = index.indexOf("updateRefusal(name)");
   const login = index.indexOf("await waitForLogin()");
   const terms = index.indexOf("termsRefusal(name)");
-  const sase = index.indexOf("await waitForGate()");
-  assert.ok(update > 0 && login > update && terms > login && sase > terms, "update → login → terms → SASE");
+  assert.ok(update > 0 && login > update && terms > login, "update → login → terms");
+  assert.ok(!index.includes("waitForGate"), "no SASE gate on the MCP side");
   assert.ok(!index.includes("terms_accept"), "no tool accepts the terms");
   const manifest = JSON.parse(readFileSync(join(root, "packages/mcp/src/bridge-manifest.json"), "utf8"));
   for (const command of ["terms_status", "terms_accept"]) {

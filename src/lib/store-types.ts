@@ -5,7 +5,7 @@ import type {
   MetadataEntry as CoreMetadataEntry,
   ResponseState as CoreResponseState,
 } from "@penguin/core";
-import type { AppTheme } from "./theme";
+import type { AppLayout, AppTheme } from "./theme";
 import type { RestBodyMode, RestMethod } from "./rest";
 import type { RestResponse } from "@/components/rest/rest-types";
 
@@ -251,6 +251,8 @@ export interface AppState {
 
   theme: AppTheme;
   setTheme: (theme: AppTheme) => void;
+  layout: AppLayout;
+  setLayout: (layout: AppLayout) => void;
 
   isInstallerOpen: boolean;
   setInstallerOpen: (open: boolean) => void;

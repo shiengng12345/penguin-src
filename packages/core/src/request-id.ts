@@ -1,5 +1,5 @@
 // Penguin request-correlation ids — the SHARED authority for the MCP server
-// and the knowledge CLI. Wire format: `penguin-<uuidv7>` (time-ordered, so
+// and the penguin CLI. Wire format: `penguin-<uuidv7>` (time-ordered, so
 // ids sort by creation in logs/history). The desktop app keeps its own
 // equivalent in src/lib/penguin-request-id.ts (same format, covered by
 // tests/penguin-request-id.test.mjs, kept standalone so its transpile-based

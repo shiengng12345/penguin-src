@@ -4,7 +4,7 @@ import {
   setPersistedValue,
 } from "./app-persistence";
 import { APP_VALUE_KEYS } from "./persistence-keys";
-import { isAppTheme, type AppTheme } from "./theme";
+import { isAppLayout, isAppTheme, type AppLayout, type AppTheme } from "./theme";
 import type {
   HistoryEntry,
   MetadataEntry,
@@ -17,6 +17,7 @@ import type {
 // --- Persistence keys ---
 
 export const THEME_KEY = APP_VALUE_KEYS.theme;
+export const LAYOUT_KEY = APP_VALUE_KEYS.layout;
 export const USERNAME_KEY = APP_VALUE_KEYS.userName;
 export const TABS_KEY = APP_VALUE_KEYS.tabs;
 export const ACTIVE_TAB_KEY = APP_VALUE_KEYS.activeTab;
@@ -170,5 +171,11 @@ export function loadTheme(): AppTheme {
   const stored = getPersistedValue(THEME_KEY);
   if (stored && isAppTheme(stored)) return stored;
   return "penguin";
+}
+
+/** An unknown stored layout reads as the default, as the Rust reader does. */
+export function loadLayout(): AppLayout {
+  const stored = getPersistedValue(LAYOUT_KEY);
+  return stored && isAppLayout(stored) ? stored : "tako";
 }
 

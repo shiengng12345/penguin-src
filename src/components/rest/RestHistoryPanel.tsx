@@ -84,11 +84,11 @@ export function RestHistoryPanel({ open, onClose, onReplay }: RestHistoryPanelPr
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
+      <div className="pg-scrim-in fixed inset-0 bg-[var(--pg-scrim)]" onClick={onClose} />
       <div
         role="dialog"
         aria-labelledby="rest-history-title"
-        className="relative z-50 flex max-h-[80vh] w-full max-w-2xl flex-col rounded-lg border border-border bg-popover shadow-xl overflow-hidden"
+        className="relative z-50 flex max-h-[80vh] w-full max-w-2xl pg-dialog-in flex-col rounded-popup border border-border bg-popover shadow-[var(--pg-shadow-popup)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-border px-4 py-3">

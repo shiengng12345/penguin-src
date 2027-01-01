@@ -1,0 +1,30 @@
+{
+  "configmaps": [
+    {
+      "data": {
+        "app.properties": "example.key=dummy-value\n"
+      },
+      "name": "shop-api-config",
+      "namespace": "alpha-qat"
+    }
+  ],
+  "env": {
+    "masked": false,
+    "workloads": []
+  },
+  "env_hidden": false,
+  "ok": true,
+  "vault": {
+    "found": false,
+    "path_masked": false,
+    "paths": [],
+    "source": null
+  },
+  "workload": {
+    "image": "registry.example.net/alpha/shop-api:1.4.2",
+    "kind": "Deployment",
+    "name": "shop-api",
+    "namespace": "alpha-qat",
+    "pods": []
+  }
+}

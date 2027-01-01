@@ -26,13 +26,13 @@ export function ClientDialog(props: { label: string; onClose: () => void; childr
   useModalFocus(panel, props.onClose)
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="fixed inset-0 z-50 bg-black/50 " onClick={props.onClose} />
+      <div className="pg-scrim-in fixed inset-0 z-50 bg-[var(--pg-scrim)]" onClick={props.onClose} />
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         aria-label={props.label}
-        className={cn('pg-dialog-in relative z-50 flex flex-col overflow-hidden rounded-card border border-border bg-popover text-popover-foreground shadow-lg', props.sizeClassName ?? cn('max-h-[calc(100vh-2rem)] w-full', props.wide ? 'max-w-2xl' : 'max-w-lg'))}
+        className={cn('pg-dialog-in relative z-50 flex flex-col overflow-hidden rounded-popup border border-border bg-popover text-popover-foreground shadow-[var(--pg-shadow-popup)]', props.sizeClassName ?? cn('max-h-[calc(100vh-2rem)] w-full', props.wide ? 'max-w-2xl' : 'max-w-lg'))}
         onClick={(event) => event.stopPropagation()}
       >
         <div data-testid="client-dialog-head" className="flex shrink-0 items-center justify-between border-b border-border px-4 py-2.5 max-md:flex-wrap max-md:gap-y-1 max-md:py-1">

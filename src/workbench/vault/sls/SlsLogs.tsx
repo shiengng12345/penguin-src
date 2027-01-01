@@ -125,7 +125,7 @@ export const LogRow = memo(function LogRow(props: {
   /** `name`: the log's name on its page (slsState.logKeys), what opening or closing it is kept by. */
   log: SlsLog; n: number; name: string; display: SlsDisplay; open: boolean; unfold: boolean; fields: readonly string[] | null
   onToggle(name: string): void; onPick(pick: ValuePick): void; onContext(log: SlsLog): void; onCopy(log: SlsLog): void
-  /** The field names a link marks in this log (its card), at any depth; `target`: the log a link opened, in the list. */
+  /** The field names a link marks in this log (its row), at any depth; `target`: the log a link opened, in the list. */
   marks?: readonly string[]; target?: boolean; className?: string
 }): ReactElement {
   // Memoised: a language switch reaches its words only through this.

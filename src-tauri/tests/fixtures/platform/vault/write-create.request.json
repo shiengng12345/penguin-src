@@ -1,0 +1,28 @@
+{
+  "cas": 0,
+  "data": {
+    "API_KEY": "dummy-value-1",
+    "SERVICE_URL": "https://service.example.net",
+    "empty": "",
+    "enabled": true,
+    "label": "示例",
+    "nested": {
+      "a": "1",
+      "b": {
+        "c": "x",
+        "d": false
+      }
+    },
+    "ports": [
+      1,
+      2,
+      3
+    ],
+    "retries": 42
+  },
+  "idempotency_key": "demo-key-0001",
+  "mount": "kv-main",
+  "path": "team/app-config-new",
+  "reason": "demo change for a test, made-up data",
+  "version": 2
+}

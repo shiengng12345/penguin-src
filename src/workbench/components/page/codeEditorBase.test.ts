@@ -1,6 +1,24 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { EditorState } from '@codemirror/state'
+import { EditorView } from '@codemirror/view'
 
-import { editorEcho } from './codeEditorBase'
+import { editorEcho, foundMarks, showFound } from './codeEditorBase'
+
+describe('showFound', () => {
+  it('brings the whole current match into view, centred, with room on either side (not just its start)', () => {
+    const scroll = vi.spyOn(EditorView, 'scrollIntoView')
+    const doc = `short\n${'x'.repeat(300)}needle`
+    const view = new EditorView({ state: EditorState.create({ doc, extensions: [foundMarks] }), parent: document.body })
+    const from = doc.indexOf('needle')
+    try {
+      showFound(view, { matches: [{ from, to: from + 6 }], at: 0 }, true)
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ from, to: from + 6 }), { y: 'center', xMargin: 24 })
+    } finally {
+      view.destroy()
+      scroll.mockRestore()
+    }
+  })
+})
 
 describe('editorEcho', () => {
   it('an old answer after more typing is not a change from outside', () => {

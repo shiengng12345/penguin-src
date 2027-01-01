@@ -4,7 +4,6 @@ import { mkdtemp, cp, mkdir, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CAPABILITIES, capabilityHash } from "../packages/knowledge-contracts/dist/index.js";
 
 async function initializeIsolatedMcpServer(entryPath) {
   const dir = await mkdtemp(join(tmpdir(), "penguin-mcp-release-"));
@@ -17,7 +16,7 @@ async function initializeIsolatedMcpServer(entryPath) {
 
   const child = spawn(process.execPath, [isolatedEntry], {
     cwd: dir,
-    env: { ...process.env, NODE_PATH: "" },
+    env: { ...process.env, NODE_PATH: "", PENGUIN_BUILD_ID: "" },
     stdio: ["pipe", "pipe", "pipe"],
   });
 
@@ -82,14 +81,14 @@ test("release-bundled MCP server initializes without workspace node_modules", as
   assert.equal(response.result.protocolVersion, "2025-11-25");
   // listChanged: penguin_tools(module) turns a module's listed stubs into whole definitions (session speed Phase 2).
   assert.deepEqual(response.result.capabilities, { tools: { listChanged: true } });
+  const instructions = JSON.parse(response.result.instructions);
+  // The capability hash is over this server's own tool definitions (name + inputSchema).
+  assert.match(instructions.capabilityHash, /^[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(instructions), ["capabilityHash", "sessionId", "clientConnectedAt", "guide"]);
   assert.deepEqual(response.result.serverInfo, {
     name: "penguin-mcp",
-    version: `0.0.1+knowledge-${capabilityHash(CAPABILITIES).slice(0, 12)}`,
+    version: `0.0.1+${instructions.capabilityHash.slice(0, 12)}`,
   });
-  const instructions = JSON.parse(response.result.instructions);
-  assert.equal(instructions.contractVersion, "2");
-  assert.equal(instructions.schemaVersion, 18);
-  assert.equal(instructions.capabilityHash, capabilityHash(CAPABILITIES));
   assert.match(instructions.sessionId, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   assert.equal(Number.isNaN(Date.parse(instructions.clientConnectedAt)), false);
 });

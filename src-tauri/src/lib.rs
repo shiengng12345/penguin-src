@@ -43,7 +43,7 @@ mod app_paths_tests;
 #[cfg(not(fuzzing))]
 pub mod db;
 #[cfg(not(fuzzing))]
-mod knowledge;
+mod penguin_cli;
 // Built-in Lark app (企鹅APP); used by the Lark login only, never by a command or MCP tool.
 #[cfg(not(fuzzing))]
 mod lark_app;
@@ -52,6 +52,9 @@ mod lark_app;
 pub(crate) mod lark_login;
 #[cfg(not(fuzzing))]
 mod mcp;
+// 菜单栏: the menu bar icon, the window that hides instead of quitting, `--background` and the login item.
+#[cfg(not(fuzzing))]
+mod menu_bar;
 #[cfg(not(fuzzing))]
 mod client_signing;
 #[cfg(not(fuzzing))]
@@ -104,9 +107,6 @@ pub(crate) mod ops;
 // -- overnight-rest-coverage --
 #[cfg(not(fuzzing))]
 pub(crate) mod rest_store;
-// -- bots (Lark / Feishu) --
-#[cfg(not(fuzzing))]
-pub(crate) mod bots;
 // -- agent tasks (the owner's agent CLIs, read-only) --
 #[cfg(not(fuzzing))]
 pub(crate) mod agent_tasks;
@@ -229,20 +229,19 @@ pub fn run() {
              subprocess will use bundled NODE_PATH_SETUP fallback only"
         ),
     });
-    startup::run_product_services(knowledge::cleanup_legacy_orphan_watchers);
 
-    let builder = tauri::Builder::default();
+    // Tauri's restart runs this launch's arguments again: without `--background` (only the visible window restarts).
+    let builder = tauri::Builder::default().manage(menu_bar::restart_env());
+    let background = menu_bar::wants_background(std::env::args_os());
     // "Open in Penguin" links (penguin://open/...). A second launch (a link clicked while Penguin runs, on systems
     // that start the app again for it) hands its link to this one and quits: the plugin's deep-link feature passes
     // it to the deep-link handler set in `setup`. Registered first, as the plugin requires. Not in fixture builds,
     // which must run beside the owner's Penguin.
     #[cfg(not(feature = "owned-fixture-db"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-        use tauri::Manager;
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        // A second launch that asks for the background (the login item, an AI client) leaves the window as it is.
+        if !menu_bar::wants_background(&argv) {
+            menu_bar::show_main_window(app);
         }
     }));
     let builder = builder
@@ -254,8 +253,6 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(png_clipboard::OwnedClipboard::default())
-        .manage(knowledge::WatchRegistry::default())
-        .manage(knowledge::QueryRuntimeState::default())
         .manage(runtime::new_state());
     // packaged-e2e only: the embedded WebDriver server that e2e/packaged drives the WKWebView through.
     #[cfg(all(not(fuzzing), target_os = "macos", feature = "packaged-e2e"))]
@@ -268,13 +265,24 @@ pub fn run() {
     });
 
     let app = builder
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(all(target_os = "macos", feature = "packaged-e2e"))]
             packaged_e2e_background::after_launch(app)?;
+            // 菜单栏 (product builds): the icon, the login item, and no Dock icon for `--background`. The window starts
+            // hidden (tauri.conf.json) and is shown here, unless this is a background start with the icon up.
+            #[cfg(not(feature = "packaged-e2e"))]
+            {
+                startup::run_product_services(|| menu_bar::start(app, background));
+                if !(background && menu_bar::active()) {
+                    menu_bar::show_main_window(app.handle());
+                }
+            }
 
             // "Open in Penguin": the link Penguin was started with, and every later one, go to the page's queue.
             ai_bridge::open_link::set_app(app.handle().clone());
             ops::argo_notice::set_app(app.handle().clone());
+            ops::platform::watch::start(app.handle().clone());
+            ops::jenkins::notice::set_app(app.handle().clone());
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
@@ -379,20 +387,17 @@ pub fn run() {
                 packages::start_package_watcher(app.handle().clone());
             });
             // Install one verified, immutable CLI+MCP generation before the
-            // background warmup and launcher migration can resolve it.
+            // launcher migration can resolve it.
             startup::run_product_services(|| {
-                knowledge::sync_knowledge_runtime_on_startup(app.handle().clone());
+                penguin_cli::sync_runtime_on_startup(app.handle().clone());
             });
-            // While code knowledge is off: an old "use Penguin Knowledge" block comes out of the AI clients' own
-            // instructions (never writes one). The warmup and watcher restore below do nothing while it is off.
-            startup::run_product_services(knowledge::remove_agent_guidance_at_start);
-            // Warm the knowledge CLI (node resolution + cold-start + DB) in the
-            // background so first entry into the Wiki isn't slow (perf).
-            startup::run_product_services(|| knowledge::prewarm(app.handle().clone()));
+            // What an older Penguin wrote into the AI clients' own files (its marked instruction blocks and Claude Code
+            // hooks) comes out; nothing else is touched.
+            startup::run_product_services(penguin_cli::remove_retired_agent_integration_at_start);
             // Auto-install the `penguin` CLI onto ~/.local/bin so a fresh user can
             // use it in a terminal without any manual step (no chicken-and-egg
             // `penguin install`). Idempotent, off-main-thread, self-healing.
-            startup::run_product_services(|| knowledge::install_cli_command(app.handle().clone()));
+            startup::run_product_services(|| penguin_cli::install_cli_command(app.handle().clone()));
             // Refresh ~/.penguin/mcp/ from the installed bundle on every launch
             // so app updates reach Claude/Codex without the user opening
             // Settings. Idempotent (copy-if-different), off the main thread.
@@ -407,12 +412,6 @@ pub fn run() {
                     std::thread::spawn(move || penguin_skill::refresh_on_start(&version));
                 });
             }
-            // Bring back the repos the user chose to live-index — watchers are
-            // killed on app exit, and before this nothing restarted them, so
-            // every launch silently ran with a progressively staler graph.
-            startup::run_product_services(|| {
-                knowledge::restore_watch_autostart(app.handle().clone())
-            });
             // 防止休眠: switches reach the page as events, and the last on/off choice comes back in the
             // background (startup stays fast; only product builds restore it).
             runtime::commands::start(app.handle().clone());
@@ -425,22 +424,23 @@ pub fn run() {
             app_update::start(&app.package_info().version.to_string());
             // 用 Lark 登录: the gate starts here, before any window asks, in every build (fixture builds keep it off).
             lark_login::start(app.handle().clone());
+            // The AI bridge listens from the start (a background start has no page to start it): a call before the
+            // sign-in is answered LOGIN_REQUIRED by the gate, as from the window.
+            startup::run_product_services(|| ai_bridge::start(app.handle().clone()));
             // 阿里云账号（IDaaS）: the window hears `aliyun-idaas-changed`.
             ops::aliyun_idaas::start(app.handle().clone());
-            // 告警推送: reads Grafana every minute while the app runs, never after (stopped at exit).
-            // 机器人 › 听 @ 命令: each app bot whose switch is on listens while the app runs (stopped at exit).
-            startup::run_product_services(|| {
-                ops::grafana::push::start();
-                bots::listen::start_saved();
-            });
             let _ = app; // keep closure signature; nothing to spawn yet.
             Ok(())
         })
         // A closed window's live views and searches end, and their Readers close with them.
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Destroyed = event {
-                broker::live::close_window(window.label());
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Destroyed => broker::live::close_window(window.label()),
+            // 菜单栏: the close button hides the window; Penguin keeps running (⌘Q and 退出 Penguin quit).
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == "main" && menu_bar::active() => {
+                api.prevent_close();
+                menu_bar::hide_main_window(window);
             }
+            _ => {}
         })
         // Closed by the Lark sign-in: only the commands lark_login::ALLOWED_WHILE_LOCKED names run while locked.
         .invoke_handler(lark_login::gate_invokes(tauri::generate_handler![
@@ -459,25 +459,6 @@ pub fn run() {
             client_signing::signing_key_status,
             client_signing::signing_key_value,
             client_signing::signing_delete,
-            knowledge::knowledge_query,
-            knowledge::knowledge_query_once,
-            knowledge::knowledge_query_canonical,
-            knowledge::knowledge_query_cancel,
-            knowledge::knowledge_reindex,
-            knowledge::knowledge_corpus_start,
-            knowledge::knowledge_corpus_status,
-            knowledge::knowledge_corpus_control,
-            knowledge::knowledge_corpus_reconcile,
-            knowledge::knowledge_db_status,
-            knowledge::knowledge_cli_status,
-            knowledge::knowledge_cli_setup,
-            knowledge::knowledge_agent_guidance_setup,
-            knowledge::knowledge_agent_hook_setup,
-            knowledge::knowledge_watch_toggle,
-            knowledge::knowledge_watch_status,
-            knowledge::knowledge_runtime_sync,
-            knowledge::knowledge_runtime_health,
-            knowledge::knowledge_runtime_restart_required,
             packages::ensure_packages_dir,
             packages::get_packages_dir,
             packages::list_installed_packages,
@@ -576,6 +557,7 @@ pub fn run() {
             broker::commands::broker_export_diagnostics,
             // == stream sites-settings commands ==
             sites::commands::sites_list,
+            sites::commands::sites_recheck,
             sites::commands::sites_upsert,
             sites::commands::sites_reorder,
             sites::commands::site_envs_reorder,
@@ -597,6 +579,12 @@ pub fn run() {
             sites::commands::jenkins_url_set,
             sites::commands::grafana_url_get,
             sites::commands::grafana_url_set,
+            sites::commands::platform_url_get,
+            sites::commands::platform_url_set,
+            sites::commands::platform_status,
+            sites::commands::platform_route_set,
+            ops::platform::platform_state,
+            ops::platform::capability::ops_capabilities,
             sites::commands::grafana_ca_get,
             sites::commands::grafana_ca_set,
             sites::commands::grafana_argo_link_get,
@@ -625,17 +613,19 @@ pub fn run() {
             lark_login::commands::lark_login_sign_out,
             sase_gate::sase_gate_status,
             sase_gate::sase_gate_recheck,
-            sase_gate::sase_gate_override,
-            sase_gate::sase_gate_open_sase,
             sase_gate::sase_gate_config_get,
             sase_gate::sase_gate_config_set,
             sase_gate::sase_gate_diagnostics,
+            sase_gate::sase_gate_open_anyway,
             // == stream ops-vault-argo-jenkins commands ==
             ops::commands::vault_mounts,
             ops::commands::vault_list,
             ops::commands::vault_read,
             ops::commands::vault_versions,
             ops::commands::vault_write,
+            ops::commands::vault_patch,
+            ops::commands::vault_patch_preview,
+            ops::commands::vault_patch_apply,
             ops::commands::vault_delete,
             ops::commands::vault_undelete,
             ops::commands::vault_destroy,
@@ -716,7 +706,7 @@ pub fn run() {
             rest_store::rest_store_load,
             rest_store::rest_store_apply,
             rest_store::rest_draft_discard,
-            // == bots (Lark / Feishu) ==
+            // == agent tasks (the owner's agent CLIs, read-only) ==
             agent_tasks::commands::agent_task_start,
             agent_tasks::commands::agent_task_stop,
             agent_tasks::commands::agent_task_runs,
@@ -728,47 +718,6 @@ pub fn run() {
             agent_tasks::commands::agent_task_tools,
             agent_tasks::commands::agent_cli_status,
             agent_tasks::commands::agent_default_set,
-            bots::commands::bot_list,
-            bots::commands::bot_history,
-            bots::commands::bot_send,
-            bots::commands::bot_preview,
-            bots::commands::bot_card_preview,
-            bots::commands::bot_card_starters,
-            bots::commands::bot_card_convert,
-            bots::commands::bot_card_from_history,
-            bots::commands::bot_card_template_read,
-            bots::commands::bot_card_template_save,
-            bots::commands::bot_list_chats,
-            bots::commands::bot_list_templates,
-            bots::commands::bot_get,
-            bots::commands::bot_create,
-            bots::commands::bot_update,
-            bots::commands::bot_delete,
-            bots::commands::bot_test,
-            bots::commands::bot_test_send,
-            bots::commands::bot_profile,
-            bots::commands::bot_chats,
-            bots::commands::bot_templates_list,
-            bots::commands::bot_template_save,
-            bots::commands::bot_template_delete,
-            // == 机器人 › 命令 and 听 @ 命令: owner only (standing authority to act on Lark's word) ==
-            bots::commands::bot_chat_members,
-            bots::commands::bot_commands_list,
-            bots::commands::bot_command_save,
-            bots::commands::bot_command_delete,
-            bots::commands::bot_listen_set,
-            bots::commands::bot_listen_status,
-            // == 告警推送 (Ops › Grafana): owner only, plus the one read the AI shares ==
-            ops::grafana::push::commands::grafana_push_rules_list,
-            ops::grafana::push::commands::grafana_push_rules_get,
-            ops::grafana::push::commands::grafana_push_rules_save,
-            ops::grafana::push::commands::grafana_push_rules_delete,
-            ops::grafana::push::commands::grafana_push_rules_preview,
-            ops::grafana::push::commands::grafana_push_rules_test_send,
-            ops::grafana::push::commands::grafana_push_rules_log,
-            ops::grafana::push::commands::grafana_push_rules_digest_pending,
-            ops::grafana::push::commands::grafana_push_rules_digest_send,
-            ops::grafana::push::commands::grafana_push_rules_read,
             // == settings export / import (owner only) ==
             settings_transfer::settings_export_all,
             settings_transfer::settings_import_preview,
@@ -787,16 +736,29 @@ pub fn run() {
         .expect("error while building tauri application");
     #[cfg(all(target_os = "macos", feature = "packaged-e2e"))]
     let app = packaged_e2e_background::before_launch(app);
+    // A background start must not take the focus: macOS activates a new app once at launch, which a Prohibited app
+    // ignores; setup then makes it an Accessory app (menu bar only).
+    #[cfg(all(target_os = "macos", not(feature = "owned-fixture-db")))]
+    let app = {
+        let mut app = app;
+        if background {
+            app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+        }
+        app
+    };
     app.run(|app_handle, event| {
-            // An orphaned `penguin watch` child would otherwise keep running
-            // (and writing to the DB) after the app that started it quits.
+            // Penguin.app opened again (Finder, Spotlight, the Dock) while it runs in the menu bar: show the window.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                if menu_bar::active() {
+                    menu_bar::show_main_window(app_handle);
+                }
+            }
+            // Children the app started stop with it.
             if let tauri::RunEvent::Exit = event {
-                ops::grafana::push::stop();
-                bots::listen::stop_all();
                 agent_tasks::service::stop_all();
                 broker::live::close_all();
                 if let Some(watcher) = app_handle.try_state::<packages::PackageWatcher>() { watcher.stop(); }
-                app_handle.state::<knowledge::WatchRegistry>().stop_all();
                 if let Err(error) = app_handle
                     .state::<png_clipboard::OwnedClipboard>()
                     .cleanup()

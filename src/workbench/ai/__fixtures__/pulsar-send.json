@@ -1,0 +1,244 @@
+{
+  "title": "发送到 Pulsar connection c-card: persistent://public/default/orders",
+  "target": "connection c-card: persistent://public/default/orders",
+  "operation": "send the frozen message once (never retried automatically)",
+  "payloadPreview": "连接 c-card · persistent://public/default/orders\njson · 1576 字节 · sha256 c334750c862a59956a9afc52ae218ce3c56191da6dbdd828f97cf4daacbbd96c\nkey：ORD-20261202-00017\n属性：source=qa-tools；x-penguin-id=fixture-identity\n—— Penguin 的提醒 ——\n像一个尖括号占位字 · /notifyAt · <HH:mm>\n—— 讯息内容 ——\n{\n  \"amount\": \"137.00\",\n  \"currency\": \"CNY\",\n  \"eventType\": \"ORDER_REFUND_REQUESTED\",\n  \"items\": [\n    {\n      \"name\": \"Example item 1\",\n      \"price\": \"7.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0001\"\n    },\n    {\n      \"name\": \"Example item 2\",\n      \"price\": \"14.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0002\"\n    },\n    {\n      \"name\": \"Example item 3\",\n      \"price\": \"21.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0003\"\n    },\n    {\n      \"name\": \"Example item 4\",\n      \"price\": \"28.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0004\"\n    },\n    {\n      \"name\": \"Example item 5\",\n      \"price\": \"35.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0005\"\n    },\n    {\n      \"name\": \"Example item 6\",\n      \"price\": \"42.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0006\"\n    },\n    {\n      \"name\": \"Example item 7\",\n      \"price\": \"49.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0007\"\n    },\n    {\n      \"name\": \"Example item 8\",\n      \"price\": \"56.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0008\"\n    },\n    {\n      \"name\": \"Example item 9\",\n      \"price\": \"63.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0009\"\n    },\n    {\n      \"name\": \"Example item 10\",\n      \"price\": \"70.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0010\"\n    },\n    {\n      \"name\": \"Example item 11\",\n      \"price\": \"77.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0011\"\n    },\n    {\n      \"name\": \"Example item 12\",\n      \"price\": \"84.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0012\"\n    }\n  ],\n  \"meta\": {\n    \"source\": \"qa-tools\",\n    \"trace\": \"trace-example-0001\"\n  },\n  \"notifyAt\": \"<HH:mm>\",\n  \"orderId\": \"ORD-20261202-00017\",\n  \"playerId\": \"P-000123\"\n}",
+  "diff": null,
+  "aiReason": "test",
+  "readable": {
+    "headline": {
+      "zh": "往 Pulsar topic persistent://public/default/orders 发 1 条消息",
+      "en": "Send 1 message to Pulsar topic persistent://public/default/orders"
+    },
+    "place": null,
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "发到哪里",
+          "en": "Where"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "连接",
+              "en": "Connection"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "AI test"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "连接 id",
+              "en": "Connection id"
+            },
+            "rawKey": "connectionId",
+            "value": {
+              "kind": "text",
+              "text": "c-card"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "Topic",
+              "en": "Topic"
+            },
+            "rawKey": "topic",
+            "value": {
+              "kind": "text",
+              "text": "persistent://public/default/orders"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "发什么",
+          "en": "What"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "条数",
+              "en": "Messages"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "1"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "消息键",
+              "en": "Key"
+            },
+            "rawKey": "key",
+            "value": {
+              "kind": "text",
+              "text": "ORD-20261202-00017"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "属性",
+              "en": "Properties"
+            },
+            "rawKey": "properties",
+            "value": {
+              "kind": "list",
+              "items": [
+                "source=qa-tools",
+                "x-penguin-id=fixture-identity"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "消息内容",
+              "en": "Body"
+            },
+            "rawKey": "payload",
+            "value": {
+              "kind": "code",
+              "text": "{\n  \"amount\": \"137.00\",\n  \"currency\": \"CNY\",\n  \"eventType\": \"ORDER_REFUND_REQUESTED\",\n  \"items\": [\n    {\n      \"name\": \"Example item 1\",\n      \"price\": \"7.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0001\"\n    },\n    {\n      \"name\": \"Example item 2\",\n      \"price\": \"14.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0002\"\n    },\n    {\n      \"name\": \"Example item 3\",\n      \"price\": \"21.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0003\"\n    },\n    {\n      \"name\": \"Example item 4\",\n      \"price\": \"28.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0004\"\n    },\n    {\n      \"name\": \"Example item 5\",\n      \"price\": \"35.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0005\"\n    },\n    {\n      \"name\": \"Example item 6\",\n      \"price\": \"42.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0006\"\n    },\n    {\n      \"name\": \"Example item 7\",\n      \"price\": \"49.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0007\"\n    },\n    {\n      \"name\": \"Example item 8\",\n      \"price\": \"56.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0008\"\n    },\n    {\n      \"name\": \"Example item 9\",\n      \"price\": \"63.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0009\"\n    },\n    {\n      \"name\": \"Example item 10\",\n      \"price\": \"70.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0010\"\n    },\n    {\n      \"name\": \"Example item 11\",\n      \"price\": \"77.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0011\"\n    },\n    {\n      \"name\": \"Example item 12\",\n      \"price\": \"84.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0012\"\n    }\n  ],\n  \"meta\": {\n    \"source\": \"qa-tools\",\n    \"trace\": \"trace-example-0001\"\n  },\n  \"notifyAt\": \"<HH:mm>\",\n  \"orderId\": \"ORD-20261202-00017\",\n  \"playerId\": \"P-000123\"\n}"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "像一个尖括号占位字：消息内容里的 notifyAt，现在是「<HH:mm>」",
+          "en": "Looks like an angle-bracket placeholder: notifyAt in the body, now “<HH:mm>”"
+        }
+      },
+      {
+        "level": "danger",
+        "text": {
+          "zh": "发出去撤不回：消费方会马上收到",
+          "en": "Cannot be taken back once sent: consumers get it right away"
+        }
+      },
+      {
+        "level": "info",
+        "text": {
+          "zh": "只发一次，失败不会自动重发",
+          "en": "Sent once; never retried automatically"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "往 Pulsar topic persistent://public/default/orders 发 1 条消息",
+      "en": "Send 1 message to Pulsar topic persistent://public/default/orders"
+    },
+    "chips": [],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "AI test",
+        "en": "AI test"
+      },
+      "sub": {
+        "zh": "Pulsar 连接",
+        "en": "Pulsar connection"
+      },
+      "source": "penguin"
+    },
+    "object": {
+      "label": {
+        "zh": "Topic",
+        "en": "Topic"
+      },
+      "value": {
+        "zh": "persistent://public/default/orders",
+        "en": "persistent://public/default/orders"
+      },
+      "sub": {
+        "zh": "连接 c-card",
+        "en": "connection c-card"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "发消息",
+        "en": "Send a message"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "消息键",
+          "en": "Key"
+        },
+        "rawKey": "key",
+        "value": {
+          "kind": "text",
+          "text": "ORD-20261202-00017"
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "属性",
+          "en": "Properties"
+        },
+        "rawKey": "properties",
+        "value": {
+          "kind": "list",
+          "items": [
+            "source=qa-tools",
+            "x-penguin-id=fixture-identity"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "消息内容",
+          "en": "Body"
+        },
+        "rawKey": "payload",
+        "value": {
+          "kind": "code",
+          "text": "{\n  \"amount\": \"137.00\",\n  \"currency\": \"CNY\",\n  \"eventType\": \"ORDER_REFUND_REQUESTED\",\n  \"items\": [\n    {\n      \"name\": \"Example item 1\",\n      \"price\": \"7.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0001\"\n    },\n    {\n      \"name\": \"Example item 2\",\n      \"price\": \"14.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0002\"\n    },\n    {\n      \"name\": \"Example item 3\",\n      \"price\": \"21.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0003\"\n    },\n    {\n      \"name\": \"Example item 4\",\n      \"price\": \"28.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0004\"\n    },\n    {\n      \"name\": \"Example item 5\",\n      \"price\": \"35.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0005\"\n    },\n    {\n      \"name\": \"Example item 6\",\n      \"price\": \"42.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0006\"\n    },\n    {\n      \"name\": \"Example item 7\",\n      \"price\": \"49.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0007\"\n    },\n    {\n      \"name\": \"Example item 8\",\n      \"price\": \"56.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0008\"\n    },\n    {\n      \"name\": \"Example item 9\",\n      \"price\": \"63.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0009\"\n    },\n    {\n      \"name\": \"Example item 10\",\n      \"price\": \"70.50\",\n      \"qty\": 2,\n      \"sku\": \"SKU-0010\"\n    },\n    {\n      \"name\": \"Example item 11\",\n      \"price\": \"77.50\",\n      \"qty\": 3,\n      \"sku\": \"SKU-0011\"\n    },\n    {\n      \"name\": \"Example item 12\",\n      \"price\": \"84.50\",\n      \"qty\": 1,\n      \"sku\": \"SKU-0012\"\n    }\n  ],\n  \"meta\": {\n    \"source\": \"qa-tools\",\n    \"trace\": \"trace-example-0001\"\n  },\n  \"notifyAt\": \"<HH:mm>\",\n  \"orderId\": \"ORD-20261202-00017\",\n  \"playerId\": \"P-000123\"\n}"
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

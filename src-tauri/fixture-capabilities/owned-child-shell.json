@@ -41,16 +41,10 @@
               "validator": "^PATH=[^\\x00]*$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
-            },
-            {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
-            },
-            {
-              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_MODE=1$"
             },
             {
               "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
@@ -121,16 +115,10 @@
               "validator": "^PATH=[^\\x00]*$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
-            },
-            {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
-            },
-            {
-              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_MODE=1$"
             },
             {
               "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"
@@ -202,16 +190,10 @@
               "validator": "^PATH=[^\\x00]*$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_ALLOWED_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
             },
             {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_CONTEXT=\\{\"home\":\"[^\\x00]+\",\"homeIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"repositoryRoots\":\\[[^\\x00]*\\],\"root\":\"[^\\x00]+\",\"rootIdentity\":\\{\"dev\":\"[0-9]+\",\"ino\":\"[0-9]+\",\"uid\":\"[0-9]+\"\\},\"version\":1\\}$"
-            },
-            {
-              "validator": "^PENGUIN_KNOWLEDGE_OWNED_MODE=1$"
-            },
-            {
-              "validator": "^PENGUIN_MCP_WORKSPACE_ROOTS=[^\\x00]*$"
+              "validator": "^PENGUIN_OWNED_MODE=1$"
             },
             {
               "validator": "^PENGUIN_RUNTIME_ROOT=[^\\x00]*$"

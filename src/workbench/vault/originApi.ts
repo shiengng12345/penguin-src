@@ -38,6 +38,8 @@ export interface WorkloadState extends Said {
   state: 'running' | 'paused' | 'zero' | 'deleted' | 'missing' | 'progressing' | 'degraded'
   ready?: number
   desired?: number
+  /** What holds a rollout up (Rust's blocker): a warning event (count set) or a failed condition (count null). */
+  blocking?: { reason: string; message: string; count: number | null; last: string | null } | null
 }
 
 export const workloadState = (place: Place, app: string, node: Pick<ArgoTreeNode, 'kind' | 'name' | 'namespace'>): Promise<WorkloadState> =>

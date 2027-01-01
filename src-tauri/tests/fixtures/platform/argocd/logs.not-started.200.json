@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "text": "container \"shop-worker\" in pod \"shop-worker-7f8c6d5b4c-m9n3p\" is waiting to start: trying and failing to pull image",
+      "time": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "lines": [
+    "container \"shop-worker\" in pod \"shop-worker-7f8c6d5b4c-m9n3p\" is waiting to start: trying and failing to pull image"
+  ],
+  "ok": true,
+  "previous": false
+}

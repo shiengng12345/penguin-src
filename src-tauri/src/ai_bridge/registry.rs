@@ -101,7 +101,6 @@ const REGISTRARS: &[fn()] = &[
     super::ai_calls::register,
     // == registrars: other modules add `crate::<module>::register_ai_tools,` below ==
     crate::ops::register_ai_tools,
-    crate::bots::register_ai_tools,
     crate::agent_tasks::register_ai_tools,
     super::tools::register,
 ];
@@ -211,6 +210,6 @@ pub(crate) fn manifest() -> Value {
         "modules": super::catalog::manifest_modules(),
         "tools": tools,
         // Tauri commands that change what the AI may do: UI only, never a tool.
-        "aiForbiddenCommands": ["ai_permission_set", "ai_permission_reset", "ai_confirm_respond", "sase_gate_override", "sase_gate_config_set", "settings_export_all", "settings_import_preview", "settings_import_apply", "settings_import_undo", "settings_import_backup_latest", "lark_login_status", "lark_login_begin", "lark_login_open_browser", "lark_login_cancel", "lark_login_recheck", "lark_login_sign_out", "app_update_state", "app_update_record_check", "app_update_set_phase", "app_update_busy", "app_update_stop_busy", "terms_status", "terms_accept", "aliyun_idaas_status", "aliyun_idaas_start_login", "aliyun_idaas_open_login_link", "aliyun_idaas_cancel_login", "aliyun_idaas_list_roles", "aliyun_idaas_select_role", "aliyun_idaas_set_domain", "aliyun_idaas_sign_out", "sls_set_auth_mode"],
+        "aiForbiddenCommands": ["ai_permission_set", "ai_permission_reset", "ai_confirm_respond", "sase_gate_config_set", "sase_gate_open_anyway", "settings_export_all", "settings_import_preview", "settings_import_apply", "settings_import_undo", "settings_import_backup_latest", "vault_patch_preview", "vault_patch_apply", "lark_login_status", "lark_login_begin", "lark_login_open_browser", "lark_login_cancel", "lark_login_recheck", "lark_login_sign_out", "app_update_state", "app_update_record_check", "app_update_set_phase", "app_update_busy", "app_update_stop_busy", "terms_status", "terms_accept", "aliyun_idaas_status", "aliyun_idaas_start_login", "aliyun_idaas_open_login_link", "aliyun_idaas_cancel_login", "aliyun_idaas_list_roles", "aliyun_idaas_select_role", "aliyun_idaas_set_domain", "aliyun_idaas_sign_out", "sls_set_auth_mode", "platform_url_set", "platform_state", "ops_check"],
     })
 }

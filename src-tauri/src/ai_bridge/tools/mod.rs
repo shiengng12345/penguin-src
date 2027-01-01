@@ -83,7 +83,7 @@ pub(super) fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 pub(super) fn summary(title: String, target: String, operation: &str, payload: String) -> ConfirmSummary {
-    ConfirmSummary { title, target, operation: operation.into(), payload_preview: payload, diff: None, ai_reason: None, never_remember: false }
+    ConfirmSummary { title, target, operation: operation.into(), payload_preview: payload, diff: None, ai_reason: None, never_remember: false, readable: None, facts: None }
 }
 
 /// A sync command (SQLite, keychain) off the async runtime.

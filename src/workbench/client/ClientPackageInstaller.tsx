@@ -27,6 +27,7 @@ import type { ClientPinnedPackage, ClientProtocol, ClientRegistryListing, Client
 import { scrollOptionIntoView, wrapIndex } from '../features/workbench/useComboList'
 import { cn } from '../features/workbench/cn'
 import { Button } from '../features/workbench/ui'
+import { usePinned } from '../components/page'
 import { useDialogFocus } from '../features/workbench/dialogFocus'
 import {
   completePackageSpec,
@@ -184,6 +185,8 @@ export function ClientPackageInstaller(props: ClientPackageInstallerProps): Reac
     [registry, deferredQuery, effectiveBranch, typeFilter, selectedFamilies],
   )
 
+  // Other results are read from the first one.
+  const filters = usePinned<HTMLDivElement>(searchResults)
   const nameSuggestions = useMemo(() => suggestPackageStems(registry ?? [], deferredQuery, 50), [registry, deferredQuery])
   useEffect(() => { if (nameSuggestIdx >= 0) scrollOptionIntoView(`client-installer-line-${nameSuggestIdx}`) }, [nameSuggestIdx])
   const toggleFamily = (stem: string) => setSelectedFamilies((cur) => {
@@ -286,14 +289,14 @@ export function ClientPackageInstaller(props: ClientPackageInstallerProps): Reac
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="fixed inset-0 bg-black/45 " onClick={onClose} />
+      <div className="pg-scrim-in fixed inset-0 bg-[var(--pg-scrim)]" onClick={onClose} />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('sidebar.packages')}
         data-testid="client-package-installer"
-        className="pg-dialog-in relative z-50 flex h-[86vh] max-h-[880px] min-h-[min(560px,calc(100vh-2rem))] w-full max-w-[1040px] flex-col overflow-hidden border border-border bg-background shadow-lg"
+        className="pg-dialog-in relative z-50 flex h-[86vh] max-h-[880px] min-h-[min(560px,calc(100vh-2rem))] w-full max-w-[1040px] flex-col overflow-hidden rounded-popup border border-border bg-background shadow-[var(--pg-shadow-popup)]"
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-6 py-4 max-md:px-4 max-md:py-2">
@@ -312,6 +315,9 @@ export function ClientPackageInstaller(props: ClientPackageInstallerProps): Reac
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-6 py-4 max-md:px-4">
+          {/* Pinned whenever this box scrolls (a short window, a narrow one) as the results scroll under it (owner 2026-12-06):
+              -top-4 undoes the box's top padding; opaque and across its side padding. */}
+          <div ref={filters} className="sticky -top-4 z-30 -mx-6 -my-2 flex shrink-0 flex-col gap-3.5 bg-background px-6 py-2 max-md:-mx-4 max-md:px-4" data-testid="client-installer-filters">
           <section className="shrink-0">
             <label className="mb-1 block text-xs font-medium text-muted-foreground">{t('installer.type')}</label>
             <div className="flex flex-wrap gap-2" role="group" aria-label={t('installer.type')}>
@@ -506,6 +512,7 @@ export function ClientPackageInstaller(props: ClientPackageInstallerProps): Reac
               <RefreshCw className={cn('h-4 w-4', props.loading && 'animate-spin')} />
             </button>
           </section>
+          </div>
 
           <section className="flex min-h-[220px] flex-1 flex-col max-md:flex-none">
             <div className="mb-1.5 flex shrink-0 items-center justify-between gap-3 max-md:flex-wrap">

@@ -9,8 +9,10 @@ const packageJson = JSON.parse(
 test("release build compiles api-doc-generator before its consumers", () => {
   const build = packageJson.scripts.build;
   const generator = build.indexOf("@penguin/api-doc-generator build");
-  const knowledgeCli = build.indexOf("@penguin/knowledge-cli build");
+  const cli = build.indexOf("@penguin/cli build");
+  const bundle = build.indexOf("pnpm runtime:bundle");
   assert.notEqual(generator, -1);
-  assert.notEqual(knowledgeCli, -1);
-  assert.ok(generator < knowledgeCli);
+  assert.notEqual(cli, -1);
+  assert.ok(generator < cli);
+  assert.ok(cli < bundle, "the CLI is compiled before the runtime bundle that packs it");
 });

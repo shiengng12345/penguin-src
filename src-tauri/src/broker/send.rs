@@ -363,6 +363,73 @@ pub fn card_text(
     text
 }
 
+/// The same frozen send in words for the confirm dialog (`ai_bridge::readable`): where it goes (the saved
+/// connection's name as Penguin keeps it), how many, the key and properties, then the body exactly as frozen.
+/// Penguin's findings come first, as warnings, in both languages.
+pub fn card_readable(
+    request: &SendPrepareRequest,
+    prepared: &PreparedSend,
+    check: &SendCheck,
+    connection_name: &str,
+) -> crate::ai_bridge::readable::Readable {
+    use crate::ai_bridge::readable::{code, list, row, t, text, Level, Readable, CONNECTION_LABEL};
+    // Bytes that are not text: their count, with the words in the label (values stay language-neutral).
+    let binary = |label: (&str, &str), key: &str, bytes: &[u8]| match String::from_utf8(bytes.to_vec()) {
+        Ok(words) => row(t(label.0, label.1), Some(key), if key == "payload" { code(words) } else { text(words) }),
+        Err(_) => row(
+            t(format!("{}（二进制，Penguin 看不懂）· 字节数", label.0), format!("{} (binary, Penguin cannot read it) · bytes", label.1)),
+            Some(key),
+            text(bytes.len().to_string()),
+        ),
+    };
+    let topic = &prepared.topic;
+    let mut message = vec![row(t("条数", "Messages"), None, text("1")).penguin()];
+    message.push(match prepared.key_bytes.as_deref() {
+        Some(bytes) => binary(("消息键", "Key"), "key", bytes),
+        // Empty: the dialog says "none" in its own language.
+        None => row(t("消息键", "Key"), Some("key"), text("")),
+    });
+    if !prepared.properties.is_empty() {
+        message.push(row(t("属性", "Properties"), Some("properties"), list(prepared.properties.iter().map(|(k, v)| format!("{k}={v}")))));
+    }
+    if let Some(at) = prepared.event_time_ms {
+        message.push(row(t("事件时间（毫秒）", "Event time (ms)"), Some("eventTimeMs"), text(at.to_string())));
+    }
+    message.push(binary(("消息内容", "Body"), "payload", &prepared.payload_bytes));
+    let mut place = Vec::new();
+    if !connection_name.trim().is_empty() {
+        place.push(row(t(CONNECTION_LABEL.0, CONNECTION_LABEL.1), None, text(connection_name)).penguin());
+    }
+    place.push(row(t("连接 id", "Connection id"), Some("connectionId"), text(&request.connection_id)));
+    place.push(row(t("Topic", "Topic"), Some("topic"), text(topic)));
+    let mut readable = Readable::new(t(format!("往 Pulsar topic {topic} 发 1 条消息"), format!("Send 1 message to Pulsar topic {topic}")))
+        .section(t("发到哪里", "Where"), place)
+        .section(t("发什么", "What"), message);
+    for (finding, level) in check.blocking.iter().map(|f| (f, Level::Danger)).chain(check.warnings.iter().map(|f| (f, Level::Warn))) {
+        let (zh_place, en_place) = match &finding.at {
+            Location::Body { pointer } if pointer.is_empty() => ("整个消息内容".to_owned(), "the whole body".to_owned()),
+            Location::Body { pointer } => {
+                // A JSON pointer as the field's path: "/order/items/0" -> "order › items › 0".
+                let path = pointer.trim_start_matches('/').split('/').map(|p| p.replace("~1", "/").replace("~0", "~")).collect::<Vec<_>>().join(" › ");
+                (format!("消息内容里的 {path}"), format!("{path} in the body"))
+            }
+            Location::Key => ("消息键".to_owned(), "the message key".to_owned()),
+            Location::Property { name } => (format!("属性 {name}"), format!("property {name}")),
+        };
+        let (zh, en) = match finding.found.as_deref() {
+            Some(found) => (format!("{}：{zh_place}，现在是「{found}」", rule_words(&finding.rule)), format!("{}: {en_place}, now “{found}”", rule_words_en(&finding.rule))),
+            None => (format!("{}：{zh_place}", rule_words(&finding.rule)), format!("{}: {en_place}", rule_words_en(&finding.rule))),
+        };
+        readable = readable.warn(level, t(one_line(&zh, usize::MAX), one_line(&en, usize::MAX)));
+    }
+    if check.more > 0 {
+        readable = readable.warn(Level::Warn, t(format!("还有 {} 处提醒没列出", check.more), format!("{} more findings not listed", check.more)));
+    }
+    readable
+        .warn(Level::Danger, t("发出去撤不回：消费方会马上收到", "Cannot be taken back once sent: consumers get it right away"))
+        .warn(Level::Info, t("只发一次，失败不会自动重发", "Sent once; never retried automatically"))
+}
+
 /// One line of the card: no line break or separator, with which a key, a name or a value could pass for the card's
 /// own lines, and at most `max` characters, a cut marked "…".
 fn one_line(text: &str, max: usize) -> String {
@@ -412,6 +479,22 @@ fn rule_words(rule: &str) -> &str {
         "placeholder.bracketed" => "像一个括号里的占位字",
         "property.traceparent" => "不是 W3C traceparent 格式",
         "payload.binary" => "不是文字，Penguin 没法检查内容",
+        other => other,
+    }
+}
+
+/// `rule_words` in English (the confirm dialog's other language); a rule without words shows its id.
+fn rule_words_en(rule: &str) -> &str {
+    match rule {
+        "placeholder.wholeAngle" => "The whole value is a placeholder left unfilled",
+        "placeholder.angleInside" => "An unfilled placeholder sits inside",
+        "placeholder.sentinel" => "It is a to-be-filled marker",
+        "placeholder.templateVar" => "It has a template variable ${…} or {{…}}: send it as written?",
+        "placeholder.todo" => "It is TODO / TBD / FIXME",
+        "placeholder.angleWord" => "Looks like an angle-bracket placeholder",
+        "placeholder.bracketed" => "Looks like a placeholder in brackets",
+        "property.traceparent" => "Not in W3C traceparent format",
+        "payload.binary" => "Not text: Penguin cannot check the content",
         other => other,
     }
 }

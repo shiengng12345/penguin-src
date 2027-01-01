@@ -40,8 +40,9 @@
 [data-theme="dark"] .pg-tint-0 { background: #17304f; color: #8ec0ff; } [data-theme="dark"] .pg-tint-1 { background: #2a2650; color: #bdaeef; } [data-theme="dark"] .pg-tint-2 { background: #40291a; color: #f0b98f; }
 [data-theme="dark"] .pg-tint-3 { background: #173a2c; color: #7fdcb0; } [data-theme="dark"] .pg-tint-4 { background: #43202f; color: #f1a3c0; } [data-theme="dark"] .pg-tint-5 { background: #233245; color: #b4c2d0; }
 
-/* The one tooltip (tooltip.ts): any [data-tip] or [title]. Above the element, inside the window; it keeps its line breaks. */
-.pg-tooltip { white-space: pre-line; position: fixed; left: calc(var(--pg-tip-x) * 1px); top: calc(var(--pg-tip-y) * 1px); z-index: 200; max-width: 320px; padding: 6px 10px; border-radius: var(--radius-tip); background: var(--pg-tip); color: #fff; font-size: 12px; font-weight: 500; line-height: 16px; pointer-events: none; box-shadow: var(--pg-shadow-pop); }
+/* The one tooltip (tooltip.ts): any [data-tip] or [title]. Above the element, inside the window; it keeps its line breaks,
+   and a word longer than the bubble (a path in an Argo CD message) breaks instead of spilling out of it. */
+.pg-tooltip { white-space: pre-line; overflow-wrap: anywhere; position: fixed; left: calc(var(--pg-tip-x) * 1px); top: calc(var(--pg-tip-y) * 1px); z-index: 200; max-width: 320px; padding: 6px 10px; border-radius: var(--radius-tip); background: var(--pg-tip); color: #fff; font-size: 12px; font-weight: 500; line-height: 16px; pointer-events: none; box-shadow: var(--pg-shadow-pop); }
 
 
 /* The language switch: inherits its colours, so it works on any surface. */
@@ -130,7 +131,7 @@
     border-radius: 0;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-  /* A finder marked popup (SLS ⌘K) stays a centred popup, as the bots' popups do (owner, 2026-11-28). */
+  /* A finder marked popup (SLS ⌘K) stays a centred popup (owner, 2026-11-28). */
   .pg-workbench [role="dialog"][data-pg-popup]:not([data-pg-drawer]):not(.penguin-legacy *) {
     position: relative;
     inset: auto;
@@ -138,10 +139,10 @@
     height: auto;
     max-height: calc(100dvh - 32px);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-card);
+    border-radius: var(--radius-popup);
     padding: 0;
   }
-  .pg-workbench :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea, .cm-editor .cm-scroller):not(.penguin-legacy *) { font-size: 16px; }
+  .pg-workbench :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, textarea, .cm-editor .cm-scroller:not(.pg-json-view *)):not(.penguin-legacy *) { font-size: 16px; }
   .pg-workbench :is(button, select, textarea, summary, [role="tab"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"])):not([role="switch"]):not(.penguin-legacy *) { min-height: 44px; }
   .pg-workbench button:not([role="switch"], [role="option"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]):not(.penguin-legacy *) { min-width: 44px; }
   /* A dropdown's box grows with its trigger. */

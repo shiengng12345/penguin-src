@@ -12,7 +12,6 @@ import {
   type ValidatedInvestigationRequest,
 } from "./log-investigation-contract.js";
 import type { SlsTarget } from "./sls-target-registry.js";
-import type { KnowledgeEvidencePreflight } from "./log-evidence-correlator.js";
 
 export interface SlsExecutionPage {
   rows: Array<Record<string, unknown>>;
@@ -54,12 +53,11 @@ export interface LogInvestigationDeps {
   delay(ms: number, signal: AbortSignal): Promise<void>;
   signal?: AbortSignal;
   slsClient?: SlsClient;
-  knowledgePreflight?: KnowledgeEvidencePreflight;
 }
 export type LogInvestigationResult =
   | { status: "awaiting_sls_execution"; continuation: InvestigationContinuation; pendingCalls: PendingSlsCall[] }
   | { status: "no_targets"; code: "NO_TARGETS"; message: string; remediation: string }
-  | { status: TargetQueryStatus; sessionId: string; request: ValidatedInvestigationRequest; targets: TargetInvestigationResult[]; warnings: string[]; knowledgeSeed?: import("./log-investigation-contract.js").KnowledgeEvidenceSeed; continuation?: InvestigationContinuation };
+  | { status: TargetQueryStatus; sessionId: string; request: ValidatedInvestigationRequest; targets: TargetInvestigationResult[]; warnings: string[]; continuation?: InvestigationContinuation };
 
 function targetInput(target: SlsTarget) { return { targetId: target.targetId, regionId: target.regionId, project: target.project, logstore: target.logstore }; }
 function pendingForStep(step: SlsQueryStep): PendingSlsCall {
@@ -152,21 +150,15 @@ export async function planLogInvestigation(request: InvestigationRequest, deps: 
   if (targets.length === 0) {
     return { status: "no_targets", code: "NO_TARGETS", message: "No SLS target to query: none is set up (or enabled) for this investigation.", remediation: "list_sls_targets shows the SLS logstores set in Penguin (Settings › 站点与环境 › SLS 日志); pass target_ids or sls_urls" };
   }
-  const knowledgeSeed = deps.knowledgePreflight
-    ? await deps.knowledgePreflight.collect({ request: validated, targets })
-    : { collectedAt: deps.now().toISOString(), facts: [], gaps: [{ gapId: "gap_knowledge_preflight_unavailable", code: "knowledge_preflight_unavailable", message: "Knowledge preflight was not configured; SLS planning continues without code or Wiki context.", targetIds: targets.map((target) => target.targetId), evidenceIds: [] }], targetHints: [], evidence: [] };
   const plans = targets.map((target) => planTargetQueries(validated, target));
   const startedAt = deps.now().toISOString();
-  const continuation = deps.stateStore.create({ version: 1, request: validated, targets: plans.map((plan) => emptyState(plan.target, plan)), knowledgeEvidenceIds: knowledgeSeed.evidence.map((item) => item.evidenceId), knowledgeSeed, startedAt, deadlineAt: new Date(deps.now().getTime() + validated.budgets.maxDurationMs).toISOString() });
+  const continuation = deps.stateStore.create({ version: 1, request: validated, targets: plans.map((plan) => emptyState(plan.target, plan)), startedAt, deadlineAt: new Date(deps.now().getTime() + validated.budgets.maxDurationMs).toISOString() });
   return { status: "awaiting_sls_execution", continuation, pendingCalls: plans.flatMap((plan) => plan.steps.map(pendingForStep)) };
 }
 
 export async function runLogInvestigation(request: InvestigationRequest, deps: LogInvestigationDeps & { slsClient: SlsClient }): Promise<LogInvestigationResult> {
   const validated = validateInvestigationRequest(request);
   const targets = selectInvestigationTargets(validated, deps.registry);
-  const knowledgeSeed = deps.knowledgePreflight
-    ? await deps.knowledgePreflight.collect({ request: validated, targets })
-    : { collectedAt: deps.now().toISOString(), facts: [], gaps: [], targetHints: [], evidence: [] };
   const startedAt = deps.now().toISOString();
   const outputs = await Promise.all(targets.map(async (target) => {
     const plan = planTargetQueries(validated, target);
@@ -181,7 +173,7 @@ export async function runLogInvestigation(request: InvestigationRequest, deps: L
     } catch (caught) { error = caught; }
     return resultFromState(state, startedAt, deps.now().toISOString(), error);
   }));
-  return { status: aggregateInvestigationStatus(outputs.map((output) => output.queryStatus)), sessionId: `run-${Date.now()}`, request: validated, targets: outputs, warnings: outputs.flatMap((output) => output.warnings), knowledgeSeed };
+  return { status: aggregateInvestigationStatus(outputs.map((output) => output.queryStatus)), sessionId: `run-${Date.now()}`, request: validated, targets: outputs, warnings: outputs.flatMap((output) => output.warnings) };
 }
 
 export async function continueLogInvestigation(continuation: InvestigationContinuation, results: SlsToolResultEnvelope[], deps: Omit<LogInvestigationDeps, "slsClient">): Promise<LogInvestigationResult> {
@@ -214,5 +206,5 @@ export async function continueLogInvestigation(continuation: InvestigationContin
   if (state.targets.some((target) => target.pendingStepIds.length > 0)) return { status: "awaiting_sls_execution", continuation: next, pendingCalls: continuationCalls(state) };
   const now = deps.now().toISOString();
   const outputs = state.targets.map((target) => resultFromState(target, state.startedAt, now));
-  return { status: aggregateInvestigationStatus(outputs.map((output) => output.queryStatus)), sessionId: state.sessionId, request: state.request, targets: outputs, warnings: outputs.flatMap((output) => output.warnings), knowledgeSeed: state.knowledgeSeed, continuation: next };
+  return { status: aggregateInvestigationStatus(outputs.map((output) => output.queryStatus)), sessionId: state.sessionId, request: state.request, targets: outputs, warnings: outputs.flatMap((output) => output.warnings), continuation: next };
 }

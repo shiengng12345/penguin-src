@@ -499,10 +499,11 @@ export function RowActions<T>(props: { row: T; actions: RowAction<T>[] }): React
  * in (to its Close button), Tab stays inside, Escape closes, and focus goes
  * back to what opened it. Only the topmost modal handles keys.
  */
-export function useModalFocus(anchor: { current: HTMLElement | null }, onClose: () => void): void {
+export function useModalFocus(anchor: { current: HTMLElement | null }, onClose: () => void, returnTo?: HTMLElement | null): void {
   const close = useRef(onClose); close.current = onClose
-  // Read while rendering: by the first effect an autoFocus inside the dialog has already moved it.
-  const [opener] = useState(() => (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
+  // Read while rendering: by the first effect an autoFocus inside the dialog has already moved it. `returnTo`: a modal
+  // that takes the place of another goes back to what opened that one (what has focus now leaves with it).
+  const [opener] = useState(() => returnTo ?? (typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null))
   useEffect(() => {
     const root = (): HTMLElement | null => anchor.current?.closest<HTMLElement>('[aria-modal="true"]') ?? anchor.current
     const panel = anchor.current

@@ -64,15 +64,16 @@ describe('workbench values stay in the workbench (fix C)', () => {
     for (const file of WORKBENCH_CSS) {
       for (const match of uncommented(read(file)).matchAll(/@theme[^{]*\{([^}]*)\}/g)) {
         const keys = [...match[1]!.matchAll(/(--[\w-]+)\s*:/g)].map((key) => key[1]!)
-        for (const key of keys) expect(/^--(radius-(tiny|tip|control|card|round)|spacing-client-[\w-]+|color-primary-on-dark)$/.test(key), `${file}: ${key}`).toBe(true)
+        for (const key of keys) expect(/^--(radius-(tiny|tip|control|card|round|popup|rail|icon)|spacing-client-[\w-]+|color-primary-on-dark)$/.test(key), `${file}: ${key}`).toBe(true)
       }
     }
   })
 
-  it('sets the compact type scale and Geist on the workbench container', () => {
+  it('sets the new look\'s type scale (body 13.5) and the system font on the workbench container', () => {
     const scoped = block(read('src/workbench/components/page/tokens.css'), '\n.pg-workbench {')
-    expect(scoped.get('--text-sm')).toBe('0.8125rem')
-    expect(scoped.get('--font-sans')?.startsWith("'Geist'")).toBe(true)
+    expect(scoped.get('--text-sm')).toBe('0.84375rem')
+    expect(scoped.get('--font-sans')).toBe("-apple-system, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif")
+    expect(scoped.get('--font-mono')?.startsWith("'SF Mono', Menlo")).toBe(true)
   })
 
   it('writes no element style on :root (fix E)', () => {
@@ -119,6 +120,8 @@ describe('nothing of the workbench reaches into a legacy module (fixes D, E)', (
     const frame = uncommented(read('src/workbench/features/workbench/workbench.css')).match(/\n\.pg-workbench \{([^}]*)\}/g)?.at(-1) ?? ''
     expect(frame).toContain('line-height: normal;')
     expect(frame).toContain('font-family: var(--font-sans);')
+    // Body 13.5 (ui-premium RULES.md): no frame element falls back to the browser's 16 (REVIEW-1 #1).
+    expect(frame).toContain('font-size: 13.5px;')
   })
 })
 
@@ -135,6 +138,7 @@ describe('a legacy module looks as it did', () => {
   it('gets <html> and <body>\'s inherited values back', () => {
     const body = uncommented(LEGACY).match(/\.penguin-legacy \{([^}]*)\}/)![1]!
     expect(body).toContain('line-height: 1.5;')
+    expect(body).toContain('font-size: 1rem;')
     expect(body).toContain('font-family: system-ui, -apple-system, sans-serif;')
     expect(uncommented(INDEX)).toMatch(/body \{[^}]*font-family: system-ui, -apple-system, sans-serif;/)
     expect(body).toContain('color: var(--color-foreground);')
@@ -143,11 +147,17 @@ describe('a legacy module looks as it did', () => {
     expect(uncommented(INDEX)).not.toMatch(/color-scheme/)
   })
 
-  it('in dark, states Penguin\'s dark palette again, exactly as index.css has it, and drops the workbench syntax colours', () => {
+  it('in dark, states Penguin\'s dark palette and dark JSON colours again, exactly as index.css has them', () => {
     const penguinDark = block(INDEX, '@theme {')
+    const indexSyntax = block(INDEX, '\n[data-theme="dark"] {')
     const legacyDark = block(LEGACY, '.penguin-legacy[data-theme="dark"] {')
     for (const [key, value] of penguinDark) if (key.startsWith('--color-')) expect(legacyDark.get(key), key).toBe(value)
-    for (const key of ['--syntax-property', '--syntax-string', '--syntax-number', '--syntax-bool', '--syntax-null', '--syntax-punct']) expect(legacyDark.get(key), key).toBe('initial')
+    // The block also matches the dark workbench container: `initial` here would wipe the new dark JSON colours.
+    for (const key of ['--syntax-property', '--syntax-string', '--syntax-number', '--syntax-bool', '--syntax-null', '--syntax-punct']) {
+      expect(indexSyntax.get(key), key).toMatch(/^#[0-9A-F]{6}$/)
+      expect(legacyDark.get(key), key).toBe(indexSyntax.get(key))
+    }
+    expect(legacyDark.get('--syntax-property')).toBe('#7AA7FF')
   })
 
   it('every other Penguin theme has its own [data-theme] rule the wrapper matches', () => {

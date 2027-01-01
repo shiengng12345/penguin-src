@@ -1,131 +1,131 @@
 {
-  "measuredOn": "2026-12-01",
+  "measuredOn": "2026-12-02",
   "node": "v24.19.0",
-  "iterations": 200,
+  "iterations": 30,
   "surface": {
-    "tools": 187,
-    "toolsListBytes": 286140,
-    "instructionsBytes": 246,
-    "namesBytes": 3250,
-    "descriptionsBytes": 78344,
-    "schemasBytes": 182114,
-    "annotationsBytes": 11364,
-    "footerTools": 167,
-    "footerBytes": 16593,
-    "reasonTools": 168,
-    "reasonBytes": 31025,
-    "legacyLogTools": 7,
-    "legacyLogBytes": 6150,
+    "tools": 186,
+    "toolsListBytes": 80652,
+    "instructionsBytes": 834,
+    "namesBytes": 3242,
+    "descriptionsBytes": 33218,
+    "schemasBytes": 21879,
+    "annotationsBytes": 11318,
+    "footerTools": 0,
+    "footerBytes": 0,
+    "reasonTools": 1,
+    "reasonBytes": 130,
+    "legacyLogTools": 0,
+    "legacyLogBytes": 0,
     "largest": [
       {
-        "name": "penguin_open",
-        "bytes": 6682
-      },
-      {
-        "name": "broker_save_connection",
-        "bytes": 5091
-      },
-      {
-        "name": "bot_send",
-        "bytes": 4575
-      },
-      {
         "name": "call_method",
-        "bytes": 4470
+        "bytes": 5250
       },
       {
         "name": "sls_find",
-        "bytes": 4464
+        "bytes": 4784
+      },
+      {
+        "name": "sls_logs",
+        "bytes": 4300
+      },
+      {
+        "name": "jenkins_builds",
+        "bytes": 3619
+      },
+      {
+        "name": "ops_investigate",
+        "bytes": 3611
       }
     ],
-    "initializeMs": 114.3,
-    "toolsListMs": 5.1
+    "initializeMs": 97.7,
+    "toolsListMs": 2.5
   },
   "connection": {
     "perCallConnect": {
-      "n": 200,
-      "p50": 0.1,
-      "p95": 0.37,
-      "max": 0.71
+      "n": 30,
+      "p50": 0.12,
+      "p95": 0.14,
+      "max": 0.19
     },
     "heldConnection": {
-      "n": 200,
+      "n": 30,
       "p50": 0.01,
-      "p95": 0.01,
-      "max": 0.28
+      "p95": 0.02,
+      "max": 0.02
     },
-    "handshakeOverheadP50Ms": 0.09
+    "handshakeOverheadP50Ms": 0.11
   },
   "latency": {
     "mcp_health": {
-      "n": 200,
-      "p50": 0.33,
-      "p95": 0.61,
-      "max": 1.97,
+      "n": 30,
+      "p50": 0.44,
+      "p95": 0.57,
+      "max": 0.79,
       "bridgeCallsPerToolCall": 0
     },
     "list_packages": {
-      "n": 200,
-      "p50": 0.29,
-      "p95": 0.42,
-      "max": 1,
+      "n": 30,
+      "p50": 0.33,
+      "p95": 0.55,
+      "max": 0.61,
       "bridgeCallsPerToolCall": 0
     },
     "search_methods": {
-      "n": 200,
-      "p50": 0.34,
-      "p95": 0.78,
-      "max": 1.2,
+      "n": 30,
+      "p50": 0.33,
+      "p95": 0.48,
+      "max": 0.53,
       "bridgeCallsPerToolCall": 0
     },
     "sites_list": {
-      "n": 200,
+      "n": 30,
       "p50": 0.28,
-      "p95": 0.55,
-      "max": 1.19,
+      "p95": 0.34,
+      "max": 0.5,
       "bridgeCallsPerToolCall": 1
     },
     "list_environments": {
-      "n": 200,
-      "p50": 0.25,
-      "p95": 0.48,
-      "max": 2.32,
+      "n": 30,
+      "p50": 0.28,
+      "p95": 0.32,
+      "max": 0.35,
       "bridgeCallsPerToolCall": 1
     },
     "ai_permissions_read": {
-      "n": 200,
+      "n": 30,
       "p50": 0.22,
-      "p95": 0.41,
-      "max": 1.65,
+      "p95": 0.26,
+      "max": 0.29,
       "bridgeCallsPerToolCall": 1
     },
     "sls_find": {
-      "n": 200,
-      "p50": 0.32,
-      "p95": 0.99,
-      "max": 1.5,
+      "n": 30,
+      "p50": 0.28,
+      "p95": 0.37,
+      "max": 0.54,
       "bridgeCallsPerToolCall": 1
     },
     "argocd_app": {
-      "n": 200,
-      "p50": 0.29,
-      "p95": 0.71,
-      "max": 2.09,
+      "n": 30,
+      "p50": 0.25,
+      "p95": 0.37,
+      "max": 1.03,
       "bridgeCallsPerToolCall": 1
     },
     "jenkins_builds": {
-      "n": 200,
-      "p50": 0.4,
-      "p95": 1.58,
-      "max": 2.53,
+      "n": 30,
+      "p50": 0.22,
+      "p95": 0.33,
+      "max": 0.33,
       "bridgeCallsPerToolCall": 1
     },
     "call_method": {
-      "n": 200,
-      "p50": 0.89,
-      "p95": 1.89,
-      "max": 4.93,
-      "bridgeCallsPerToolCall": 3
+      "n": 30,
+      "p50": 0.43,
+      "p95": 0.6,
+      "max": 0.83,
+      "bridgeCallsPerToolCall": 1
     }
   },
   "scenarios": [
@@ -137,67 +137,67 @@
       "naiveCalls": 4,
       "deadEnds": 0,
       "selfCorrecting": 1,
-      "resultBytes": 9711,
-      "textBytes": 4719,
-      "ms": 1.6,
-      "bridgeCalls": 6,
+      "resultBytes": 13609,
+      "textBytes": 6757,
+      "ms": 1.54,
+      "bridgeCalls": 4,
       "waitS": 45,
       "naiveSteps": [
         {
           "tool": "call_method",
           "expect": "selfCorrecting",
-          "ms": 0.92,
-          "resultBytes": 3493,
-          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数"
+          "ms": 0.63,
+          "resultBytes": 3579,
+          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数（含 trace）"
         },
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.66,
-          "resultBytes": 2222,
-          "note": "照 retry 重发；回答写明用了哪条 UAT（picked）和另一条的 id"
+          "ms": 0.97,
+          "resultBytes": 4986,
+          "note": "照 retry 重发：用了哪条 UAT（picked）、业务失败、日志还没入库（查询链接 + 只补查日志的 retryLogs）"
         },
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.43,
-          "resultBytes": 3738,
-          "note": "id 只在 reqid：字段查空后自动全文找到，顶层给链接"
+          "ms": 0.39,
+          "resultBytes": 4787,
+          "note": "照 retryLogs 只补查日志（不重发）：id 只在 reqid，字段查空后自动全文找到，顶层给链接"
         },
         {
           "tool": "penguin_open",
           "expect": "ok",
-          "ms": 0.27,
-          "resultBytes": 258
+          "ms": 0.24,
+          "resultBytes": 257
         }
       ],
       "shortestSteps": [
         {
           "tool": "call_method",
           "expect": "selfCorrecting",
-          "ms": 0.48,
-          "resultBytes": 3493,
-          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数"
+          "ms": 0.41,
+          "resultBytes": 3579,
+          "note": "环境按规则 A 自动选好；同名方法分属两个服务：报错带候选和可直接重发的参数（含 trace）"
         },
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.61,
-          "resultBytes": 2222,
-          "note": "照 retry 重发；回答写明用了哪条 UAT（picked）和另一条的 id"
+          "ms": 0.59,
+          "resultBytes": 4986,
+          "note": "照 retry 重发：用了哪条 UAT（picked）、业务失败、日志还没入库（查询链接 + 只补查日志的 retryLogs）"
         },
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.27,
-          "resultBytes": 3738,
-          "note": "id 只在 reqid：字段查空后自动全文找到，顶层给链接"
+          "ms": 0.3,
+          "resultBytes": 4787,
+          "note": "照 retryLogs 只补查日志（不重发）：id 只在 reqid，字段查空后自动全文找到，顶层给链接"
         },
         {
           "tool": "penguin_open",
           "expect": "ok",
           "ms": 0.24,
-          "resultBytes": 258
+          "resultBytes": 257
         }
       ]
     },
@@ -209,17 +209,17 @@
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 1771,
+      "resultBytes": 1770,
       "textBytes": 793,
-      "ms": 0.25,
+      "ms": 0.24,
       "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "resolve_environment",
           "expect": "ok",
-          "ms": 0.27,
-          "resultBytes": 1771,
+          "ms": 0.3,
+          "resultBytes": 1770,
           "note": "规则 A：用不带 x-env-tag 的那条，picked 写明原因和另一条的 id"
         }
       ],
@@ -227,8 +227,8 @@
         {
           "tool": "resolve_environment",
           "expect": "ok",
-          "ms": 0.25,
-          "resultBytes": 1771,
+          "ms": 0.24,
+          "resultBytes": 1770,
           "note": "规则 A：用不带 x-env-tag 的那条，picked 写明原因和另一条的 id"
         }
       ]
@@ -241,39 +241,39 @@
       "naiveCalls": 2,
       "deadEnds": 0,
       "selfCorrecting": 1,
-      "resultBytes": 4458,
-      "textBytes": 2262,
-      "ms": 0.96,
-      "bridgeCalls": 4,
+      "resultBytes": 4763,
+      "textBytes": 2418,
+      "ms": 0.79,
+      "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "call_method",
           "expect": "selfCorrecting",
-          "ms": 0.51,
+          "ms": 0.41,
           "resultBytes": 3397,
           "note": "AMBIGUOUS_METHOD + candidates"
         },
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.55,
-          "resultBytes": 1061
+          "ms": 0.45,
+          "resultBytes": 1366
         }
       ],
       "shortestSteps": [
         {
           "tool": "call_method",
           "expect": "selfCorrecting",
-          "ms": 0.44,
+          "ms": 0.38,
           "resultBytes": 3397,
           "note": "AMBIGUOUS_METHOD + candidates"
         },
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.51,
-          "resultBytes": 1061
+          "ms": 0.41,
+          "resultBytes": 1366
         }
       ]
     },
@@ -285,17 +285,17 @@
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 3738,
-      "textBytes": 1734,
-      "ms": 0.23,
+      "resultBytes": 4787,
+      "textBytes": 2253,
+      "ms": 0.28,
       "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.28,
-          "resultBytes": 3738,
+          "ms": 0.3,
+          "resultBytes": 4787,
           "note": "trace_id 字段查空后自动全文找到（fallback: full_text）"
         }
       ],
@@ -303,8 +303,8 @@
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.23,
-          "resultBytes": 3738,
+          "ms": 0.28,
+          "resultBytes": 4787,
           "note": "trace_id 字段查空后自动全文找到（fallback: full_text）"
         }
       ]
@@ -317,18 +317,18 @@
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 2174,
-      "textBytes": 990,
+      "resultBytes": 2559,
+      "textBytes": 1181,
       "ms": 0.27,
       "bridgeCalls": 1,
       "waitS": 60,
       "naiveSteps": [
         {
           "tool": "sls_find",
-          "expect": "deadEnd",
-          "ms": 0.25,
-          "resultBytes": 1744,
-          "note": "5 秒后查：none，没有可打开的查询链接"
+          "expect": "ok",
+          "ms": 0.24,
+          "resultBytes": 2787,
+          "note": "5 秒后查：none，但顶层给了查询本身的链接（日志到了就在那里），也可同参数再查"
         }
       ],
       "shortestSteps": [
@@ -336,7 +336,7 @@
           "tool": "sls_find",
           "expect": "ok",
           "ms": 0.27,
-          "resultBytes": 2174,
+          "resultBytes": 2559,
           "note": "等 60 秒再查"
         }
       ]
@@ -349,51 +349,53 @@
       "naiveCalls": 3,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 3507,
-      "textBytes": 1543,
-      "ms": 1.12,
-      "bridgeCalls": 5,
+      "resultBytes": 6270,
+      "textBytes": 2989,
+      "ms": 1.04,
+      "bridgeCalls": 4,
       "waitS": 5,
       "naiveSteps": [
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.57,
-          "resultBytes": 1061,
-          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR"
+          "ms": 0.58,
+          "resultBytes": 3440,
+          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR：businessStatus failed；日志 3 秒后才入库：trace 给查询链接和 retryLogs"
         },
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.23,
-          "resultBytes": 2188
+          "ms": 0.28,
+          "resultBytes": 2573,
+          "note": "只补查日志，不重发"
         },
         {
           "tool": "penguin_open",
           "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 258
+          "ms": 0.24,
+          "resultBytes": 257
         }
       ],
       "shortestSteps": [
         {
           "tool": "call_method",
           "expect": "ok",
-          "ms": 0.68,
-          "resultBytes": 1061,
-          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR"
+          "ms": 0.57,
+          "resultBytes": 3440,
+          "note": "status OK，但 body 是 STATUS_INTERNAL_ERROR：businessStatus failed；日志 3 秒后才入库：trace 给查询链接和 retryLogs"
         },
         {
           "tool": "sls_find",
           "expect": "ok",
-          "ms": 0.23,
-          "resultBytes": 2188
+          "ms": 0.26,
+          "resultBytes": 2573,
+          "note": "只补查日志，不重发"
         },
         {
           "tool": "penguin_open",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 258
+          "ms": 0.21,
+          "resultBytes": 257
         }
       ]
     },
@@ -405,182 +407,108 @@
       "naiveCalls": 3,
       "deadEnds": 0,
       "selfCorrecting": 1,
-      "resultBytes": 2047,
+      "resultBytes": 2045,
       "textBytes": 841,
-      "ms": 0.39,
+      "ms": 0.49,
       "bridgeCalls": 2,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "jenkins_list_jobs",
           "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 633
+          "ms": 0.22,
+          "resultBytes": 632
         },
         {
           "tool": "jenkins_builds",
           "expect": "selfCorrecting",
-          "ms": 0.31,
-          "resultBytes": 2066,
+          "ms": 0.3,
+          "resultBytes": 2065,
           "note": "Services 还没有选项，但回答说要加 page_choices，并给出可直接重发的参数"
         },
         {
           "tool": "jenkins_builds",
           "expect": "ok",
-          "ms": 0.23,
-          "resultBytes": 1414
+          "ms": 0.25,
+          "resultBytes": 1413
         }
       ],
       "shortestSteps": [
         {
           "tool": "jenkins_list_jobs",
           "expect": "ok",
-          "ms": 0.19,
-          "resultBytes": 633
+          "ms": 0.26,
+          "resultBytes": 632
         },
         {
           "tool": "jenkins_builds",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 1414
+          "ms": 0.23,
+          "resultBytes": 1413
         }
       ]
     },
     {
       "id": "pod-failure",
-      "title": "Pod 为什么挂（Argo + SLS）",
+      "title": "Pod 为什么挂（Argo + SLS）：ops_pod_triage 一次给出",
       "works": true,
       "callsToday": 1,
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 2818,
-      "textBytes": 1085,
-      "ms": 0.87,
-      "bridgeCalls": 4,
+      "resultBytes": 10106,
+      "textBytes": 4773,
+      "ms": 0.46,
+      "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
-          "tool": "argocd_app",
+          "tool": "ops_pod_triage",
           "expect": "ok",
-          "ms": 0.25,
-          "resultBytes": 661
-        },
-        {
-          "tool": "argocd_pod",
-          "expect": "ok",
-          "ms": 0.24,
-          "resultBytes": 867
-        },
-        {
-          "tool": "argocd_events",
-          "expect": "ok",
-          "ms": 0.26,
-          "resultBytes": 451
-        },
-        {
-          "tool": "argocd_logs",
-          "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 510
-        },
-        {
-          "tool": "sls_error_summary",
-          "expect": "ok",
-          "ms": 0.23,
-          "resultBytes": 780
+          "ms": 1.19,
+          "resultBytes": 10106,
+          "note": "死因、事件、报错日志、SLS 错误、链接一次给出（Phase 0/1：argocd_app → argocd_pod → argocd_events → argocd_logs → sls_error_summary）"
         }
       ],
       "shortestSteps": [
         {
-          "tool": "argocd_app",
+          "tool": "ops_pod_triage",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 661
-        },
-        {
-          "tool": "argocd_pod",
-          "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 867
-        },
-        {
-          "tool": "argocd_logs",
-          "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 510
-        },
-        {
-          "tool": "sls_error_summary",
-          "expect": "ok",
-          "ms": 0.26,
-          "resultBytes": 780
+          "ms": 0.46,
+          "resultBytes": 10106,
+          "note": "死因、事件、报错日志、SLS 错误、链接一次给出（Phase 0/1：argocd_app → argocd_pod → argocd_events → argocd_logs → sls_error_summary）"
         }
       ]
     },
     {
       "id": "env-changes",
-      "title": "某环境最近改了什么（Argo 历史/差异 + Jenkins 构建）",
+      "title": "某环境最近改了什么（Argo 历史/差异 + Jenkins 构建）：ops_env_changes 一次给出",
       "works": true,
       "callsToday": 1,
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 4043,
-      "textBytes": 1676,
-      "ms": 0.84,
-      "bridgeCalls": 4,
+      "resultBytes": 6213,
+      "textBytes": 2908,
+      "ms": 0.43,
+      "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
-          "tool": "argocd_list_apps",
+          "tool": "ops_env_changes",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 492
-        },
-        {
-          "tool": "argocd_history",
-          "expect": "ok",
-          "ms": 0.19,
-          "resultBytes": 528
-        },
-        {
-          "tool": "argocd_diff",
-          "expect": "ok",
-          "ms": 0.26,
-          "resultBytes": 527
-        },
-        {
-          "tool": "jenkins_builds",
-          "expect": "ok",
-          "ms": 0.29,
-          "resultBytes": 2496
+          "ms": 0.62,
+          "resultBytes": 6213,
+          "note": "一条时间线（新的在前），带谁/什么/何时/链接（Phase 0/1：argocd_list_apps → argocd_history → argocd_diff → jenkins_builds）"
         }
       ],
       "shortestSteps": [
         {
-          "tool": "argocd_list_apps",
+          "tool": "ops_env_changes",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 492
-        },
-        {
-          "tool": "argocd_history",
-          "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 528
-        },
-        {
-          "tool": "argocd_diff",
-          "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 527
-        },
-        {
-          "tool": "jenkins_builds",
-          "expect": "ok",
-          "ms": 0.24,
-          "resultBytes": 2496
+          "ms": 0.43,
+          "resultBytes": 6213,
+          "note": "一条时间线（新的在前），带谁/什么/何时/链接（Phase 0/1：argocd_list_apps → argocd_history → argocd_diff → jenkins_builds）"
         }
       ]
     },
@@ -592,37 +520,37 @@
       "naiveCalls": 2,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 1495,
+      "resultBytes": 1493,
       "textBytes": 591,
-      "ms": 0.39,
+      "ms": 0.51,
       "bridgeCalls": 2,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "argocd_pod",
           "expect": "ok",
-          "ms": 0.22,
-          "resultBytes": 867
+          "ms": 0.34,
+          "resultBytes": 866
         },
         {
           "tool": "jenkins_image_origin",
           "expect": "ok",
-          "ms": 0.22,
-          "resultBytes": 628
+          "ms": 0.29,
+          "resultBytes": 627
         }
       ],
       "shortestSteps": [
         {
           "tool": "argocd_pod",
           "expect": "ok",
-          "ms": 0.21,
-          "resultBytes": 867
+          "ms": 0.27,
+          "resultBytes": 866
         },
         {
           "tool": "jenkins_image_origin",
           "expect": "ok",
-          "ms": 0.19,
-          "resultBytes": 628
+          "ms": 0.25,
+          "resultBytes": 627
         }
       ]
     },
@@ -634,25 +562,25 @@
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 780,
+      "resultBytes": 779,
       "textBytes": 305,
-      "ms": 0.22,
+      "ms": 0.28,
       "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "sls_error_summary",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 780
+          "ms": 0.31,
+          "resultBytes": 779
         }
       ],
       "shortestSteps": [
         {
           "tool": "sls_error_summary",
           "expect": "ok",
-          "ms": 0.22,
-          "resultBytes": 780
+          "ms": 0.28,
+          "resultBytes": 779
         }
       ]
     },
@@ -664,25 +592,25 @@
       "naiveCalls": 1,
       "deadEnds": 0,
       "selfCorrecting": 0,
-      "resultBytes": 451,
+      "resultBytes": 450,
       "textBytes": 151,
-      "ms": 0.19,
+      "ms": 0.35,
       "bridgeCalls": 1,
       "waitS": 0,
       "naiveSteps": [
         {
           "tool": "grafana_alerts",
           "expect": "ok",
-          "ms": 0.2,
-          "resultBytes": 451
+          "ms": 0.25,
+          "resultBytes": 450
         }
       ],
       "shortestSteps": [
         {
           "tool": "grafana_alerts",
           "expect": "ok",
-          "ms": 0.19,
-          "resultBytes": 451
+          "ms": 0.35,
+          "resultBytes": 450
         }
       ]
     }
@@ -711,7 +639,7 @@
     "surface/call_method-1-bridge": {
       "phase": "P2",
       "desc": "call_method 合并成 1 次桥接往返",
-      "expectedFailure": true
+      "expectedFailure": false
     },
     "today-job/calls<=4": {
       "phase": "P1",
@@ -798,9 +726,19 @@
       "desc": "一次回答里同时有死因和报错日志",
       "expectedFailure": false
     },
+    "pod-failure/partial-not-fatal": {
+      "phase": "P2",
+      "desc": "每部分单独报 ok/error/skipped，不会整次失败",
+      "expectedFailure": false
+    },
     "env-changes/calls<=3": {
       "phase": "P2",
       "desc": "≤3 次调用（ops_env_changes 一次给出）",
+      "expectedFailure": false
+    },
+    "env-changes/who-what-when": {
+      "phase": "P2",
+      "desc": "每条有时间、内容和链接，构建有触发人",
       "expectedFailure": false
     },
     "pod-image-origin/calls<=2": {
@@ -816,16 +754,6 @@
     "grafana-alerts/calls<=1": {
       "phase": "P0",
       "desc": "1 次调用",
-      "expectedFailure": false
-    },
-    "pod-failure/partial-not-fatal": {
-      "phase": "P2",
-      "desc": "每部分单独报 ok/error/skipped，不会整次失败",
-      "expectedFailure": false
-    },
-    "env-changes/who-what-when": {
-      "phase": "P2",
-      "desc": "每条有时间、内容和链接，构建有触发人",
       "expectedFailure": false
     }
   }

@@ -1,7 +1,7 @@
 // The layered kit: the pieces of the look the owner approved on 2026-11-24 (docs/upgrade/settings-redesign). A page
 // under `.pg-layered` has three surfaces (navigation, canvas, cards), and says what is live or what a click did with
 // motion (layered.css). Stored values are shown in full, with a copy button: nothing here masks a value.
-import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type Ref, type RefObject } from 'react'
 
 import { mascotSrc, type MascotPose } from '@/components/common/ThemedMascotImg'
 import { cn } from '../../features/workbench/cn'
@@ -81,10 +81,11 @@ export function Sheet(props: { label?: string; children: ReactNode; className?: 
   return <section aria-label={props.label} data-testid={props.testId} className={cn('pg-ly-sheet mb-3.5 overflow-hidden', props.className)}>{props.children}</section>
 }
 
-/** A card's head: its mark, title, one line under it, and what belongs at its right (a status, the one action). */
-export function SheetHead(props: { icon?: ReactNode; tone?: LayerTone; title: string; sub?: ReactNode; children?: ReactNode; className?: string }): ReactElement {
+/** A card's head: its mark, title, one line under it, and what belongs at its right (a status, the one action).
+ *  `ref`: a head that holds the card's search or filter and is pinned gives usePinned's. */
+export function SheetHead(props: { icon?: ReactNode; tone?: LayerTone; title: string; sub?: ReactNode; children?: ReactNode; className?: string; ref?: Ref<HTMLElement> }): ReactElement {
   return (
-    <header className={cn('flex min-h-[56px] flex-wrap items-center gap-x-[11px] gap-y-2 px-4 py-3', props.className)}>
+    <header ref={props.ref} className={cn('flex min-h-[56px] flex-wrap items-center gap-x-[11px] gap-y-2 px-4 py-3', props.className)}>
       {props.icon !== undefined && <Tile icon={props.icon} tone={props.tone} />}
       <div className="min-w-0 flex-1">
         <h3 className="text-[14.5px] font-semibold leading-5">{props.title}</h3>
@@ -127,50 +128,69 @@ export function Field(props: { label: string; value: string | null | undefined; 
   )
 }
 
-/** A choice between a few options, the chosen one on a thumb that slides to it. */
+/** Where a marker sits along a row of choices (`left`/`width`) or down a column of them (`top`/`height`). */
+export type ThumbX = { left: number; width: number }
+export type ThumbY = { top: number; height: number }
+
 /**
  * Where a row of choices' marker sits under the chosen one (`selector` finds it inside `ref`), measured again when
- * `value` changes or the row resizes. Drawn with `SlideMark` (or the older `pg-ly-slide`), it slides from one choice to
- * the next; null until measured (a test, a hidden row), and then the chosen one draws its own background.
+ * `value` changes or the row resizes. `axis: 'y'` measures down a column (a list of places, a rail) instead. Drawn with
+ * `SlideMark` (or the older `pg-ly-slide`), it slides from one choice to the next; null until measured (a test, a hidden
+ * row), and then the chosen one draws its own background.
  */
-export function useThumb(ref: RefObject<HTMLElement | null>, selector: string, value: unknown): { left: number; width: number } | null {
-  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null)
+export function useThumb(ref: RefObject<HTMLElement | null>, selector: string, value: unknown, axis?: 'x'): ThumbX | null
+export function useThumb(ref: RefObject<HTMLElement | null>, selector: string, value: unknown, axis: 'y'): ThumbY | null
+export function useThumb(ref: RefObject<HTMLElement | null>, selector: string, value: unknown, axis: 'x' | 'y'): ThumbX | ThumbY | null
+export function useThumb(ref: RefObject<HTMLElement | null>, selector: string, value: unknown, axis: 'x' | 'y' = 'x'): ThumbX | ThumbY | null {
+  const [thumb, setThumb] = useState<{ at: number; size: number } | null>(null)
   useLayoutEffect(() => {
     const place = (): void => {
       const on = ref.current?.querySelector<HTMLElement>(selector)
-      const next = on && on.offsetWidth > 0 ? { left: on.offsetLeft, width: on.offsetWidth } : null
-      setThumb((now) => (now?.left === next?.left && now?.width === next?.width ? now : next))
+      const size = on ? (axis === 'y' ? on.offsetHeight : on.offsetWidth) : 0
+      const next = on && size > 0 ? { at: axis === 'y' ? on.offsetTop : on.offsetLeft, size } : null
+      setThumb((now) => (now?.at === next?.at && now?.size === next?.size ? now : next))
     }
     place()
     if (typeof ResizeObserver === 'undefined' || !ref.current) return
     const observer = new ResizeObserver(place)
     observer.observe(ref.current)
     return () => observer.disconnect()
-  }, [ref, selector, value])
-  return thumb
+  }, [ref, selector, value, axis])
+  // The same object while the marker stays put: callers keep it in effect deps.
+  return useMemo(() => (!thumb ? null : axis === 'y' ? { top: thumb.at, height: thumb.size } : { left: thumb.at, width: thumb.size }), [thumb, axis])
 }
 
+/** The selected block's slide (RULES.md): 140 ms on the one plain curve, no overshoot. */
+export const SLIDE_MS = 140
+const SLIDE_EASE = 'cubic-bezier(0.2, 0, 0, 1)'
+
 /**
- * `useThumb`'s marker, moved by transform alone: it slides from the last choice to the chosen one with a small
- * overshoot, and a new width is taken at once but drawn from the old one (scaled), so the marker stretches on its way
- * without its width ever animating. Someone who asked for less motion sees it there at once.
+ * `useThumb`'s marker, moved by transform alone: it slides from the last choice to the chosen one, and a new size is
+ * taken at once but drawn from the old one (scaled), so the marker stretches on its way without its size ever
+ * animating. Works along either axis (a `ThumbY` slides down a column). Someone who asked for less motion sees it there
+ * at once.
  */
-export function SlideMark(props: { thumb: { left: number; width: number } | null; className?: string; testId?: string }): ReactElement | null {
+export function SlideMark(props: { thumb: ThumbX | ThumbY | null; className?: string; testId?: string }): ReactElement | null {
   const mark = useRef<HTMLSpanElement>(null)
   const last = useRef(props.thumb)
+  const y = props.thumb !== null && 'top' in props.thumb
+  const at = (thumb: ThumbX | ThumbY): number => ('top' in thumb ? thumb.top : thumb.left)
+  const size = (thumb: ThumbX | ThumbY): number => ('top' in thumb ? thumb.height : thumb.width)
   useLayoutEffect(() => {
     const was = last.current
     const now = props.thumb
     last.current = now
     const el = mark.current
-    if (!was || !now || !el || typeof el.animate !== 'function' || (was.left === now.left && was.width === now.width)) return
+    if (!was || !now || !el || typeof el.animate !== 'function' || ('top' in was) !== ('top' in now) || (at(was) === at(now) && size(was) === size(now))) return
     if (typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    // Scaled about its middle: shifted by half the change in width, it starts exactly where the old marker was.
-    el.animate([{ transform: `translateX(${was.left + (was.width - now.width) / 2}px) scaleX(${was.width / now.width})` }, { transform: `translateX(${now.left}px)` }],
-      { duration: 260, easing: 'cubic-bezier(0.3, 1.3, 0.5, 1)' })
+    const axis = 'top' in now ? 'Y' : 'X'
+    // Scaled about its middle: shifted by half the change in size, it starts exactly where the old marker was.
+    el.animate([{ transform: `translate${axis}(${at(was) + (size(was) - size(now)) / 2}px) scale${axis}(${size(was) / size(now)})` }, { transform: `translate${axis}(${at(now)}px)` }],
+      { duration: SLIDE_MS, easing: SLIDE_EASE })
   }, [props.thumb])
   if (!props.thumb) return null
-  return <span ref={mark} aria-hidden="true" data-testid={props.testId} className={props.className} style={{ width: props.thumb.width, transform: `translateX(${props.thumb.left}px)` }} />
+  const style = y ? { height: size(props.thumb), transform: `translateY(${at(props.thumb)}px)` } : { width: size(props.thumb), transform: `translateX(${at(props.thumb)}px)` }
+  return <span ref={mark} aria-hidden="true" data-testid={props.testId} className={props.className} style={style} />
 }
 
 export function Segmented<V extends string>(props: { label: string; value: V; options: ReadonlyArray<{ value: V; label: ReactNode }>; onChange(value: V): void; className?: string; testId?: string }): ReactElement {
@@ -188,12 +208,13 @@ export function Segmented<V extends string>(props: { label: string; value: V; op
   return (
     <div ref={ref} role="radiogroup" aria-label={props.label} data-testid={props.testId} onKeyDown={step}
       className={cn('relative inline-flex shrink-0 rounded-control border border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] p-[3px]', props.className)}>
-      <SlideMark thumb={thumb} className="absolute bottom-[3px] left-0 top-[3px] rounded-tip bg-card shadow-[0_1px_2px_rgb(0_0_0_/_20%)]" />
+      {/* The Ops tool switch's block: the main surface and a 1 px line, no shadow on a data page (RULES.md). */}
+      <SlideMark thumb={thumb} className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-tip border border-solid border-border bg-[var(--pg-main)]" />
       {props.options.map((option) => {
         const on = option.value === props.value
         return (
           <button key={option.value} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} onClick={() => props.onChange(option.value)}
-            className={cn('relative z-[1] whitespace-nowrap rounded-tip px-3 py-[5px] text-[12.5px] font-medium', FOCUS, on ? cn('text-foreground', !thumb && 'bg-card') : 'text-muted-foreground hover:text-foreground')}>
+            className={cn('relative z-[1] whitespace-nowrap rounded-tip px-3 py-[5px] text-[12.5px] font-medium', FOCUS, on ? cn('text-foreground', !thumb && 'bg-[var(--pg-main)]') : 'text-muted-foreground hover:text-foreground')}>
             {option.label}
           </button>
         )
@@ -230,15 +251,13 @@ export function Wire(props: { live: boolean; still?: boolean; className?: string
   return <span aria-hidden="true" data-state={props.live ? undefined : props.still ? 'still' : 'off'} className={cn('pg-ly-wire mx-2.5 min-w-6 flex-1', props.className)} />
 }
 
-/** A page's head: its mark (a mascot tile or an icon), its name, one sentence, and a scene or status at the right. */
-export function PageHead(props: { /** A mascot tile's image. */ src?: string; icon?: ReactNode; tone?: LayerTone; title: string; lead?: ReactNode; children?: ReactNode }): ReactElement {
+/** A page's head: its mark (an icon; never a mascot), its name, one sentence, and a scene or status at the right. */
+export function PageHead(props: { icon?: ReactNode; tone?: LayerTone; title: string; lead?: ReactNode; children?: ReactNode }): ReactElement {
   return (
     <header className="mb-[18px] flex items-center gap-4">
-      {props.src !== undefined
-        ? <img src={props.src} alt="" draggable={false} className="h-14 w-14 shrink-0 rounded-card shadow-[var(--pg-ly-shadow)]" />
-        : props.icon !== undefined && <Tile icon={props.icon} tone={props.tone ?? 'accent'} size="lg" />}
+      {props.icon !== undefined && <Tile icon={props.icon} tone={props.tone ?? 'accent'} size="lg" />}
       <div className="min-w-0 flex-1">
-        <h1 className="pg-ly-display text-2xl font-bold leading-tight">{props.title}</h1>
+        <h1 className="text-[19px] font-[650] leading-tight">{props.title}</h1>
         {props.lead !== undefined && <p className="mt-1.5 max-w-[58ch] text-[13.5px] leading-[1.45] text-muted-foreground">{props.lead}</p>}
       </div>
       {props.children}
@@ -249,30 +268,32 @@ export function PageHead(props: { /** A mascot tile's image. */ src?: string; ic
 /** One numbered step of how to start, in an EmptyScene. */
 export interface EmptyStep { title: string; text?: ReactNode }
 
-/** Nothing here yet: the mascot on its ice floe, what this place is for, how to start in 1-2-3 `steps`, and the thing to
- *  click right there (`children`). With `aside` (a list to pick from) it is a card: the words on the left, the list on
- *  the right, and the steps stack under the words. `pose` picks the penguin: by default backpack with steps, else wave. */
-export function EmptyScene(props: { title: string; lead: ReactNode; children?: ReactNode; testId?: string; compact?: boolean; steps?: EmptyStep[]; aside?: ReactNode; pose?: MascotPose }): ReactElement {
+/** Nothing here yet: one mascot (about 108 px, no floe, no bob), what this place is for, how to start in 1-2-3 `steps`,
+ *  and the thing to click right there (`children`, styled by the caller: plain unless it passes a primary button). With
+ *  `aside` (a list to pick from) it is a card: the words on the left, the list on the right, the steps under the words.
+ *  `pose` picks the penguin: by default backpack with steps, else wave. `mascot={false}`: a page that is not empty (an
+ *  error, a setup step) says the same without the penguin, which appears only in a truly empty page (RULES.md). */
+export function EmptyScene(props: { title: string; lead: ReactNode; children?: ReactNode; testId?: string; compact?: boolean; steps?: EmptyStep[]; aside?: ReactNode; pose?: MascotPose; mascot?: boolean }): ReactElement {
+  // Up to 440 wide, never wider than the page: a fixed width would hold the whole scene wider than a narrow pane.
   const steps = props.steps && props.steps.length > 0 && (
-    <ol data-testid="empty-steps" className={cn('mb-[18px] grid gap-2.5 text-left', props.aside ? 'max-w-[30em]' : 'mx-auto w-[560px] max-w-full grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]')}>
+    <ol data-testid="empty-steps" className={cn('mb-[18px] mt-4 flex flex-col gap-2 text-left', props.aside ? 'max-w-[30em]' : 'mx-auto w-full max-w-[440px] px-3')}>
       {props.steps.map((step, i) => (
-        <li key={i} style={{ '--pg-i': i } as CSSProperties} className="pg-rise-item rounded-card border border-border bg-card p-3">
-          <span aria-hidden="true" className="mb-1.5 grid h-6 w-6 place-items-center rounded-tip bg-foreground text-xs font-bold text-background">{i + 1}</span>
-          <b className="block text-[13.5px] leading-snug">{step.title}</b>
-          {step.text !== undefined && <span className="mt-0.5 block text-xs leading-[1.45] text-muted-foreground">{step.text}</span>}
+        <li key={i} style={{ '--pg-i': i } as CSSProperties} className="pg-rise-item flex items-baseline gap-2.5 text-[13px] leading-[1.45] text-muted-foreground">
+          <span aria-hidden="true" className="grid h-[18px] w-[18px] shrink-0 translate-y-[3px] place-items-center rounded-round border border-border text-[11px] font-semibold text-foreground">{i + 1}</span>
+          <span className="min-w-0"><b className="font-[550] text-foreground">{step.title}</b>{step.text !== undefined && <span className="ml-2">{step.text}</span>}</span>
         </li>
       ))}
     </ol>
   )
   const words = (
     <div className={props.aside ? 'min-w-0 text-left' : undefined}>
-      <div className={cn('relative mb-2.5 h-40 w-[220px]', props.aside ? 'origin-bottom-left scale-75' : 'mx-auto', props.compact && !props.aside && 'origin-bottom scale-75')}>
-        <img src={mascotSrc(props.pose ?? (props.steps?.length ? 'backpack' : 'wave'))} alt="" draggable={false} className="pg-ly-bob absolute left-[46px] top-0 z-[1] w-32" />
-        <span aria-hidden="true" className="absolute inset-x-[18px] bottom-1.5 h-[30px] rounded-round bg-white shadow-[0_7px_0_#D5E6EC,0_18px_24px_-8px_rgb(47_124_150_/_40%)]" />
-      </div>
-      <h2 className="pg-ly-display text-2xl font-bold leading-tight">{props.title}</h2>
+      {props.mascot !== false && (
+        <img src={mascotSrc(props.pose ?? (props.steps?.length ? 'backpack' : 'wave'))} alt="" draggable={false}
+          className={cn('mb-3.5 block h-auto', props.aside || props.compact ? 'w-[84px]' : 'mx-auto w-[108px]', props.compact && !props.aside && 'mx-auto')} />
+      )}
+      <h2 className="text-[16px] font-[650] leading-tight text-foreground">{props.title}</h2>
       {/* Balanced, and as wide in Chinese as in English: a last line of one or two characters is not left alone. */}
-      <p className={cn('mb-[18px] mt-2 max-w-[30em] text-balance text-[13.5px] leading-[1.5] text-muted-foreground', !props.aside && 'mx-auto')}>{props.lead}</p>
+      <p className={cn('mb-[18px] mt-1.5 max-w-[30em] text-balance text-[13px] leading-[1.5] text-muted-foreground', !props.aside && 'mx-auto')}>{props.lead}</p>
       {steps}
       {props.aside ? null : props.children}
     </div>

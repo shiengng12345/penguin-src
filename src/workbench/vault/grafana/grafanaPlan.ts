@@ -1,9 +1,10 @@
 // The Grafana page's plain decisions, kept apart from React so they can be tested on their own: which alerts are new
 // and which are old, how a raw severity reads, what one panel sends to `grafana_query`, and a small limit on how many
-// panel queries run at once. Pure and language-free: the page words everything.
+// panel queries run at once. Pure and language-free (but for the default query_result() read through `grafana_query`):
+// the page words everything.
 import { DRAWN } from './grafanaRead'
-import { ALL, applyRegex, interpolate, parseLabelValues, pickValues, resolveOrder, type GrafanaVar, type Values, type VarOption } from './grafanaVars'
-import type { GrafanaAlert, GrafanaSource } from '../opsApi'
+import { ALL, applyRegex, interpolate, jsRegex, parseLabelValues, pickValues, resolveOrder, type GrafanaVar, type Values, type VarOption } from './grafanaVars'
+import { grafanaQuery, type GrafanaAlert, type GrafanaSource } from '../opsApi'
 
 // --- alerts ---------------------------------------------------------------------------------------
 
@@ -84,14 +85,49 @@ export function planPanel(panel: Record<string, unknown>, values: Values, source
 // --- variables ------------------------------------------------------------------------------------
 
 export type LabelValues = (datasourceUid: string, label: string, match: string[], start: number, end: number) => Promise<string[]>
+/** `query_result(expr)`: each series of an instant query at `at` (epoch seconds), as Grafana lists it as text. */
+export type QueryResult = (source: { uid: string; type: string }, expr: string, at: number) => Promise<string[]>
+
+const QUERY_RESULT = /^\s*query_result\s*\(\s*(.*?)\s*\)\s*$/s
+
+/** Each series of an instant query's answer (`results.A`) as `query_result` text: `name{a="x", b="y"} value time`,
+ *  labels sorted (read.rs `query_result_texts`). */
+export function queryResultTexts(answer: unknown): string[] {
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+  const out: string[] = []
+  for (const frame of list((answer as { results?: { A?: { frames?: unknown } } } | null)?.results?.A?.frames)) {
+    const f = frame as { schema?: { fields?: unknown }; data?: { values?: unknown } } | null
+    const fields = list(f?.schema?.fields) as Array<{ type?: unknown; labels?: unknown } | null>
+    const columns = list(f?.data?.values)
+    const first = (i: number): number | null => { const v = list(columns[i])[0]; return typeof v === 'number' ? v : null }
+    const time = first(fields.findIndex((field) => field?.type === 'time')) ?? 0
+    fields.forEach((field, i) => {
+      if (field?.type !== 'number') return
+      const raw = field.labels
+      const labels = Object.entries(raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? raw : {})
+        .map(([k, v]): [string, string] => [k, typeof v === 'string' ? v : JSON.stringify(v)]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      const name = labels.find(([k]) => k === '__name__')?.[1] ?? ''
+      const text = labels.filter(([k]) => k !== '__name__').map(([k, v]) => `${k}="${v}"`).join(', ')
+      out.push(`${name}{${text}} ${first(i) ?? 0} ${time}`)
+    })
+  }
+  return out
+}
+
+/** The page's query_result() read: one instant query through `grafana_query`, the Rust the AI's tools run. */
+const grafanaQueryResult: QueryResult = async (source, expr, at) => {
+  const ms = String(at * 1000)
+  return queryResultTexts(await grafanaQuery(ms, ms, [{ refId: 'A', datasource: { uid: source.uid, type: source.type }, expr, instant: true, range: false }]))
+}
 
 /** Every variable's options and values, each after the ones it uses: a datasource variable lists the sources of its
- *  type (its regex on their names), a `label_values` query asks Grafana with its source and match interpolated,
- *  custom / constant / textbox / interval use their own options. A kind Penguin cannot read (or a query that fails)
- *  keeps its saved value and is `readOnly`. `chosen` wins over the saved value while it is an option; a name in
- *  `keep` keeps its chosen values even when they are not listed (an Argo CD app's namespace and name). */
+ *  type (its regex on their names), a `label_values` query asks Grafana with its source and match interpolated, a
+ *  `query_result` one lists the series of the chosen source, custom / constant / textbox / interval use their own
+ *  options. A kind Penguin cannot read (or a query that fails) keeps its saved value and is `readOnly`. `chosen` wins
+ *  over the saved value while it is an option; a name in `keep` keeps its chosen values even when they are not listed
+ *  (an Argo CD app's namespace and name). */
 export async function resolveVariables(vars: readonly GrafanaVar[], chosen: Readonly<Record<string, string[]>>, sources: readonly GrafanaSource[], span: { from: number; to: number },
-  labelValues: LabelValues, keep: ReadonlySet<string> = new Set()): Promise<{ values: Values; readOnly: string[] }> {
+  labelValues: LabelValues, keep: ReadonlySet<string> = new Set(), queryResult: QueryResult = grafanaQueryResult): Promise<{ values: Values; readOnly: string[] }> {
   const { order, cyclic } = resolveOrder(vars)
   const values: Values = {}
   const readOnly: string[] = []
@@ -100,17 +136,22 @@ export async function resolveVariables(vars: readonly GrafanaVar[], chosen: Read
     let options: VarOption[] | null = null
     if (cyclic.includes(v.name)) options = null
     else if (v.type === 'datasource') {
-      const names = new Set(applyRegex(sources.filter((s) => s.type === v.query).map((s) => ({ text: s.name, value: s.name })), v.regex).map((one) => one.value))
-      options = sources.filter((s) => names.has(s.name)).map((s) => ({ text: s.name, value: s.uid }))
+      // Grafana only tests each source's name with the regex (no group taken out), so a capturing one keeps whole names.
+      const pattern = jsRegex(v.regex)
+      options = sources.filter((s) => s.type === v.query && (!pattern || pattern.test(s.name))).map((s) => ({ text: s.name, value: s.uid }))
     } else if (v.type === 'query') {
       const parsed = parseLabelValues(v.query)
       const source = findSource(v.datasourceUid, values, sources)
-      if (parsed && source && source.type === 'prometheus') {
-        try {
+      const expr = QUERY_RESULT.exec(v.query)?.[1]
+      try {
+        // query_result(): listed from the chosen data source like Grafana does (CP UAT 2026-11-29, read.rs).
+        if (expr !== undefined && source?.type === 'prometheus') {
+          options = applyRegex(asOptions(await queryResult(source, interpolate(expr, values), Math.floor(span.to / 1000))), v.regex)
+        } else if (parsed && source?.type === 'prometheus') {
           const found = await labelValues(source.uid, parsed.label, parsed.match ? [interpolate(parsed.match, values)] : [], Math.floor(span.from / 1000), Math.floor(span.to / 1000))
           options = applyRegex(asOptions(found), v.regex)
-        } catch { options = null }
-      }
+        }
+      } catch { options = null }
     } else if (['custom', 'constant', 'textbox', 'interval'].includes(v.type)) options = v.options
     if (options === null) { readOnly.push(v.name); options = asOptions(v.saved) }
     // A datasource variable may be saved (or chosen) by the source's name: its value is the uid.
@@ -124,20 +165,44 @@ export async function resolveVariables(vars: readonly GrafanaVar[], chosen: Read
 
 // --- at most N queries at a time --------------------------------------------------------------------
 
-/** Runs tasks at most `max` at a time; each call returns a cancel that drops the task while it still waits. */
-export function makeLimiter(max: number): (task: () => Promise<unknown>) => () => void {
+/** Runs tasks at most `max` at a time, in the order given, except that a waiting task whose `first()` says so (a card
+ *  in view) starts before the waiting others (cards read ahead); `first` is asked each time a turn comes free, so a
+ *  card that comes into view while it waits moves up. A running task is never stopped for one. Each call returns a
+ *  cancel. A task cancelled while it waits is dropped. One cancelled while it runs gives its turn back at once, but its
+ *  request still runs (it cannot be stopped), so it counts until it ends against a hard limit of 2 × `max` running in
+ *  all; its end gives back nothing. */
+export function makeLimiter(max: number): (task: () => Promise<unknown>, first?: () => boolean) => () => void {
   let active = 0
-  const queue: Array<() => void> = []
+  /** Cancelled while running, not ended yet. */
+  let zombies = 0
+  const queue: Array<{ start: () => void; first?: () => boolean }> = []
   const next = (): void => {
-    while (active < max && queue.length > 0) {
+    while (active < max && active + zombies < 2 * max && queue.length > 0) {
       active += 1
-      queue.shift()!()
+      queue.splice(Math.max(0, queue.findIndex((one) => one.first?.())), 1)[0]!.start()
     }
   }
-  return (task) => {
-    const start = (): void => { void task().catch(() => undefined).finally(() => { active -= 1; next() }) }
-    queue.push(start)
+  return (task, first) => {
+    let running = false
+    let dropped = false
+    const start = (): void => {
+      running = true
+      // A task that throws before it returns a promise still gives its turn back.
+      void new Promise<unknown>((ok) => ok(task())).catch(() => undefined).finally(() => { running = false; if (dropped) zombies -= 1; else active -= 1; next() })
+    }
+    queue.push({ start, first })
     next()
-    return () => { const at = queue.indexOf(start); if (at >= 0) queue.splice(at, 1) }
+    return () => {
+      const at = queue.findIndex((one) => one.start === start)
+      if (at >= 0) queue.splice(at, 1)
+      else if (running && !dropped) {
+        dropped = true
+        active -= 1
+        zombies += 1
+        // After every cancel of this round (a page's cards cancel together), not during it: a turn given back now could
+        // start a waiting task that is about to be cancelled too.
+        void Promise.resolve().then(next)
+      }
+    }
   }
 }

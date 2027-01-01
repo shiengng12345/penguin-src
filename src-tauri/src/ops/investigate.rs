@@ -301,7 +301,8 @@ async fn argocd(c: &dyn Children, places: &dyn Places, (site, env): (&str, &str)
     let missed: Vec<String> = candidates.iter().skip(MAX_EVENT_PODS).filter_map(|p| p["name"].as_str().map(str::to_owned)).collect();
     for pod in candidates.iter().copied().take(MAX_EVENT_PODS) {
         let (Some(name), Some(namespace)) = (pod["name"].as_str(), pod["namespace"].as_str()) else { continue };
-        let mut args = json!({ "site": site, "env": env, "app": app, "resource": name, "namespace": namespace });
+        // Its kind too: through the platform a resource's events are asked by kind.
+        let mut args = json!({ "site": site, "env": env, "app": app, "resource": name, "namespace": namespace, "kind": "Pod" });
         // The uid the tree already gave: Argo CD refuses a pod's events without it.
         if let Some(uid) = pod["uid"].as_str().filter(|u| !u.is_empty()) {
             args["uid"] = json!(uid);
@@ -310,7 +311,7 @@ async fn argocd(c: &dyn Children, places: &dyn Places, (site, env): (&str, &str)
             Ok(events) => items.extend(events.as_array().into_iter().flatten().filter(|e| within(secs_of(e["last"].as_str()).or_else(|| secs_of(e["first"].as_str())))).map(|e| {
                 json!({ "kind": "event", "pod": name, "at": e["last"], "type": e["kind"], "reason": e["reason"], "message": e["message"], "count": e["count"] })
             })),
-            Err(e) => items.push(json!({ "kind": "event_error", "pod": name, "error": e.message_en, "zh": format!("事件未取得：{}", e.message_zh), "en": format!("events not fetched: {}", e.message_en) })),
+            Err(e) => items.push(json!({ "kind": "event_error", "pod": name, "code": e.code, "error": e.message_en, "zh": format!("事件未取得：{}", e.message_zh), "en": format!("events not fetched: {}", e.message_en) })),
         }
     }
     let link = places.address(site, env, Endpoint::ArgoCd).map(|base| format!("{}/applications/{app}", base.trim_end_matches('/')));
@@ -461,7 +462,9 @@ async fn within<T>(deadline: tokio::time::Instant, f: impl std::future::Future<O
 }
 
 /// The bundle.
-pub async fn investigate(args: Value, c: &dyn Children, places: &dyn Places) -> Result<Value, BridgeError> {
+pub async fn investigate(mut args: Value, c: &dyn Children, places: &dyn Places) -> Result<Value, BridgeError> {
+    // The window as every SLS tool takes it (seconds, epoch ms or ISO 8601): epoch ms were read as seconds (year 58000).
+    crate::ops::tools::sls_seconds(Some(&mut args))?;
     let a: Args = serde_json::from_value(args).map_err(|e| BridgeError::invalid(crate::ai_bridge::redact::scrub_text(&e.to_string())))?;
     let service = a.service.trim();
     if service.is_empty() || service.len() > 128 || service.chars().any(char::is_control) {

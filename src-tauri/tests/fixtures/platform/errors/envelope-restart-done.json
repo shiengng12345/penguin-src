@@ -1,0 +1,14 @@
+{
+  "audit_id": "00000000000000000000000000000301",
+  "ok": true,
+  "results": [
+    {
+      "app": "demo-app",
+      "kind": "Deployment",
+      "name": "web",
+      "namespace": "demo-app",
+      "ok": true
+    }
+  ],
+  "status": "done"
+}

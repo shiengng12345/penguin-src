@@ -1,0 +1,11 @@
+{
+  "dirs": [
+    "team/",
+    "tools/"
+  ],
+  "is_secret": false,
+  "keys": [
+    "global"
+  ],
+  "ok": true
+}

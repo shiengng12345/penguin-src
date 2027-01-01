@@ -1,0 +1,4 @@
+{"at":1796198338176,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198338277,"t":"list","tools":186,"bytes":81687}
+{"at":1796198340377,"t":"call","id":2,"name":"ops_pod_triage","args":{"site":"CP","env":"UAT","app":"demo-orders"}}
+{"at":1796198340385,"t":"result","id":2,"name":"ops_pod_triage","isError":false,"bytes":10105}

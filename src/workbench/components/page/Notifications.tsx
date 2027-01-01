@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactElement } from 'react'
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react'
 
 import { ICON_BUTTON } from './controls'
@@ -36,14 +36,39 @@ function Toast(props: { notice: Notice }): ReactElement {
   )
 }
 
-/** Where notify() shows: top right of the page. */
+/** Where notify() shows: top right of the page, below its header's buttons; with a popup open there, below the popup's
+ *  header the same way, so its buttons (刷新, ×) are never covered. */
 export function Notifications(): ReactElement {
   const notices = useNotices()
+  const stack = useRef<HTMLDivElement>(null)
   // Gone with the workbench: a signed-out or switched user never sees the last user's result.
   useEffect(() => () => dismissNotice(), [])
+  useLayoutEffect(() => {
+    const el = stack.current
+    if (!el || notices.length === 0) return
+    let frame = 0
+    const place = (): void => {
+      frame = 0
+      el.style.top = ''
+      // The topmost popup on screen, as `useModalFocus` finds it.
+      const popups = Array.from(document.querySelectorAll('[aria-modal="true"]')).filter((modal) => !modal.closest('[inert], [hidden], .hidden, [data-shown="false"]'))
+      const header = popups[popups.length - 1]?.querySelector(':scope > header')?.getBoundingClientRect()
+      const at = el.getBoundingClientRect()
+      // i18n-ignore: a CSS length
+      if (header && header.left < at.right && header.right > at.left && header.top < at.bottom && header.bottom > at.top) el.style.top = `${header.bottom + 8}px`
+    }
+    const soon = (): void => { if (!frame) frame = requestAnimationFrame(place) }
+    place()
+    // Again as a popup opens, settles after its entrance or closes, and as the window changes size.
+    const changes = new MutationObserver(soon)
+    changes.observe(document.body, { childList: true, subtree: true })
+    document.addEventListener('animationend', soon)
+    window.addEventListener('resize', soon)
+    return () => { cancelAnimationFrame(frame); changes.disconnect(); document.removeEventListener('animationend', soon); window.removeEventListener('resize', soon) }
+  }, [notices])
   // The polite region is always there, so a status is announced when it lands inside; role="alert" announces itself on insertion.
   return (
-    <div className="pointer-events-none fixed right-8 top-24 z-[100] flex w-[400px] max-w-[calc(100vw-4rem)] flex-col items-end gap-2">
+    <div ref={stack} className="pointer-events-none fixed right-8 top-24 z-[100] flex w-[400px] max-w-[calc(100vw-4rem)] flex-col items-end gap-2">
       {notices.filter((notice) => notice.tone === 'error').map((notice) => <Toast key={notice.id} notice={notice} />)}
       <div aria-live="polite" className="flex w-full flex-col items-end gap-2">
         {notices.filter((notice) => notice.tone !== 'error').map((notice) => <Toast key={notice.id} notice={notice} />)}

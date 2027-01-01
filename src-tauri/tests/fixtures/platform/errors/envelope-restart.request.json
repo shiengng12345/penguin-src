@@ -1,0 +1,18 @@
+{
+  "idempotency_key": "demo-key-0003",
+  "reason": "demo change for a test, made-up data",
+  "targets": [
+    {
+      "app": "demo-app",
+      "kind": "Deployment",
+      "name": "web",
+      "namespace": "demo-app"
+    },
+    {
+      "app": "demo-app",
+      "kind": "Deployment",
+      "name": "does-not-exist",
+      "namespace": "demo-app"
+    }
+  ]
+}

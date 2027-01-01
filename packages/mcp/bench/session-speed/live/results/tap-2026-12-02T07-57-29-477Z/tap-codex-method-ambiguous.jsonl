@@ -1,0 +1,12 @@
+{"at":1796198728034,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198728134,"t":"list","tools":186,"bytes":81687}
+{"at":1796198740942,"t":"call","id":2,"name":"describe_method","args":{"methodName":"GetPlayerProfileByJwt","protocol":"grpc-web"}}
+{"at":1796198740942,"t":"call","id":3,"name":"resolve_environment","args":{"site":"BX","environmentName":"QAT","protocol":"grpc-web"}}
+{"at":1796198740942,"t":"call","id":4,"name":"penguin_guide","args":{"topic":"client"}}
+{"at":1796198740946,"t":"result","id":2,"name":"describe_method","isError":true,"bytes":796}
+{"at":1796198740947,"t":"result","id":4,"name":"penguin_guide","isError":false,"bytes":5385}
+{"at":1796198740948,"t":"result","id":3,"name":"resolve_environment","isError":true,"bytes":707}
+{"at":1796198745903,"t":"call","id":6,"name":"list_environments","args":{"site":"BX"}}
+{"at":1796198745904,"t":"call","id":5,"name":"search_methods","args":{"query":"GetPlayerProfileByJwt"}}
+{"at":1796198745915,"t":"result","id":5,"name":"search_methods","isError":false,"bytes":549}
+{"at":1796198745916,"t":"result","id":6,"name":"list_environments","isError":false,"bytes":1309}

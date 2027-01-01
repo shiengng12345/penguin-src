@@ -27,7 +27,7 @@ export interface Target { kind: string; name: string; detail: string }
 
 export interface Evidence { text: string; requestId?: string | null; link?: string | null }
 export interface Finding { key: string; severity: Severity; module: string; title: string; evidence: Evidence[]; certainty: Certainty; suggestion: string; compare?: Compare | null }
-export interface Draft { action: 'rollback' | 'restart_pod' | 'rerun_jenkins' | 'send_lark'; label: string; reason: string; /** The app / job the agent named (the popup reads it again). */ target?: string }
+export interface Draft { action: 'rollback' | 'restart_pod' | 'rerun_jenkins'; label: string; reason: string; /** The app / job the agent named (the popup reads it again). */ target?: string }
 export interface Report { summary: string; findings: Finding[]; incomplete: string[]; drafts: Draft[]; startedAt?: string | null; parsed: boolean; previousRun?: string | null }
 
 export interface Usage { ms: number; toolCalls: number; turns?: number | null; costUsd?: number | null; inputTokens?: number | null; outputTokens?: number | null }

@@ -2,7 +2,7 @@
 import { Fragment, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Check, Copy, FileText, ImageIcon, Search } from 'lucide-react'
 
-import { INPUT } from '../components/page'
+import { INPUT, usePinned } from '../components/page'
 import type { ClientMethod } from './clientApi'
 import { cn } from '../features/workbench/cn'
 import { Button } from '../features/workbench/ui'
@@ -33,6 +33,7 @@ export function ProtoDefinitionsDialog(props: { method: ClientMethod | null; onC
   const [query, setQuery] = useState('')
   // Typing stays first: the list follows when the browser has a moment.
   const wanted = useDeferredValue(query.trim())
+  const search = usePinned<HTMLDivElement>(wanted)
   const request = useMemo(() => (method ? buildFullProto(method.requestType, method.requestFields) : ''), [method])
   const response = useMemo(() => (method ? buildFullProto(method.responseType, method.responseFields) : ''), [method])
   const requestBlocks = useMemo(() => parseProtoBlocks(request), [request])
@@ -49,10 +50,13 @@ export function ProtoDefinitionsDialog(props: { method: ClientMethod | null; onC
       {method ? (
         <>
           <p className="text-xs"><code className="font-mono">{method.fullName}</code> ({method.requestType} → {method.responseType})</p>
-          <label className="relative flex shrink-0 items-center">
+          {/* Pinned at the top of the dialog as the messages scroll under it (owner 2026-12-06); -top-4 undoes its padding. */}
+          <div ref={search} className="sticky -top-4 z-10 -mx-4 -my-2 shrink-0 bg-popover px-4 py-2" data-testid="client-proto-search">
+          <label className="relative flex items-center">
             <Search className="pointer-events-none absolute left-3 h-4 w-4 text-muted-foreground" aria-hidden="true" />
             <input className={cn(INPUT, 'pl-9')} aria-label={t('doc.searchKeys')} autoFocus spellCheck={false} autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
+          </div>
           {pre(t('doc.requestMessage'), request, shownRequest)}
           {pre(t('doc.responseMessage'), response, shownResponse)}
           {shownRequest?.length === 0 && shownResponse?.length === 0 && <p className="text-xs text-muted-foreground" role="status" data-testid="client-proto-no-matches">{t('doc.noMatches')}</p>}

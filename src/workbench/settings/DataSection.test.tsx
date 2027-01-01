@@ -87,12 +87,12 @@ describe('Settings › 数据与缓存', () => {
       fireEvent.click(screen.getByRole('button', { name: '导出全部设置…' }))
       const list = screen.getByTestId('settings-export-choices')
       const labels = within(list).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)
-      expect(labels).toEqual(['站点与环境', 'Client', 'REST', 'Broker / Pulsar', 'AI 权限', 'SASE', '机器人（含 App Secret、签名密钥和模板）', 'Vault', 'Argo CD', 'Jenkins', 'Grafana', 'SLS（阿里云日志）', 'Pulsar 令牌', 'REST 密钥', '请求签名', 'Client 环境变量和默认请求头里的密码、令牌（包括默认请求头里手动填的 Cookie）'])
+      expect(labels).toEqual(['站点与环境', 'Client', 'REST', 'Broker / Pulsar', 'AI 权限', '网络检查', 'Vault', 'Argo CD', 'Jenkins', 'Grafana', 'SLS（阿里云日志）', '平台令牌', 'Pulsar 令牌', 'REST 密钥', '请求签名', 'Client 环境变量和默认请求头里的密码、令牌（包括默认请求头里手动填的 Cookie）'])
       expect(within(list).getAllByRole('checkbox').every((box) => (box as HTMLInputElement).checked)).toBe(true)
       const choice = (id: string) => screen.getByTestId(`settings-export-choice-${id}`) as HTMLInputElement
-      // Vault, Argo CD and Jenkins go out with 站点与环境 (the Jenkins address is in it): locked with it.
+      // Vault, Argo CD, Jenkins and the platform go out with 站点与环境 (the Jenkins and platform addresses are in it): locked with it.
       fireEvent.click(choice('sites'))
-      for (const id of ['vault', 'argocd', 'jenkins', 'grafana', 'sls']) expect(choice(id).disabled).toBe(true)
+      for (const id of ['vault', 'argocd', 'jenkins', 'grafana', 'sls', 'platform']) expect(choice(id).disabled).toBe(true)
       expect(choice('jenkins').closest('label')?.textContent).toContain('站点与环境 没勾，这项也不会导出')
       fireEvent.click(choice('sites'))
       fireEvent.click(choice('jenkins'))
@@ -127,8 +127,6 @@ describe('Settings › 数据与缓存', () => {
     for (const id of ['vault', 'argocd', 'jenkins']) expect((screen.getByTestId(`settings-export-choice-${id}`) as HTMLInputElement).disabled).toBe(true)
     expect(screen.queryByTestId('settings-export-nothing')).toBeNull()
     fireEvent.click(screen.getByTestId('settings-export-choice-sase'))
-    expect(screen.queryByTestId('settings-export-nothing')).toBeNull()
-    fireEvent.click(screen.getByTestId('settings-export-choice-bots'))
     expect(screen.getByTestId('settings-export-nothing').textContent).toBe('Tick at least one item to export.')
     expect((screen.getByRole('button', { name: 'Understood, choose where to save' }) as HTMLButtonElement).disabled).toBe(true)
   })
@@ -208,8 +206,11 @@ describe('Settings › 数据与缓存', () => {
     render(<DataSection />)
     // An operation this Penguin has no name for keeps its id.
     expect(screen.getByTestId('settings-import-result').textContent).toContain('AI permission “x.y”: this Penguin has no such operation, so it was left out')
-    // The file lands in the penguin once (the scene plays it), then the scene is still again.
+    // The file lands in the other Penguin once (the scene plays it, the far computer turns green), then the scene is
+    // still again. No penguin picture in the scene (RULES.md: mascot only twice).
     expect(screen.getByTestId('settings-import-landing')).toBeTruthy()
+    expect(screen.getByTestId('settings-data-there').className).toContain('text-[var(--pg-ok)]')
+    expect(screen.getByTestId('settings-data-scene').querySelector('img')).toBeNull()
     await act(async () => { await new Promise((done) => setTimeout(done, 2700)) })
     expect(screen.queryByTestId('settings-import-landing')).toBeNull()
     // Another file can be picked at once; picking clears the old result.
@@ -221,27 +222,50 @@ describe('Settings › 数据与缓存', () => {
     expect(screen.queryByTestId('settings-import-result')).toBeNull()
   })
 
-  it('the preview says how the file changes the SASE check, and warns plainly about a range far larger than a company network', async () => {
-    ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: { saseConfig: 1 }, aiLoosened: [], aiAllows: [], sase: { rangesAdded: ['0.0.0.0/1', '128.0.0.0/1'], rangesRemoved: ['10.0.0.0/8'], targetsAdded: [], targetsRemoved: ['extra.example:80'], wide: true }, digest: 'd' }))
+  it('the preview says how the file changes the network check\'s extra addresses, and nothing about ranges', async () => {
+    ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: { saseConfig: 1 }, aiLoosened: [], aiAllows: [], sase: { targetsAdded: ['more.example:443'], targetsRemoved: [] }, digest: 'd' }))
     setLanguage('zh')
     try {
       render(<DataSection />)
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择文件…' })) })
       const note = screen.getByTestId('settings-import-sase').textContent
-      expect(note).toContain('新增的 SASE 地址范围：0.0.0.0/1, 128.0.0.0/1')
-      expect(note).toContain('去掉的 SASE 地址范围：10.0.0.0/8')
-      expect(note).toContain('去掉的检查目标：extra.example:80')
-      expect(note).not.toContain('新增的检查目标')
-      expect(screen.getByTestId('settings-import-sase-wide').textContent).toContain('没连 SASE 时检查也可能通过')
+      expect(note).toContain('导入后，网络检查会这样改变：')
+      expect(note).toContain('新增的检查地址：more.example:443')
+      expect(note).not.toContain('去掉的检查地址')
+      expect(note).not.toMatch(/SASE|范围/)
+      expect(screen.queryByTestId('settings-import-sase-wide')).toBeNull()
     } finally { setLanguage('en') }
   })
 
-  it('a file that leaves the SASE check as it is says nothing about it', async () => {
+  it('a file that leaves the network check as it is (an old file whose ranges are ignored) says nothing about it', async () => {
     ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: { sites: 1 }, aiLoosened: [], aiAllows: [], sase: null, digest: 'd' }))
     render(<DataSection />)
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Choose file…' })) })
     expect(screen.getByTestId('settings-import-preview')).toBeTruthy()
     expect(screen.queryByTestId('settings-import-sase')).toBeNull()
+  })
+
+  it('an older file with bots says once, before and after, that its bots and alert push settings are skipped', async () => {
+    ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: { sites: 1 }, local: { sites: 1 }, aiLoosened: [], aiAllows: [], sase: null, botsIgnored: true, digest: 'd', items: [] }))
+    setLanguage('zh')
+    try {
+      const view = render(<DataSection />)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择文件…' })) })
+      const note = '这个文件里的机器人和告警推送设置已经不用了，导入时跳过，这台电脑上原来保存的也不会改动。'
+      expect(screen.getByTestId('settings-import-bots-ignored').textContent).toBe(note)
+      view.unmount()
+      sessionStorage.setItem('penguin.settings-import-result', JSON.stringify({ counts: { sites: 1 }, warnings: [{ kind: 'botsIgnored' }], backupId: '1' }))
+      render(<DataSection />)
+      expect(screen.getByTestId('settings-import-result').textContent).toContain(note)
+    } finally { setLanguage('en') }
+  })
+
+  it('a file without bots says nothing about them', async () => {
+    ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: { sites: 1 }, local: { sites: 1 }, aiLoosened: [], aiAllows: [], sase: null, botsIgnored: false, digest: 'd', items: [] }))
+    render(<DataSection />)
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Choose file…' })) })
+    expect(screen.getByTestId('settings-import-preview')).toBeTruthy()
+    expect(screen.queryByTestId('settings-import-bots-ignored')).toBeNull()
   })
 
   it('promises undo only as long as the backup lasts, not “any time”', () => {
@@ -275,6 +299,16 @@ describe('Settings › 数据与缓存', () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择文件…' })) })
       expect(screen.getByTestId('settings-import-ai-allows').textContent).toContain('Vault · 永久销毁 · 站点 CP · 环境 QAT无法恢复')
       expect(screen.queryByTestId('settings-import-ai-loosened')).toBeNull()
+    } finally { setLanguage('en') }
+  })
+
+  it('names an allow for reading Vault values in a file, with what it means', async () => {
+    ipc.handlers.set('settings_import_preview', () => ({ version: 3, exportedAt: null, appVersion: null, counts: {}, aiLoosened: [], aiAllows: [{ module: 'vault', op: 'reveal_values', site: '', env: '' }], digest: 'd' }))
+    setLanguage('zh')
+    try {
+      render(<DataSection />)
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '选择文件…' })) })
+      expect(screen.getByTestId('settings-import-ai-allows').textContent).toContain('Vault · 读取密钥的值 · 所有站点和环境AI 会看到这些值')
     } finally { setLanguage('en') }
   })
 

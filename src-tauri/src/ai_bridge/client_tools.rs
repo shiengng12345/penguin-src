@@ -240,20 +240,26 @@ async fn call_signed(args: Value) -> Result<Value, BridgeError> {
     let url = parsed["url"].as_str().unwrap_or("").to_string();
     let path = parsed["servicePath"].as_str().unwrap_or("").to_string();
     let site = str_arg(&args, "site");
+    let body = parsed.get("body").map(|b| b.as_str().map(str::to_owned).unwrap_or_else(|| b.to_string())).unwrap_or_default();
     let summary = ConfirmSummary {
         title: format!("HMAC 签名调用 {path}"),
         target: format!("{} ({}{env_name})", super::tools::client_env::origin_text(&url), site.map(|s| format!("{s}/")).unwrap_or_default()),
         operation: format!("signed native gRPC call with the environment's {variable}"),
-        payload_preview: parsed.get("body").map(|b| b.as_str().map(str::to_owned).unwrap_or_else(|| b.to_string())).unwrap_or_default(),
+        // The 环境 cell says the site and environment the target names (the AI's words: nothing is read yet).
+        readable: Some(super::tools::client_env::call_card((format!("HMAC 签名调用 {path}"), format!("Signed call {path}")), site, Some(env_name), false, &body)),
+        payload_preview: body,
         diff: None,
         ai_reason: None,
         never_remember: false,
+        facts: None,
     };
     // Checked before anything is read from the app's data.
     authorize(&CALL_SIGNED, None, None, summary).await?;
     // The key is the environment's: the call goes only to that environment's own address.
     let (env, _) = super::tools::client_env::find_env("grpc", super::tools::client_env::Want::of(&args))?;
     super::tools::client_env::same_origin(&url, &env)?;
+    let given: Vec<(String, String)> = parsed["metadata"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+    super::tools::client_env::refuse_empty_headers(&args, Some(&env), &given)?;
     let (env_id, vars) = (env.id.clone(), env.vars.clone());
     let service = match str_arg(&args, "service") {
         Some(s) => s.to_string(),
@@ -294,6 +300,7 @@ async fn install_tool(args: Value) -> Result<Value, BridgeError> {
         title: format!("安装 {spec}"),
         target: format!("Client {protocol} packages"),
         operation: format!("npm install {spec}"),
+        readable: Some(super::readable::install_package(protocol, spec)),
         ..Default::default()
     };
     authorize(&MANAGE_PACKAGES, None, None, summary).await?;
@@ -318,7 +325,8 @@ pub(crate) fn register() {
                         "environmentId": { "type": "string", "minLength": 1, "maxLength": 200, "description": "The environment's environmentId from list_environments (wins over environmentName and site)" },
                         "variable": { "type": "string", "minLength": 1, "maxLength": 128, "description": "The environment's signing key variable, HMAC_<NAME>_KEY (or <PREFIX>_HMAC_KEY)" },
                         "service": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Requester id to sign as; default: the environment's HMAC_<NAME>_SERVICE value" },
-                        "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3_600_000, "description": "Call timeout in milliseconds (max 1 hour); default: the sidecar's own timeout" }
+                        "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3_600_000, "description": "Call timeout in milliseconds (max 1 hour); default: the sidecar's own timeout" },
+                        "refuseEmptyHeaders": { "type": "boolean", "description": "Refuse, before sending, a header the environment declares but whose variable is empty (call_method with trace)" }
                     }
                 })
             },

@@ -1,0 +1,131 @@
+{
+  "title": "修改请求与历史设置",
+  "target": "Settings › 请求与历史",
+  "operation": "change request / history settings",
+  "payloadPreview": "{\"clientHistorySize\":1000,\"defaultHeaders\":{\"protocol\":\"grpc\",\"remove\":[\"x-old\"],\"set\":{\"x-env-tag\":\"uat\"}}}",
+  "diff": [
+    "{\n  \"clientHistorySize\": 500,\n  \"defaultHeaders\": {},\n  \"defaultWebTransport\": \"grpc-web\",\n  \"restHistorySize\": 200\n}",
+    "{\n  \"clientHistorySize\": 1000,\n  \"defaultHeaders\": {\n    \"grpc\": {\n      \"x-env-tag\": \"uat\"\n    }\n  },\n  \"defaultWebTransport\": \"grpc-web\",\n  \"restHistorySize\": 200\n}"
+  ],
+  "aiReason": "test",
+  "readable": {
+    "headline": {
+      "zh": "修改请求与历史设置",
+      "en": "Change request and history settings"
+    },
+    "place": null,
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "改了什么",
+          "en": "What changes"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "Client 历史条数",
+              "en": "Client history size"
+            },
+            "rawKey": "clientHistorySize",
+            "value": {
+              "kind": "change",
+              "before": "500",
+              "after": "1000"
+            },
+            "change": "change",
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "默认请求头 · grpc · x-env-tag",
+              "en": "Default headers · grpc · x-env-tag"
+            },
+            "rawKey": "defaultHeaders.grpc.x-env-tag",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "uat"
+            },
+            "change": "add",
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "facts": {
+    "sentence": {
+      "zh": "修改请求与历史设置",
+      "en": "Change request and history settings"
+    },
+    "chips": [],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "不分站点",
+        "en": "Not site specific"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "object": {
+      "label": {
+        "zh": "设置",
+        "en": "Settings"
+      },
+      "value": {
+        "zh": "Settings › 请求与历史",
+        "en": "Settings › 请求与历史"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改请求设置",
+        "en": "Change request settings"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "Client 历史条数",
+          "en": "Client history size"
+        },
+        "rawKey": "clientHistorySize",
+        "value": {
+          "kind": "change",
+          "before": "500",
+          "after": "1000"
+        },
+        "change": "change",
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "默认请求头 · grpc · x-env-tag",
+          "en": "Default headers · grpc · x-env-tag"
+        },
+        "rawKey": "defaultHeaders.grpc.x-env-tag",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "uat"
+        },
+        "change": "add",
+        "source": "ai"
+      }
+    ]
+  }
+}

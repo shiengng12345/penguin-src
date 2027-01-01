@@ -33,6 +33,8 @@ pub struct Field {
     /// The plugin's own empty `value` box (a reference parameter not set to omit it): Jenkins joins it on, so the
     /// web form sends `x,` and a build stores that.
     pub extra_empty: bool,
+    /// Typed into a `<textarea>` (several lines, e.g. a whole env.yaml): its line breaks are part of the value.
+    pub multiline: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -75,7 +77,7 @@ pub fn read_controls(html: &str) -> Field {
     let (mut options, mut radios, mut boxes) = (Vec::<(String, String, bool)>::new(), Vec::new(), Vec::new());
     let (mut select, mut multi, mut in_select, mut boxes_json) = (false, false, false, false);
     let mut text: Option<(String, bool)> = None;
-    let mut extra_empty = false;
+    let (mut extra_empty, mut multiline) = (false, false);
     for m in tags().find_iter(html) {
         let tag = m.as_str();
         let lower = tag.to_ascii_lowercase();
@@ -97,6 +99,7 @@ pub fn read_controls(html: &str) -> Field {
         } else if lower.starts_with("<textarea") {
             if name == "value" {
                 text = Some((text_after(html, m.end()), false));
+                multiline = true;
             }
         } else {
             let kind = attr(tag, "type").unwrap_or_else(|| "text".into()).to_ascii_lowercase();
@@ -112,13 +115,17 @@ pub fn read_controls(html: &str) -> Field {
                 }
                 "hidden" if attr(tag, "json").is_some() => {}
                 // Never its value: a password box the script renders is typed in, like a password parameter.
-                "password" if name == "value" => text = Some((String::new(), false)),
+                "password" if name == "value" => {
+                    text = Some((String::new(), false));
+                    multiline = false;
+                }
                 _ if name == "value" => {
                     let class = attr(tag, "class").unwrap_or_default();
                     if class.split_whitespace().any(|c| c == "jenkins-hidden") && value.as_deref().unwrap_or("").is_empty() {
                         extra_empty = true;
                     } else {
                         text = Some((value.unwrap_or_default(), kind == "hidden"));
+                        multiline = false;
                     }
                 }
                 _ => {}
@@ -137,7 +144,7 @@ pub fn read_controls(html: &str) -> Field {
                 (i.0, label)
             })
             .unzip();
-        Field { control: Some(control), labels: if labels == choices { vec![] } else { labels }, choices, value, extra_empty }
+        Field { control: Some(control), labels: if labels == choices { vec![] } else { labels }, choices, value, extra_empty, multiline: false }
     };
     if select {
         let first = options.first().map(|o| o.0.clone()).unwrap_or_default();
@@ -159,7 +166,7 @@ pub fn read_controls(html: &str) -> Field {
         return list(boxes, "checklist", true);
     }
     match text {
-        Some((value, hidden)) => Field { control: Some(if hidden { "hidden" } else { "text" }), value, extra_empty, ..Field::default() },
+        Some((value, hidden)) => Field { control: Some(if hidden { "hidden" } else { "text" }), value, extra_empty, multiline, ..Field::default() },
         None => Field { extra_empty, ..Field::default() },
     }
 }
@@ -234,7 +241,7 @@ fn pages() -> &'static Pages {
 fn why_of(error: &BridgeError) -> String {
     match error.code.as_str() {
         "TIMEOUT" => "timeout".into(),
-        "UNREACHABLE" | "SASE_REQUIRED" | "SASE_CHECKING" => "unreachable".into(),
+        "UNREACHABLE" | "NETWORK_DOWN" => "unreachable".into(),
         // A status Jenkins answered is told apart before this; what is left is an answer that could not be read.
         _ => "unreadable".into(),
     }
@@ -315,7 +322,7 @@ fn choices_of(answer: &Value, checklist: bool) -> Result<Field, String> {
     let first = items.first().map(|i| i.0.clone()).unwrap_or_default();
     let (choices, labels): (Vec<String>, Vec<String>) = items.into_iter().map(|i| (i.0, i.1)).unzip();
     let value = if checklist { picked.join(",") } else { picked.into_iter().next().unwrap_or(first) };
-    Ok(Field { control: Some(if checklist { "checklist" } else { "select" }), labels: if labels == choices { vec![] } else { labels }, choices, value, extra_empty: false })
+    Ok(Field { control: Some(if checklist { "checklist" } else { "select" }), labels: if labels == choices { vec![] } else { labels }, choices, value, ..Field::default() })
 }
 
 /// A list holding only a line such as "No services configured" is an empty list with that line, not a choice.
@@ -342,6 +349,7 @@ fn apply(p: &mut ParamDef, mut field: Field, hidden: bool) {
     p.multiple = Some(p.control == "checklist");
     p.choices = field.choices;
     p.labels = field.labels;
+    p.multiline = field.multiline && p.control == "text";
     p.default = Some(field.value);
     p.choices_note = None;
     p.choices_why = None;

@@ -9,6 +9,7 @@ import { createConnection, type Socket } from "node:net";
 import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { autoLaunchAllowed, ensureAppRunningShared, LaunchFailure, realLaunchDeps } from "./app-launch.js";
 
 export const BRIDGE_PROTOCOL = 1;
 /** This MCP process (one AI client session): the app lets only this session read or close the streams it opens. */
@@ -67,6 +68,13 @@ export const APP_NOT_RUNNING: BridgeErrorShape = {
   retryable: true,
 };
 
+/** Not running, and the request was never sent (no token, no socket, the hello refused): safe to send again. */
+class AppUnreachable extends BridgeCallError {
+  constructor() {
+    super(APP_NOT_RUNNING);
+  }
+}
+
 export function bridgeDir(): string {
   return process.env.PENGUIN_BRIDGE_DIR?.trim() || join(homedir(), ".penguin");
 }
@@ -100,16 +108,67 @@ export interface BridgeOptions {
 
 let nextId = 0;
 
-/** One connection, one request, one answer. Cancels the call when `signal` aborts. */
+/** Whether the app's bridge in `dir` answers a hello now (nothing else is sent). */
+export function probeBridge(dir = bridgeDir(), timeoutMs = 2_000): Promise<boolean> {
+  const token = readBridgeToken(dir);
+  if (!token) return Promise.resolve(false);
+  return new Promise((done) => {
+    let finished = false;
+    let buffer = "";
+    const socket: Socket = createConnection({ path: join(dir, "bridge.sock") });
+    const end = (up: boolean) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      socket.destroy();
+      done(up);
+    };
+    const timer = setTimeout(() => end(false), timeoutMs);
+    socket.setEncoding("utf8");
+    socket.on("error", () => end(false));
+    socket.on("close", () => end(false));
+    socket.on("connect", () => {
+      socket.write(`${JSON.stringify({ t: "hello", token, client: "penguin-mcp", session: BRIDGE_SESSION })}\n`);
+    });
+    socket.on("data", (chunk: string) => {
+      buffer += chunk;
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) return void (buffer.length > 4096 && end(false));
+      try {
+        end((JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>).t === "hello_ok");
+      } catch {
+        end(false);
+      }
+    });
+  });
+}
+
+/** One connection, one request, one answer. Cancels the call when `signal` aborts. When Penguin is not running (and
+ * the request was not sent), macOS starts it in the background first (app-launch.ts), then the request goes. */
 export async function bridgeRequest(message: Record<string, unknown>, options: BridgeOptions = {}): Promise<Record<string, unknown>> {
   const dir = options.dir ?? bridgeDir();
+  try {
+    return await requestOnce(message, options, dir);
+  } catch (error) {
+    if (!(error instanceof AppUnreachable) || !autoLaunchAllowed(dir)) throw error;
+  }
+  try {
+    await ensureAppRunningShared(realLaunchDeps(dir, () => probeBridge(dir)), options.signal);
+  } catch (error) {
+    throw error instanceof LaunchFailure ? new BridgeCallError(error.shape) : error;
+  }
+  return await requestOnce(message, options, dir);
+}
+
+async function requestOnce(message: Record<string, unknown>, options: BridgeOptions, dir: string): Promise<Record<string, unknown>> {
   const token = readBridgeToken(dir);
-  if (!token) throw new BridgeCallError(APP_NOT_RUNNING);
+  if (!token) throw new AppUnreachable();
   const id = `m${process.pid}-${++nextId}`;
   const timeoutMs = options.timeoutMs ?? 120_000;
   return await new Promise((resolve, reject) => {
     let settled = false;
     let helloOk = false;
+    let sent = false;
     let buffer = "";
     const socket: Socket = createConnection({ path: join(dir, "bridge.sock") });
     const finish = (error: unknown, value?: Record<string, unknown>) => {
@@ -134,12 +193,13 @@ export async function bridgeRequest(message: Record<string, unknown>, options: B
     socket.setEncoding("utf8");
     socket.on("error", (error: NodeJS.ErrnoException) => {
       if (["ENOENT", "ECONNREFUSED", "ENOTSOCK", "EACCES"].includes(error.code ?? "")) {
-        finish(new BridgeCallError(APP_NOT_RUNNING));
+        finish(sent ? new BridgeCallError(APP_NOT_RUNNING) : new AppUnreachable());
       } else {
         finish(new BridgeCallError({ code: "BRIDGE_ERROR", message_zh: `无法连接 Penguin：${error.code ?? "error"}`, message_en: `Cannot reach Penguin: ${error.code ?? error.message}`, retryable: true }));
       }
     });
-    socket.on("close", () => finish(new BridgeCallError(APP_NOT_RUNNING)));
+    // Closed after the request went out: the app may have run it, so it is never sent again.
+    socket.on("close", () => finish(sent ? new BridgeCallError(APP_NOT_RUNNING) : new AppUnreachable()));
     socket.on("connect", () => {
       socket.write(`${JSON.stringify({ t: "hello", token, client: options.client ?? "penguin-mcp", session: BRIDGE_SESSION, ...(options.onStatus ? { features: ["status"] } : {}), ...(AGENT_RUN_ID ? { run: AGENT_RUN_ID } : {}) })}\n`);
     });
@@ -163,11 +223,12 @@ export async function bridgeRequest(message: Record<string, unknown>, options: B
         if (!helloOk) {
           if (parsed.t === "hello_ok") {
             helloOk = true;
+            sent = true;
             socket.write(`${JSON.stringify({ ...message, id })}\n`);
             continue;
           }
           // A stale token (the app restarted between read and connect) reads as not running.
-          finish(new BridgeCallError(APP_NOT_RUNNING));
+          finish(new AppUnreachable());
           return;
         }
         if (parsed.id !== id) continue;

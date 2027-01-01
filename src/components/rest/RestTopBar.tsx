@@ -51,7 +51,7 @@ export function RestTopBar(props: RestTopBarProps): ReactElement {
           {menu && (
             <>
               <div className="fixed inset-0 z-40" aria-hidden="true" onClick={() => setMenu(false)} />
-              <div role="menu" aria-label={rs("sidebar.projects")} className="pg-dialog-in absolute left-0 top-[42px] z-50 w-[260px] rounded-card border border-border bg-card p-1.5 shadow-xl">
+              <div role="menu" aria-label={rs("sidebar.projects")} className="pg-dialog-in absolute left-0 top-[42px] z-50 w-[260px] rounded-card border border-border bg-card p-1.5 shadow-[var(--pg-shadow-popup)]">
                 {props.projects.length === 0 && <p className="px-2 py-1.5 text-[12px] text-muted-foreground">{rs("top.no_projects")}</p>}
                 {props.projects.map((p) => (
                   <div key={p.id} className={cn("group flex h-8 items-center gap-2 rounded-control px-2 text-[13px] hover:bg-accent", p.id === props.project?.id && "bg-accent/60 font-semibold")}>

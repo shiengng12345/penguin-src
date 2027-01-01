@@ -77,7 +77,7 @@ const BADGE = 'ml-1.5 shrink-0 whitespace-nowrap rounded-tiny bg-[var(--pg-ly-in
 /** A value SLS cannot be asked for (a placeholder Node wrote, NaN, a bigint, undefined): its menu only copies. */
 const copyOnly = (value: unknown): boolean => value instanceof Shown || value === undefined || (value instanceof ExactNumber && !isJsonNumber(value))
 const copySource = (text: string): void => { copyTextToClipboard(text).then(() => notify('success', o('sls.copied')), (error: unknown) => notify('error', errorText(error))) }
-/** A key a link marked (SlsTarget): ringed on the soft card, with the 这条 bar. */
+/** A key a link marked (its log's row, SlsView): ringed on the row's soft accent, with the 这条 bar. */
 export const MARKED = '-ml-1 w-fit rounded-tiny bg-[var(--pg-ly-sheet)] pl-1 pr-1.5 ring-1 ring-inset ring-primary/50 shadow-[inset_3px_0_0_var(--color-primary)]'
 const LINK = 'rounded-tiny px-1 font-sans text-[11px] leading-4 text-[var(--pg-ly-info)] outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/40'
 
@@ -85,7 +85,7 @@ export function ObjectValue(props: { json: Omit<JsonIn, 'kind'> & { kind?: JsonI
   /** How it is first shown (显示设置 › JSON 默认显示); a change there turns it too. */ start?: 'object' | 'raw'
   /** The value as the text it is (原文), as it was always drawn; `source`: that text, to copy (复制原文). */ raw: ReactNode; source?: string
   /** `copyOnly`: a value SLS cannot be asked for, whose menu only copies. */ onPick(text: string, anchor: HTMLElement, copyOnly?: boolean): void
-  /** Key names a link marks (SlsTarget): their folds start open and the keys are ringed. */ marks?: readonly string[] }): ReactElement {
+  /** Key names a link marks (its log's row, SlsView): their folds start open and the keys are ringed. */ marks?: readonly string[] }): ReactElement {
   const { json, name, wrap, onPick } = props
   const root = json.value
   const start = props.start ?? 'object'
@@ -145,7 +145,7 @@ export function ObjectValue(props: { json: Omit<JsonIn, 'kind'> & { kind?: JsonI
           {/* The first line keeps its text nodes when the rest opens or folds (the find box marks it in place). */}
           {leaf(value, <>{tinted(lines[0]!, colour)}{all && tinted(`\n${lines.slice(1).join('\n')}`, colour)}</>, cn(INK.text, 'my-px ml-4 block overflow-x-auto rounded-control bg-[var(--pg-ly-accent-soft)] px-1.5'))}
           <button type="button" data-find-skip onClick={() => toggle(linesAt(path))} data-testid="sls-object-lines" className={cn(LINK, 'ml-3')}>
-            {all ? o('sls.logs.fold') : o('sls.object.more_lines', { n: lines.length - 1 })}
+            {all ? o('sls.logs.fold') : tn('ops.sls.object.more_lines', lines.length - 1)}
           </button>
         </>
       )]

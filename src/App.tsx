@@ -10,10 +10,10 @@ import { PenguinWorkbench } from "@/workbench/shell/PenguinWorkbench";
 import { ClientModule } from "@/workbench/client/ClientModule";
 import { BrokerModule } from "@/workbench/broker/BrokerModule";
 import { OpsModule } from "@/workbench/vault";
-import { BotsModule } from "@/workbench/bots";
 import { SettingsPage } from "@/workbench/settings/SettingsPage";
-// Its load puts AI permissions, AI activity and the SASE check into Settings.
-import { AiConfirmHost, SaseGate } from "@/workbench/ai";
+import { useStaleRecheck } from "@/workbench/sites/sitesApi";
+// Its load puts AI permissions, AI activity and the network check into Settings.
+import { AiConfirmHost } from "@/workbench/ai";
 // "Open in Penguin" links (a click, the AI's penguin_open): drained from the app's queue, each opened on its page.
 import { OpenLinkHost } from "@/workbench/openLink";
 import { ErrorBoundary as WorkbenchErrorBoundary } from "@/workbench/components/page";
@@ -23,7 +23,7 @@ import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
 import { fetchRegistryPackages } from "@/lib/registry-search";
 
 // Restore activeModule across main-webview reloads (the OS context menu's "Reload" refreshes Penguin itself). A value
-// that is no module now (an old build's Docs, Wiki or Extras) opens the Client.
+// that is no module now (one an older build had) opens the Client.
 function loadInitialActiveModule(): MainModule {
   try {
     return asModule(getPersistedValue(APP_VALUE_KEYS.activeModule)) ?? "client";
@@ -56,6 +56,8 @@ import { Toaster } from "@/components/ui/toast";
 export default function App() {
   // A language switch re-renders the workbench pages from here, keeping every page's state.
   useLanguage();
+  // A stale "cannot be reached" clears by itself on every page that shows it (Settings, Ops, the place picker).
+  useStaleRecheck();
   const { sanitizeHiddenRestTabs } = useAppStore();
 
   // 启动即预热包列表：后台拉一次 registry（顺带握好 TCP 连接、灌热内存缓存），
@@ -241,70 +243,63 @@ export default function App() {
   }, []);
 
   return (
-    // The whole app, rail included, sits behind the SASE gate; its first status call also starts the AI bridge.
-    <SaseGate>
-      <PenguinWorkbench
-        active={activeModule}
-        onSelect={setActiveModule}
-        onOpenSettings={openSettings}
-        onOpenShortcuts={() => (clientShown ? setClientShortcutsRequest((count) => count + 1) : setShortcutsOpen(true))}
-        kept={<>
-          {clientOpened ? (
-            <div className={clientShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="client-module">
-              <WorkbenchErrorBoundary>
-                <ClientModule active={clientShown} shortcutsRequest={clientShortcutsRequest} />
-              </WorkbenchErrorBoundary>
-            </div>
-          ) : null}
-          {opsOpened ? (
-            <div className={opsShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="vault-module">
-              <WorkbenchErrorBoundary>
-                <OpsModule active={opsShown} />
-              </WorkbenchErrorBoundary>
-            </div>
-          ) : null}
-        </>}
-        overlays={
-          <>
-            <Toaster />
-            <AiConfirmHost />
-            <OpenLinkHost />
-            <Suspense fallback={null}>
-              {shortcutsOpen && <ShortcutCheatSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} activeModule={activeModule} />}
-              {networkOpen && <NetworkCheck open={networkOpen} onClose={() => setNetworkOpen(false)} />}
-              <ReleaseWelcomeDialog onOpenMcpSettings={openMcpSettings} />
-            </Suspense>
-          </>
-        }
-      >
-        {/* The Client (kept above), the Broker, Vault (Vault, Argo CD, Jenkins), Settings and REST (since its 2026-11-29
-            redesign) are the workbench's own pages. */}
-        {clientShown ? null : brokerShown ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="broker-workbench-module">
+    // Nothing sits in front of the app: the rail's network pill (its first status call also starts the AI bridge) and
+    // each Ops module's own "cannot be reached" card say what the network check found.
+    <PenguinWorkbench
+      active={activeModule}
+      onSelect={setActiveModule}
+      onOpenSettings={openSettings}
+      onOpenShortcuts={() => (clientShown ? setClientShortcutsRequest((count) => count + 1) : setShortcutsOpen(true))}
+      kept={<>
+        {clientOpened ? (
+          <div className={clientShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="client-module">
             <WorkbenchErrorBoundary>
-              <BrokerModule active={brokerShown} />
+              <ClientModule active={clientShown} shortcutsRequest={clientShortcutsRequest} />
             </WorkbenchErrorBoundary>
           </div>
-        ) : opsShown ? null : activeModule === "bots" ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="bots-workbench-module">
+        ) : null}
+        {opsOpened ? (
+          <div className={opsShown ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"} data-testid="vault-module">
             <WorkbenchErrorBoundary>
-              <BotsModule active />
+              <OpsModule active={opsShown} />
             </WorkbenchErrorBoundary>
           </div>
-        ) : activeModule === "settings" ? (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="settings-module">
-            <WorkbenchErrorBoundary>
-              <SettingsPage />
-            </WorkbenchErrorBoundary>
-          </div>
-        ) : (
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="rest-workbench-module">
-            <WorkbenchErrorBoundary>
-              <RestPage onClose={selectApiClient} />
-            </WorkbenchErrorBoundary>
-          </div>
-        )}
-      </PenguinWorkbench>
-    </SaseGate>
+        ) : null}
+      </>}
+      overlays={
+        <>
+          <Toaster />
+          <AiConfirmHost />
+          <OpenLinkHost />
+          <Suspense fallback={null}>
+            {shortcutsOpen && <ShortcutCheatSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} activeModule={activeModule} />}
+            {networkOpen && <NetworkCheck open={networkOpen} onClose={() => setNetworkOpen(false)} />}
+            <ReleaseWelcomeDialog onOpenMcpSettings={openMcpSettings} />
+          </Suspense>
+        </>
+      }
+    >
+      {/* The Client (kept above), the Broker, Vault (Vault, Argo CD, Jenkins), Settings and REST (since its 2026-11-29
+          redesign) are the workbench's own pages. */}
+      {clientShown ? null : brokerShown ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="broker-workbench-module">
+          <WorkbenchErrorBoundary>
+            <BrokerModule active={brokerShown} />
+          </WorkbenchErrorBoundary>
+        </div>
+      ) : opsShown ? null : activeModule === "settings" ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="settings-module">
+          <WorkbenchErrorBoundary>
+            <SettingsPage />
+          </WorkbenchErrorBoundary>
+        </div>
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="rest-workbench-module">
+          <WorkbenchErrorBoundary>
+            <RestPage onClose={selectApiClient} />
+          </WorkbenchErrorBoundary>
+        </div>
+      )}
+    </PenguinWorkbench>
   );
 }

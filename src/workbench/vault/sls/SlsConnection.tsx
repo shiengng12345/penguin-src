@@ -14,6 +14,7 @@ import type { EndpointStatus } from '../../sites/sitesApi'
 import { panelState, type Held } from '../ConnectionPanel'
 import { useEntrance, useLeave, useSettle } from '../motion'
 import { checkSystem, clearCredential, errorCode, errorText, setSlsCredential, setSlsSettings, slsLocalKey, slsRegionsFind, type SlsRegion, type SlsSettings } from '../opsApi'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { useArrive } from './slsParts'
 import { SlsScene, IdaasArt, KeyArt } from './SlsScene'
@@ -314,7 +315,7 @@ export function SlsConnection(props: {
                     {regions.map((one) => (
                       <label key={one.endpoint} className="flex items-center gap-2">
                         <input type="radio" name={`${props.testId}-region`} checked={choice === one.endpoint} onChange={() => setChoice(one.endpoint)} className="accent-[var(--color-primary)]" data-testid={`${props.testId}-region-${one.region}`} />
-                        {o('sls.conn.region_projects', { region: one.region, n: one.projects })}
+                        {tn('ops.sls.conn.region_projects', one.projects, { region: one.region })}
                       </label>
                     ))}
                   </fieldset>

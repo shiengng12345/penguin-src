@@ -110,9 +110,9 @@ export function ClientRequestsSection(): ReactElement {
   const setTransport = useAppStore((state) => state.setDefaultWebTransport)
   return (
     <div data-testid="settings-client-requests">
-      <PageHead src="/nav/client.png" title={s('nav.client_requests')} lead={s('lead.client_requests')} />
+      <PageHead title={s('nav.client_requests')} lead={s('lead.client_requests')} />
       <Sheet label={s('client_req.transport')} testId="client-transport">
-        <SheetHead icon={<ArrowUpRight />} tone="accent" title={s('client_req.transport')} sub={s('client_req.transport_help')}>
+        <SheetHead icon={<ArrowUpRight />} tone="neutral" title={s('client_req.transport')} sub={s('client_req.transport_help')}>
           <Segmented<'grpc-web' | 'connect'> label={s('client_req.transport')} value={transport} onChange={setTransport}
             options={[{ value: 'grpc-web', label: s('client_req.grpc_web') }, { value: 'connect', label: s('client_req.connect') }]} />
         </SheetHead>
@@ -236,9 +236,9 @@ export function BrokerDefaultsSection(): ReactElement {
   }
   return (
     <form data-testid="settings-broker-defaults" onSubmit={(event) => { event.preventDefault(); if (valid && dirty) save() }}>
-      <PageHead src="/nav/broker.png" title={s('nav.broker_defaults')} lead={s('lead.broker_defaults')} />
+      <PageHead title={s('nav.broker_defaults')} lead={s('lead.broker_defaults')} />
       <Sheet label={s('nav.broker_defaults')} testId="broker-defaults-card">
-        <SheetHead icon={<RadioTower />} tone="ok" title={s('broker_defaults.title')} sub={s('broker_defaults.help')}>
+        <SheetHead icon={<RadioTower />} tone="neutral" title={s('broker_defaults.title')} sub={s('broker_defaults.help')}>
           {!sameDefaults(draft, BUILT_IN_DEFAULTS) && <button type="button" className={ROW_BUTTON} onClick={() => setDraft(BUILT_IN_DEFAULTS)} data-testid="broker-defaults-reset">{s('broker_defaults.reset')}</button>}
         </SheetHead>
         <DefaultRow label={s('broker_defaults.tenant')} help={s('broker_defaults.tenant_help')}>

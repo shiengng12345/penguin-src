@@ -1,0 +1,92 @@
+{
+  "limits": {
+    "per_minute": 600,
+    "per_minute_remaining": 599,
+    "vault_per_hour": 1000,
+    "vault_used": 0
+  },
+  "ok": true,
+  "quota": {
+    "read_per_min_left": 599,
+    "vault_per_hour_left": 1000,
+    "write_per_min_left": 60
+  },
+  "scopes": [
+    {
+      "env": "ext",
+      "features": [
+        "argocd_read"
+      ],
+      "project": "alpha-pay",
+      "site": "alpha"
+    },
+    {
+      "env": "qat",
+      "features": [],
+      "project": "alpha-pay",
+      "site": "alpha"
+    },
+    {
+      "env": "ext",
+      "features": [
+        "argocd_read",
+        "argocd_logs",
+        "argocd_events",
+        "vault_read"
+      ],
+      "project": "alpha-shop",
+      "site": "alpha"
+    },
+    {
+      "env": "qat",
+      "features": [
+        "argocd_read",
+        "argocd_logs",
+        "argocd_events",
+        "argocd_env",
+        "vault_read",
+        "argocd_restart",
+        "vault_edit"
+      ],
+      "project": "alpha-shop",
+      "site": "alpha"
+    },
+    {
+      "env": "uat",
+      "features": [
+        "argocd_read",
+        "argocd_logs",
+        "argocd_events",
+        "argocd_env",
+        "vault_read",
+        "argocd_restart",
+        "argocd_sync",
+        "vault_edit"
+      ],
+      "project": "alpha-shop",
+      "site": "alpha"
+    },
+    {
+      "env": "ext",
+      "features": [
+        "vault_read"
+      ],
+      "project": "beta-shop",
+      "site": "beta"
+    }
+  ],
+  "token": {
+    "all_scopes": true,
+    "can_write": true,
+    "expires_at": "2026-12-22T07:05:42Z",
+    "expires_in_days": 0,
+    "features": [
+      "argocd",
+      "vault"
+    ],
+    "name": "demo-token"
+  },
+  "user": {
+    "role": "member"
+  }
+}

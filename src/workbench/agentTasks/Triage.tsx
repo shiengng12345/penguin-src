@@ -158,7 +158,7 @@ function ShownTriageCard(props: TriageCardProps): ReactElement | null {
                 ))}
               </div>
             )}
-            {opened && props.where && <DraftPopup draft={opened} run={run} where={props.where} checked={checked} onClose={() => setOpened(null)} />}
+            {opened && props.where && <DraftPopup draft={opened} where={props.where} checked={checked} onClose={() => setOpened(null)} />}
           </>}
         </>}
         <div className={cn('mt-2.5 flex flex-wrap items-center gap-2 border-t pt-2 text-xs', LINE)}>

@@ -17,7 +17,7 @@ import { OPS_LOCAL_KEY } from '../vault/opsLocal'
 import { OpsModule } from '../vault/OpsModule'
 import { SlsConnection } from '../vault/sls/SlsConnection'
 import type { OpsError } from '../vault/opsApi'
-import { IdaasCard } from './IdaasLogin'
+import { AdminCopy, IdaasCard } from './IdaasLogin'
 import { ProblemNote } from '../vault/parts'
 import { POLL_MS, maskAccount, resetIdaasForTests, type IdaasLogin, type IdaasRole, type IdaasStatus } from './idaasApi'
 
@@ -326,13 +326,13 @@ describe('Ops › 日志 with IDaaS', () => {
   it('the top bar says the role; picking another switches to it and reads the projects again', async () => {
     status = IN
     render(<OpsModule active />)
-    expect((await screen.findByTestId('sls-role-name')).textContent).toBe('角色：Alpha')
+    expect((await screen.findByTestId('sls-role-name')).textContent).toBe('角色：Alpha · Tmpl-A')
     const reads = count('sls_projects')
     fireEvent.click(screen.getByTestId('sls-role'))
     const options = await screen.findAllByTestId('sls-role-option')
     expect(options.map((one) => one.textContent)).toEqual(['Alpha · Tmpl-A', 'Beta · Tmpl-B'])
     fireEvent.click(options[1]!)
-    await waitFor(() => expect(screen.getByTestId('sls-role-name').textContent).toBe('角色：Beta'))
+    await waitFor(() => expect(screen.getByTestId('sls-role-name').textContent).toBe('角色：Beta · Tmpl-B'))
     expect(plainOf('aliyun_idaas_select_role')).toEqual([{ arn: ROLES[1]!.arn }])
     await waitFor(() => expect(count('sls_projects')).toBe(reads + 1))
   })
@@ -344,6 +344,8 @@ describe('Ops › 日志 with IDaaS', () => {
     render(<OpsModule active />)
     const page = await screen.findByTestId('sls-idaas-expired')
     expect(within(page).getByText('IDaaS 登录已过期')).toBeTruthy()
+    // A problem, not an empty page: no penguin (RULES.md).
+    expect(page.querySelector('img')).toBeNull()
     expect(within(page).getByText('重新登录一次就能继续查日志，你现在的搜索条件会保留。')).toBeTruthy()
     fireEvent.click(within(page).getByTestId('sls-idaas-relogin'))
     await screen.findByTestId('idaas-login')
@@ -380,5 +382,196 @@ describe('an IDaaS problem in the middle of a search', () => {
     render(<ProblemNote error={opsError('TIMEOUT')} testId="sls-problem" />)
     await screen.findByTestId('sls-problem')
     expect(screen.queryByTestId('ops-idaas-relogin')).toBeNull()
+  })
+})
+
+// Owner report 2026-12-09: roles listed, the role picked, and the logs page said the sign-in expired, forever. A
+// refusal of the role's temporary key is said as that, with IDaaS's words, wherever it shows.
+const REFUSED: OpsError = {
+  code: 'IDAAS_EXCHANGE_REFUSED',
+  message_zh: 'IDaaS 拒绝了「换临时钥匙」（角色 Alpha · Tmpl-A）：HTTP 401，IDaaS 说：invalid_token。重新登录多半没用。',
+  message_en: 'IDaaS refused obtain credential (role Alpha · Tmpl-A): HTTP 401, IDaaS said: invalid_token. Signing in again is unlikely to help.',
+  retryable: true,
+}
+
+describe('a role IDaaS will not give a temporary key for', () => {
+  beforeEach(() => {
+    deletePersistedValue(OPS_LOCAL_KEY)
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'sls', sls: { cases: [{ id: 'c1', name: 'Case', tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR' }], active: 'ta' }], caseId: 'c1' } }))
+  })
+
+  it('the logs page says why, in IDaaS\'s words, and offers another role and 重试, never the expired page', async () => {
+    status = IN
+    let refused = true
+    tauri.answer = answer({ sls_projects: () => { if (refused) throw REFUSED; return answer()('sls_projects', {}) } })
+    render(<OpsModule active />)
+    const page = await screen.findByTestId('sls-idaas-refused')
+    expect(screen.queryByTestId('sls-idaas-expired')).toBeNull()
+    expect(within(page).getByText('这个角色现在用不了')).toBeTruthy()
+    expect(page.querySelector('img')).toBeNull()
+    expect(within(page).getByText(REFUSED.message_zh)).toBeTruthy()
+    // 重试 reads again.
+    const reads = count('sls_projects')
+    fireEvent.click(within(page).getByTestId('sls-idaas-retry'))
+    await waitFor(() => expect(count('sls_projects')).toBe(reads + 1))
+    // 换一个角色 opens the picker; a role that works brings the logs back.
+    fireEvent.click(within(await screen.findByTestId('sls-idaas-refused')).getByTestId('sls-idaas-other-role'))
+    const picker = await screen.findByTestId('idaas-roles')
+    const options = await within(picker).findAllByTestId('idaas-role-option')
+    refused = false
+    fireEvent.click(options[1]!)
+    fireEvent.click(within(picker).getByTestId('idaas-roles-use'))
+    await waitFor(() => expect(screen.queryByTestId('sls-idaas-refused')).toBeNull())
+    expect(plainOf('aliyun_idaas_select_role')).toEqual([{ arn: ROLES[1]!.arn }])
+    expect(((await screen.findByTestId('sls-query')) as HTMLTextAreaElement).value).toBe('level: ERROR')
+  })
+
+  it('every new refusal code gets the role page; IDAAS_LOGIN_REQUIRED keeps the expired one', async () => {
+    for (const code of ['IDAAS_ROLE_NOT_AUTHORIZED', 'IDAAS_SCOPE_MISSING', 'IDAAS_SERVER_MISCONFIGURED', 'IDAAS_API_REFUSED', 'IDAAS_STS_REJECTED']) {
+      resetOpsCache()
+      status = IN
+      tauri.answer = answer({ sls_projects: () => { throw { ...REFUSED, code } } })
+      const view = render(<OpsModule active />)
+      expect(await screen.findByTestId('sls-idaas-refused')).toBeTruthy()
+      expect(screen.queryByTestId('sls-idaas-expired')).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('用这个角色 tries the role at once: a refusal keeps the picker open with the reason, another role can be picked', async () => {
+    status = { ...IN, selectedRole: undefined }
+    let release: () => void = () => undefined
+    tauri.answer = answer({
+      aliyun_idaas_select_role: (args) => {
+        if (args.arn === ROLES[0]!.arn) throw REFUSED
+        return new Promise((resolve) => { release = () => { status = { ...status, selectedRole: ROLES[1] }; resolve(null) } })
+      },
+    })
+    render(<IdaasCard />)
+    fireEvent.click(await screen.findByTestId('idaas-change-role'))
+    const picker = await screen.findByTestId('idaas-roles')
+    const options = await within(picker).findAllByTestId('idaas-role-option')
+    fireEvent.click(options[0]!)
+    fireEvent.click(within(picker).getByTestId('idaas-roles-use'))
+    expect((await within(picker).findByTestId('idaas-roles-error')).textContent).toBe(REFUSED.message_zh)
+    expect(screen.getByTestId('idaas-roles')).toBeTruthy()
+    // Another role: the button says it is trying, then the picker closes.
+    fireEvent.click(options[1]!)
+    fireEvent.click(within(picker).getByTestId('idaas-roles-use'))
+    await waitFor(() => expect(within(picker).getByTestId('idaas-roles-use').textContent).toBe('正在用这个角色换临时钥匙…'))
+    expect(within(picker).queryByTestId('idaas-roles-error')).toBeNull()
+    await act(async () => { release() })
+    await waitFor(() => expect(screen.queryByTestId('idaas-roles')).toBeNull())
+    expect(plainOf('aliyun_idaas_select_role')).toEqual([{ arn: ROLES[0]!.arn }, { arn: ROLES[1]!.arn }])
+  })
+
+  it('Settings says the last refusal in one line, and nothing once it is gone', async () => {
+    status = { ...IN, lastExchangeError: { code: REFUSED.code, message_zh: REFUSED.message_zh, message_en: REFUSED.message_en, at: NOW_S - 60 } }
+    const view = render(<IdaasCard />)
+    const line = await screen.findByTestId('idaas-exchange-error')
+    expect(line.textContent).toBe(`上次换钥匙${REFUSED.message_zh}`)
+    expect(screen.getByTestId('idaas-badge').textContent).toBe('已连接 · 自动续期')
+    view.unmount()
+    resetIdaasForTests()
+    status = IN
+    render(<IdaasCard />)
+    await screen.findByTestId('idaas-user')
+    expect(screen.queryByTestId('idaas-exchange-error')).toBeNull()
+  })
+
+  it('a refusal in the middle of a search offers another role, not a new sign-in', async () => {
+    render(<ProblemNote error={REFUSED} onRetry={vi.fn()} testId="sls-problem" />)
+    const button = await screen.findByTestId('ops-idaas-other-role')
+    expect(button.textContent).toBe('换一个角色')
+    expect(screen.queryByTestId('ops-idaas-relogin')).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(count('aliyun_idaas_list_roles')).toBe(1))
+    expect(await screen.findByTestId('idaas-roles')).toBeTruthy()
+  })
+})
+
+// Owner 12-09 14:27: the cloud account's registered IDaaS certificate fingerprint went stale. The sign-in and the role
+// are fine; the admin needs the text Rust wrote (`details.forAdmin`), and 重试 works once they fixed it.
+const FOR_ADMIN = {
+  zh: 'Penguin：IDaaS「换临时钥匙」失败\n云账号：Alpha（UID 111122223333）\n角色：role-a\nIDaaS 原话：HTTP 401，[redacted] - code: 401, The https fingerprint of this discovery is invalid\nrequest id：6F1C2A3B-4D5E\n时间：2026-11-30 12:00:00 (UTC+8) / 2026-11-30 04:00:00 (UTC)\n处理：请在这个云账号的 RAM › SSO 管理 › OIDC 里，给 IDaaS 的 OIDC 提供商加上新的证书指纹（旧的先保留）。',
+  en: 'Penguin: IDaaS obtain credential failed\nCloud account: Alpha (UID 111122223333)\nRole: role-a\nIDaaS said: HTTP 401, [redacted] - code: 401, The https fingerprint of this discovery is invalid\nRequest id: 6F1C2A3B-4D5E\nTime: 2026-11-30 12:00:00 (UTC+8) / 2026-11-30 04:00:00 (UTC)\nFix: in this cloud account\'s RAM › SSO › OIDC, add IDaaS\'s new certificate fingerprint to its OIDC provider (keep the old one).',
+}
+const FINGERPRINT: OpsError = {
+  code: 'IDAAS_FEDERATION_FINGERPRINT',
+  message_zh: 'IDaaS 拒绝了「换临时钥匙」（角色 Alpha · Tmpl-A）：HTTP 401，IDaaS 说：The https fingerprint of this discovery is invalid。登录仍然有效，角色也还在。需要管理员在这个云账号的 RAM › SSO 管理 › OIDC 里加上新的指纹（旧的先保留）。（request id：6F1C2A3B-4D5E）',
+  message_en: 'IDaaS refused obtain credential (role Alpha · Tmpl-A): HTTP 401, IDaaS said: The https fingerprint of this discovery is invalid. The sign-in is still valid and the role is kept. (request id: 6F1C2A3B-4D5E)',
+  retryable: false,
+  details: { requestId: '6F1C2A3B-4D5E', forAdmin: FOR_ADMIN },
+}
+
+describe('a stale IDaaS certificate fingerprint', () => {
+  beforeEach(() => {
+    deletePersistedValue(OPS_LOCAL_KEY)
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'sls', sls: { cases: [{ id: 'c1', name: 'Case', tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR' }], active: 'ta' }], caseId: 'c1' } }))
+  })
+
+  it('the logs page says it, copies the text for the admin, and 重试 reloads only once it works, never a sign-in', async () => {
+    status = IN
+    let refused = true
+    tauri.answer = answer({ sls_projects: () => { if (refused) throw FINGERPRINT; return answer()('sls_projects', {}) } })
+    render(<OpsModule active />)
+    const page = await screen.findByTestId('sls-idaas-refused')
+    expect(screen.queryByTestId('sls-idaas-expired')).toBeNull()
+    expect(within(page).getByText(FINGERPRINT.message_zh)).toBeTruthy()
+    fireEvent.click(within(page).getByTestId('sls-idaas-copy-admin'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(FOR_ADMIN.zh))
+    expect(within(page).getByTestId('sls-idaas-copy-admin').textContent).toBe('复制给管理员')
+    // 重试 refused again: one more read, the same page.
+    const reads = count('sls_projects')
+    fireEvent.click(within(page).getByTestId('sls-idaas-retry'))
+    await waitFor(() => expect(count('sls_projects')).toBe(reads + 1))
+    expect(await screen.findByTestId('sls-idaas-refused')).toBeTruthy()
+    // 重试 once the admin fixed it: the logs come back with the same search.
+    refused = false
+    fireEvent.click(within(await screen.findByTestId('sls-idaas-refused')).getByTestId('sls-idaas-retry'))
+    expect(((await screen.findByTestId('sls-query')) as HTMLTextAreaElement).value).toBe('level: ERROR')
+    expect(screen.queryByTestId('sls-idaas-refused')).toBeNull()
+    expect(count('aliyun_idaas_start_login')).toBe(0)
+  })
+
+  it('the role picker keeps the reason with 复制给管理员 and 重试; a 重试 that works closes it', async () => {
+    status = { ...IN, selectedRole: undefined }
+    let refused = true
+    tauri.answer = answer({ aliyun_idaas_select_role: (args) => { if (refused) throw FINGERPRINT; return answer()('aliyun_idaas_select_role', args) } })
+    render(<IdaasCard />)
+    fireEvent.click(await screen.findByTestId('idaas-change-role'))
+    const picker = await screen.findByTestId('idaas-roles')
+    fireEvent.click((await within(picker).findAllByTestId('idaas-role-option'))[0]!)
+    fireEvent.click(within(picker).getByTestId('idaas-roles-use'))
+    expect((await within(picker).findByTestId('idaas-roles-error')).textContent).toBe(FINGERPRINT.message_zh)
+    fireEvent.click(within(picker).getByTestId('idaas-roles-copy-admin'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(FOR_ADMIN.zh))
+    // 重试 refused again: still open, with the reason.
+    fireEvent.click(within(picker).getByTestId('idaas-roles-retry'))
+    await waitFor(() => expect(count('aliyun_idaas_select_role')).toBe(2))
+    const again = await within(picker).findByTestId('idaas-roles-retry')
+    expect(within(picker).getByTestId('idaas-roles-error').textContent).toBe(FINGERPRINT.message_zh)
+    refused = false
+    fireEvent.click(again)
+    await waitFor(() => expect(screen.queryByTestId('idaas-roles')).toBeNull())
+    expect(plainOf('aliyun_idaas_select_role')).toEqual([{ arn: ROLES[0]!.arn }, { arn: ROLES[0]!.arn }, { arn: ROLES[0]!.arn }])
+  })
+
+  it('a refusal in the middle of a search also copies the text for the admin', async () => {
+    render(<ProblemNote error={FINGERPRINT} onRetry={vi.fn()} testId="sls-problem" />)
+    fireEvent.click(await screen.findByTestId('ops-idaas-copy-admin'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(FOR_ADMIN.zh))
+    expect(screen.queryByTestId('ops-idaas-relogin')).toBeNull()
+  })
+
+  it('a refusal without a text for the admin offers no copy; English copies the English text', async () => {
+    const view = render(<AdminCopy error={{ ...FINGERPRINT, details: undefined }} testId="copy" />)
+    expect(screen.queryByTestId('copy')).toBeNull()
+    view.unmount()
+    setLanguage('en', { remember: false })
+    render(<AdminCopy error={FINGERPRINT} testId="copy" />)
+    expect(screen.getByTestId('copy').textContent).toBe('Copy for admin')
+    fireEvent.click(screen.getByTestId('copy'))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(FOR_ADMIN.en))
   })
 })

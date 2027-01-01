@@ -34,7 +34,7 @@ pub fn builder() -> reqwest::ClientBuilder {
         .pool_idle_timeout(IDLE)
 }
 
-/// The client Vault, Argo CD, Jenkins, SLS and the Lark bots share: its kept-alive connections save a handshake a call.
+/// The client Vault, Argo CD, Jenkins and SLS share: its kept-alive connections save a handshake a call.
 pub fn client() -> reqwest::Client {
     static KEPT: Mutex<Option<((), reqwest::Client, SystemTime)>> = Mutex::new(None);
     kept(&KEPT, (), SystemTime::now(), || builder().build()).expect("ops http client")
@@ -61,18 +61,26 @@ pub fn kept<K: PartialEq, T: Clone, E>(slot: &Mutex<Option<(K, T, SystemTime)>>,
 /// nor is an answer that is not HTTP (the server answered). A connection closed after the request with no answer at all
 /// counts as failed: hyper cannot tell it from a kept one the server had already closed, so that GET may be seen twice.
 pub async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, reqwest::Error> {
-    static FRESH: OnceLock<reqwest::Client> = OnceLock::new();
-    send_on(request, FRESH.get_or_init(|| builder().pool_max_idle_per_host(0).build().expect("ops http client"))).await
+    send_paced(request, async {}).await
 }
 
-/// `send`, its one retry through `fresh`: a client made like the request's own that keeps no connection.
-pub async fn send_on(request: reqwest::RequestBuilder, fresh: &reqwest::Client) -> Result<reqwest::Response, reqwest::Error> {
+/// `send` whose one retry first waits for `turn`: a paced read takes a turn for every send (PLAN D16b).
+pub async fn send_paced(request: reqwest::RequestBuilder, turn: impl std::future::Future<Output = ()>) -> Result<reqwest::Response, reqwest::Error> {
+    static FRESH: OnceLock<reqwest::Client> = OnceLock::new();
+    send_on(request, FRESH.get_or_init(|| builder().pool_max_idle_per_host(0).build().expect("ops http client")), turn).await
+}
+
+/// `send`, its one retry through `fresh` (a client made like the request's own that keeps no connection) after `turn`.
+pub async fn send_on(request: reqwest::RequestBuilder, fresh: &reqwest::Client, turn: impl std::future::Future<Output = ()>) -> Result<reqwest::Response, reqwest::Error> {
     let (client, request) = request.build_split();
     let request = request?;
     let again = if matches!(*request.method(), reqwest::Method::GET | reqwest::Method::HEAD) { request.try_clone() } else { None };
     match (client.execute(request).await, again) {
         // What hyper reports while sending: no connection could be made, or it broke before any answer.
-        (Err(error), Some(again)) if error.is_request() && !error.is_timeout() && !garbled(&error) => fresh.execute(again).await,
+        (Err(error), Some(again)) if error.is_request() && !error.is_timeout() && !garbled(&error) => {
+            turn.await;
+            fresh.execute(again).await
+        }
         (result, _) => result,
     }
 }
@@ -138,7 +146,7 @@ pub fn no_credentials(what: &str) -> BridgeError {
     )
 }
 
-/// The request never got an answer: SASE off, SASE on but not connected, or the host is down.
+/// The request never got an answer: the network or the host (the app gate closed is said as such).
 pub fn send_error(system: &str, url: &Url, error: &reqwest::Error) -> BridgeError {
     let host = url.host_str().unwrap_or("?");
     if !crate::sase_gate::is_open() {
@@ -147,8 +155,8 @@ pub fn send_error(system: &str, url: &Url, error: &reqwest::Error) -> BridgeErro
     if error.is_timeout() || error.is_connect() {
         return BridgeError::new(
             "UNREACHABLE",
-            format!("连不上 {system}（{host}）。SASE 已打开但可能还没连上，请在 SASE 里点连接后重试"),
-            format!("Cannot reach {system} ({host}). SASE is open but may not be connected yet; connect it in SASE and retry"),
+            format!("连不上 {system}（{host}）：请确认连着公司网络（SASE、WireGuard 都行）后重试"),
+            format!("Cannot reach {system} ({host}): check you are on the company network (SASE or WireGuard), then retry"),
             true,
         );
     }
@@ -232,9 +240,8 @@ pub fn status_word(result: &Result<(), &BridgeError>) -> &'static str {
     match result {
         Ok(()) => "ok",
         Err(e) => match e.code.as_str() {
-            "CREDENTIALS_REJECTED" | "FORBIDDEN" | "NO_CREDENTIALS" => "credentials_rejected",
-            "SASE_REQUIRED" | "SASE_CHECKING" => "sase_off",
-            "UNREACHABLE" => "unreachable",
+            "CREDENTIALS_REJECTED" | "FORBIDDEN" | "NO_CREDENTIALS" | "PLATFORM_TOKEN_REJECTED" | "PLATFORM_TOKEN_EXPIRED" => "credentials_rejected",
+            "UNREACHABLE" | "NETWORK_DOWN" => "unreachable",
             _ => "error",
         },
     }
@@ -266,14 +273,18 @@ pub async fn body_text_max(system: &str, mut response: reqwest::Response, max: u
 /// Success: the JSON body (empty body is `null`). Otherwise the status as an error.
 pub async fn json_or_error(system: &str, response: reqwest::Response) -> Result<Value, BridgeError> {
     let status = response.status().as_u16();
-    let text = body_text(system, response).await?;
+    json_of(system, status, &body_text(system, response).await?)
+}
+
+/// `json_or_error` of an answer already read.
+pub fn json_of(system: &str, status: u16, text: &str) -> Result<Value, BridgeError> {
     if !(200..300).contains(&status) {
-        return Err(status_error(system, status, &text));
+        return Err(status_error(system, status, text));
     }
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(&text).map_err(|_| bad_response(system, "not JSON"))
+    serde_json::from_str(text).map_err(|_| bad_response(system, "not JSON"))
 }
 
 #[cfg(test)]
@@ -322,7 +333,7 @@ mod tests {
         for word in [
             status_word(&Ok(())),
             status_word(&Err(&BridgeError::new("CREDENTIALS_REJECTED", "", "", false))),
-            status_word(&Err(&BridgeError::new("SASE_REQUIRED", "", "", false))),
+            status_word(&Err(&BridgeError::new("NETWORK_DOWN", "", "", false))),
             status_word(&Err(&BridgeError::new("UNREACHABLE", "", "", false))),
             status_word(&Err(&BridgeError::new("NOT_FOUND", "", "", false))),
         ] {

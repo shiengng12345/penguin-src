@@ -43,7 +43,7 @@ export const printReport = (): Promise<void> => invoke('config_structure_print')
 const ERRORS: Record<string, OpsKey> = {
   BAD_PATH: 'structure.err_bad_path', SYMLINK: 'structure.err_symlink', BAD_ZIP: 'structure.err_bad_zip', BAD_NAME: 'structure.err_bad_name',
   READ_FAILED: 'structure.err_read_failed', NO_EXPORT: 'structure.err_no_export', LAYOUT_AMBIGUOUS: 'structure.err_layout_ambiguous',
-  NOT_KEYS_ONLY: 'structure.err_not_keys_only', NOT_OBJECT: 'structure.err_not_object', BAD_JSON: 'structure.err_bad_json',
+  NOT_OBJECT: 'structure.err_not_object', BAD_JSON: 'structure.err_bad_json',
   DUPLICATE_KEY: 'structure.err_duplicate_key', TOO_DEEP: 'structure.err_too_deep', TOO_MANY_KEYS: 'structure.err_too_many_keys',
   TOO_MANY_ENTRIES: 'structure.err_too_many_entries', TOO_MANY_FILES: 'structure.err_too_many_files', FILE_TOO_LARGE: 'structure.err_file_too_large',
   TOO_LARGE: 'structure.err_too_large', SAVE_TOO_LARGE: 'structure.err_save_too_large', ALIAS_CONFLICT: 'structure.err_alias_conflict', UNKNOWN_BASE: 'structure.err_unknown_base',

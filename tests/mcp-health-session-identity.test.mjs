@@ -57,15 +57,15 @@ test("mcp_health exposes stable fresh-session identity and server clock", () => 
   assert.ok(Number.isFinite(Date.parse(first.clientConnectedAt)));
   assert.ok(Number.isFinite(Date.parse(first.serverTimeUtc)));
   assert.ok(Date.parse(second.serverTimeUtc) >= Date.parse(first.serverTimeUtc));
-  assert.equal(first.cursorTtlSeconds, 900);
+  // 2.0.1 also reported its retired store's search-cursor lifetime (900 s); no tool pages by cursor any more.
+  assert.equal("cursorTtlSeconds" in first, false);
 });
 
-test("mcp_health is advertised as safe read-only and idempotent", () => {
+test("mcp_health is advertised as safe read-only and idempotent (no destructiveHint on a read-only tool)", () => {
   const tool = listHealthTool();
   assert.deepEqual(tool.annotations, {
     title: "Penguin MCP health",
     readOnlyHint: true,
-    destructiveHint: false,
     idempotentHint: true,
     openWorldHint: false,
   });

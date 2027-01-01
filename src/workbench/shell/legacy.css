@@ -16,6 +16,8 @@
   --text-xl--line-height: calc(1.75 / 1.25);
   /* What <html> (Tailwind's preflight) and <body> (index.css) gave every module. */
   line-height: 1.5;
+  /* The browser's 16 that <html> gave it; the frame's own body is 13.5. */
+  font-size: 1rem;
   -webkit-text-size-adjust: 100%;
   tab-size: 4;
   font-family: system-ui, -apple-system, sans-serif;
@@ -36,32 +38,33 @@
    index.css. */
 .pg-workbench[data-theme="dark"],
 .penguin-legacy[data-theme="dark"] {
-  --color-background: oklch(0.145 0 0);
-  --color-foreground: oklch(0.985 0 0);
-  --color-card: oklch(0.17 0 0);
-  --color-card-foreground: oklch(0.985 0 0);
-  --color-popover: oklch(0.17 0 0);
-  --color-popover-foreground: oklch(0.985 0 0);
-  --color-primary: oklch(0.7 0.15 220);
-  --color-primary-foreground: oklch(0.145 0 0);
-  --color-secondary: oklch(0.25 0 0);
-  --color-secondary-foreground: oklch(0.985 0 0);
-  --color-muted: oklch(0.25 0 0);
-  --color-muted-foreground: oklch(0.65 0 0);
-  --color-accent: oklch(0.25 0 0);
-  --color-accent-foreground: oklch(0.985 0 0);
-  --color-destructive: oklch(0.55 0.2 27);
-  --color-destructive-foreground: oklch(0.985 0 0);
-  --color-border: oklch(0.3 0 0);
-  --color-input: oklch(0.3 0 0);
-  --color-ring: oklch(0.7 0.15 220);
-  --color-success: oklch(0.7 0.2 145);
-  --color-warning: oklch(0.75 0.15 85);
-  /* Dark editors use the fallbacks baked into json-editor.tsx and codeEditorBase.ts: Penguin's old dark JSON colours. */
-  --syntax-property: initial;
-  --syntax-string: initial;
-  --syntax-number: initial;
-  --syntax-bool: initial;
-  --syntax-null: initial;
-  --syntax-punct: initial;
+  --color-background: #0E0E0F;
+  --color-foreground: #F2F2F2;
+  --color-card: #0E0E0F;
+  --color-card-foreground: #F2F2F2;
+  --color-popover: #0E0E0F;
+  --color-popover-foreground: #F2F2F2;
+  --color-primary: #F2F2F2;
+  --color-primary-foreground: #111111;
+  --color-secondary: #393939;
+  --color-secondary-foreground: #F2F2F2;
+  --color-muted: #393939;
+  --color-muted-foreground: #A1A1A6;
+  --color-accent: #393939;
+  --color-accent-foreground: #F2F2F2;
+  --color-destructive: #F2716B;
+  --color-destructive-foreground: #111111;
+  --color-border: #2E2E2E;
+  --color-input: #2E2E2E;
+  --color-ring: #A1A1A6;
+  --color-success: #3FB950;
+  --color-warning: #F59E3B;
+  /* The new look's dark JSON colours (RULES.md), the same as index.css's [data-theme="dark"] rule: stated here too, since
+     this block also matches the dark workbench container. */
+  --syntax-property: #7AA7FF;
+  --syntax-string: #5FCFB4;
+  --syntax-number: #C3A6FF;
+  --syntax-bool: #C3A6FF;
+  --syntax-null: #6E6E73;
+  --syntax-punct: #5F5F66;
 }

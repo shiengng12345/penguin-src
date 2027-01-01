@@ -1,5 +1,6 @@
 // 结构对比's view of one site: its missing services merged across namespaces, biggest first, each with its 补齐 tree
 // (the engine's `fill`) less the 不用补 marks, filtered by service or key path. Pure: every layout draws from it.
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import type { StructureMark } from '../opsLocal'
 import type { IdKey, KeyKind, StructureReport } from './structureApi'
@@ -74,9 +75,9 @@ export const otherSites = (report: StructureReport): string[] => report.sites.fi
 
 /** 复制给 SRE: a summary, then each service's 补齐 JSON (values empty). */
 export function sreText(view: SiteView): string {
-  const lines = [o('structure.sre_head', { base: view.base, site: view.site, n: view.total }), o('structure.sre_lead', { site: view.site }), '']
+  const lines = [tn('ops.structure.sre_head', view.total, { base: view.base, site: view.site }), o('structure.sre_lead', { site: view.site }), '']
   for (const one of view.services) {
-    lines.push(o(one.whole ? 'structure.sre_service_whole' : 'structure.sre_service', { service: one.label, n: one.n }), one.json, '')
+    lines.push(tn(one.whole ? 'ops.structure.sre_service_whole' : 'ops.structure.sre_service', one.n, { service: one.label }), one.json, '')
   }
   return lines.join('\n')
 }
@@ -113,7 +114,7 @@ export function findingCards(found: Findings, site: string, base: string): Findi
   return [
     { title: o('structure.findings_extra'), desc: o('structure.findings_extra_desc', { site, base }), count: o('structure.findings_count', { n: found.extraTotal }),
       items: found.extra.map((one) => ({ key: `${one.label} · ${one.path}`, side: one.whole ? o('structure.findings_whole_block') : o('structure.findings_has', { site }) })) },
-    { title: o('structure.findings_near'), desc: o('structure.findings_near_desc'), count: o('structure.findings_groups', { n: found.near.length }),
+    { title: o('structure.findings_near'), desc: o('structure.findings_near_desc'), count: tn('ops.structure.findings_groups', found.near.length),
       items: found.near.map((one) => ({ key: one.keys.join(' ↔ '), side: one.label })) },
     { title: o('structure.findings_shape'), desc: o('structure.findings_shape_desc'), count: o('structure.findings_count', { n: found.shapes.length }),
       items: found.shapes.map((one) => ({ key: `${one.label} · ${one.path}`, side: one.kinds.map(([at, kind]) => `${at} ${kindName(kind)}`).join(' · ') })) },
@@ -130,7 +131,7 @@ export function structureMarkdown(report: StructureReport, marks: readonly Struc
   for (const view of views) {
     md.push('', `## ${view.total === 0 ? o('structure.document_none', { site: view.site }) : o('structure.document_site', { site: view.site, n: view.total, services: view.services.length })}`)
     for (const one of view.services) {
-      md.push('', `### ${one.label} · ${o('structure.doc_keys', { n: one.n })}${one.whole ? ` · ${o('structure.whole_service')}` : ''}`, '', '```json', one.json, '```')
+      md.push('', `### ${one.label} · ${tn('ops.structure.doc_keys', one.n)}${one.whole ? ` · ${o('structure.whole_service')}` : ''}`, '', '```json', one.json, '```')
     }
   }
   // Each site's own findings (反向差异, 按平台 ID 分), then those that span the sites (疑似重名, 类型不一样) once.

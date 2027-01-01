@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use super::{datasources, error_kind, label_values, loki_label_values, DataSource, Target};
+use super::{error_kind, known_sources, label_values, loki_label_values, DataSource, Target};
 use crate::ai_bridge::redact::scrub_text;
 use crate::ai_bridge::BridgeError;
 use crate::sites::grafana_labels::GrafanaLabel;
@@ -170,7 +170,7 @@ pub async fn of_source(t: &Target, ds: &DataSource, place: &Place, span: (i64, i
 /// The 「检查一下」: every data source (or those in `uids`) against the place; and each SLS query in `sls` (`{uid,
 /// project?, logstore}`, as a page's panels read them) by its logstore.
 pub async fn check(t: &Target, place: &Place, span: (i64, i64), uids: Option<&[String]>, sls: &[Value]) -> Result<Value, BridgeError> {
-    let all = datasources(t).await?;
+    let all = known_sources(t).await?;
     let sls_queries: Vec<Value> = sls
         .iter()
         .filter_map(|q| {

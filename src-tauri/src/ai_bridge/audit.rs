@@ -6,9 +6,15 @@ use serde::{Deserialize, Serialize};
 use super::{redact, CallContext, Capability, ConfirmSummary};
 
 const KEEP_ROWS: i64 = 20_000;
+/// Capabilities whose dialog and row keep the operation text whole, not its first 200 characters: it is the list of
+/// what was asked, and under Allow no dialog showed it (`vault_read_values` names every key there). Their target
+/// (place · Vault · mount/path) is kept whole too, credentials scrubbed but long runs left: a path is not a secret.
+pub(crate) const WHOLE_OPERATION: &[&str] = &["vault.reveal_values"];
+/// Room for that tool's most: 50 key names of 512 characters (a target holds at most a 1,024-character path).
+pub(crate) const WHOLE_OPERATION_CHARS: usize = 32 * 1024;
 /// Decisions that let a call run (`owner`: the owner did it in the app). The page tells the rest apart from them.
 const QUIET: &str = "'allowed','allowed_remembered','approved','owner'";
-/// Stopped before it ran: by the owner, a permission, no answer in time, the SASE gate, an import in progress.
+/// Stopped before it ran: by the owner, a permission, no answer in time, the app gate or a down service, an import in progress.
 /// (Such a call ends with the outcome `error` too: it is told apart by its decision.)
 const REFUSED: &str = "decision IN ('rejected','denied','timed_out','unavailable','blocked_gate','importing')";
 /// It ran, or was called wrongly, and failed.
@@ -44,8 +50,9 @@ impl Row {
             site: site.map(str::to_owned),
             env: env.map(str::to_owned),
             title: redact::scrub_text(&summary.title),
-            target: redact::scrub_text(&summary.target),
-            operation: redact::scrub_text(&summary.operation),
+            target: if WHOLE_OPERATION.contains(&cap.id().as_str()) { redact::scrub_credentials(&summary.target) } else { redact::scrub_text(&summary.target) },
+            // Already bounded (`authorize`): scrubbed with no second cut, so a `WHOLE_OPERATION` list stays whole.
+            operation: redact::scrub_all(&summary.operation),
             payload_shape: redact::shape(&summary.payload_preview),
             args: super::TRACE.try_with(|t| t.args.clone()).unwrap_or_default(),
             ai_reason: summary.ai_reason.as_deref().or(ctx.reason.as_deref()).map(redact::scrub_text),
@@ -317,7 +324,7 @@ pub(crate) struct Summary {
     pub done: i64,
     /// The owner said no in the confirm dialog.
     pub rejected: i64,
-    /// Stopped by a rule before it ran: a permission, no answer in time, the SASE gate, an import in progress.
+    /// Stopped by a rule before it ran: a permission, no answer in time, the app gate or a down service, an import in progress.
     pub blocked: i64,
     /// Ran, or was called wrongly, and failed.
     pub failed: i64,

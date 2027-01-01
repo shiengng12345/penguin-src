@@ -1,0 +1,413 @@
+[
+ {
+  "file": "mounts.json",
+  "method": "GET",
+  "path": "/api/v1/vault/mounts",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "mounts-prefixes.json",
+  "method": "GET",
+  "path": "/api/v1/vault/mounts",
+  "query": {
+   "site": "beta",
+   "project": "beta-shop",
+   "env": "ext"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "list-root.json",
+  "method": "GET",
+  "path": "/api/v1/vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main/",
+   "version": 2,
+   "path": ""
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "list-folder.json",
+  "method": "GET",
+  "path": "/api/v1/vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main/",
+   "version": 2,
+   "path": "team/"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "list-folder-noslash.json",
+  "method": "GET",
+  "path": "/api/v1/vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main/",
+   "version": 2,
+   "path": "team/"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "list-missing-folder.json",
+  "method": "GET",
+  "path": "/api/v1/vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/none/"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "read.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/app-config"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "read-old-version.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/app-config",
+   "vault_version": 1
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "read-masked.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "ext",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/app-config"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "read-missing-404.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/missing"
+  },
+  "status": 404,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "versions.json",
+  "method": "GET",
+  "path": "/api/v1/vault/versions",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/app-config"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "versions-latest-deleted.json",
+  "method": "GET",
+  "path": "/api/v1/vault/versions",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/old-deleted"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "versions-missing.json",
+  "method": "GET",
+  "path": "/api/v1/vault/versions",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 2,
+   "path": "team/missing"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-create.request.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": null,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-create.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-no-cas-400.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-exists-409.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-cas-missing-secret-409.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-kv-engine-400.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "write-overwrite.request.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": null,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "write-overwrite.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "patch.request.json",
+  "method": "POST",
+  "path": "/api/v1/vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": null,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "patch.json",
+  "method": "POST",
+  "path": "/api/v1/vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "patch-stale-409.json",
+  "method": "POST",
+  "path": "/api/v1/vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "patch-empty-cas-400.json",
+  "method": "POST",
+  "path": "/api/v1/vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "patch-missing-404.json",
+  "method": "POST",
+  "path": "/api/v1/vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 404,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "restore.request.json",
+  "method": "POST",
+  "path": "/api/v1/vault/restore",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": null,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "restore.json",
+  "method": "POST",
+  "path": "/api/v1/vault/restore",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "restore-unknown-version-400.json",
+  "method": "POST",
+  "path": "/api/v1/vault/restore",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ }
+]

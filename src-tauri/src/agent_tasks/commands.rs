@@ -163,7 +163,12 @@ pub fn run_for_ai(run: &Run, events: Option<&[Stamped]>) -> Value {
             v["incomplete"] = json!(r.is_some_and(|r| !r.incomplete.is_empty()));
         }
         Some(events) => {
-            v["report"] = json!(run.report);
+            let mut report = run.report.clone();
+            // A run saved before 发到飞书群 went can still hold a send_lark draft: the AI sees only the ones this build has.
+            if let Some(report) = &mut report {
+                report.drafts.retain(|d| super::report::DRAFTS.contains(&d.action.as_str()));
+            }
+            v["report"] = json!(report);
             v["steps"] = json!(events
                 .iter()
                 .filter_map(|e| match &e.event {

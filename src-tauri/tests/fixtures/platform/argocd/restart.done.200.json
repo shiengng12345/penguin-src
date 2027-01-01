@@ -1,0 +1,14 @@
+{
+  "audit_id": "00000000000000000000000000000001",
+  "ok": true,
+  "results": [
+    {
+      "app": "alpha-shop-api",
+      "kind": "Deployment",
+      "name": "shop-api",
+      "namespace": "alpha-qat",
+      "ok": true
+    }
+  ],
+  "status": "done"
+}

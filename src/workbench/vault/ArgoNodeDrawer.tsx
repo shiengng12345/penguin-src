@@ -6,17 +6,18 @@ import { CheckCircle2, Copy as CopyIcon, Search, WrapText, X, XCircle } from 'lu
 import { askToLeave, notify, SlideMark, useModalFocus, useThumb } from '../components/page'
 import { getLanguage, tn, tx } from '../lib/i18n'
 import { cn } from '../features/workbench/cn'
-import { ActionIcon, canRestart, type ArgoAction } from './ArgoActions'
+import { ActionIcon, type ArgoAction } from './ArgoActions'
 import { ArgoPodLogs } from './ArgoPodLogs'
 import { ArgoStateIcon } from './ArgoStateIcon'
 import { toneOf } from './argoTree'
+import { allowed, guarded, restartable, useCaps } from './capabilities'
 import { useClosing, useEntrance, useLeaving, useListMotion, useMoves } from './motion'
 import { toYaml } from './yaml'
 import { findMatches } from '../lib/textFind'
 import { argoEvents, argoLinks, argoManifest, argoPod, errorText, type ArgoContainer, type ArgoEvent, type ArgoLink, type ArgoPodDetail, type ArgoResource, type ArgoTreeNode, type Place } from './opsApi'
 import { o } from './ops.strings'
 import { WORKLOAD_KINDS } from './originApi'
-import { ago, ProblemNote, useNow } from './parts'
+import { ago, ProblemNote, SlowRead, useNow, useSlowRead } from './parts'
 import { PodOrigin } from './PodOrigin'
 import { asksGrafana, fillsArgo, GrafanaEndLine, useGrafanaEnds } from './PodGrafanaEnd'
 import type { GrafanaEnd } from './opsApi'
@@ -177,7 +178,20 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   // Pod 为什么挂: an AI read-only run on this pod; its card at the top of 概要.
   const podTarget = isPod ? { site: props.place.site, env: props.place.env, name: node.name, detail: props.app } : null
   const triage = useTriage('pod', podTarget)
-  const [tab, setTab] = useState<Tab>(props.initialTab ?? 'summary')
+  // What this place gives for a resource of this kind: a tab, a section or a button it does not give is not drawn, and
+  // its read is never asked.
+  const caps = useCaps()
+  const canEvents = allowed(caps, 'argocd_events', node.kind)
+  const canLogs = allowed(caps, 'argocd_logs')
+  const canManifest = allowed(caps, 'argocd_manifest', node.kind)
+  const canLinks = allowed(caps, 'argocd_links')
+  const canRestartPod = allowed(caps, 'argocd_restart_pod')
+  const canSync = allowed(caps, 'argocd_sync_resource')
+  const [chosen, setTab] = useState<Tab>(() => ((props.initialTab === 'events' && canEvents) || (props.initialTab === 'logs' && canLogs) ? props.initialTab : 'summary'))
+  // A ReplicaSet or a workload has a log too: its pods'.
+  const tabs: Tab[] = ['summary', ...(canEvents ? ['events' as const] : []), ...(canLogs && (isPod || props.pods.length > 0) ? ['logs' as const] : [])]
+  // A tab this place no longer gives (the token ran out, a feature went away) is not shown, nor its reads kept on.
+  const tab: Tab = tabs.includes(chosen) ? chosen : 'summary'
   // A tab's content crossfades in when a tab is changed here (on opening, the sheet itself rises in).
   const swapped = useEntrance(tab)
   const [pod, setPod] = useState<Loaded<ArgoPodDetail>>({ state: 'loading' })
@@ -185,6 +199,8 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   // Read the first time 概要 shows, once while the sheet is open (going back to it shows what was read), and again when
   // the map is read again.
   const [manifest, setManifest] = useState<Loaded<string>>({ state: 'loading' })
+  // What the platform hid in it (said beside the manifest's own keys, never part of it).
+  const [hid, setHid] = useState({ masked: false, envHidden: false })
   const [live, setLive] = useState<unknown>(null)
   // Argo CD leaves LINKS out when they could not be read.
   const [links, setLinks] = useState<ArgoLink[] | null>(null)
@@ -213,8 +229,6 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [])
-  // A ReplicaSet or a workload has a log too: its pods'.
-  const tabs: Tab[] = isPod || props.pods.length > 0 ? ['summary', 'events', 'logs'] : ['summary', 'events']
   const tabsRef = useRef<HTMLElement>(null)
   // Measured again when the events' count arrives (it widens 事件 and moves the tabs after it) or a tab comes or goes.
   const thumb = useThumb(tabsRef, '[aria-selected="true"]', `${tab}/${tabs.length}/${events.state === 'ok' ? events.value.length : ''}`)
@@ -226,19 +240,31 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   // A read that failed swaps its problem in for the loading line (a tab opened on one already there comes with the tab).
   const eventsArrived = useEntrance(events.state)
   const podArrived = useEntrance(pod.state)
+  // A read that waits long behind the shared pace (PLAN D16b) says so at the top of its tab: 概要's reads (the pod, the
+  // manifest, the workload's state) and 事件's apart, so a tab whose reads are in says nothing. Only a read with nothing
+  // yet to show is tracked: a re-read (the map read again under the sheet) keeps what was read in place.
+  const [summarySlow, summaryTrack] = useSlowRead()
+  const [eventsSlow, eventsTrack] = useSlowRead()
   const grafanaEnds = useGrafanaEnds(node.namespace, node.name, isPod && pod.state === 'ok' && pod.value.containers.some(asksGrafana))
   useEffect(() => {
     if (!isPod) return
-    argoPod(props.place, props.app, node.name, node.namespace).then((value) => setPod({ state: 'ok', value })).catch((error) => setPod({ state: 'error', error }))
-  }, [props.place, props.app, node.name, node.namespace, isPod])
+    const read = guarded(caps, 'argocd_pod', undefined, () => argoPod(props.place, props.app, node.name, node.namespace))
+    void (pod.state === 'loading' ? summaryTrack(read) : read).then((value) => setPod({ state: 'ok', value })).catch((error) => setPod({ state: 'error', error }))
+  }, [props.place, props.app, node.name, node.namespace, isPod, caps, summaryTrack]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    argoEvents(props.place, props.app, node).then((value) => setEvents({ state: 'ok', value })).catch((error) => setEvents({ state: 'error', error }))
-  }, [props.place, props.app, node])
+    if (!canEvents) return
+    const read = argoEvents(props.place, props.app, node)
+    void (events.state === 'loading' ? eventsTrack(read) : read).then((value) => setEvents({ state: 'ok', value })).catch((error) => setEvents({ state: 'error', error }))
+  }, [props.place, props.app, node, canEvents, eventsTrack]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!manifestWanted) return
-    argoManifest(props.place, props.app, node).then((value) => { setLive(value); setManifest({ state: 'ok', value: toYaml(value) }) }).catch((error) => setManifest({ state: 'error', error }))
-    argoLinks(props.place, props.app, node).then(setLinks, () => setLinks(null))
-  }, [props.place, props.app, node, manifestWanted])
+    const read = canManifest ? argoManifest(props.place, props.app, node) : null
+    if (read) void (manifest.state === 'loading' ? summaryTrack(read) : read).then((value) => {
+      const { masked, envHidden, ...shown } = value as Record<string, unknown>
+      setLive(shown); setHid({ masked: masked === true, envHidden: envHidden === true }); setManifest({ state: 'ok', value: toYaml(shown) })
+    }).catch((error) => setManifest({ state: 'error', error }))
+    if (canLinks) argoLinks(props.place, props.app, node).then(setLinks, () => setLinks(null))
+  }, [props.place, props.app, node, manifestWanted, canManifest, canLinks, summaryTrack]) // eslint-disable-line react-hooks/exhaustive-deps
   const tone = props.trouble ? 'bad' : toneOf(node.health)
   const managed = props.managed ?? null
   const healthWord = (h: string): string => o(`argo.state_${h}` as never)
@@ -263,9 +289,9 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
           {/* Asked again once the pod is known gone (its window is then its life). */}
           {isPod && <PodLogsButton key={podGone ? 'gone' : 'here'} place={props.place} pod={node.name} service={props.workload?.name}
             startedAt={pod.state === 'ok' ? pod.value.startedAt ?? node.createdAt ?? null : node.createdAt ?? null} gone={podGone} />}
-          {isPod && <DrawerAction icon={ActionIcon.restart} onClick={() => props.onAct('restart_pod', node)} testId="argo-node-restart-pod">{o('argo.act.do_restart_pod')}</DrawerAction>}
-          {!isPod && canRestart(node) && <DrawerAction icon={ActionIcon.restart} onClick={() => props.onAct('restart', node)} testId="argo-node-restart">{o('argo.act.do_restart')}</DrawerAction>}
-          {props.workload && <DrawerAction icon={ActionIcon.sync} onClick={() => props.onAct('sync', props.workload!)} testId="argo-node-sync">
+          {isPod && canRestartPod && <DrawerAction icon={ActionIcon.restart} onClick={() => props.onAct('restart_pod', node)} testId="argo-node-restart-pod">{o('argo.act.do_restart_pod')}</DrawerAction>}
+          {!isPod && restartable(caps, node.kind) && <DrawerAction icon={ActionIcon.restart} onClick={() => props.onAct('restart', node)} testId="argo-node-restart">{o('argo.act.do_restart')}</DrawerAction>}
+          {props.workload && canSync && <DrawerAction icon={ActionIcon.sync} onClick={() => props.onAct('sync', props.workload!)} testId="argo-node-sync">
             {props.workload === node ? o('argo.act.do_sync') : o('argo.act.sync_named', { name: props.workload.name })}</DrawerAction>}
         </div>
         <nav ref={tabsRef} role="tablist" className="relative mt-3 flex gap-1 border-b border-[var(--pg-ly-line)] px-5">
@@ -284,11 +310,12 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
         <div key={tab} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 py-4">
           {/* What swaps in is inside the scroll box, not the box itself. */}
           <div className={cn(swapped && 'pg-swap-in', tab === 'logs' && 'flex min-h-0 flex-1 flex-col', tab === 'summary' && 'flex shrink-0 grow flex-col')} data-testid="argo-node-tab-body">
+          <SlowRead seconds={tab === 'summary' ? summarySlow : tab === 'events' ? eventsSlow : null} className="mb-3" />
           {tab === 'summary' && <>
-            {isPod && <TriageCard kind="pod" className="mb-4" target={podTarget} triage={triage} drafts={POD_DRAFTS} paged={POD_PAGED}
+            {isPod && <TriageCard kind="pod" className="mb-4" target={podTarget} triage={triage} drafts={canRestartPod ? POD_DRAFTS : POD_DRAFTS.filter((one) => one !== 'restart_pod')} paged={POD_PAGED}
               where={{ place: props.place, app: props.app, images: [...node.images].sort() }}
               onDraft={(draft) => { if (draft.action === 'restart_pod') props.onAct('restart_pod', node) }} />}
-            {WORKLOAD_KINDS.includes(node.kind) && <WorkloadLine place={props.place} app={props.app} node={node} />}
+            {WORKLOAD_KINDS.includes(node.kind) && <WorkloadLine place={props.place} app={props.app} node={node} track={summaryTrack} />}
             {gatesFalse.length + gatesMissing.length > 0 ? (
               <div role="note" className="mb-3 rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px]" data-testid="argo-node-gates">
                 <p className="font-semibold">{o('argo.node.gates_title')}</p>
@@ -328,7 +355,7 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
               </Row>}
             </dl>
             {isPod && <PodOrigin place={props.place} images={[...node.images].sort()} />}
-            <Manifest place={props.place} live={manifest} />
+            {canManifest && <Manifest place={props.place} live={manifest} hid={hid} />}
           </>}
           {tab === 'events' && (events.state === 'loading' ? <p className="text-sm text-muted-foreground">{o('common.loading')}</p>
             : events.state === 'error' ? <div className={cn('rounded-card', eventsArrived && 'pg-swap-in')}><ProblemNote error={events.error} place={props.place} /></div>
@@ -352,9 +379,9 @@ export function ArgoNodeDrawer(props: { place: Place; app: string; node: ArgoTre
   if (props.embedded) return <div ref={panel as RefObject<HTMLDivElement>} className="flex min-h-0 flex-1 flex-col" data-testid="argo-node-view">{inner}</div>
   return (
     <div className="fixed inset-0 z-40 grid place-items-center p-6 max-md:p-3" data-testid="argo-node-drawer">
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={node.name} inert={leaving}
-        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)]', leaving && 'pg-leave')}>
         {inner}
       </section>
     </div>
@@ -381,7 +408,7 @@ function marks(line: string, hits: Array<[number, number]>, from: number, to: nu
 
 /** The resource as it runs now, as YAML, read-only (Secret values masked by Penguin before they reach the page), with a
  *  find; under 概要's rows. It grows with its lines (or fills what is left), and its toolbar sticks under the tabs. */
-function Manifest(props: { place: Place; live: Loaded<string> }): ReactElement {
+function Manifest(props: { place: Place; live: Loaded<string>; hid: { masked: boolean; envHidden: boolean } }): ReactElement {
   const [wrap, setWrap] = useState(false)
   const [query, setQuery] = useState('')
   const [hit, setHit] = useState(0)
@@ -413,6 +440,11 @@ function Manifest(props: { place: Place; live: Loaded<string> }): ReactElement {
   return part(
     <div className={cn('flex shrink-0 grow flex-col gap-2.5', arrived && 'pg-swap-in')} data-testid="argo-node-manifest">
       <p className="text-xs text-muted-foreground">{o('argo.node.manifest_note')}</p>
+      {(props.hid.masked || props.hid.envHidden) && (
+        <p role="note" className="rounded-card border border-warning/40 bg-warning/10 px-3 py-2 text-[12.5px]" data-testid="argo-manifest-hidden">
+          {[props.hid.masked ? o('argo.node.manifest_masked') : null, props.hid.envHidden ? o('argo.node.manifest_env_hidden') : null].filter(Boolean).join(getLanguage() === 'en' ? ' ' : '')}
+        </p>
+      )}
       {/* Edge to edge over the YAML that scrolls under it; -top-4 undoes the scroll area's top padding, so it sticks right under the tabs. */}
       <div className="sticky -top-4 z-10 -mx-5 flex items-center gap-2 bg-card px-5 py-2">
         <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">

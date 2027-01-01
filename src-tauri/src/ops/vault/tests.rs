@@ -13,14 +13,32 @@ const DEFAULT_MOUNT: &str = "FPMS-NT-V2";
 
 const TOKEN: &str = "hvs.test-token-0001";
 
-/// One stored version: (data, deleted, destroyed).
-type Stored = (Map<String, Value>, bool, bool);
+/// One stored version: (data as the JSON text written, deleted, destroyed). Text, as Vault keeps number spellings.
+type Stored = (String, bool, bool);
+
+/// Runs before the fake handles a request (fault injection): it may change the store, and an answer it gives is
+/// sent instead (status 0 drops the connection unanswered).
+type Hook = Box<dyn FnMut(&Req, &mut Kv) -> Option<Resp> + Send>;
 
 #[derive(Default)]
 struct Kv {
     /// path -> versions (index = version - 1)
     secrets: HashMap<String, Vec<Stored>>,
     revoked: bool,
+    before_request: Option<Hook>,
+}
+
+/// The `data` of a POST to `data/`, as sent.
+fn posted_data(req: &Req) -> String {
+    #[derive(serde::Deserialize)]
+    struct Post {
+        data: Box<serde_json::value::RawValue>,
+    }
+    serde_json::from_str::<Post>(&req.body).unwrap().data.get().to_owned()
+}
+
+fn json_text(status: u16, body: String) -> Resp {
+    Resp { status, headers: vec![("Content-Type".into(), "application/json".into())], body, hold: None }
 }
 
 fn meta(version: usize, deleted: bool, destroyed: bool) -> Value {
@@ -29,6 +47,13 @@ fn meta(version: usize, deleted: bool, destroyed: bool) -> Value {
 
 fn handle(kv: &Mutex<Kv>, req: &Req) -> Resp {
     let mut kv = kv.lock().unwrap();
+    if let Some(mut hook) = kv.before_request.take() {
+        let answer = hook(req, &mut kv);
+        kv.before_request.get_or_insert(hook);
+        if let Some(answer) = answer {
+            return answer;
+        }
+    }
     if req.header("x-vault-token") != Some(TOKEN) || kv.revoked {
         return Resp::json(403, json!({ "errors": ["permission denied"] }));
     }
@@ -78,7 +103,7 @@ fn handle(kv: &Mutex<Kv>, req: &Req) -> Resp {
             if *deleted || *destroyed {
                 return Resp::json(404, json!({ "data": { "data": null, "metadata": meta(wanted, *deleted, *destroyed) } }));
             }
-            Resp::json(200, json!({ "data": { "data": data, "metadata": meta(wanted, false, false) } }))
+            json_text(200, format!(r#"{{"data":{{"data":{data},"metadata":{}}}}}"#, meta(wanted, false, false)))
         }
         ("POST", "data") => {
             let cas = body["options"]["cas"].as_u64().unwrap() as usize;
@@ -87,7 +112,7 @@ fn handle(kv: &Mutex<Kv>, req: &Req) -> Resp {
                 return Resp::json(400, json!({ "errors": ["check-and-set parameter did not match the current version"] }));
             }
             let list = kv.secrets.entry(key.to_string()).or_default();
-            list.push((body["data"].as_object().unwrap().clone(), false, false));
+            list.push((posted_data(req), false, false));
             Resp::json(200, json!({ "data": { "version": list.len() } }))
         }
         ("DELETE", "data") => {
@@ -105,7 +130,7 @@ fn handle(kv: &Mutex<Kv>, req: &Req) -> Resp {
                     "undelete" => entry.1 = false,
                     _ => {
                         entry.2 = true;
-                        entry.0 = Map::new();
+                        entry.0 = "null".into();
                     }
                 }
             }
@@ -166,7 +191,7 @@ async fn read_versions_delete_undelete_and_destroy() {
     destroy(&t, DEFAULT_MOUNT, "auth/uat", &[1]).await.unwrap();
     let history = versions(&t, DEFAULT_MOUNT, "auth/uat").await.unwrap().unwrap();
     assert_eq!(history.current_version, 2);
-    assert_eq!(history.versions.iter().map(|v| (v.version, v.destroyed, v.deletion_time.is_some())).collect::<Vec<_>>(), vec![(2, false, false), (1, true, true)]);
+    assert_eq!(history.versions.iter().map(|v| (v.version, v.destroyed, v.deletion_time.is_some(), v.deleted)).collect::<Vec<_>>(), vec![(2, false, false, false), (1, true, true, true)]);
     assert!(read(&t, DEFAULT_MOUNT, "auth/uat", Some(1)).await.unwrap().unwrap().destroyed);
 
     assert!(read(&t, DEFAULT_MOUNT, "never/there", None).await.unwrap().is_none());
@@ -272,7 +297,7 @@ async fn an_address_nobody_answers_is_unreachable_not_a_hang() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let t = Target::new(&format!("http://127.0.0.1:{port}"), Zeroizing::new(TOKEN.into())).unwrap();
     let error = list(&t, DEFAULT_MOUNT, "").await.unwrap_err();
-    assert!(["UNREACHABLE", "SASE_REQUIRED", "SASE_CHECKING"].contains(&error.code.as_str()), "{error:?}");
+    assert_eq!(error.code, "UNREACHABLE", "{error:?}");
 }
 
 #[test]
@@ -383,3 +408,6 @@ fn a_field_path_reads_one_text_and_never_shows_a_value() {
         assert!(!format!("{error:?}").contains(&key), "{field}");
     }
 }
+
+#[path = "patch_fake_tests.rs"]
+mod patch_fake;

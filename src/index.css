@@ -10,29 +10,30 @@
 @import "./workbench/components/page/layered.css";
 @import "./workbench/shell/legacy.css";
 
-/* ── Default (Dark) ── */
+/* ── Default (Dark) ── the new look's rules table (ui-premium/RULES.md, 12-30): surfaces grey and black, colour only
+   for meaning; selection is a grey block, the primary is ink. */
 @theme {
-  --color-background: oklch(0.145 0 0);
-  --color-foreground: oklch(0.985 0 0);
-  --color-card: oklch(0.17 0 0);
-  --color-card-foreground: oklch(0.985 0 0);
-  --color-popover: oklch(0.17 0 0);
-  --color-popover-foreground: oklch(0.985 0 0);
-  --color-primary: oklch(0.7 0.15 220);
-  --color-primary-foreground: oklch(0.145 0 0);
-  --color-secondary: oklch(0.25 0 0);
-  --color-secondary-foreground: oklch(0.985 0 0);
-  --color-muted: oklch(0.25 0 0);
-  --color-muted-foreground: oklch(0.65 0 0);
-  --color-accent: oklch(0.25 0 0);
-  --color-accent-foreground: oklch(0.985 0 0);
-  --color-destructive: oklch(0.55 0.2 27);
-  --color-destructive-foreground: oklch(0.985 0 0);
-  --color-border: oklch(0.3 0 0);
-  --color-input: oklch(0.3 0 0);
-  --color-ring: oklch(0.7 0.15 220);
-  --color-success: oklch(0.7 0.2 145);
-  --color-warning: oklch(0.75 0.15 85);
+  --color-background: #0E0E0F;
+  --color-foreground: #F2F2F2;
+  --color-card: #0E0E0F;
+  --color-card-foreground: #F2F2F2;
+  --color-popover: #0E0E0F;
+  --color-popover-foreground: #F2F2F2;
+  --color-primary: #F2F2F2;
+  --color-primary-foreground: #111111;
+  --color-secondary: #393939;
+  --color-secondary-foreground: #F2F2F2;
+  --color-muted: #393939;
+  --color-muted-foreground: #A1A1A6;
+  --color-accent: #393939;
+  --color-accent-foreground: #F2F2F2;
+  --color-destructive: #F2716B;
+  --color-destructive-foreground: #111111;
+  --color-border: #2E2E2E;
+  --color-input: #2E2E2E;
+  --color-ring: #A1A1A6;
+  --color-success: #3FB950;
+  --color-warning: #F59E3B;
   --radius-sm: 0.25rem;
   --radius-md: 0.375rem;
   --radius-lg: 0.5rem;
@@ -41,64 +42,72 @@
 
 /* ── Light ── */
 [data-theme="light"] {
-  --color-background: oklch(0.985 0 0);
-  --color-foreground: oklch(0.145 0 0);
-  --color-card: oklch(1 0 0);
-  --color-card-foreground: oklch(0.145 0 0);
-  --color-popover: oklch(1 0 0);
-  --color-popover-foreground: oklch(0.145 0 0);
-  --color-primary: oklch(0.55 0.18 220);
-  --color-primary-foreground: oklch(0.985 0 0);
-  --color-secondary: oklch(0.93 0 0);
-  --color-secondary-foreground: oklch(0.2 0 0);
-  --color-muted: oklch(0.93 0 0);
-  --color-muted-foreground: oklch(0.45 0 0);
-  --color-accent: oklch(0.93 0 0);
-  --color-accent-foreground: oklch(0.2 0 0);
-  --color-destructive: oklch(0.55 0.22 27);
-  --color-destructive-foreground: oklch(0.985 0 0);
-  --color-border: oklch(0.87 0 0);
-  --color-input: oklch(0.87 0 0);
-  --color-ring: oklch(0.55 0.18 220);
-  --color-success: oklch(0.55 0.2 145);
-  --color-warning: oklch(0.65 0.18 85);
+  --color-background: #FFFFFF;
+  --color-foreground: #18181B;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #18181B;
+  --color-popover: #FFFFFF;
+  --color-popover-foreground: #18181B;
+  --color-primary: #18181B;
+  --color-primary-foreground: #FFFFFF;
+  --color-secondary: #E9E9EB;
+  --color-secondary-foreground: #18181B;
+  --color-muted: #E9E9EB;
+  --color-muted-foreground: #63636B;
+  --color-accent: #E9E9EB;
+  --color-accent-foreground: #18181B;
+  --color-destructive: #D93A32;
+  --color-destructive-foreground: #FFFFFF;
+  --color-border: #E4E4E7;
+  --color-input: #E4E4E7;
+  --color-ring: #63636B;
+  --color-success: #22A055;
+  --color-warning: #E07B12;
 }
 
-/* ── Penguin ── mascot palette: cream canvas, charcoal ink, orange feet, blush cheeks */
+/* ── Penguin ── the warm theme in the same structure: cream main, a warmer selected block, warm ink as the primary. */
 [data-theme="penguin"] {
-  --color-background: oklch(0.96 0.014 80);
+  --color-background: #fffdfa;
   --color-foreground: oklch(0.3 0.012 280);
-  --color-card: oklch(0.985 0.008 85);
+  --color-card: #fffdfa;
   --color-card-foreground: oklch(0.3 0.012 280);
-  --color-popover: oklch(0.985 0.008 85);
+  --color-popover: #fffdfa;
   --color-popover-foreground: oklch(0.3 0.012 280);
-  --color-primary: oklch(0.72 0.15 65);
-  --color-primary-foreground: oklch(0.99 0.005 85);
-  --color-secondary: oklch(0.92 0.02 80);
+  --color-primary: oklch(0.3 0.012 280);
+  --color-primary-foreground: #fffdfa;
+  --color-secondary: #e8dac6;
   --color-secondary-foreground: oklch(0.3 0.012 280);
-  --color-muted: oklch(0.92 0.018 80);
+  --color-muted: #e8dac6;
   --color-muted-foreground: oklch(0.5 0.015 75);
-  --color-accent: oklch(0.9 0.04 30);
+  --color-accent: #e8dac6;
   --color-accent-foreground: oklch(0.3 0.012 280);
-  --color-destructive: oklch(0.56 0.2 25);
-  --color-destructive-foreground: oklch(0.985 0.01 20);
-  --color-border: oklch(0.85 0.02 80);
-  --color-input: oklch(0.83 0.022 80);
-  --color-ring: oklch(0.72 0.15 65);
-  --color-success: oklch(0.6 0.15 155);
-  --color-warning: oklch(0.7 0.14 80);
+  --color-destructive: #D93A32;
+  --color-destructive-foreground: #fffdfa;
+  --color-border: #e4d8c7;
+  --color-input: #e4d8c7;
+  --color-ring: oklch(0.5 0.015 75);
+  --color-success: #22A055;
+  --color-warning: #E07B12;
 }
 
-/* Editor syntax palette for light themes — deep hues readable on pale
-   backgrounds. Dark themes use the fallbacks baked into json-editor.tsx. */
+/* Editor syntax palette (RULES.md JSON row): keys blue, strings teal, numbers and true/false violet. Light themes here;
+   dark has its own rule below (legacy.css states the same dark values inside the workbench). */
 [data-theme="light"],
 [data-theme="penguin"] {
-  --syntax-property: oklch(0.45 0.11 245);
-  --syntax-string: oklch(0.5 0.11 145);
-  --syntax-number: oklch(0.55 0.16 30);
-  --syntax-bool: oklch(0.5 0.15 300);
-  --syntax-null: oklch(0.55 0.02 260);
-  --syntax-punct: oklch(0.5 0.02 260);
+  --syntax-property: #2B59C3;
+  --syntax-string: #0A7D6C;
+  --syntax-number: #8A3FFC;
+  --syntax-bool: #8A3FFC;
+  --syntax-null: #9A9AA2;
+  --syntax-punct: #A1A1AA;
+}
+[data-theme="dark"] {
+  --syntax-property: #7AA7FF;
+  --syntax-string: #5FCFB4;
+  --syntax-number: #C3A6FF;
+  --syntax-bool: #C3A6FF;
+  --syntax-null: #6E6E73;
+  --syntax-punct: #5F5F66;
 }
 
 /* In the base layer: unlayered, it outranked every border-colour utility (border-primary, border-destructive …). */

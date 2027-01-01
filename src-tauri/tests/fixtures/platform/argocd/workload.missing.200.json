@@ -1,0 +1,22 @@
+{
+  "configmaps": [],
+  "env": {
+    "masked": false,
+    "workloads": []
+  },
+  "env_hidden": false,
+  "ok": true,
+  "vault": {
+    "found": false,
+    "path_masked": false,
+    "paths": [],
+    "source": null
+  },
+  "workload": {
+    "image": null,
+    "kind": "Deployment",
+    "name": "does-not-exist",
+    "namespace": "alpha-qat",
+    "pods": []
+  }
+}

@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { LineChart, Plus, Trash2, X } from 'lucide-react'
 
-import { ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, Sheet, SheetHead, Tag, TEXT_BUTTON, useModalFocus, type LayerTone } from '../../components/page'
+import { BELOW_PINS, ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, Sheet, SheetHead, Tag, TEXT_BUTTON, useModalFocus, type LayerTone } from '../../components/page'
 import { mytTime } from '../../broker/BrokerParts'
 import { cn } from '../../features/workbench/cn'
 import { getLanguage } from '../../lib/i18n'
@@ -71,9 +71,9 @@ export function SiteGrafanaCard(props: { site: Site; env: SiteEnv }): ReactEleme
     grafanaCoverage({ site: at.site, env: at.env }).then(setChecked, (failure: unknown) => setError(failure))
   }
   return (
-    <div ref={card}>
+    <div ref={card} className={BELOW_PINS}>
       <Sheet label={s('grafana_block.title')} testId="site-grafana">
-        <SheetHead icon={<LineChart />} tone="warn" title={s('grafana_block.title')} sub={labels.length > 0 ? s('grafana_block.count', { count: labels.length, place }) : undefined}>
+        <SheetHead icon={<LineChart />} tone="neutral" title={s('grafana_block.title')} sub={labels.length > 0 ? s('grafana_block.count', { count: labels.length, place }) : undefined}>
           <button type="button" className={ROW_BUTTON} onClick={() => setEditing(true)} data-testid="site-grafana-edit">{s(labels.length > 0 ? 'grafana_block.change' : 'grafana_block.fill')}</button>
         </SheetHead>
         {labels.length === 0 ? (
@@ -120,9 +120,9 @@ function GrafanaLabelsPopup(props: { place: string; at: { site: string; env: str
   }
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-6 max-md:p-3" inert={props.leaving}>
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={s('grafana_block.popup_title', { place: props.place })} data-pop-panel data-testid="site-grafana-popup"
-        className={cn('pg-sheet-in relative flex max-h-[min(640px,90vh)] w-[min(560px,100%)] flex-col overflow-y-auto rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', props.leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex max-h-[min(640px,90vh)] w-[min(560px,100%)] flex-col overflow-y-auto rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)]', props.leaving && 'pg-leave')}>
         <div className="flex flex-col gap-3 px-4 pb-3.5 pt-3.5 max-md:px-3">
           <div className="flex items-center gap-2">
             <b className="min-w-0 flex-1 text-[15px]">{s('grafana_block.popup_title', { place: props.place })}</b>

@@ -35,8 +35,9 @@ pub(crate) struct Request {
 const DESTRUCTIVE_WORDS: [&str; 10] = ["delete", "destroy", "rollback", "abort", "clear", "purge", "drop", "uninstall", "reset", "remove"];
 
 /// Asked every time, whatever the AI permission table says (an Allow row reads and acts as Ask), and never
-/// remembered: what they do is the content on the card, not the target. The owner's rule: every AI send asks.
-pub(crate) const ALWAYS_ASK: &[&str] = &["broker.send", "broker.propose_contract"];
+/// remembered: what they do is the content on the card, not the target. The owner's rule: every AI send asks; and
+/// where a place's Vault and Argo CD calls go (`sites.platform_edit`) is never the AI's to settle for an hour.
+pub(crate) const ALWAYS_ASK: &[&str] = &["broker.send", "broker.propose_contract", "sites.platform_edit"];
 
 pub(crate) fn always_asks(cap: &Capability) -> bool {
     ALWAYS_ASK.contains(&cap.id().as_str())
@@ -147,8 +148,10 @@ pub(crate) fn pending() -> Vec<Request> {
 
 /// Shows the request and waits for the owner. No dialog: refused at once.
 pub(crate) async fn ask(request: Request) -> Answer {
-    let presenter = presenter_slot().read().unwrap_or_else(|e| e.into_inner()).clone();
-    let Some(presenter) = presenter else {
+    let current = || presenter_slot().read().unwrap_or_else(|e| e.into_inner()).clone();
+    // Just after a start in the background the page may still be mounting the dialog.
+    super::wait_for_window(|| current().is_some()).await;
+    let Some(presenter) = current() else {
         return Answer::Unavailable;
     };
     let id = request.id.clone();
@@ -207,10 +210,9 @@ impl<R: tauri::Runtime> TauriPresenter<R> {
 impl<R: tauri::Runtime> Presenter for TauriPresenter<R> {
     fn present(&self, request: &Request) -> bool {
         use tauri::{Emitter, Manager};
+        // Also from the menu bar (a hidden window, no Dock icon): the owner must see the request.
+        crate::menu_bar::show_main_window(&self.app);
         if let Some(window) = self.app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
             let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
         }
         self.app.emit("ai-confirm", request).is_ok()

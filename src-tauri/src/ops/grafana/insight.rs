@@ -11,7 +11,7 @@ use futures::stream::{self, StreamExt};
 use serde_json::{json, Map, Value};
 
 use super::read::{self, format_value, limit_of, panels_of, plan_panel, read_frames, read_panel, GrafanaVar, PanelData, PanelPlan, Reading, Resolved, Series, Verdict};
-use super::{alerts, check_uid, dashboard, datasources, error_kind, label_values, query_with, search, Alert, DataSource, Target, DATASOURCE_AUTH};
+use super::{alerts, check_uid, dashboard, error_kind, known_sources, label_values, query_with, search, Alert, DataSource, Target, DATASOURCE_AUTH};
 use crate::ai_bridge::redact::scrub_text;
 use crate::ai_bridge::BridgeError;
 
@@ -171,19 +171,7 @@ impl read::LabelSource for GrafanaLabels<'_> {
         q.insert("range".into(), json!(false));
         let at_ms = (at * 1000).to_string();
         let answer = query_with(self.t, &at_ms, &at_ms, &[q], std::slice::from_ref(source), MAX_ANSWER).await?;
-        let mut out = Vec::new();
-        for frame in answer.pointer("/results/A/frames").and_then(Value::as_array).into_iter().flatten() {
-            let fields = frame.pointer("/schema/fields").and_then(Value::as_array).cloned().unwrap_or_default();
-            let columns = frame.pointer("/data/values").and_then(Value::as_array).cloned().unwrap_or_default();
-            let time = fields.iter().position(|f| f["type"] == "time").and_then(|i| columns.get(i)?.get(0)?.as_f64()).unwrap_or(0.0);
-            for (i, field) in fields.iter().enumerate().filter(|(_, f)| f["type"] == "number") {
-                let mut labels: BTreeMap<String, String> = field.get("labels").and_then(Value::as_object).into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect();
-                let name = labels.remove("__name__").unwrap_or_default();
-                let value = columns.get(i).and_then(|c| c.get(0)).and_then(Value::as_f64).unwrap_or(0.0);
-                out.push(read::query_result_text(&name, &labels, value, time));
-            }
-        }
-        Ok(out)
+        Ok(read::query_result_texts(&answer))
     }
 }
 
@@ -208,7 +196,7 @@ pub async fn open_board(t: &Target, uid: &str, chosen: &BTreeMap<String, Vec<Str
         let names = vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
         return Err(BridgeError::invalid(format!("the dashboard has no variable {unknown}; it has: {names}")));
     }
-    let sources = datasources(t).await?;
+    let sources = known_sources(t).await?;
     let labels = GrafanaLabels { t, calls: AtomicUsize::new(0) };
     let keep: BTreeSet<String> = chosen.keys().cloned().collect();
     let resolved = read::resolve_variables(&vars, chosen, &sources, (span.0 as f64, span.1 as f64), &labels, &keep).await;
@@ -323,26 +311,35 @@ pub async fn run_panels_until(t: &Target, board: &Board, panels: &[Value], span:
         })
         .collect();
     let sources = &board.sources;
-    stream::iter(plans)
-        .map(|plan| {
+    let done: Vec<(usize, Outcome)> = stream::iter(plans.into_iter().enumerate())
+        .map(|(i, plan)| {
             let (from, to) = (&from, &to);
             async move {
                 let queries = match plan {
                     Ok(q) => q,
-                    Err(outcome) => return outcome,
+                    Err(outcome) => return (i, outcome),
                 };
-                match tokio::time::timeout_at(deadline, query_with(t, from, to, &queries, sources, MAX_ANSWER)).await {
+                let outcome = match tokio::time::timeout_at(deadline, query_with(t, from, to, &queries, sources, MAX_ANSWER)).await {
                     Err(_) => Outcome::Error("timeout", "not read in this call's time; read it alone with panel_ids".into()),
                     Ok(Err(e)) if e.code == "TOO_LARGE" => Outcome::Error("too_large", "Grafana's answer is larger than 1 MB; name this panel alone or narrow the window".into()),
                     Ok(Err(e)) if e.code == "CREDENTIALS_REJECTED" || e.code == "FORBIDDEN" => Outcome::Error("grafana_auth", short(&e.message_en, 300)),
                     Ok(Err(e)) => Outcome::Error(error_kind(&e.message_en), short(&e.message_en, 300)),
                     Ok(Ok(answer)) => Outcome::Data(read_frames(answer.get("results"))),
-                }
+                };
+                (i, outcome)
             }
         })
-        .buffered(PARALLEL)
+        .buffer_unordered(PARALLEL)
         .collect()
-        .await
+        .await;
+    in_order(done)
+}
+
+/// Answers run `buffer_unordered(PARALLEL)` (the next one starts as soon as any is done; `buffered` kept a finished
+/// one's place until every one before it was done, so one slow panel held the rest back), put back in their order.
+fn in_order<T>(mut done: Vec<(usize, T)>) -> Vec<T> {
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, answer)| answer).collect()
 }
 
 fn shown(value: f64, unit: Option<&str>) -> String {
@@ -1035,7 +1032,7 @@ pub async fn find_panels(t: &Target, term: &str, limit: Option<u32>) -> Result<V
     let fetched: Vec<_> = hits.iter().chain(every.iter().filter(|e| !hits.iter().any(|h| h.uid == e.uid))).take(MAX_FIND_DASHBOARDS).collect();
     let all = hits.len() + every.iter().filter(|e| !hits.iter().any(|h| h.uid == e.uid)).count();
     let uids: Vec<String> = fetched.iter().map(|h| h.uid.clone()).collect();
-    let boards: Vec<Result<Value, BridgeError>> = stream::iter(uids).map(|uid| async move { dashboard(t, &uid).await }).buffered(PARALLEL).collect().await;
+    let boards: Vec<Result<Value, BridgeError>> = in_order(stream::iter(uids.into_iter().enumerate()).map(|(i, uid)| async move { (i, dashboard(t, &uid).await) }).buffer_unordered(PARALLEL).collect().await);
     let mut panels = Vec::new();
     let mut matched_total = 0;
     let mut panels_scanned = 0;

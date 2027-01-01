@@ -114,6 +114,36 @@ describe('P2 · a Rollout / Deployment says how it stands now', () => {
     expect(tauri.calls.find((c) => c.cmd === 'argocd_workload')?.args).toEqual({ args: { site: 'CP', env: 'QAT', app: 'payment', kind: 'Rollout', resource: 'payment-gateway', namespace: 'apps' } })
   })
 
+  it('a degraded or progressing workload shows its state and count; the sentence only where nothing else on the sheet says it', async () => {
+    let workload: unknown = null
+    tauri.answer = (cmd) => (cmd === 'argocd_workload' ? workload : cmd === 'argocd_events' ? [] : cmd === 'argocd_manifest' ? {} : undefined)
+    // Rust's lines (workload.rs state_of), shortened.
+    // The line's text and its count, read before the sheet closes.
+    const shown = async (state: object): Promise<[string, string | undefined]> => {
+      workload = { kind: 'Deployment', ...state }
+      const view = drawer(node('dep', 'Deployment', { name: 'ccms', health: 'Degraded' }))
+      const line = await screen.findByTestId('argo-workload-state')
+      const read: [string, string | undefined] = [line.textContent ?? '', within(line).queryByTestId('argo-workload-count')?.textContent ?? undefined]
+      view.unmount()
+      return read
+    }
+    const event = { reason: 'FailedCreate', message: 'pods "ccms-1" is forbidden', count: 5, last: '2026-11-25T10:42:00Z' }
+    // The pill and the count stand; the 健康详情 row and the 事件 tab say the rest.
+    for (const state of [
+      { state: 'degraded', ready: 1, desired: 3, blocking: event, zh: '1/3 个 Pod 就绪：有 Pod 起不来或发布失败，看 Pod 的状态和事件。卡在 FailedCreate（共 5 次，最近一次 11-25 18:42 MYT）：pods "ccms-1" is forbidden。', en: '' },
+      { state: 'progressing', ready: 1, desired: 3, blocking: event, zh: '1/3 个 Pod 就绪：正在发布，新的 Pod 还没全部就绪。卡在 FailedCreate（共 5 次，最近一次 11-25 18:42 MYT）：pods "ccms-1" is forbidden。', en: '' },
+    ]) {
+      const [text, count] = await shown(state)
+      expect(count).toBe('1/3 个 Pod 正常')
+      expect(text).not.toContain('卡在')
+    }
+    // Every Pod ready but the rollout not done: only this line says the Pods may be the old version.
+    expect((await shown({ state: 'progressing', ready: 3, desired: 3, blocking: null, zh: '3/3 个 Pod 就绪：Pod 都在跑，但发布还没完成，跑的可能还是旧版本。', en: '' }))[0]).toContain('跑的可能还是旧版本')
+    // A blocker read from a condition (no count): the 事件 tab does not list it.
+    const quota = { reason: 'FailedCreate', message: 'exceeded quota', count: null, last: null }
+    expect((await shown({ state: 'degraded', ready: 0, desired: 3, blocking: quota, zh: '0/3 个 Pod 就绪：有 Pod 起不来或发布失败，看 Pod 的状态和事件。卡在 FailedCreate：exceeded quota。', en: '' }))[0]).toContain('卡在 FailedCreate')
+  })
+
   it('no line for kinds that are not workloads', async () => {
     drawer(node('svc', 'Service'))
     await screen.findByTestId('argo-node-summary')

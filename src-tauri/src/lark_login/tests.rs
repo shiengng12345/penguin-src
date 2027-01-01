@@ -658,6 +658,22 @@ fn the_scope_guard_names_extra_and_missing_scopes() {
     assert_eq!(lark::scope_check("offline_access contact:user.base:readonly:x"), Err(vec!["contact:user.base:readonly:x".to_owned()]));
 }
 
+#[test]
+fn a_reauth_during_an_open_session_is_shown_beside_it() {
+    let now = 1_000_000_000_000;
+    let mut s = session(now, now + 7 * 24 * HOUR);
+    s.flow = Some(Flow { id: 1, user_code: USER_CODE.into(), url: "https://accounts.example.invalid/verify".into(), expires_at: now + 600_000, interval: 5, cancel: CancellationToken::new() });
+    s.reason = Some(Reason { code: "access_denied".into(), lark_code: Some(20027), ..Default::default() });
+    let status = status_of(&s, now);
+    assert_eq!(status.phase, "signed_in");
+    assert!(status.flow.is_none() && status.reason.is_none(), "the gate reads as before");
+    assert_eq!(status.reauth_flow.as_ref().map(|f| f.user_code.as_str()), Some(USER_CODE));
+    assert_eq!(status.reauth_reason.as_ref().map(|r| (r.code.as_str(), r.lark_code)), Some(("access_denied", Some(20027))));
+    // Closed: the flow is the sign-in itself, nothing under reauth.
+    let closed = status_of(&s, now + 8 * 24 * HOUR);
+    assert!(closed.flow.is_some() && closed.reauth_flow.is_none() && closed.reauth_reason.is_none());
+}
+
 // --- the commands and the filter ----------------------------------------------------------------
 
 #[test]
@@ -696,10 +712,10 @@ fn every_command_is_refused_while_locked_or_listed() {
     assert_eq!(names, ["lark_login_status", "lark_login_begin", "lark_login_open_browser", "lark_login_cancel", "lark_login_recheck", "lark_login_sign_out", "db_list_app_values", "db_get_app_value", "db_set_app_value",
         "db_delete_app_value", "db_record_error_log", "rest_store_load", "refresh_app_icon_cache",
         // 强制更新: the update gate sits outside the sign-in (local state and running work only).
-        "app_update_state", "app_update_record_check", "app_update_set_phase", "app_update_busy", "app_update_stop_busy", "broker_live_close", "broker_live_ack", "broker_close_topic", "http_proxy_abort", "node_sidecar_cancel", "knowledge_query_cancel"]);
+        "app_update_state", "app_update_record_check", "app_update_set_phase", "app_update_busy", "app_update_stop_busy", "broker_live_close", "broker_live_ack", "broker_close_topic", "http_proxy_abort", "node_sidecar_cancel"]);
     let refused = registered.iter().filter(|c| !allowed_while_locked(c)).count();
     assert!(refused > 200, "every other command is refused while locked ({refused})");
-    for company in ["jenkins_abort", "broker_live_open", "vault_read", "sls_logs", "http_proxy", "sase_gate_override"] {
+    for company in ["jenkins_abort", "broker_live_open", "vault_read", "sls_logs", "http_proxy", "sase_gate_recheck"] {
         assert!(!allowed_while_locked(company), "{company}");
     }
 }

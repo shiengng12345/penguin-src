@@ -3,14 +3,14 @@
 import { useState, type ReactElement } from 'react'
 import { ArrowLeft, CircleAlert, CircleCheck, CircleX, Copy, FileText, History, LoaderCircle, MessageSquareQuote, RefreshCw, Sparkles, Square, Trash2 } from 'lucide-react'
 
-import { DANGER_OUTLINE_BUTTON, QUIET_DANGER_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, Segmented, Sheet, SheetHead, StatusPill, TONE_TEXT, type LayerTone } from '../components/page'
+import { DANGER_OUTLINE_BUTTON, QUIET_DANGER_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, Segmented, Sheet, SheetHead, StatusPill, TONE_TEXT, usePinned, type LayerTone } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { deleteRun, stopRun, type Compare, type Run, type Stamped } from './api'
 import { useRun } from './hooks'
 import { compareCounts, lastSaid, myt, outcome, SEVERITIES, severityCounts, steps } from './model'
 import { AgentTag, costText, FindingsTable, IncompleteBlock, LINE, MONO, reportText, SEV_TONE, StepList, took } from './parts'
 import { a } from './strings'
-import { draftWord, sevWord } from './words'
+import { draftWord, knownDraft, sevWord } from './words'
 
 export function runTitle(run: Run, name: string): string {
   return [name, `${run.site} · ${run.env}`, run.target?.name].filter(Boolean).join(' · ')
@@ -62,6 +62,7 @@ export function FailedNote(props: { run: Run }): ReactElement {
 export function RunPage(props: { id: string; name(run: Run): string; onBack(): void; onAgain(run: Run): void; onDeleted(): void }): ReactElement {
   const { detail, reload } = useRun(props.id)
   const [filter, setFilter] = useState<'all' | Compare>('all')
+  const findingsHead = usePinned<HTMLElement>(filter)
   const [raw, setRaw] = useState(false)
   const [sure, setSure] = useState(false)
   if (!detail) return <main className="pg-ly-canvas flex-1" data-testid="agents-run-loading" />
@@ -71,6 +72,7 @@ export function RunPage(props: { id: string; name(run: Run): string; onBack(): v
   const counts = severityCounts(report)
   const cmp = compareCounts(report)
   const rows = (report?.findings ?? []).filter((f) => filter === 'all' || f.compare === filter)
+  const drafts = report?.drafts.filter(knownDraft) ?? []
   const said = lastSaid(events)
   const title = runTitle(run, props.name(run))
   const copy = (): void => { if (report) void navigator.clipboard?.writeText(reportText(title, report)) }
@@ -96,10 +98,10 @@ export function RunPage(props: { id: string; name(run: Run): string; onBack(): v
 
         {state === 'running' ? (
           <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-3.5 max-[1100px]:grid-cols-1">
-            <Sheet><SheetHead icon={<History />} tone="accent" title={a('p.steps')} sub={a('p.steps_lead')} /><div className={cn('border-t px-3 py-2', LINE)}><StepList rows={steps(events, true)} /></div></Sheet>
+            <Sheet><SheetHead icon={<History />} tone="neutral" title={a('p.steps')} sub={a('p.steps_lead')} /><div className={cn('border-t px-3 py-2', LINE)}><StepList rows={steps(events, true)} /></div></Sheet>
             <div className="flex flex-col">
-              <Sheet><SheetHead icon={<MessageSquareQuote />} tone="violet" title={a('p.thinking')} /><div className="px-4 pb-4 text-[13px]">{said ?? <span className="text-muted-foreground">{a('p.thinking_none')}</span>}</div></Sheet>
-              <Sheet><SheetHead icon={<Sparkles />} tone="accent" title={a('p.report_after')} sub={a('p.report_after_lead')} /></Sheet>
+              <Sheet><SheetHead icon={<MessageSquareQuote />} tone="neutral" title={a('p.thinking')} /><div className="px-4 pb-4 text-[13px]">{said ?? <span className="text-muted-foreground">{a('p.thinking_none')}</span>}</div></Sheet>
+              <Sheet><SheetHead icon={<Sparkles />} tone="neutral" title={a('p.report_after')} sub={a('p.report_after_lead')} /></Sheet>
             </div>
           </div>
         ) : <>
@@ -115,8 +117,10 @@ export function RunPage(props: { id: string; name(run: Run): string; onBack(): v
                 {report.previousRun && <span className="flex flex-wrap gap-1.5"><StatusPill tone="bad">{a('cmp.new_n', { n: cmp.new })}</StatusPill><StatusPill tone="ok">{a('cmp.fixed_n', { n: cmp.fixed })}</StatusPill><StatusPill tone="warn">{a('cmp.still_n', { n: cmp.still })}</StatusPill></span>}
               </div>
             </div>
-            <Sheet className="mt-3.5" testId="agents-report">
-              <SheetHead icon={<CircleX />} tone={report.findings.length > 0 ? 'bad' : 'accent'} title={a('p.findings')} sub={a('p.findings_lead')}>
+            {/* Its head (the filter) stays at the top while the findings scroll (owner 2026-12-06): clipped, not hidden, so
+                the card is no scroll box of its own and the head can stick to the page's. */}
+            <Sheet className="mt-3.5 overflow-clip" testId="agents-report">
+              <SheetHead ref={findingsHead} className="sticky top-0 z-10 bg-[var(--pg-ly-sheet)]" icon={<CircleX />} tone={report.findings.length > 0 ? 'bad' : 'accent'} title={a('p.findings')} sub={a('p.findings_lead')}>
                 {report.previousRun && <Segmented<'all' | Compare> label={a('p.filter')} value={filter} onChange={setFilter} options={[
                   { value: 'all', label: a('p.filter_all', { n: report.findings.length }) }, { value: 'new', label: a('cmp.new_n', { n: cmp.new }) },
                   { value: 'still', label: a('cmp.still_n', { n: cmp.still }) }, { value: 'fixed', label: a('cmp.fixed_n', { n: cmp.fixed }) },
@@ -124,14 +128,14 @@ export function RunPage(props: { id: string; name(run: Run): string; onBack(): v
               </SheetHead>
               <FindingsTable rows={rows} />
             </Sheet>
-            {report.drafts.length > 0 && (
+            {drafts.length > 0 && (
               <Sheet>
                 <SheetHead icon={<Sparkles />} tone="neutral" title={a('p.drafts')} sub={a('p.drafts_lead')} />
-                <ul className={cn('border-t px-4 py-2.5 text-[13px]', LINE)}>{report.drafts.map((d, i) => <li key={i} className="py-0.5"><b>{draftWord(d.action)}</b>{[d.label, d.reason].filter(Boolean).map((words) => <span key={words} className="text-muted-foreground"> · {words}</span>)}</li>)}</ul>
+                <ul className={cn('border-t px-4 py-2.5 text-[13px]', LINE)}>{drafts.map((d, i) => <li key={i} className="py-0.5"><b>{draftWord(d.action)}</b>{[d.label, d.reason].filter(Boolean).map((words) => <span key={words} className="text-muted-foreground"> · {words}</span>)}</li>)}</ul>
               </Sheet>
             )}
           </>}
-          <Sheet><SheetHead icon={<History />} tone="accent" title={a('p.steps')} sub={a('p.steps_count', { n: run.usage.toolCalls, denied: run.denied })} /><div className={cn('border-t px-3 py-2', LINE)}><StepList rows={steps(events, false)} dense /></div></Sheet>
+          <Sheet><SheetHead icon={<History />} tone="neutral" title={a('p.steps')} sub={a('p.steps_count', { n: run.usage.toolCalls, denied: run.denied })} /><div className={cn('border-t px-3 py-2', LINE)}><StepList rows={steps(events, false)} dense /></div></Sheet>
           {raw && <Sheet testId="agents-raw"><SheetHead icon={<FileText />} tone="neutral" title={a('p.raw')} sub={a('p.raw_lead')} /><div className={cn('border-t', LINE)}><RawRecord events={events} /></div></Sheet>}
         </>}
       </div>

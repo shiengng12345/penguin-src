@@ -1,0 +1,12 @@
+{
+  "cas": 3,
+  "data": {
+    "API_KEY": "dummy-value-2",
+    "SERVICE_URL": "https://service.example.net"
+  },
+  "idempotency_key": "demo-key-0002",
+  "mount": "kv-main",
+  "path": "team/app-config",
+  "reason": "demo change for a test, made-up data",
+  "version": 2
+}

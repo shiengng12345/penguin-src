@@ -16,6 +16,9 @@ export const T0 = 1_764_547_200;
 export function makeWorld() {
   return {
     now: T0,
+    /** Where the story's fixed events (deploys, the pod's crash, the alert) are told from; the live replay moves it to
+     * a few hours before the real clock, so every event falls inside the windows a model picks from today's date. */
+    t0: T0,
     callSeq: 0,
     sites: [
       {
@@ -121,6 +124,49 @@ function findEnv(world, protocol, { site, name, id }) {
 
 // --- SLS: src-tauri/src/ops/sls/insight.rs (find), ops/tools.rs (over_place) -------------------------------------
 
+const SECONDS_BELOW = 100_000_000_000;
+const SPAN_MS = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 };
+
+/** ops/tools.rs sls_second (grafana/insight.rs time_ms): one SLS time as unix seconds. A number below 1e11 is seconds,
+ * a larger one epoch milliseconds, else RFC 3339 with a zone or now / now-3h; anything else is refused. `said` is the
+ * conversion the answer's window.note names. */
+export function slsSecond(value, nowS) {
+  const text = typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : null;
+  if (text === null) throw new Refusal("INVALID_ARGS", "from and to are unix seconds, epoch milliseconds or ISO 8601 with a zone");
+  const bad = () => new Refusal("INVALID_ARGS", `${JSON.stringify(text)} is not a time: use unix seconds, epoch milliseconds or ISO 8601 with a zone (e.g. 2026-11-28T21:45:00+08:00)`);
+  const iso = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)([Zz]|[+-]\d{2}:\d{2})$/.exec(text);
+  const span = /^now(?:([+-])(\d+)([smhdw]))?$/.exec(text);
+  let ms;
+  if (/^[+-]?\d+$/.test(text)) ms = Number(text) < SECONDS_BELOW ? Number(text) * 1000 : Number(text);
+  else if (iso) ms = Date.parse(`${iso[1]}T${iso[2]}${iso[3].toUpperCase()}`);
+  else if (span) ms = nowS * 1000 + (span[1] ? (span[1] === "-" ? -1 : 1) * Number(span[2]) * SPAN_MS[span[3]] : 0);
+  if (!Number.isFinite(ms) || ms < 0) throw bad();
+  const said = /^[+-]?\d+$/.test(text) ? (Number(text) < SECONDS_BELOW ? null : `${text} read as epoch milliseconds`) : `${text} read as ISO 8601`;
+  return { seconds: Math.floor(ms / 1000), said };
+}
+
+/** ops/tools.rs run: every sls_* tool's from / to (and sls_compare's baseline / current) made seconds before the tool
+ * runs; the answer gets the window read (sls_window) when it has none. Returns the converted copy and the window. */
+function slsArgs(a, nowS) {
+  const out = { ...a };
+  const windows = [];
+  for (const key of ["", "baseline", "current"]) {
+    const at = key ? (out[key] && typeof out[key] === "object" ? (out[key] = { ...out[key] }) : null) : out;
+    if (!at) continue;
+    const said = [];
+    for (const k of ["from", "to"]) if (at[k] !== undefined) { const t = slsSecond(at[k], nowS); at[k] = t.seconds; if (t.said) said.push(t.said); }
+    if (Number.isInteger(at.from) && Number.isInteger(at.to)) windows.push([key, slsWindow(at.from, at.to, said.length ? `${said.join(", ")}: SLS takes unix seconds; the window is what was queried` : null)]);
+  }
+  const window = windows.length === 1 && windows[0][0] === "" ? windows[0][1] : windows.length ? Object.fromEntries(windows) : null;
+  return { args: out, window };
+}
+
+/** ops/tools.rs sls_window. */
+const slsWindow = (from, to, note) => {
+  const [f, t] = [myt(from), myt(to)];
+  return { from: iso(from), to: iso(to), from_myt: f, to_myt: t, text: `${f.replace(/ MYT$/, "")} – ${t} (UTC+8)`, note };
+};
+
 const ID_FIELDS = ["requestId", "request_id", "traceId", "trace_id", "x-penguin-id", "x_penguin_id", "reqId", "req_id", "spanId", "span_id"];
 
 function placeStores(world, a) {
@@ -215,19 +261,24 @@ function slsLogs(world, a) {
 // --- the bridge answers ------------------------------------------------------------------------------------------
 
 const pod = "demo-orders-7c9d8f6b5-x2k4p";
-const image = "registry.example.invalid/uat/demo-orders:release-20261201-1015";
+/** The build #241 made (t0 - 3300), its tag dated as its build (MYT), so the story agrees with itself on any day. */
+const BUILT = -3300;
+const tagAt = (s) => myt(s).slice(0, 16).replace(/-/g, "").replace(" ", "-").replace(":", "");
+const image = (w) => `registry.example.invalid/uat/demo-orders:release-${tagAt(w.t0 + BUILT)}`;
 const MANIFEST = JSON.parse(readFileSync(new URL("../../src/bridge-manifest.json", import.meta.url), "utf8"));
 
 // --- composite tools: src-tauri/src/ops/composite.rs (pod_triage, env_changes), merged from phase2-composite.mjs ----
 // Same keys as composite.rs, invented values; ONE call each where today's paths took 4–5.
 
-const triageImage = "registry.example.invalid/uat/demo-orders:release-x__20261201-1015-30";
+const triageImageOf = (w) => `registry.example.invalid/uat/demo-orders:release-x__${tagAt(w.t0 + BUILT)}-30`;
 const iso = (s) => new Date(s * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
 const myt = (s) => `${new Date((s + 8 * 3600) * 1000).toISOString().slice(0, 19).replace("T", " ")} MYT`;
 const argo = (site, env, app, extra = "") => `penguin://open/argocd?site=${site}&env=${env}${app ? `&app=${app}` : ""}${extra}`;
 
 /** composite.rs pod_triage: verdict, ranked evidence, parts (each ok | error | skipped), links, nextTools. */
 function podTriage(world, a) {
+  const T0 = world.t0;
+  const triageImage = triageImageOf(world);
   const app = a.app ?? "demo-orders";
   const target = a.pod ?? pod;
   const from = world.now - 3600;
@@ -243,7 +294,7 @@ function podTriage(world, a) {
       { rank: 3, source: "argocd_events", at: iso(T0 + 2400), zh: "事件 BackOff（7 次）：Back-off restarting failed container app", en: "event BackOff (7×): Back-off restarting failed container app" },
       { rank: 4, source: "argocd_logs", at: iso(T0 + 2398), zh: "日志：java.lang.OutOfMemoryError: Java heap space", en: "log: java.lang.OutOfMemoryError: Java heap space" },
       { rank: 5, source: "sls_error_summary", link: slsLink, zh: "SLS 这一小时：21 条错误日志，最多的：profile lookup failed", en: "SLS the last hour: 21 error logs, most: profile lookup failed" },
-      { rank: 6, source: "image", at: iso(T0 - 6270), zh: `镜像 ${triageImage} 来自分支 release-x，打包于 ${myt(T0 - 6270)}`, en: `image ${triageImage} from branch release-x, built ${myt(T0 - 6270)}` },
+      { rank: 6, source: "image", at: iso(T0 + BUILT), zh: `镜像 ${triageImage} 来自分支 release-x，打包于 ${myt(T0 + BUILT)}`, en: `image ${triageImage} from branch release-x, built ${myt(T0 + BUILT)}` },
     ],
     parts: {
       argocd_app: { status: "ok", app, health: "Degraded", sync: "Synced" },
@@ -251,7 +302,7 @@ function podTriage(world, a) {
       events: { status: "ok", items: [{ type: "Warning", reason: "BackOff", message: "Back-off restarting failed container app", count: 7, last: iso(T0 + 2400) }], total: 3 },
       logs: { status: "ok", read: 2, errors: [{ time: iso(T0 + 2398), text: "java.lang.OutOfMemoryError: Java heap space" }], last: [{ time: iso(T0 + 1200), text: "starting demo-orders" }, { time: iso(T0 + 2398), text: "java.lang.OutOfMemoryError: Java heap space" }] },
       sls: { status: "ok", state: "ok", query, field: "__tag__:_pod_name_", hits: 40, from, to: world.now, link: slsLink, errors: 21, topPatterns: [{ pattern: "profile lookup failed", count: 21 }], complete: true },
-      image: { status: "ok", images: [{ image: triageImage, branch: "release-x", builtAt: iso(T0 - 6270), builtMyt: myt(T0 - 6270) }] },
+      image: { status: "ok", images: [{ image: triageImage, branch: "release-x", builtAt: iso(T0 + BUILT), builtMyt: myt(T0 + BUILT) }] },
     },
     otherPods: [],
     openInPenguin: link,
@@ -266,17 +317,19 @@ function podTriage(world, a) {
 
 /** composite.rs env_changes: one timeline newest first, apps changed with their diff, parts, verdict. */
 function envChanges(world, a) {
+  const T0 = world.t0;
   const since = world.now - 86400;
   const sync = T0 - 3000;
-  const build = T0 - 3300;
+  const build = T0 + BUILT;
+  const built = `demo-orders:release-x__${tagAt(build)}-30`;
   return {
     site: a.site, env: a.env, window: { from: iso(since), to: iso(world.now), fromMyt: myt(since), toMyt: myt(world.now) },
     verdict: { zh: `${a.site} · ${a.env} 在 ${myt(since)} 至 ${myt(world.now)} 有 1 个应用变更：1 次同步（0 次疑似回滚），对上 1 个 Jenkins 构建；最近一次：demo-orders ${myt(sync)}`, en: `1 apps changed in ${a.site} · ${a.env}: 1 syncs (0 look like rollbacks), 1 Jenkins builds matched; newest: demo-orders at ${myt(sync)}` },
     timeline: [
       { at: iso(sync), atMyt: myt(sync), kind: "argo_sync", app: "demo-orders", who: null, revision: "abc1234abc1234", previousRevision: "9f8e7d69f8e7d6", historyId: 12,
         what: { zh: "demo-orders 同步到 abc1234，之前 9f8e7d6（uat/orders）", en: "demo-orders synced to abc1234, before 9f8e7d6 (uat/orders)" }, links: { penguin: argo(a.site, a.env, "demo-orders"), commit: null, compare: null } },
-      { at: iso(build), atMyt: myt(build), kind: "jenkins_build", app: "demo-orders", apps: ["demo-orders"], who: "someone", job: "DEMO/orders-deploy", number: 241, result: "SUCCESS", image: "demo-orders:release-x__20261201-1015-30", inWindow: true,
-        what: { zh: "Jenkins DEMO/orders-deploy #241（SUCCESS）打包 demo-orders:release-x__20261201-1015-30，代码 demo/orders@abc1234，someone 触发", en: "Jenkins DEMO/orders-deploy #241 (SUCCESS) built demo-orders:release-x__20261201-1015-30, code demo/orders@abc1234, started by someone" },
+      { at: iso(build), atMyt: myt(build), kind: "jenkins_build", app: "demo-orders", apps: ["demo-orders"], who: "someone", job: "DEMO/orders-deploy", number: 241, result: "SUCCESS", image: built, inWindow: true,
+        what: { zh: `Jenkins DEMO/orders-deploy #241（SUCCESS）打包 ${built}，代码 demo/orders@abc1234，someone 触发`, en: `Jenkins DEMO/orders-deploy #241 (SUCCESS) built ${built}, code demo/orders@abc1234, started by someone` },
         links: { jenkins: "https://jenkins.example.test/job/DEMO/job/orders-deploy/241/", penguin: "penguin://open/jenkins?job=DEMO%2Forders-deploy&build=241", commit: null, compare: null } },
     ],
     truncated: false,
@@ -298,6 +351,14 @@ function envChanges(world, a) {
 
 /** One tool's data (throws Refusal for a typed error). `meta` extras go in `extra`. */
 function answerTool(world, tool, a, extra) {
+  if (!tool.startsWith("sls_")) return answerOne(world, tool, a, extra);
+  const { args, window } = slsArgs(a, world.now);
+  const data = answerOne(world, tool, args, extra);
+  return window && data && typeof data === "object" && !("window" in data) ? { ...data, window } : data;
+}
+
+function answerOne(world, tool, a, extra) {
+  const at = (offset) => iso(world.t0 + offset); // a story event, told from world.t0
   switch (tool) {
     case "sites_list":
       return { items: world.sites.map((s) => ({ key: s.key, environments: s.environments, slsLogstores: s.slsLogstores })) };
@@ -310,11 +371,24 @@ function answerTool(world, tool, a, extra) {
       return { ...redacted(env), ...(picked ? { picked } : {}) };
     }
     case "client_call": {
-      // The app checks the environment again (check_call -> find_env: environmentId wins), adds its headers, runs the sidecar.
-      const env = a.environmentName || a.environmentId ? findEnv(world, a.protocol, { site: a.site, name: a.environmentName, id: a.environmentId }).env : undefined;
+      // The app finds the environment (find_env: environmentId wins), adds its headers, runs the sidecar. An input with
+      // no url is call_method's one round trip: the app resolves the environment (as resolve_environment), sends to
+      // its own address and answers which entry it used (client_env.rs call).
+      const found = a.environmentName || a.environmentId ? findEnv(world, a.protocol, { site: a.site, name: a.environmentName, id: a.environmentId }) : undefined;
+      const env = found?.env;
       const input = JSON.parse(a.input ?? "{}");
+      const oneTrip = env && !input.url;
+      if (oneTrip && !env.vars.URL) throw new Refusal("NOT_FOUND", `Environment ${env.name} has no URL variable`);
       // buildGrpcNativeScript (packages/core/src/grpc-native-client.ts) sends metadata as { name: value }.
       const meta = Object.fromEntries(Object.entries(input.metadata ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
+      // refuse_empty_headers: a header the environment declares but leaves empty, not given with a value.
+      const empty = a.refuseEmptyHeaders && env ? [["TOKEN", "authorization"], ["X_ENV_TAG", "x-env-tag"]].filter(([v, h]) => v in env.vars && !String(env.vars[v]).trim() && !String(meta[h] ?? "").trim()) : [];
+      if (empty.length) {
+        const candidates = empty.map(([v, header]) => ({ header, why: `the environment ${env.site}/${env.name} has ${v} but it is empty` }));
+        const list = candidates.map((c) => `${c.header} (${c.why})`).join("; ");
+        throw new Refusal("EMPTY_HEADER", `Nothing was sent: these request headers would be empty: ${list}`, `没有发送：这些请求头是空的：${list}`, { candidates, fix: "Fill the variable in Penguin › Client environments (the owner does it), or pass the header with a value in headers. call_method without trace sends as it is." });
+      }
+      const environment = oneTrip ? { environment: { ...redacted(env), ...(found.picked ? { picked: found.picked } : {}) } } : {};
       const id = meta["x-penguin-id"];
       if (!env) return { code: 0, stdout: JSON.stringify({ statusCode: 16, error: "UNAUTHENTICATED: no token", body: {} }), stderr: "" };
       const where = world.ingest[`${env.site}/${env.name}`];
@@ -322,7 +396,7 @@ function answerTool(world, tool, a, extra) {
       if (id && where) world.logs.push({ n: world.logs.length + 1, store: where.store, time: Math.floor(Date.now() / 1000), ingestAt: world.now + where.delay, fields: { level: "ERROR", message: "profile lookup failed", [where.field]: id, ...(where.field === "reqid" ? { trace_id: "tr-0000000001" } : {}) } });
       extra.openInPenguin = `penguin://open/client?call=00000000-0000-4000-8000-${String(++world.callSeq).padStart(12, "0")}`;
       // HTTP/gRPC OK, business failure in the body (plan §回答: should count as failed).
-      return { code: 0, stdout: JSON.stringify({ statusCode: 0, body: { status: "STATUS_INTERNAL_ERROR", message: "profile service unavailable" }, headers: { "content-type": "application/grpc" } }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ statusCode: 0, body: { status: "STATUS_INTERNAL_ERROR", message: "profile service unavailable" }, headers: { "content-type": "application/grpc" } }), stderr: "", ...environment };
     }
     case "client_call_record":
       return { recorded: true };
@@ -355,8 +429,8 @@ function answerTool(world, tool, a, extra) {
         job: a.job,
         parameters: [{ name: "ENV", control: "select", choices: ["QAT", "UAT"], default: "QAT" }, services, { name: "BRANCH", control: "text", default: "main" }],
         lastParameters: { ENV: "UAT", Services: "demo-orders", BRANCH: "main" },
-        builds: [{ number: 241, result: "SUCCESS", by: "someone", at: "2026-12-01T02:15:00Z" }, { number: 240, result: "FAILURE", by: "someone", at: "2026-11-30T09:00:00Z" }],
-        ...(a.deploy_of ? { deploys: a.deploy_of.map((n) => ({ build: n, images: [image], services: ["demo-orders"], steps: [{ name: "服务清单更新", ok: true }] })) } : {}),
+        builds: [{ number: 241, result: "SUCCESS", by: "someone", at: at(BUILT) }, { number: 240, result: "FAILURE", by: "someone", at: at(-54000) }],
+        ...(a.deploy_of ? { deploys: a.deploy_of.map((n) => ({ build: n, images: [image(world)], services: ["demo-orders"], steps: [{ name: "服务清单更新", ok: true }] })) } : {}),
       };
     }
     case "argocd_list_apps":
@@ -364,19 +438,24 @@ function answerTool(world, tool, a, extra) {
     case "argocd_app":
       return { app: a.app, health: "Degraded", sync: "Synced", tree: [{ kind: "Rollout", name: "demo-orders" }, { kind: "Pod", name: pod, namespace: "demo", health: "Degraded", restarts: 7 }] };
     case "argocd_pod":
-      return { pod: a.pod, phase: "Running", startedAt: "2026-12-01T02:20:00Z", containers: [{ name: "app", image, restartCount: 7, lastState: { terminated: { reason: "OOMKilled", exitCode: 137, finishedAt: "2026-12-01T02:40:00Z" } } }] };
+      return { pod: a.pod, phase: "Running", startedAt: at(1200), containers: [{ name: "app", image: image(world), restartCount: 7, lastState: { terminated: { reason: "OOMKilled", exitCode: 137, finishedAt: at(2399) } } }] };
     case "argocd_events":
       return { events: [{ type: "Warning", reason: "BackOff", message: "Back-off restarting failed container app", count: 7 }] };
     case "argocd_logs":
-      return { lines: ["starting demo-orders", "java.lang.OutOfMemoryError: Java heap space"], keptFrom: "2026-12-01T02:20:00Z", keptTo: "2026-12-01T02:39:59Z" };
+      return { lines: ["starting demo-orders", "java.lang.OutOfMemoryError: Java heap space"], keptFrom: at(1200), keptTo: at(2398) };
     case "argocd_history":
-      return { history: [{ id: 12, revision: "abc1234", deployedAt: "2026-12-01T02:10:00Z" }, { id: 11, revision: "9f8e7d6", deployedAt: "2026-11-29T08:00:00Z" }] };
+      return { history: [{ id: 12, revision: "abc1234", deployedAt: at(-3000) }, { id: 11, revision: "9f8e7d6", deployedAt: at(-2 * 86400) }] };
     case "argocd_diff":
-      return { app: a.app, resources: [{ kind: "Rollout", name: "demo-orders", diff: "- image: ...:release-20261129\n+ image: ...:release-20261201-1015" }] };
+      return { app: a.app, resources: [{ kind: "Rollout", name: "demo-orders", diff: `- image: ...:release-${tagAt(world.t0 - 2 * 86400)}\n+ image: ...:release-${tagAt(world.t0 + BUILT)}` }] };
     case "jenkins_image_origin":
       return { items: (a.images ?? []).map((i) => ({ image: i, job: "DEMO/orders-deploy", build: 241, gitRepo: "https://git.example.test/demo/orders", commit: "abc1234" })) };
     case "grafana_alerts":
-      return { firing: [{ name: "demo-orders 5xx > 2%", since: "2026-12-01T02:35:00Z", labels: { site: "CP", env: "UAT" } }] };
+      return { firing: [{ name: "demo-orders 5xx > 2%", since: at(2400), labels: { site: "CP", env: "UAT" } }] };
+    case "grafana_alert_summary":
+      // ops/grafana/insight.rs alert_summary: firing alerts folded by rule.
+      return { firing_instances: 1, by_severity: { critical: 1 }, groups_total: 1, new_groups: 1,
+        groups: [{ name: "demo-orders 5xx > 2%", folder: "demo", severity: "critical", severity_raw: "critical", instances: 1, new: true, since: at(2400), latest_start: at(2400), kind: "incident", summary: "demo-orders 5xx above 2% for 5m", error: null, sentence: "demo-orders 5xx > 2% (critical) is firing, 1 instance, new." }],
+        silenced: [], silenced_total: 0, next_cursor: null, truncated: false };
     case "ai_permissions_read":
       return { items: [{ capability: "sls.read", decision: "allow" }, { capability: "client.call", decision: "allow" }] };
     case "ops_pod_triage":

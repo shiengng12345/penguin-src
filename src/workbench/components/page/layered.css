@@ -1,25 +1,34 @@
 /* The layered look (Settings and the Vault module): navigation, the canvas a page lies on, and the cards raised from
    it are three surfaces a glance tells apart. In the flat palette, background and card differ by 2% of lightness and
    read as one layer. The surfaces are set per theme: mixed from the palette they would sit as close as before.
-   Approved by the owner on 2026-11-24 (docs/upgrade/settings-redesign/prototype.html, variant A). */
+   Approved by the owner on 2026-11-24 (docs/upgrade/settings-redesign/prototype.html, variant A).
+   The new look (ui-premium/RULES.md, 12-30) maps the surfaces onto its own: navigation and tree are the side surface,
+   canvas and cards the main one, split by 1 px lines; the soft fill is the hover grey. No shadow and no dotted canvas on
+   a data page: only popups and menus cast one. */
 @layer properties, legacy, theme, base, components, utilities;
 
 .pg-layered {
-  --pg-ly-nav: #0d0d0f; --pg-ly-tree: #111113; --pg-ly-canvas: #151517; --pg-ly-sheet: #1f1f23; --pg-ly-well: #27272c;
-  --pg-ly-line: #34343a; --pg-ly-line-soft: #2b2b30;
+  --pg-ly-nav: #262626; --pg-ly-tree: #262626; --pg-ly-canvas: #0E0E0F; --pg-ly-sheet: #0E0E0F; --pg-ly-well: #1C1C1D;
+  --pg-ly-line: #2E2E2E; --pg-ly-line-soft: #303030;
   --pg-ly-info: #8cc4d8; --pg-ly-info-soft: #1e3640; --pg-ly-violet: #c3a8ef; --pg-ly-violet-soft: #31264a; --pg-ly-gold: #f2b33d;
   --pg-ly-code: #0e0e10; --pg-ly-code-ink: #e6e6ea;
   /* The lines of a chart (Grafana in Ops), told apart in each theme; the grid behind them. */
   --pg-ly-series-1: #6fd39a; --pg-ly-series-2: #b994f0; --pg-ly-series-3: #6fb2ec; --pg-ly-series-4: #f0b45e; --pg-ly-series-5: #ee8a9b; --pg-ly-series-6: #67d1cc;
   --pg-ly-grid: rgb(255 255 255 / 7%);
-  --pg-ly-shadow: 0 0 0 1px rgb(255 255 255 / 4%), 0 12px 28px -14px rgb(0 0 0 / 70%);
-  --pg-ly-shadow-pop: 0 0 0 1px rgb(255 255 255 / 8%), 0 22px 44px -14px rgb(0 0 0 / 80%);
+  --pg-ly-shadow: none;
+  --pg-ly-shadow-pop: var(--pg-shadow-popup);
   /* Tints of the palette's own status colours, on a card. */
   --pg-ly-ok-soft: color-mix(in oklab, var(--color-success) 16%, var(--pg-ly-sheet));
   --pg-ly-ok-ink: color-mix(in oklab, var(--color-success) 82%, var(--color-foreground));
   --pg-ly-warn-ink: color-mix(in oklab, var(--color-warning) 76%, var(--color-foreground));
   --pg-ly-warn-soft: color-mix(in oklab, var(--color-warning) 20%, var(--pg-ly-sheet));
+  /* A short 原因's amber (the quiet line, approved 2026-12-26): warmer than the warning ink, at least 4.5:1 on its card. */
+  --pg-ly-amber: oklch(0.8 0.15 75);
+  /* The scroll thumb of a long 原因: clear on a dark card as in the approved frames, quieter on a light one. */
+  --pg-ly-thumb: color-mix(in srgb, var(--color-muted-foreground) 80%, transparent);
   --pg-ly-bad-soft: color-mix(in oklab, var(--color-destructive) 14%, var(--pg-ly-sheet));
+  /* Red words take the log viewer's red: the light themes' mix (below) is under 4.5:1 on a dark card and its well. */
+  --pg-ly-bad-ink: var(--pg-ly-log-bad);
   --pg-ly-accent-ink: color-mix(in oklab, var(--color-primary) 72%, var(--color-foreground));
   --pg-ly-accent-soft: color-mix(in oklab, var(--color-primary) 16%, var(--pg-ly-sheet));
   /* The log viewer's colours (sls-colour B, approved 2026-11-29): levels, HTTP statuses, value kinds, chip kinds, the
@@ -31,7 +40,7 @@
   /* The kit's pieces inside take the layered surfaces (cards, menus, lines, the soft fill of a hover). */
   --color-card: var(--pg-ly-sheet); --color-popover: var(--pg-ly-sheet); --color-border: var(--pg-ly-line); --color-input: var(--pg-ly-line);
   --color-muted: var(--pg-ly-well); --color-accent: var(--pg-ly-well);
-  --pg-shadow-card: var(--pg-ly-shadow); --pg-shadow-pop: var(--pg-ly-shadow-pop); --radius-card: 14px;
+  --pg-shadow-card: none; --pg-shadow-pop: var(--pg-shadow-popup); --radius-card: 8px;
 }
 [data-theme="light"] .pg-layered, .pg-layered[data-theme="light"], [data-theme="penguin"] .pg-layered, .pg-layered[data-theme="penguin"] {
   /* The same log colours, deep enough for a white or cream card. */
@@ -39,39 +48,38 @@
   --pg-ly-log-num: #7b3fc4; --pg-ly-log-ip: #0a6f68; --pg-ly-log-time: #4b5b70; --pg-ly-log-str: #3d6b2a; --pg-ly-log-path: #0b65a0;
   --pg-ly-log-trace: #a8326e; --pg-ly-log-ns: #2a6e3e; --pg-ly-log-image: #7a5c14;
   --pg-ly-log-bar-bad: #d1242f; --pg-ly-log-bar-warn: #e0a320; --pg-ly-log-bar-rest: #9db3cc;
+  --pg-ly-bad-ink: color-mix(in oklab, var(--color-destructive) 80%, var(--color-foreground));
+  --pg-ly-amber: oklch(0.57 0.16 70);
+  --pg-ly-thumb: color-mix(in srgb, var(--color-muted-foreground) 55%, transparent);
 }
 [data-theme="light"] .pg-layered, .pg-layered[data-theme="light"] {
   --pg-ly-series-1: #2f9e62; --pg-ly-series-2: #8a5cd0; --pg-ly-series-3: #2f7fc4; --pg-ly-series-4: #d08a1e; --pg-ly-series-5: #d0506a; --pg-ly-series-6: #1f9e98;
   --pg-ly-grid: rgb(60 45 20 / 8%);
-  --pg-ly-nav: #e4e7ec; --pg-ly-tree: #e9ecf0; --pg-ly-canvas: #eef0f3; --pg-ly-sheet: #ffffff; --pg-ly-well: #f4f5f7;
-  --pg-ly-line: #dde1e7; --pg-ly-line-soft: #eceef2;
+  --pg-ly-nav: #F7F7F8; --pg-ly-tree: #F7F7F8; --pg-ly-canvas: #FFFFFF; --pg-ly-sheet: #FFFFFF; --pg-ly-well: #F0F0F2;
+  --pg-ly-line: #E4E4E7; --pg-ly-line-soft: #ECECEE;
   --pg-ly-info: #2c6a80; --pg-ly-info-soft: #e3eef2; --pg-ly-violet: #6b4a99; --pg-ly-violet-soft: #eee6f6;
   --pg-ly-code: #23262b; --pg-ly-code-ink: #e8eaee;
-  --pg-ly-shadow: 0 1px 0 rgb(20 30 50 / 4%), 0 1px 3px rgb(20 30 50 / 7%), 0 12px 28px -16px rgb(20 30 50 / 26%);
-  --pg-ly-shadow-pop: 0 2px 8px rgb(20 30 50 / 12%), 0 22px 44px -14px rgb(20 30 50 / 30%);
 }
 [data-theme="penguin"] .pg-layered, .pg-layered[data-theme="penguin"] {
   --pg-ly-series-1: #2f9e62; --pg-ly-series-2: #8a5cd0; --pg-ly-series-3: #2f7fc4; --pg-ly-series-4: #d08a1e; --pg-ly-series-5: #d0506a; --pg-ly-series-6: #1f9e98;
   --pg-ly-grid: rgb(60 45 20 / 8%);
-  --pg-ly-nav: #e8dac6; --pg-ly-tree: #ece0cf; --pg-ly-canvas: #f0e5d6; --pg-ly-sheet: #fffdfa; --pg-ly-well: #f8f1e7;
+  --pg-ly-nav: #f0e5d6; --pg-ly-tree: #f0e5d6; --pg-ly-canvas: #fffdfa; --pg-ly-sheet: #fffdfa; --pg-ly-well: #f8f1e7;
   --pg-ly-line: #e4d8c7; --pg-ly-line-soft: #f0e7da;
   --pg-ly-info: #2c6a80; --pg-ly-info-soft: #e3eef2; --pg-ly-violet: #6b4a99; --pg-ly-violet-soft: #eee6f6;
   --pg-ly-code: #2b2623; --pg-ly-code-ink: #efe3d2;
-  --pg-ly-shadow: 0 1px 0 rgb(120 80 30 / 5%), 0 1px 3px rgb(120 80 30 / 7%), 0 12px 28px -16px rgb(120 80 30 / 28%);
-  --pg-ly-shadow-pop: 0 2px 8px rgb(70 45 15 / 12%), 0 22px 44px -14px rgb(70 45 15 / 32%);
 }
 
 /* The three surfaces. */
 .pg-ly-nav { background: var(--pg-ly-nav); }
 .pg-ly-tree { background: var(--pg-ly-tree); }
-/* The canvas, with the faint snow of the mascot's world. */
-.pg-ly-canvas { background-color: var(--pg-ly-canvas); background-image: radial-gradient(color-mix(in srgb, var(--pg-ly-sheet) 60%, transparent) 1.2px, transparent 1.5px); background-size: 22px 22px; }
-.pg-ly-sheet { background: var(--pg-ly-sheet); border: 1px solid var(--pg-ly-line); border-radius: var(--radius-card); box-shadow: var(--pg-ly-shadow); }
+/* The canvas: plain (the dotted snow is gone with the new look). */
+.pg-ly-canvas { background-color: var(--pg-ly-canvas); }
+.pg-ly-sheet { background: var(--pg-ly-sheet); border: 1px solid var(--pg-ly-line); border-radius: var(--radius-card); }
 .pg-ly-well { background: var(--pg-ly-well); }
 .pg-ly-rule { border-color: var(--pg-ly-line-soft); }
-.pg-ly-raised { background: var(--pg-ly-sheet); box-shadow: var(--pg-ly-shadow); }
-/* A rounded display face for titles and numbers, as round as the mascot (the system's own; Geist elsewhere). */
-.pg-ly-display { font-family: ui-rounded, 'SF Pro Rounded', var(--font-sans); }
+.pg-ly-raised { background: var(--pg-ly-sheet); }
+/* Titles and numbers: the body face (the new look has no rounded display face). */
+.pg-ly-display { font-family: var(--font-sans); }
 
 /* A value that is code or an address, on a dark slab. */
 .pg-ly-code { background: var(--pg-ly-code); color: var(--pg-ly-code-ink); border-radius: var(--radius-control); font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; white-space: pre; overflow: auto; }
@@ -129,10 +137,10 @@
   .pg-ly-gulp { transform-origin: 50% 90%; animation: pg-ly-gulp 0.5s ease 1.35s; }
   /* Each row of what landed, one after another once the penguin has it (`--i`: the row). */
   .pg-ly-tick { animation: pg-ly-chip 0.3s cubic-bezier(0.3, 1.4, 0.5, 1) both; animation-delay: calc(1.5s + var(--i, 0) * 110ms); }
-  .pg-ly-lift { transition: transform 0.16s, box-shadow 0.16s, background-color 0.16s; }
-  .pg-ly-lift:hover { transform: translateY(-2px); box-shadow: var(--pg-ly-shadow); }
+  .pg-ly-lift { transition: background-color 0.14s cubic-bezier(0.2, 0, 0, 1); }
   .pg-ly-press { transition: transform 0.08s; }
   .pg-ly-press:active { transform: scale(0.96); }
-  .pg-ly-slide { transition: transform 0.26s cubic-bezier(0.3, 1.3, 0.5, 1), width 0.2s, height 0.2s; }
+  /* A selected block slides to its new place: 140 ms, no overshoot (RULES.md). */
+  .pg-ly-slide { transition: transform 0.14s cubic-bezier(0.2, 0, 0, 1), width 0.14s cubic-bezier(0.2, 0, 0, 1), height 0.14s cubic-bezier(0.2, 0, 0, 1); }
 }
 

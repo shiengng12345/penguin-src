@@ -6,6 +6,8 @@ const storageAtStart = vi.hoisted(() => (cmd: string): unknown => (cmd === 'db_l
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (await tauri.answer(cmd)) ?? storageAtStart(cmd)) }))
 
 import { readFileSync } from 'node:fs'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
+import { BELOW_PINS } from '../components/page'
 import { ArgoMap } from './ArgoMap'
 import type { ArgoAppDetail, ArgoTreeNode } from './opsApi'
 import { resetOpsCache } from './opsCache'
@@ -176,17 +178,23 @@ describe('the relationship map\'s find: find and jump', () => {
     expect([count(), found()]).toEqual(['1/1', [['d1', 'current']]])
   })
 
-  it('pins the find to the top of the page only while finding, and centres the place in what is seen under it', () => {
-    show()
-    expect(screen.getByTestId('argo-map-find-bar').className).not.toMatch(/\bsticky\b/)
+  it('keeps the find and the filter pinned under the bar, and centres the place in what is seen below them', () => {
+    pinLook({ css: ['workbench/vault/argo.css'] })
+    const page = show().container
+    // Owner 2026-12-06: they never scroll away, finding or not (argo.css .pg-argo-tools is sticky).
+    const tools = screen.getByTestId('argo-map-tools')
+    expectPinnedIn(tools, page)
+    for (const id of ['argo-map-find-input', 'argo-map-filter']) expect(tools.contains(screen.getByTestId(id))).toBe(true)
+    // What is read once (the sentence, the style switch) scrolls away: pinned too, the rows took half of a small window.
+    for (const id of ['argo-map-lead', 'argo-map-style-tree']) expect(tools.contains(screen.getByTestId(id))).toBe(false)
     type('admin')
-    const bar = screen.getByTestId('argo-map-find-bar')
-    expect(bar.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'top-0']))
-    // The bar covers the top of the view: the place is centred in the part below it (its height kept as a scroll margin).
-    Object.defineProperty(bar, 'offsetHeight', { configurable: true, value: 60 })
     key('Enter')
-    expect(scrolled.at(-1)?.key).toBe('d2')
-    expect(card('d2').style.scrollMarginTop).toBe('60px')
+    // The pinned rows cover the top of the view: the place goes to the middle of what is seen below them. The page is
+    // told how far down they reach (--pg-reach), and every card takes that as its scroll margin (BELOW_PINS); the page
+    // itself is never padded (12-07: typing in the find then jumped the page).
+    expect(scrolled.at(-1)).toEqual({ key: 'd2', options: expect.objectContaining({ block: 'center' }) })
+    expect(card('d2').className.split(' ')).toContain(BELOW_PINS)
+    expect(page.style.getPropertyValue('--pg-reach')).toMatch(/^\d+px$/)
   })
 
   it('⌘F or Ctrl+F puts the cursor in the find with its text selected; not while a sheet or a dialog is open over the map', async () => {

@@ -1,10 +1,11 @@
-//! The Vault module's intranet systems: HashiCorp Vault, Argo CD, Jenkins, Grafana (read only) and Alibaba Cloud SLS (read only).
+//! The Vault module's intranet systems: HashiCorp Vault, Argo CD, Jenkins, Grafana (read only) and Alibaba Cloud SLS (read only),
+//! and the platform (平台) that gives a person one token for several of them.
 //!
-//! - `vault`, `argocd`, `jenkins`, `grafana`: the HTTP clients (one function per operation).
+//! - `vault`, `argocd`, `jenkins`, `grafana`, `platform`: the HTTP clients (one function per operation).
 //! - `http`: the shared client, address and path checks, error words, and `creds` (keychain only).
 //! - `tools`: every operation as one named call with typed arguments. The UI's Tauri commands
 //!   (`commands`) and the AI tools (registered on `ai_bridge`) run the SAME `tools::run`; a tool first
-//!   passes `ai_bridge::authorize` (SASE gate, permission table, confirm, audit).
+//!   passes `ai_bridge::authorize` (sign-in and terms gates, the network check, permission table, confirm, audit).
 //!
 //! Addresses come from Settings › Sites (`crate::sites::endpoint`, `crate::sites::jenkins_url`);
 //! credentials from the keychain. Nothing secret reaches the WebView except Vault values the person opens.
@@ -17,6 +18,7 @@ pub mod http;
 pub mod investigate;
 pub mod jenkins;
 pub mod pod_logs;
+pub mod platform;
 pub mod pod_origin;
 pub mod sls;
 pub(crate) mod aliyun_idaas;
@@ -42,6 +44,18 @@ pub trait Places: Send + Sync {
     fn jenkins(&self) -> Result<jenkins::Target, BridgeError>;
     fn grafana(&self) -> Result<grafana::Target, BridgeError>;
     fn sls(&self) -> Result<sls::Target, BridgeError>;
+    /// The platform's address with its token (and the expiry its last /me gave). Places that stand in no platform: not set.
+    fn platform(&self) -> Result<platform::Target, BridgeError> {
+        Err(http::not_configured("平台地址", "The platform address"))
+    }
+    /// Where a site × environment's `kind` calls go (Settings › 站点与环境's 直连 / 经过平台). Places that stand in no
+    /// platform: 直连.
+    fn route(&self, _site: &str, _env: &str, _kind: Endpoint) -> Result<platform::Route, BridgeError> {
+        Ok(platform::Route::Direct)
+    }
+    /// The platform token's state changed (PLAN D4, `platform::watch`): the app tells its windows. Places that stand in
+    /// no app: nobody to tell.
+    fn token_told(&self, _state: platform::TokenState) {}
     /// The address of a site × environment's system now (read before a call, so its result is kept for it only).
     fn address(&self, site: &str, env: &str, kind: Endpoint) -> Option<String>;
     /// What the last call to `url`, a site × environment's address, found (Settings shows it).
@@ -148,8 +162,21 @@ impl Places for AppPlaces {
         sls::Target::new(&settings, credential.username.unwrap_or_default(), credential.secret, credential.token)
     }
 
+    fn platform(&self) -> Result<platform::Target, BridgeError> {
+        platform::target_in(&conn()?)
+    }
+
+    fn route(&self, site: &str, env: &str, kind: Endpoint) -> Result<platform::Route, BridgeError> {
+        let (site, env) = check_place(site, env)?;
+        crate::sites::route(&conn()?, &site, &env, kind)
+    }
+
     fn address(&self, site: &str, env: &str, kind: Endpoint) -> Option<String> {
         address(site, env, kind).ok()
+    }
+
+    fn token_told(&self, state: platform::TokenState) {
+        platform::watch::tell_windows(state);
     }
 
     fn jenkins_address(&self) -> Option<String> {
@@ -172,6 +199,7 @@ pub(crate) fn current_address(system: System, site: Option<&str>, env: Option<&s
         System::Jenkins => crate::sites::jenkins_url(&conn),
         System::Grafana => crate::sites::grafana_url(&conn),
         System::Sls => crate::sites::sls_settings(&conn).map(|s| s.address()),
+        System::Platform => crate::sites::platform_url(&conn),
         System::Vault => crate::sites::endpoint(&conn, site?, env?, Endpoint::Vault),
         System::Argocd => crate::sites::endpoint(&conn, site?, env?, Endpoint::ArgoCd),
     }
@@ -180,5 +208,4 @@ pub(crate) fn current_address(system: System, site: Option<&str>, env: Option<&s
 /// Registered on the AI bridge (`ai_bridge::registry::REGISTRARS`).
 pub fn register_ai_tools() {
     tools::register();
-    grafana::push::commands::register();
 }

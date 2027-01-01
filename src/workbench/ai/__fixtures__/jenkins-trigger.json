@@ -1,0 +1,231 @@
+{
+  "title": "触发 Jenkins 构建",
+  "target": "Jenkins · FPMS_NT/FPMS-NT-SWIM-CREATE",
+  "operation": "build",
+  "payloadPreview": "{\n  \"idempotency_key\": \"cp-uat-create-player-internal-route-hmac-r1-20261202\",\n  \"job\": \"FPMS_NT/FPMS-NT-SWIM-CREATE\",\n  \"parameters\": {\n    \"ENV_TYPE\": \"uat\",\n    \"FPMS_NT_SERVICES\": \"player-private,promotion,ccms,ccms-rust,payment-public,provider-public\",\n    \"FPMS_SERVICES\": \"mgnt,mgnt-webserver\",\n    \"FRONTEND\": true,\n    \"NAMESPACE\": \"player-internal-route-r1\",\n    \"SITE\": \"cp\"\n  }\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 部署 8 个服务和前端",
+      "en": "Deploy 8 services and the frontend to CP UAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": "SITE / ENV_TYPE"
+    },
+    "badge": {
+      "zh": "会部署 8 个服务和前端",
+      "en": "Deploys 8 services and the frontend"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "任务",
+              "en": "Job"
+            },
+            "rawKey": "job",
+            "value": {
+              "kind": "text",
+              "text": "FPMS_NT/FPMS-NT-SWIM-CREATE"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "泳道（namespace）",
+              "en": "Namespace"
+            },
+            "rawKey": "NAMESPACE",
+            "value": {
+              "kind": "text",
+              "text": "player-internal-route-r1"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "要部署什么",
+          "en": "What it deploys"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "FPMS NT 服务",
+              "en": "FPMS NT services"
+            },
+            "rawKey": "FPMS_NT_SERVICES",
+            "value": {
+              "kind": "list",
+              "items": [
+                "player-private",
+                "promotion",
+                "ccms",
+                "ccms-rust",
+                "payment-public",
+                "provider-public"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "FPMS 服务",
+              "en": "FPMS services"
+            },
+            "rawKey": "FPMS_SERVICES",
+            "value": {
+              "kind": "list",
+              "items": [
+                "mgnt",
+                "mgnt-webserver"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "前端",
+              "en": "Frontend"
+            },
+            "rawKey": "FRONTEND",
+            "value": {
+              "kind": "bool",
+              "value": true
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "会马上开始部署，部署到一半不能撤回",
+          "en": "Starts deploying now; it cannot be undone half way"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "部署 8 个服务和前端",
+      "en": "Deploy 8 services and the frontend"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": {
+        "zh": "从 SITE / ENV_TYPE 看出来的",
+        "en": "Read from SITE / ENV_TYPE"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "任务",
+        "en": "Job"
+      },
+      "value": {
+        "zh": "FPMS_NT/FPMS-NT-SWIM-CREATE",
+        "en": "FPMS_NT/FPMS-NT-SWIM-CREATE"
+      },
+      "sub": {
+        "zh": "泳道 player-internal-route-r1",
+        "en": "namespace player-internal-route-r1"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "构建",
+        "en": "Build"
+      },
+      "sub": {
+        "zh": "会部署 8 个服务和前端",
+        "en": "Deploys 8 services and the frontend"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "FPMS NT 服务",
+          "en": "FPMS NT services"
+        },
+        "rawKey": "FPMS_NT_SERVICES",
+        "value": {
+          "kind": "list",
+          "items": [
+            "player-private",
+            "promotion",
+            "ccms",
+            "ccms-rust",
+            "payment-public",
+            "provider-public"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "FPMS 服务",
+          "en": "FPMS services"
+        },
+        "rawKey": "FPMS_SERVICES",
+        "value": {
+          "kind": "list",
+          "items": [
+            "mgnt",
+            "mgnt-webserver"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "前端",
+          "en": "Frontend"
+        },
+        "rawKey": "FRONTEND",
+        "value": {
+          "kind": "bool",
+          "value": true
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

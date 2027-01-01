@@ -70,12 +70,8 @@ fn bundled_mcp_server_path<R: tauri::Runtime>(
     Err("Bundled MCP server (packages/mcp/dist/index.js) not found".to_string())
 }
 
-// The vendored native runtime shipped alongside the MCP server — a
-// self-contained `node` binary + `node_modules/better-sqlite3` closure built
-// by scripts/vendor-knowledge-runtime.mjs for a KNOWN Node ABI, so opening the
-// knowledge DB never depends on guessing which system Node (if any) happens
-// to have a compatible prebuilt native addon. None in `tauri dev` (the
-// workspace's own pnpm node_modules resolve better-sqlite3 directly there).
+// The `node` binary shipped alongside the MCP server (scripts/vendor-penguin-runtime.mjs), so the server never depends
+// on whether, or which, system Node is installed. None in `tauri dev`.
 fn bundled_mcp_runtime_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
     if let Ok(resource_dir) = app.path().resource_dir() {
         for candidate in [
@@ -122,16 +118,11 @@ fn nvm_latest_node(home: &Path) -> Option<PathBuf> {
 // homebrew / nvm / volta / fnm / asdf / system locations explicitly, then fall
 // back to asking a login shell.
 //
-// FALLBACK ONLY for the MCP server: this has no idea whether whatever `node`
-// it finds has a Node ABI compatible with the shipped better-sqlite3 prebuild
-// (a system Node found here first has no version priority over nvm's, and
-// neither carries any ABI guarantee) — a mismatch fails to load the native
-// module at runtime. Release builds should always have a vendored runtime
-// (see bundled_mcp_runtime_dir) with a KNOWN-matching Node; this function is
-// only reached when that's unavailable (`tauri dev`, or a corrupted install).
-// The CLI launcher script's own use of this function doesn't have this
-// concern — it runs the workspace's unbundled dist output against that same
-// workspace's real, already ABI-matched node_modules/better-sqlite3.
+// FALLBACK ONLY for the MCP server: this has no idea which Node version it
+// finds (a system Node found here first has no version priority over nvm's).
+// Release builds always have a vendored runtime (see bundled_mcp_runtime_dir)
+// with a known Node; this function is only reached when that's unavailable
+// (`tauri dev`, or a corrupted install).
 pub(crate) fn detect_node_path() -> Option<PathBuf> {
     if crate::app_paths::uses_owned_home() {
         let output = crate::app_paths::child_command("/bin/zsh")
@@ -253,14 +244,10 @@ fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<(), String> {
 // as CJS) into stable_dir. Refreshes stale copies after app updates. Returns
 // the stable server path to put in client configs.
 //
-// Must copy the whole directory, not just index.js: at runtime index.js
-// dynamically imports/spawns sibling build outputs (knowledge-worker.js,
-// knowledge-tools.js, knowledge-tool-defs.js, ...) via
-// `new URL("./knowledge-worker.js", import.meta.url)`-style lookups relative
-// to itself. Copying index.js alone ships a server that 404s on its first
-// worker spawn — every knowledge_* tool call fails with QUERY_WORKER_CRASH
-// from the moment the app is installed, since those sibling files never
-// existed at the stable path to begin with.
+// Must copy the whole directory, not just index.js: a build output may load a
+// sibling file via a `new URL("./x.js", import.meta.url)`-style lookup relative
+// to itself, and a copy of index.js alone would then fail from the moment the
+// app is installed.
 fn sync_stable_mcp_files(bundled_server: &Path, stable_dir: &Path) -> Result<PathBuf, String> {
     let dist = stable_dir.join("dist");
     let bundled_dist = bundled_server.parent().ok_or_else(|| {
@@ -295,15 +282,11 @@ fn sync_stable_mcp_files(bundled_server: &Path, stable_dir: &Path) -> Result<Pat
     Ok(server_dest)
 }
 
-// Sync the vendored native runtime (node binary + node_modules/better-sqlite3
-// closure) into stable_dir, when the app ships one (release builds only —
-// `tauri dev` has none, and that's fine: the workspace's own node_modules
-// resolve better-sqlite3 directly there). Returns the stable `node` path.
+// Sync the vendored node binary into stable_dir, when the app ships one
+// (release builds only — `tauri dev` has none, and that's fine: it uses a
+// system Node). Returns the stable `node` path.
 fn sync_stable_mcp_runtime(runtime_dir: &Path, stable_dir: &Path) -> Result<PathBuf, String> {
-    copy_dir_recursive(
-        &runtime_dir.join("node_modules"),
-        &stable_dir.join("node_modules"),
-    )?;
+    std::fs::create_dir_all(stable_dir).map_err(|e| e.to_string())?;
     let node_dest = stable_dir.join("node");
     copy_if_different(&runtime_dir.join("node"), &node_dest)?;
     #[cfg(unix)]
@@ -396,14 +379,14 @@ pub(crate) fn sync_stable_mcp_server_on_startup<R: tauri::Runtime>(app: tauri::A
     std::thread::spawn(move || {
         if crate::app_paths::uses_owned_home() {
             let _ = crate::startup::task("sync_stable_mcp_server_on_startup", || {
-                crate::knowledge::sync_bundled_knowledge_runtime(&app)?;
+                crate::penguin_cli::sync_bundled_runtime(&app)?;
                 mcp_install_to_local_clients_blocking(&app).map(|_| ())
             });
             return;
         }
         let client_config_app = app.clone();
         let result = run_mcp_startup_preflight(
-            || crate::knowledge::sync_bundled_knowledge_runtime(&app).map(|_| ()),
+            || crate::penguin_cli::sync_bundled_runtime(&app).map(|_| ()),
             || ensure_stable_mcp_server(&app),
             detect_node_path,
             check_mcp_server_runtime,
@@ -411,7 +394,7 @@ pub(crate) fn sync_stable_mcp_server_on_startup<R: tauri::Runtime>(app: tauri::A
             move |_| mcp_install_to_local_clients_blocking(&client_config_app).map(|_| ()),
         );
         if let Some(error) = result.runtime_sync_error {
-            eprintln!("knowledge runtime sync failed before MCP install: {error}");
+            eprintln!("runtime sync failed before MCP install: {error}");
         }
         if let Some(error) = result.migration_error {
             eprintln!("MCP runtime migration failed: {error}");
@@ -432,7 +415,7 @@ pub(crate) fn sync_stable_mcp_server_on_startup<R: tauri::Runtime>(app: tauri::A
     });
 }
 
-const STABLE_MCP_LAUNCHER: &str = include_str!("../../scripts/knowledge-mcp-launcher.mjs");
+const STABLE_MCP_LAUNCHER: &str = crate::penguin_cli::MCP_LAUNCHER_SCRIPT;
 
 fn stable_mcp_launcher_path() -> Option<PathBuf> {
     crate::app_paths::home_dir().map(|home| home.join(".penguin/bin/penguin-mcp"))
@@ -504,9 +487,9 @@ fn is_executable_file(path: &Path) -> bool {
 
 // Generation identity: FNV-1a over the whole staged payload, not just
 // index.js. Hashing only the entry point was wrong: index.js can be
-// byte-identical while knowledge-worker.js or the vendored node_modules
-// change, and the `.ready` short-circuit would then keep serving the OLD
-// worker under a build id that claims to be current. Path names are folded
+// byte-identical while a sibling output or the vendored runtime changes, and
+// the `.ready` short-circuit would then keep serving the OLD files under a
+// build id that claims to be current. Path names are folded
 // in too, so an added or removed file also moves the id.
 fn hash_path_into(hash: &mut u64, path: &Path, rel: &str) {
     for byte in rel.as_bytes() {
@@ -664,8 +647,7 @@ fn chrono_free_timestamp() -> String {
 // Retention for superseded generations. A count-based rule ("keep one
 // predecessor") deletes a generation that a still-running MCP server is
 // executing from as soon as two updates land in a row — that server's next
-// worker spawn resolves a deleted path and every knowledge tool starts
-// failing. Age is the safer proxy for "nobody can still be running this":
+// file load resolves a deleted path and its tools start failing. Age is the safer proxy for "nobody can still be running this":
 // keep anything touched within the grace window, and never fewer than two
 // predecessors regardless of age.
 const GENERATION_GRACE_SECS: u64 = 14 * 24 * 60 * 60;
@@ -725,8 +707,7 @@ static STABLE_SYNC_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static MCP_CLIENT_CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 // Resolves BOTH the stable server path and the node binary to launch it with.
-// Prefers the vendored runtime (known-good Node ABI, matches the shipped
-// better-sqlite3 prebuild) over guessing at a system Node — see
+// Prefers the vendored runtime (a known Node) over guessing at a system Node — see
 // detect_node_path's doc comment for why that guess is unreliable.
 fn ensure_stable_mcp_server<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
@@ -734,7 +715,7 @@ fn ensure_stable_mcp_server<R: tauri::Runtime>(
     let _guard = STABLE_SYNC_LOCK
         .lock()
         .map_err(|_| "stable sync lock poisoned".to_string())?;
-    if let Ok((server, node)) = crate::knowledge::active_knowledge_runtime_paths() {
+    if let Ok((server, node)) = crate::penguin_cli::active_runtime_paths() {
         return Ok((server, Some(node)));
     }
     // A release install must never silently serve a legacy MCP tree after the
@@ -904,15 +885,8 @@ pub(crate) fn write_claude_desktop_mcp_config_at(
     })
 }
 
-/// Read-only tools a healthy Penguin MCP server must list, and Codex must approve: the code-knowledge pair while code
-/// knowledge is on for AI clients (crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED), else the health check, always listed.
-fn required_read_only_tools(code_knowledge: bool) -> &'static [&'static str] {
-    if code_knowledge {
-        &["knowledge_capabilities", "knowledge_context"]
-    } else {
-        &["mcp_health"]
-    }
-}
+/// Read-only tools a healthy Penguin MCP server must list, and Codex must approve: the health check, always listed.
+const REQUIRED_READ_ONLY_TOOLS: &[&str] = &["mcp_health"];
 
 fn codex_mcp_configured_at(cfg_path: &Path) -> bool {
     let Ok(raw) = std::fs::read_to_string(cfg_path) else {
@@ -963,7 +937,7 @@ fn codex_mcp_configured_at(cfg_path: &Path) -> bool {
     };
     is_stable_mcp_client_target(command, server)
         && approval_mode == "writes"
-        && required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
+        && REQUIRED_READ_ONLY_TOOLS
             .iter()
             .all(|name| read_tool_approved(name))
 }
@@ -1084,7 +1058,7 @@ fn parse_mcp_read_only_tools(stdout: &str) -> Result<Vec<String>, String> {
             .collect();
         names.sort();
         names.dedup();
-        if required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
+        if REQUIRED_READ_ONLY_TOOLS
             .iter()
             .all(|required| names.iter().any(|name| name == required))
         {
@@ -1167,7 +1141,7 @@ fn check_mcp_server_runtime(node: &Path, server: &Path) -> McpRuntimeHealth {
     // Drain both pipes while the child runs: tools/list can exceed the OS pipe
     // capacity. Waiting for exit first deadlocks a healthy server's response.
     let request = format!("{MCP_INITIALIZE_REQUEST}\n{{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}}\n{MCP_HEALTH_REQUEST}\n{MCP_LIST_TOOLS_REQUEST}\n");
-    let output = match crate::runtime::knowledge_runtime::collect_probe(child, Some(request.as_bytes()), Duration::from_millis(1500)) {
+    let output = match crate::runtime::penguin_runtime::collect_probe(child, Some(request.as_bytes()), Duration::from_millis(1500)) {
         Ok(output) => output,
         Err(error) => return McpRuntimeHealth {
             healthy: false,
@@ -1222,13 +1196,21 @@ fn check_mcp_server_runtime(node: &Path, server: &Path) -> McpRuntimeHealth {
     }
 }
 
+/// The longest Penguin's MCP server waits for one tool call (`bridgeTimeoutMs` in packages/mcp/src/bridge-tools.ts): the
+/// longest tool limit, the owner's confirm window and the server's 15 s margin. Codex waits that long for an answer.
+fn codex_tool_timeout_secs() -> f64 {
+    crate::ai_bridge::registry::ensure_registered();
+    let longest = crate::ai_bridge::registry::tools().iter().map(|t| t.handler.timeout().as_secs()).max().unwrap_or(0);
+    (longest + crate::ai_bridge::confirm::DEFAULT_TIMEOUT.as_secs() + 15) as f64
+}
+
 pub(crate) fn write_codex_mcp_config_at(
     cfg_path: &Path,
     node: &Path,
     server: &Path,
     read_only_tools: &[String],
 ) -> Result<CanonicalMigrationResult, String> {
-    if !required_read_only_tools(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED)
+    if !REQUIRED_READ_ONLY_TOOLS
         .iter()
         .all(|required| read_only_tools.iter().any(|name| name == required))
     {
@@ -1299,14 +1281,21 @@ pub(crate) fn write_codex_mcp_config_at(
         args.push(server.to_string_lossy().to_string());
     }
 
-    let mut penguin = Table::new();
+    // The entry is Penguin's, but a key the user added to it (env, enabled, startup_timeout_sec…) stays. Another
+    // transport's keys go: Penguin's server is the `command` one, and Codex may refuse an entry naming two.
+    let mut penguin = servers.get("penguin").cloned().and_then(|item| item.into_table().ok()).unwrap_or_default();
+    penguin.retain(|key, _| {
+        !["command", "args", "default_tools_approval_mode", "tool_timeout_sec", "tools", "url", "bearer_token_env_var", "http_headers", "env_http_headers"].contains(&key)
+    });
     penguin["command"] = value(node.to_string_lossy().to_string());
     penguin["args"] = value(args);
     // Codex's `approval_policy = "never"` otherwise blocks even read-only MCP
     // calls in a fresh non-interactive session. The bundled MCP manifest marks
     // reads with `readOnlyHint`; `writes` auto-allows only those reads while
-    // preserving confirmation for index, note, import, and other mutations.
+    // preserving confirmation for every write.
     penguin["default_tools_approval_mode"] = value("writes");
+    // Codex gives up on a tool call after 60 s by default; Penguin's own calls can take longer (PLAN D16b).
+    penguin["tool_timeout_sec"] = value(codex_tool_timeout_secs());
     let mut tools = Table::new();
     for name in read_only_tools {
         let mut tool = Table::new();
@@ -1727,7 +1716,7 @@ mod mcp_config_tests {
     fn seed_legacy_layout(dir: &Path, server_body: &str) {
         fs::create_dir_all(dir.join("dist")).unwrap();
         fs::write(dir.join("dist").join("index.js"), server_body).unwrap();
-        fs::write(dir.join("dist").join("knowledge-worker.js"), "worker").unwrap();
+        fs::write(dir.join("dist").join("result-text.js"), "worker").unwrap();
         fs::write(dir.join("package.json"), "{\"type\":\"module\"}").unwrap();
     }
 
@@ -1803,7 +1792,7 @@ mod mcp_config_tests {
                         healthy: true,
                         error: None,
                         generation: None,
-                        read_only_tools: vec!["knowledge_capabilities".to_string()],
+                        read_only_tools: vec!["penguin_guide".to_string()],
                     }
                 }
             },
@@ -1949,8 +1938,8 @@ mod mcp_config_tests {
         let config = root.join("config.toml");
         let launcher = stable_mcp_launcher_path().expect("test home must be available");
         let read_only_tools = [
-            "knowledge_capabilities".to_string(),
-            "knowledge_context".to_string(),
+            "penguin_guide".to_string(),
+            "search_methods".to_string(),
             "mcp_health".to_string(),
         ];
 
@@ -1965,17 +1954,10 @@ mod mcp_config_tests {
     }
 
     #[test]
-    fn read_only_tools_a_server_must_list_follow_the_code_knowledge_switch() {
-        // On: the code-knowledge pair, the check before the switch existed. Off: the health check, always listed.
-        assert_eq!(required_read_only_tools(true), ["knowledge_capabilities", "knowledge_context"]);
-        assert_eq!(required_read_only_tools(false), ["mcp_health"]);
-        let on = crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED;
-        let required = required_read_only_tools(on);
-        // The shipped server lists mcp_health always and the code-knowledge tools only while the switch is on.
-        let mut listed = vec!["mcp_health", "search_methods", "list_packages"];
-        if on {
-            listed.extend(["knowledge_capabilities", "knowledge_context"]);
-        }
+    fn read_only_tools_a_server_must_list_are_the_health_check() {
+        assert_eq!(REQUIRED_READ_ONLY_TOOLS, ["mcp_health"]);
+        let required = REQUIRED_READ_ONLY_TOOLS;
+        let listed = vec!["mcp_health", "search_methods", "list_packages"];
         let frame = |names: &[&str]| {
             let tools: Vec<_> = names.iter().map(|name| serde_json::json!({ "name": name, "annotations": { "readOnlyHint": true } })).collect();
             serde_json::json!({ "result": { "tools": tools } }).to_string()
@@ -2015,7 +1997,7 @@ mod mcp_config_tests {
         fs::write(&server, "unused").unwrap();
         fs::write(
             &node,
-            "#!/bin/sh\ncat >/dev/null\nprintf '%131072s\\n' ''\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"penguin-mcp\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%131072s\\n' ''\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"penguin-mcp\"}}}' '{\"result\":{\"tools\":[{\"name\":\"penguin_guide\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"search_methods\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
         )
         .unwrap();
         let mut permissions = fs::metadata(&node).unwrap().permissions();
@@ -2028,7 +2010,7 @@ mod mcp_config_tests {
 
         fs::write(
             &node,
-            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"other-server\"}}}' '{\"result\":{\"tools\":[{\"name\":\"knowledge_capabilities\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"knowledge_context\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"result\":{\"serverInfo\":{\"name\":\"other-server\"}}}' '{\"result\":{\"tools\":[{\"name\":\"penguin_guide\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"search_methods\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"mcp_health\",\"annotations\":{\"readOnlyHint\":true}}]}}'\n",
         )
         .unwrap();
         let unhealthy = check_mcp_server_runtime(&node, &server);
@@ -2085,7 +2067,7 @@ mod mcp_config_tests {
         // current/ resolves to a complete generation, and the manifest — the
         // READY marker a running server stats — names that build.
         assert!(current.join("dist").join("index.js").exists());
-        assert!(current.join("dist").join("knowledge-worker.js").exists());
+        assert!(current.join("dist").join("result-text.js").exists());
         let manifest: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["buildId"], "build-one");
@@ -2140,19 +2122,19 @@ mod mcp_config_tests {
         // index.js untouched, sibling worker changed: hashing only the entry
         // point would report the same build and the `.ready` short-circuit
         // would keep serving the OLD worker.
-        fs::write(dir.join("dist").join("knowledge-worker.js"), "worker v2").unwrap();
+        fs::write(dir.join("dist").join("result-text.js"), "worker v2").unwrap();
         assert_ne!(
             generation_build_id(&index).unwrap(),
             first,
             "worker change must move the id"
         );
 
-        // Vendored runtime counts too (an ABI bump ships new node_modules).
+        // Vendored runtime counts too (a dev tree may carry node_modules).
         let second = generation_build_id(&index).unwrap();
-        fs::create_dir_all(dir.join("node_modules").join("better-sqlite3")).unwrap();
+        fs::create_dir_all(dir.join("node_modules").join("some-module")).unwrap();
         fs::write(
             dir.join("node_modules")
-                .join("better-sqlite3")
+                .join("some-module")
                 .join("x.node"),
             "abi127",
         )
@@ -2398,13 +2380,12 @@ mod mcp_config_tests {
 
     #[test]
     fn sync_stable_mcp_files_copies_sibling_dist_files_index_js_depends_on() {
-        // Regression test for the release-breaks-on-install bug: index.js
-        // dynamically spawns sibling build outputs at runtime via
-        // `new URL("./knowledge-worker.js", import.meta.url)`-style lookups
-        // relative to itself. Copying index.js alone (the old behavior) ships
-        // a server that fails every knowledge_* tool call with
-        // QUERY_WORKER_CRASH from the moment the app is installed, because
-        // the sibling file it spawns never existed at the stable path.
+        // Regression test for the release-breaks-on-install bug: a build output
+        // may load sibling files at runtime via `new URL("./x.js",
+        // import.meta.url)`-style lookups relative to itself. Copying index.js
+        // alone (the old behavior) shipped a server that failed from the
+        // moment the app was installed, because the sibling never existed at
+        // the stable path.
         let cfg = temp_config_path("stable-siblings");
         let root = cfg.parent().unwrap().to_path_buf();
 
@@ -2412,12 +2393,12 @@ mod mcp_config_tests {
         fs::create_dir_all(bundle_dir.join("dist")).unwrap();
         fs::write(bundle_dir.join("dist/index.js"), "console.log('entry')").unwrap();
         fs::write(
-            bundle_dir.join("dist/knowledge-worker.js"),
+            bundle_dir.join("dist/result-text.js"),
             "console.log('worker')",
         )
         .unwrap();
         fs::write(
-            bundle_dir.join("dist/knowledge-tool-defs.js"),
+            bundle_dir.join("dist/log-investigation-tool-defs.js"),
             "console.log('defs')",
         )
         .unwrap();
@@ -2427,23 +2408,23 @@ mod mcp_config_tests {
         sync_stable_mcp_files(&bundle_dir.join("dist/index.js"), &stable).unwrap();
 
         assert_eq!(
-            fs::read_to_string(stable.join("dist/knowledge-worker.js")).unwrap(),
+            fs::read_to_string(stable.join("dist/result-text.js")).unwrap(),
             "console.log('worker')"
         );
         assert_eq!(
-            fs::read_to_string(stable.join("dist/knowledge-tool-defs.js")).unwrap(),
+            fs::read_to_string(stable.join("dist/log-investigation-tool-defs.js")).unwrap(),
             "console.log('defs')"
         );
 
         // App update: a sibling file's content changed → stable copy refreshes.
         fs::write(
-            bundle_dir.join("dist/knowledge-worker.js"),
+            bundle_dir.join("dist/result-text.js"),
             "console.log('worker-v2')",
         )
         .unwrap();
         sync_stable_mcp_files(&bundle_dir.join("dist/index.js"), &stable).unwrap();
         assert_eq!(
-            fs::read_to_string(stable.join("dist/knowledge-worker.js")).unwrap(),
+            fs::read_to_string(stable.join("dist/result-text.js")).unwrap(),
             "console.log('worker-v2')"
         );
 
@@ -2471,19 +2452,13 @@ mod mcp_config_tests {
     }
 
     #[test]
-    fn sync_stable_mcp_runtime_copies_node_binary_and_native_closure() {
+    fn sync_stable_mcp_runtime_copies_the_vendored_node_binary() {
         let cfg = temp_config_path("stable-runtime");
         let root = cfg.parent().unwrap().to_path_buf();
 
-        // Fake vendored runtime: node binary + a nested native-module closure.
+        // Fake vendored runtime: the node binary only (it has no node_modules).
         let runtime_dir = root.join("bundle/packages/mcp/bundle");
-        let bsq_dir = runtime_dir.join("node_modules/better-sqlite3/build/Release");
-        fs::create_dir_all(&bsq_dir).unwrap();
-        fs::write(
-            bsq_dir.join("better_sqlite3.node"),
-            b"fake-native-binary-v1",
-        )
-        .unwrap();
+        fs::create_dir_all(&runtime_dir).unwrap();
         fs::write(runtime_dir.join("node"), "fake-node-binary-v1").unwrap();
 
         let stable = root.join("stable");
@@ -2491,11 +2466,7 @@ mod mcp_config_tests {
 
         assert_eq!(node, stable.join("node"));
         assert_eq!(fs::read_to_string(&node).unwrap(), "fake-node-binary-v1");
-        assert_eq!(
-            fs::read(stable.join("node_modules/better-sqlite3/build/Release/better_sqlite3.node"))
-                .unwrap(),
-            b"fake-native-binary-v1",
-        );
+        assert!(!stable.join("node_modules").exists());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -2687,8 +2658,8 @@ mod mcp_config_tests {
             &launcher,
             Path::new(""),
             &[
-                "knowledge_capabilities".to_string(),
-                "knowledge_context".to_string(),
+                "penguin_guide".to_string(),
+                "search_methods".to_string(),
                 "mcp_health".to_string(),
             ],
         )
@@ -2717,8 +2688,8 @@ mod mcp_config_tests {
             &PathBuf::from("/Users/u/.penguin/mcp/node"),
             &PathBuf::from("/Users/u/.penguin/mcp/dist/index.js"),
             &[
-                "knowledge_capabilities".to_string(),
-                "knowledge_context".to_string(),
+                "penguin_guide".to_string(),
+                "search_methods".to_string(),
                 "mcp_health".to_string(),
             ],
         )
@@ -2749,9 +2720,9 @@ mod mcp_config_tests {
                 .join(".penguin/bin/penguin-mcp"),
             Path::new(""),
             &[
-                "knowledge_capabilities".to_string(),
-                "knowledge_context".to_string(),
-                "knowledge_search".to_string(),
+                "penguin_guide".to_string(),
+                "search_methods".to_string(),
+                "list_packages".to_string(),
                 "mcp_health".to_string(),
             ],
         )
@@ -2769,11 +2740,65 @@ mod mcp_config_tests {
         )));
         assert!(saved.contains("args = []"));
         assert!(saved.contains("default_tools_approval_mode = \"writes\""));
-        assert!(saved.contains("[mcp_servers.penguin.tools.knowledge_capabilities]"));
-        assert!(saved.contains("[mcp_servers.penguin.tools.knowledge_context]"));
+        assert!(saved.contains("[mcp_servers.penguin.tools.penguin_guide]"));
+        assert!(saved.contains("[mcp_servers.penguin.tools.search_methods]"));
         assert!(saved.contains("[mcp_servers.penguin.tools.mcp_health]"));
         assert!(saved.contains("approval_mode = \"approve\""));
         assert!(codex_mcp_configured_at(&cfg_path));
+
+        let _ = fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    /// RECHECK N2: Codex's own limit (60 s unless the entry says) must not cut a call Penguin's MCP server still waits
+    /// for (ops_env_changes can take ~94 s under the pace), and the user's own keys in the entry stay.
+    #[test]
+    fn codex_entry_waits_as_long_as_penguins_longest_call_and_keeps_the_users_keys() {
+        let cfg_path = temp_config_path("codex-tool-timeout");
+        fs::write(
+            &cfg_path,
+            "[mcp_servers.penguin]\ncommand = \"/old/node\"\nargs = []\nstartup_timeout_sec = 30\ntool_timeout_sec = 60\n\n[mcp_servers.penguin.env]\nPENGUIN_TEST = \"1\"\n",
+        )
+        .unwrap();
+        let write = || write_codex_mcp_config_at(&cfg_path, Path::new("/Users/u/.penguin/bin/penguin-mcp"), Path::new(""), &["mcp_health".to_string()]).unwrap();
+        write();
+        let saved = fs::read_to_string(&cfg_path).unwrap();
+        let doc: DocumentMut = saved.parse().unwrap();
+        let penguin = &doc["mcp_servers"]["penguin"];
+        let longest = crate::ai_bridge::registry::manifest()["tools"].as_array().unwrap().iter().filter_map(|t| t["timeoutSeconds"].as_u64()).max().unwrap();
+        assert!(longest >= 190, "ops_env_changes' 190 s is among the limits");
+        // The MCP server's own wait: the tool's limit + the 300 s confirm window + 15 s (bridgeTimeoutMs).
+        assert_eq!(penguin["tool_timeout_sec"].as_float(), Some((longest + 300 + 15) as f64), "{saved}");
+        assert_eq!(penguin["startup_timeout_sec"].as_integer(), Some(30), "{saved}");
+        assert_eq!(penguin["env"]["PENGUIN_TEST"].as_str(), Some("1"), "{saved}");
+        assert_eq!(penguin["command"].as_str(), Some("/Users/u/.penguin/bin/penguin-mcp"));
+        // Written again: the same file.
+        write();
+        assert_eq!(fs::read_to_string(&cfg_path).unwrap(), saved);
+
+        let _ = fs::remove_dir_all(cfg_path.parent().unwrap());
+    }
+
+    /// RECHECK-2 n4: a hand-added streamable-HTTP transport in Penguin's entry (as a key, an inline table or a sub-table)
+    /// goes, so the entry names one transport, Penguin's `command`; the user's other keys stay.
+    #[test]
+    fn codex_entry_drops_another_transports_keys_and_keeps_the_rest() {
+        let cfg_path = temp_config_path("codex-transport-keys");
+        fs::write(
+            &cfg_path,
+            "[mcp_servers.penguin]\nurl = \"https://mcp.example.net/mcp\"\nbearer_token_env_var = \"PENGUIN_TEST_TOKEN\"\nhttp_headers = { \"X-Test\" = \"pa_test_0000\" }\nstartup_timeout_sec = 30\n\n[mcp_servers.penguin.env_http_headers]\nX-Env = \"PENGUIN_TEST_HEADER\"\n\n[mcp_servers.penguin.env]\nPENGUIN_TEST = \"1\"\n",
+        )
+        .unwrap();
+        write_codex_mcp_config_at(&cfg_path, Path::new("/Users/u/.penguin/bin/penguin-mcp"), Path::new(""), &["mcp_health".to_string()]).unwrap();
+        let saved = fs::read_to_string(&cfg_path).unwrap();
+        let doc: DocumentMut = saved.parse().unwrap();
+        let penguin = doc["mcp_servers"]["penguin"].as_table().unwrap();
+        for gone in ["url", "bearer_token_env_var", "http_headers", "env_http_headers"] {
+            assert!(!penguin.contains_key(gone), "{gone} stayed: {saved}");
+        }
+        assert!(!saved.contains("example.net") && !saved.contains("pa_test_0000") && !saved.contains("PENGUIN_TEST_HEADER"), "{saved}");
+        assert_eq!(penguin["command"].as_str(), Some("/Users/u/.penguin/bin/penguin-mcp"));
+        assert_eq!(penguin["startup_timeout_sec"].as_integer(), Some(30), "{saved}");
+        assert_eq!(penguin["env"]["PENGUIN_TEST"].as_str(), Some("1"), "{saved}");
 
         let _ = fs::remove_dir_all(cfg_path.parent().unwrap());
     }

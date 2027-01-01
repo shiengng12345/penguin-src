@@ -2,6 +2,7 @@
 // is printed (PDF) from the page and saved as a self-contained HTML file; no script, no outside address.
 import type { ReactElement } from 'react'
 
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import type { StructureMark } from '../opsLocal'
 import type { StructureReport } from './structureApi'
@@ -20,7 +21,7 @@ export function StructureDocument(props: { report: StructureReport; marks: reado
           <h2>{view.total === 0 ? o('structure.document_none', { site: view.site }) : o('structure.document_site', { site: view.site, n: view.total, services: view.services.length })}</h2>
           {view.services.map((one) => (
             <section key={one.id} className="sd-service">
-              <h3>{one.label}{one.whole && <span className="sd-whole">{o('structure.whole_service')}</span>}<span className="sd-n">{o('structure.doc_keys', { n: one.n })}</span></h3>
+              <h3>{one.label}{one.whole && <span className="sd-whole">{o('structure.whole_service')}</span>}<span className="sd-n">{tn('ops.structure.doc_keys', one.n)}</span></h3>
               <pre>{one.json}</pre>
             </section>
           ))}

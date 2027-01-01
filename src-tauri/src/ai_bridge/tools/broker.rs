@@ -869,7 +869,9 @@ async fn send_execute(args: Value) -> Result<Value, BridgeError> {
     );
     // Built in Rust from the bytes Penguin froze (the bridge keeps no body); none for a send this bridge never prepared.
     let card = frozen.as_ref().ok().and_then(|_| cmd::send_card_text(&request_id)).unwrap_or_default();
-    authorize(&SEND, None, None, summary(format!("发送到 Pulsar {target}"), target, "send the frozen message once (never retried automatically)", card)).await?;
+    let mut ask = summary(format!("发送到 Pulsar {target}"), target, "send the frozen message once (never retried automatically)", card);
+    ask.readable = frozen.as_ref().ok().and_then(|_| cmd::send_readable(&request_id));
+    authorize(&SEND, None, None, ask).await?;
     let (token, _) = frozen?;
     // Taken only now (a refused card leaves the send prepared), and only while it is still this confirmation's.
     {

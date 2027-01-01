@@ -10,9 +10,11 @@ const tauri = vi.hoisted(() => ({
 // Penguin's app storage and store read their values at start: none here.
 const storageAtStart = vi.hoisted(() => (cmd: string): unknown => (cmd === 'db_list_app_values' ? {} : cmd.startsWith('db_list_') ? [] : cmd.startsWith('db_count_') ? 0 : undefined))
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? storageAtStart(cmd) }),
+  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? (cmd === 'ops_capabilities' ? PLACES.direct : storageAtStart(cmd)) }),
 }))
 
+// What Rust answers for a place reached directly (every operation direct), unless a test says otherwise.
+import { PLACES } from '@/test/capability-fixtures'
 import { deletePersistedValue } from '@/lib/app-persistence'
 import { en as EN } from '../lib/i18n/en'
 import { JsonView } from './JsonView'
@@ -715,7 +717,7 @@ describe('writing and reviewing a change', () => {
 
   it('a save Vault refuses shakes Save, and the reason arrives', async () => {
     tauri.answer = (cmd) => { if (cmd === 'vault_write') throw opsError('FORBIDDEN', 'Not allowed here.'); return undefined }
-    render(<VaultReview place={PLACE} mount={MOUNT} path="auth/uat" before={{ A: '1' }} after={{ A: '2' }} baseVersion={12} onSaved={() => undefined} onBack={() => undefined} onDiscard={() => undefined} />)
+    render(<VaultReview place={PLACE} caps={null} mount={MOUNT} path="auth/uat" before={{ A: '1' }} after={{ A: '2' }} baseVersion={12} onSaved={() => undefined} onBack={() => undefined} onDiscard={() => undefined} />)
     const save = screen.getByTestId('vault-save')
     fireEvent.click(save)
     expect(save.className).toContain('pg-working')
@@ -894,9 +896,9 @@ describe('Vault\'s motion classes', () => {
   it('are all the shared vocabulary\'s: each one its files name is in the motion stylesheet', () => {
     const css = readFileSync('src/workbench/components/page/motion.css', 'utf8')
     const files = ['VaultPane.tsx', 'VaultCompare.tsx', 'VaultReview.tsx', 'JsonView.tsx'].map((name) => readFileSync(`src/workbench/vault/${name}`, 'utf8')).join('\n')
-    // Not the layered look's (pg-ly-) nor the JSON card's own tints (pg-ops-line-, pg-ops-found).
-    const named = new Set([...files.matchAll(/(?<![\w-])pg-(?!ly-|ops-line-|ops-found)[a-z-]+/g)].map((found) => found[0]))
-    expect([...named].sort()).toEqual(['pg-leave', 'pg-message-in', 'pg-ops-wait', 'pg-scrim-in', 'pg-sheet-in', 'pg-swap-in'])
+    // Not the layered look's (pg-ly-) nor the JSON card's own tints (pg-ops-line-, pg-ops-found) and name (pg-json-view).
+    const named = new Set([...files.matchAll(/(?<![\w-])pg-(?!ly-|ops-line-|ops-found|json-view)[a-z-]+/g)].map((found) => found[0]))
+    expect([...named].sort()).toEqual(['pg-leave', 'pg-message-in', 'pg-ops-wait', 'pg-row-flash', 'pg-row-flash-again', 'pg-scrim-in', 'pg-sheet-in', 'pg-swap-in'])
     for (const name of named) expect(css, name).toContain(`.${name}`)
     // A choice's marker slides by transform alone (the kit's SlideMark), never by the older class that animates a width.
     expect(files).not.toContain('pg-ly-slide')

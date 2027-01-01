@@ -3,7 +3,8 @@
 //! log viewer (日志) shows logs, the 结构对比 page (Vault › 结构对比: layout, base site, site aliases; its 不用补 marks are
 //! read only), and prevent sleep (防止休眠: switched by the same Rust function as the menu and the
 //! shortcut, `runtime::commands::switch`; the AI never changes the shortcut).
-//! Read: allow. Change: ask. Never: AI permissions, the SASE gate, the confirm dialog, or a credential, except a
+//! The network check (网络检查) is read here too (`network_status`, which may run a round now); its addresses never change here.
+//! Read: allow. Change: ask. Never: AI permissions, the network check's addresses, the confirm dialog, or a credential, except a
 //! request signing key, which has its own rows (`settings_signing_set`, `vault_copy_to_keychain`) and is write-only.
 //!
 //! A read comes from the app storage the UI writes (`db_get_app_value`). A change is made by the UI itself: the
@@ -18,6 +19,7 @@ use serde_json::{json, Map, Value};
 use tokio::sync::oneshot;
 
 use super::{add, blocking, object, redact_secrets, str_arg, Spec};
+use crate::ai_bridge::readable::{self, row, t, Level, Readable};
 use crate::ai_bridge::{authorize, refuses, BridgeError, Capability, ConfirmSummary};
 
 pub(crate) const APPEARANCE_READ: Capability = crate::capability!(settings, appearance_read, Allow);
@@ -36,9 +38,11 @@ pub(crate) const STRUCTURE_READ: Capability = crate::capability!(settings, struc
 pub(crate) const STRUCTURE_EDIT: Capability = crate::capability!(settings, structure_report_edit, Ask);
 pub(crate) const PREVENT_SLEEP_READ: Capability = crate::capability!(settings, prevent_sleep_read, Allow);
 pub(crate) const PREVENT_SLEEP_EDIT: Capability = crate::capability!(settings, prevent_sleep_edit, Ask);
+pub(crate) const NETWORK_READ: Capability = crate::capability!(settings, network_read, Allow);
 
 // The app storage keys (src/lib/persistence-keys.ts and their modules); scripts/check-ai-capabilities.mjs maps each.
 const THEME_KEY: &str = "penguin-theme";
+const LAYOUT_KEY: &str = "penguin-layout";
 const USERNAME_KEY: &str = "penguin-username";
 const LANGUAGE_KEY: &str = "penguin.workbench.language";
 const TRANSPORT_KEY: &str = "penguin-default-web-transport";
@@ -53,6 +57,8 @@ const OPS_LOCAL_KEY: &str = "penguin.ops.local.v1";
 const SLEEP_SHORTCUT_KEY: &str = "penguin.shortcuts.preventSleep";
 
 const THEMES: [&str; 3] = ["dark", "light", "penguin"];
+/// 设置 → 外观 → 布局: tako (icon rail + site column, the default) or avren (one wide sidebar).
+const LAYOUTS: [&str; 2] = ["tako", "avren"];
 const HISTORY_SIZES: [u64; 4] = [100, 200, 500, 1000];
 const HEADER_PROTOCOLS: [&str; 3] = ["grpc-web", "grpc", "sdk"];
 const TIME_FORMATS: [&str; 3] = ["short", "full", "iso"];
@@ -69,7 +75,7 @@ const NAME: &str = "^[A-Za-z_][A-Za-z0-9_.-]{0,63}$";
 const MAX_CHANGES: usize = 50;
 /// SPEC §9: a signing key is 64 lowercase hex characters (`valid_signing_key`).
 const SIGNING_KEY: &str = "^[0-9a-f]{64}$";
-/// What the confirm dialog shows in place of a key.
+/// What the preview (and so the audit's shape) shows in place of a key; the dialog's readable view shows the key.
 const MASK: &str = "••••";
 const APPLY_TIMEOUT: Duration = Duration::from_secs(15);
 const APPLY_EVENT: &str = "settings-ai-apply";
@@ -93,16 +99,23 @@ fn stored(key: &str) -> Result<Option<String>, String> {
 
 fn appearance() -> Result<Value, String> {
     let theme = stored(THEME_KEY)?.filter(|t| THEMES.contains(&t.as_str())).unwrap_or_else(|| "penguin".into());
+    let layout = stored(LAYOUT_KEY)?.filter(|l| LAYOUTS.contains(&l.as_str())).unwrap_or_else(|| "tako".into());
     let language = if stored(LANGUAGE_KEY)?.as_deref() == Some("en") { "en" } else { "zh" };
-    Ok(json!({ "theme": theme, "userName": stored(USERNAME_KEY)?.unwrap_or_default(), "language": language }))
+    Ok(json!({ "theme": theme, "layout": layout, "userName": stored(USERNAME_KEY)?.unwrap_or_default(), "language": language }))
 }
 
 fn requests() -> Result<Value, String> {
+    let mut shown = requests_unredacted()?;
+    redact_secrets(&mut shown["defaultHeaders"]);
+    Ok(shown)
+}
+
+/// The same, values as stored: for the owner's confirm dialog only (its diff never reaches the AI or the audit).
+fn requests_unredacted() -> Result<Value, String> {
     let transport = if stored(TRANSPORT_KEY)?.as_deref() == Some("connect") { "connect" } else { "grpc-web" };
     let client = stored(CLIENT_HISTORY_KEY)?.and_then(|n| n.trim().parse::<u64>().ok()).filter(|n| *n > 0).unwrap_or(500);
     let rest = stored(REST_HISTORY_KEY)?.and_then(|n| n.trim().parse::<u64>().ok()).filter(|n| HISTORY_SIZES.contains(n)).unwrap_or(200);
-    let mut headers: Value = stored(HEADERS_KEY)?.and_then(|raw| serde_json::from_str(&raw).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    redact_secrets(&mut headers);
+    let headers: Value = stored(HEADERS_KEY)?.and_then(|raw| serde_json::from_str(&raw).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     Ok(json!({ "defaultWebTransport": transport, "clientHistorySize": client, "restHistorySize": rest, "defaultHeaders": headers }))
 }
 
@@ -231,6 +244,8 @@ fn sink() -> Option<Sink> {
 
 /// The window applies one change with Settings' own functions and answers with `settings_ai_applied`.
 async fn apply(op: &'static str, args: Value) -> Result<Value, BridgeError> {
+    // Just after a start in the background the page may still be mounting its listener.
+    crate::ai_bridge::wait_for_window(|| sink().is_some()).await;
     let Some(sink) = sink() else {
         return Err(BridgeError::failed("Penguin's window is not ready to apply the change; nothing was changed"));
     };
@@ -330,19 +345,45 @@ fn change_schema(what: &str) -> Value {
 }
 
 fn confirm(title: &str, target: String, operation: &str, args: &Value, diff: Option<(String, String)>) -> ConfirmSummary {
-    ConfirmSummary { title: title.into(), target, operation: operation.into(), payload_preview: args.to_string(), diff, ai_reason: None, never_remember: false }
+    ConfirmSummary { title: title.into(), target, operation: operation.into(), payload_preview: args.to_string(), diff, ai_reason: None, never_remember: false, readable: None, facts: None }
+}
+
+/// The summary with its plain-language view: only the settings that change (from the diff), or the arguments.
+fn worded(summary: ConfirmSummary, en: &str, args: &Value) -> ConfirmSummary {
+    let readable = readable::settings(t(summary.title.clone(), en), args, summary.diff.as_ref());
+    ConfirmSummary { readable: Some(readable), ..summary }
 }
 
 /// The group now, with the change laid over it, for the confirm dialog (only when the call can go ahead at all).
 fn diff_of(cap: &Capability, now: impl FnOnce() -> Result<Value, String>, args: &Value) -> Option<(String, String)> {
-    if refuses(cap, None, None) {
+    if refuses(None, cap, None, None) {
         return None;
     }
     let now = now().ok()?;
     let mut next = now.clone();
     for (key, value) in args.as_object()? {
-        if !value.is_object() {
-            next[key] = value.clone();
+        match value {
+            // A `{protocol?, set, remove}` change (default headers, aliases) laid over its group, so every name it
+            // touches shows in the diff.
+            Value::Object(change) if change.contains_key("set") || change.contains_key("remove") => {
+                let group = match change.get("protocol").and_then(Value::as_str) {
+                    Some(protocol) => &mut next[key][protocol],
+                    None => &mut next[key],
+                };
+                if !group.is_object() {
+                    *group = json!({});
+                }
+                for (name, v) in change.get("set").and_then(Value::as_object).into_iter().flatten() {
+                    group[name] = v.clone();
+                }
+                for name in change.get("remove").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    if let Some(group) = group.as_object_mut() {
+                        group.remove(name);
+                    }
+                }
+            }
+            Value::Object(_) => {}
+            _ => next[key] = value.clone(),
         }
     }
     let pretty = |v: &Value| serde_json::to_string_pretty(v).unwrap_or_default();
@@ -362,7 +403,7 @@ async fn set_appearance(args: Value) -> Result<Value, BridgeError> {
         return Err(BridgeError::invalid("userName is empty"));
     }
     let diff = diff_of(&APPEARANCE_EDIT, appearance, &args);
-    authorize(&APPEARANCE_EDIT, None, None, confirm("修改外观与语言", "Settings › 外观".into(), "change appearance / language", &args, diff)).await?;
+    authorize(&APPEARANCE_EDIT, None, None, worded(confirm("修改外观与语言", "Settings › 外观".into(), "change appearance / language", &args, diff), "Change appearance and language", &args)).await?;
     apply("appearance", args).await
 }
 
@@ -371,8 +412,8 @@ async fn set_requests(args: Value) -> Result<Value, BridgeError> {
     if let Some(change) = args.get("defaultHeaders") {
         checked_names(change, "defaultHeaders")?;
     }
-    let diff = diff_of(&REQUESTS_EDIT, requests, &args);
-    authorize(&REQUESTS_EDIT, None, None, confirm("修改请求与历史设置", "Settings › 请求与历史".into(), "change request / history settings", &args, diff)).await?;
+    let diff = diff_of(&REQUESTS_EDIT, requests_unredacted, &args);
+    authorize(&REQUESTS_EDIT, None, None, worded(confirm("修改请求与历史设置", "Settings › 请求与历史".into(), "change request / history settings", &args, diff), "Change request and history settings", &args)).await?;
     apply("requests", args).await
 }
 
@@ -387,6 +428,11 @@ async fn set_client_env(args: Value) -> Result<Value, BridgeError> {
         &args,
         None,
     );
+    let words = Readable::new(t(format!("修改 {site} {env} 的 Client 环境变量"), format!("Change Client variables of {site} {env}")))
+        .at(Some(&site), Some(&env), None)
+        .section(t("要改什么", "What changes"), readable::set_remove_rows(&args, ""))
+        .warn(Level::Info, t("凭据类变量不会被改", "Credential variables are not touched"));
+    let summary = ConfirmSummary { readable: Some(words), ..summary };
     authorize(&CLIENT_ENV_EDIT, Some(&site), Some(&env), summary).await?;
     apply("client_env", args).await
 }
@@ -395,7 +441,7 @@ async fn set_broker_defaults(args: Value) -> Result<Value, BridgeError> {
     // Each field's rule is in the schema; the window checks the whole set again (`validDefaults`) before saving.
     some_change(&args)?;
     let diff = diff_of(&BROKER_DEFAULTS_EDIT, broker_defaults, &args);
-    authorize(&BROKER_DEFAULTS_EDIT, None, None, confirm("修改 Broker 连接默认值", "Settings › Broker › 连接默认值".into(), "change what a new Pulsar connection starts with", &args, diff)).await?;
+    authorize(&BROKER_DEFAULTS_EDIT, None, None, worded(confirm("修改 Broker 连接默认值", "Settings › Broker › 连接默认值".into(), "change what a new Pulsar connection starts with", &args, diff), "Change Broker connection defaults", &args)).await?;
     apply("broker_defaults", args).await
 }
 
@@ -422,7 +468,7 @@ async fn set_sls_display(mut args: Value) -> Result<Value, BridgeError> {
         was = Some(sls_display().map_err(BridgeError::failed)?["hiddenTags"].clone());
     }
     let diff = diff_of(&SLS_DISPLAY_EDIT, sls_display, &args);
-    authorize(&SLS_DISPLAY_EDIT, None, None, confirm("修改日志显示设置", "日志 › 显示设置".into(), "change how the log viewer shows logs", &args, diff)).await?;
+    authorize(&SLS_DISPLAY_EDIT, None, None, worded(confirm("修改日志显示设置", "日志 › 显示设置".into(), "change how the log viewer shows logs", &args, diff), "Change log display settings", &args)).await?;
     if let Some(was) = was {
         // The list the owner was shown: the window refuses the change if the page changed it while they were asked.
         args["hiddenTagsWas"] = was;
@@ -461,7 +507,7 @@ async fn set_structure_report(args: Value) -> Result<Value, BridgeError> {
         }
         (before, serde_json::to_string_pretty(&next).unwrap_or_default())
     });
-    authorize(&STRUCTURE_EDIT, None, None, confirm("修改结构对比设置", "Vault › 结构对比".into(), "change the 结构对比 page's layout / base site / site aliases", &args, diff)).await?;
+    authorize(&STRUCTURE_EDIT, None, None, worded(confirm("修改结构对比设置", "Vault › 结构对比".into(), "change the 结构对比 page's layout / base site / site aliases", &args, diff), "Change structure report settings", &args)).await?;
     apply("structure_report", args).await
 }
 
@@ -539,7 +585,8 @@ fn replaces(summary: ConfirmSummary) -> ConfirmSummary {
 
 /// Request signing of a site × environment: the window writes it with the Client signing dialog's own function
 /// (`clientApi.saveSigningIdentity`): the key into this machine's keychain, the service name into the values.
-/// The key is write-only: the dialog shows it as ••••, and neither the answer nor the audit holds it.
+/// The key is write-only: only the dialog's readable view shows it (in full); the preview shows ••••, and neither
+/// the answer nor the audit holds it.
 async fn set_signing(mut args: Value) -> Result<Value, BridgeError> {
     let site = str_arg(&args, "site").unwrap_or_default().to_string();
     let env = str_arg(&args, "env").unwrap_or_default().to_string();
@@ -565,6 +612,7 @@ async fn set_signing(mut args: Value) -> Result<Value, BridgeError> {
     } else {
         confirm("修改请求签名（含密钥）", format!("{site} × {env} · {service}{destination}"), &operation, &shown, None)
     };
+    let summary = ConfirmSummary { readable: Some(signing_words(&args, &site, &env, &addresses, replacing)), ..summary };
     authorize(&SIGNING_EDIT, Some(&site), Some(&env), summary).await?;
     if key_given {
         // Not AI arguments (the schema refuses them): the addresses the owner was just shown, and whether the dialog
@@ -576,8 +624,30 @@ async fn set_signing(mut args: Value) -> Result<Value, BridgeError> {
     Ok(json!({ "saved": true, "site": site, "env": env, "service": service, "keySaved": key_given }))
 }
 
-/// Copies one Vault value into Penguin's own store: Penguin reads it with the site × environment's own Vault
-/// credential and saves it as a Client signing key, so the value never passes through the AI.
+/// set_signing in words: the identity, the key in full (the owner's rule for this human-only dialog; the preview, the
+/// audit and the answer keep it out, tested by `a_signing_key_is_write_only_from_the_dialog_to_the_answer`), where
+/// signed requests go, and whether a saved key is replaced.
+fn signing_words(args: &Value, site: &str, env: &str, addresses: &[String], replacing: bool) -> Readable {
+    let service = str_arg(args, "service").unwrap_or_default();
+    let mut rows = vec![row(t("签名身份（服务）", "Signing identity (service)"), Some("service"), readable::text(service))];
+    if let Some(from) = str_arg(args, "renameFrom") {
+        rows.push(row(t("原来的服务名", "Previous service name"), Some("renameFrom"), readable::text(from)));
+    }
+    if let Some(key) = args.get("key") {
+        rows.push(row(t("签名密钥", "Signing key"), Some("key"), readable::code(readable::plain(key))));
+        rows.push(row(t("签名请求会发到", "Signed requests go to"), None, readable::list(addresses.iter().cloned())).penguin());
+    }
+    let mut words = Readable::new(t(format!("修改 {site} {env} 的请求签名 {service}"), format!("Change request signing {service} of {site} {env}")))
+        .at(Some(site), Some(env), None)
+        .section(t("签名", "Signing"), rows);
+    if replacing {
+        words = words.warn(Level::Danger, t(format!("会替换 {service} 已保存的签名密钥，旧密钥找不回"), format!("Replaces the signing key saved for {service}; the old key cannot be recovered")));
+    }
+    words
+}
+
+/// Copies one Vault value into Penguin's own store: Penguin reads it the way Vault is read at that site × environment
+/// (direct, or through the platform) and saves it as a Client signing key, so the value never passes through the AI.
 async fn copy_from_vault(args: Value) -> Result<Value, BridgeError> {
     copy_from_vault_in(args, crate::ops::app_places().as_ref()).await
 }
@@ -589,23 +659,31 @@ pub(crate) async fn copy_from_vault_in(args: Value, places: &dyn crate::ops::Pla
     let target_site = str_arg(&target, "site").unwrap_or(&site).to_string();
     let target_env = str_arg(&target, "env").unwrap_or(&env).to_string();
     let service = checked_service(&target, "service")?.unwrap_or_default();
-    let source = format!("{site} × {env} · Vault · {mount}/{path} · {field}");
+    // A read that goes through the platform says so right after its place, as the Vault tools' own targets do.
+    let way = crate::ops::platform::route::via_of("vault_read", &json!({ "site": site, "env": env }), places);
+    let source = format!("{site} × {env}{} · Vault · {mount}/{path} · {field}", crate::ops::platform::route::said(way.as_ref()));
     // Request signing turned off for the target stops a key arriving there by this route too, before Vault is read.
-    if crate::sase_gate::is_open() && crate::ai_bridge::refuses(&SIGNING_EDIT, Some(&target_site), Some(&target_env)) {
+    if crate::sase_gate::is_open() && crate::ai_bridge::refuses(None, &SIGNING_EDIT, Some(&target_site), Some(&target_env)) {
         return Err(BridgeError::denied(&SIGNING_EDIT));
     }
     // The source's Vault: listing refused, or reading values set to Deny by the owner there, stops the copy too.
     // (The built-in read Deny is what this dialog exists to pass: the value goes to the keychain, never the AI.)
-    if crate::ai_bridge::refuses(&crate::ops::tools::VAULT_LIST, Some(&site), Some(&env)) {
+    if crate::ai_bridge::refuses(Some("vault_copy_to_keychain"), &crate::ops::tools::VAULT_LIST, Some(&site), Some(&env)) {
         return Err(BridgeError::denied(&crate::ops::tools::VAULT_LIST));
     }
     if crate::ai_bridge::owner_denies(&crate::ops::tools::VAULT_READ, Some(&site), Some(&env)) {
         return Err(BridgeError::denied(&crate::ops::tools::VAULT_READ));
     }
+    // A read that can go neither way now (the platform token expired or was refused, no direct connection) is said
+    // before the owner is asked to approve a copy that cannot happen.
+    if let Some(crate::ops::platform::capability::Via::None(why)) = &way {
+        return Err(why.clone());
+    }
     let (destination, addresses) = signed_requests_go_to(&target_site, &target_env).await?;
     let replacing = key_already_saved(&target_site, &target_env, &service).await?;
     let into = format!("Penguin · Client 请求签名 · {target_site} × {target_env} · {service}{destination}");
-    let operation = "Penguin reads this one Vault value with the site × environment's Vault credential and saves it as the signing key in Penguin on this machine; the value is never shown to the AI. Approving lets Penguin read it although the AI itself may not read Vault values";
+    // Under the 200 characters the dialog and the record keep of an operation, so it is shown whole.
+    let operation = "Penguin reads this one Vault value itself, the way Vault is read at that site × environment, and saves it as the signing key in Penguin on this machine; the value is never shown to the AI";
     let summary = if replacing {
         replaces(confirm(
             &format!("从 Vault 复制密钥到 Penguin · {REPLACE_TITLE}"),
@@ -617,14 +695,28 @@ pub(crate) async fn copy_from_vault_in(args: Value, places: &dyn crate::ops::Pla
     } else {
         confirm("从 Vault 复制密钥到 Penguin", format!("{source} → {into}"), operation, &args, None)
     };
+    let summary = ConfirmSummary { readable: Some(readable::vault_copy(&args, &target_site, &target_env, &service, &addresses, replacing)), ..summary };
     authorize(&VAULT_TO_KEYCHAIN, Some(&site), Some(&env), summary.clone()).await?;
     if !target_site.eq_ignore_ascii_case(&site) || !target_env.eq_ignore_ascii_case(&env) {
         // Both places are touched: both must be allowed.
         authorize(&VAULT_TO_KEYCHAIN, Some(&target_site), Some(&target_env), summary).await?;
     }
     let (site, env) = crate::ops::check_place(&site, &env)?;
-    let secret = crate::ops::vault::read(&places.vault(&site, &env)?, &mount, &path, None).await?;
-    let data = secret.and_then(|secret| secret.data).ok_or_else(|| BridgeError::failed(format!("{mount}/{path} has no current version in Vault; nothing was saved")))?;
+    // Read the way a read goes at that place (direct, or through the platform): the Vault page's own `run`.
+    let mut secret = crate::ops::tools::run("vault_read", json!({ "site": site, "env": env, "mount": mount, "path": path }), places).await?;
+    // The platform's view-only answer has `*******` in place of every value: none of them is the key.
+    if secret["masked"] == true {
+        return Err(BridgeError::new(
+            "PLATFORM_MASKED",
+            "平台只给看：这里的密钥值显示为 *******，不是真正的值，没有保存",
+            "The platform only lets this be viewed: the secret values here are masked, not the real ones; nothing was saved",
+            false,
+        ));
+    }
+    let data = match secret.get_mut("data").map(Value::take) {
+        Some(Value::Object(data)) => data,
+        _ => return Err(BridgeError::failed(format!("{mount}/{path} has no current version in Vault; nothing was saved"))),
+    };
     // One answer for a missing field, a non-text value and a value that is not a key: the AI learns nothing of the
     // secret's layout (a field that is not a path at all is the AI's own argument, and says so).
     let not_a_key = || BridgeError::failed("nothing was saved: that field is not a signing key");
@@ -660,6 +752,14 @@ async fn prevent_sleep_get(_: Value) -> Result<Value, BridgeError> {
     Ok(json!({ "on": on, "supported": crate::runtime::controller::platform_supported(), "shortcut": shortcut }))
 }
 
+async fn network_status(args: Value) -> Result<Value, BridgeError> {
+    let recheck = args.get("recheck").and_then(Value::as_bool).unwrap_or(false);
+    let operation = if recheck { "check every intranet address now and read the result" } else { "read the network check" };
+    authorize(&NETWORK_READ, None, None, confirm("查看网络检查", "网络检查".into(), operation, &args, None)).await?;
+    let status = if recheck { crate::sase_gate::run_round().await } else { crate::sase_gate::status() };
+    Ok(crate::sase_gate::tool_view(&status, recheck))
+}
+
 async fn prevent_sleep_set(args: Value) -> Result<Value, BridgeError> {
     let on = args.get("on").and_then(Value::as_bool).ok_or_else(|| BridgeError::invalid("on is true or false"))?;
     let (title, operation) = if on {
@@ -667,7 +767,10 @@ async fn prevent_sleep_set(args: Value) -> Result<Value, BridgeError> {
     } else {
         ("关闭防止休眠", "let this computer sleep again; remembered for the next launch")
     };
-    authorize(&PREVENT_SLEEP_EDIT, None, None, confirm(title, "防止休眠".into(), operation, &args, None)).await?;
+    let words = Readable::new(t(title, if on { "Turn prevent sleep on" } else { "Turn prevent sleep off" }))
+        .section(t("要改什么", "What changes"), vec![row(t("防止休眠", "Prevent sleep"), Some("on"), readable::ReadableValue::Bool { value: on })])
+        .warn(Level::Info, t("下次打开 Penguin 时也照这个设置", "Kept for the next launch"));
+    authorize(&PREVENT_SLEEP_EDIT, None, None, ConfirmSummary { readable: Some(words), ..confirm(title, "防止休眠".into(), operation, &args, None) }).await?;
     let Some(manager) = crate::runtime::commands::installed() else {
         return Err(BridgeError::failed("Penguin's prevent-sleep service is not running; nothing was changed"));
     };
@@ -687,7 +790,7 @@ pub(crate) fn register() {
         name: "settings_appearance_get",
         cap: APPEARANCE_READ,
         ui: "db_get_app_value",
-        description: "Settings › 外观: Penguin's theme, the owner's display name and the workbench language (zh / en).",
+        description: "Settings › 外观: Penguin's theme, layout (tako: icon rail + site column, the default; avren: one wide sidebar), the owner's display name and the workbench language (zh / en).",
         schema: empty,
         example: || json!({}),
         seconds: 10,
@@ -697,12 +800,13 @@ pub(crate) fn register() {
         name: "settings_appearance_set",
         cap: APPEARANCE_EDIT,
         ui: "db_set_app_value",
-        description: "Change Settings › 外观: theme, display name and/or language. Penguin's window applies it as Settings does.",
+        description: "Change Settings › 外观: theme, layout, display name and/or language. Penguin's window applies it as Settings does (a layout change shows at once).",
         schema: || {
             object(
                 &[],
                 json!({
                     "theme": { "type": "string", "enum": THEMES, "description": "Penguin color theme; omit to keep" },
+                    "layout": { "type": "string", "enum": LAYOUTS, "description": "Left-side layout: tako (icon rail + site column, default) or avren (one wide sidebar); omit to keep" },
                     "userName": { "type": "string", "minLength": 1, "maxLength": 80, "description": "Owner's display name; omit to keep" },
                     "language": { "type": "string", "enum": ["zh", "en"], "description": "Workbench language: zh (Chinese) or en; omit to keep" },
                 }),
@@ -799,7 +903,7 @@ pub(crate) fn register() {
         name: "vault_copy_to_keychain",
         cap: VAULT_TO_KEYCHAIN,
         ui: "signing_write_identity",
-        description: "Copy one value from Vault into Penguin's own store without it passing through the AI: Penguin reads mount/path with the site × environment's stored Vault credential, takes `field` (a dot path with [index], e.g. REQUEST_SIGNING.verify.requesters.payment.keys[0]), and saves it as the target. Target kind client_signing: the Client request signing key of a signing identity (service) for target site × env (the source's when omitted). Returns only saved, or the reason it failed.",
+        description: "Copy one value from Vault into Penguin's own store without it passing through the AI: Penguin reads mount/path itself, the way Vault is read at that site × environment (direct or through the platform), takes `field` (a dot path with [index], e.g. REQUEST_SIGNING.verify.requesters.payment.keys[0]), and saves it as the target. Target kind client_signing: the Client request signing key of a signing identity (service) for target site × env (the source's when omitted). Returns only saved, or the reason it failed.",
         schema: || {
             let place = |d: &str| json!({ "type": "string", "pattern": CODE, "description": d });
             let mut target = object(
@@ -815,7 +919,7 @@ pub(crate) fn register() {
             object(
                 &["site", "env", "mount", "path", "field", "target"],
                 json!({
-                    "site": place("Source site key from sites_list (its Vault credential is used)"),
+                    "site": place("Source site key from sites_list (its Vault is read)"),
                     "env": place("Source environment code of that site"),
                     "mount": { "type": "string", "minLength": 1, "maxLength": 128, "description": "Vault KV mount, as vault_mounts lists it" },
                     "path": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "Secret path inside the mount, as vault_list shows it" },
@@ -950,6 +1054,17 @@ pub(crate) fn register() {
         example: || json!({ "on": false }),
         seconds: 20,
         run: |a| Box::pin(prevent_sleep_set(a)),
+    });
+    add(Spec {
+        name: "network_status",
+        cap: NETWORK_READ,
+        ui: "sase_gate_status",
+        description: "网络检查 (network check): which intranet services Penguin can reach now — each Vault and Argo CD address per site × environment, Jenkins, Grafana, the platform (平台, module platform) and the owner's extra addresses — up, down or checking, why (DNS, timeout, refused) and how fast. A service is down only after 3 failed checks in a row (every 5 s). A Vault / Argo CD / Jenkins / Grafana tool is refused with NETWORK_DOWN only while its own service (the platform, at a site × environment whose Vault / Argo CD goes through it) is down and the user has not pressed 仍然打开 in Penguin for that outage (openedAnyway: true); every other tool works. SLS logs and Pulsar are not checked here. recheck: true makes Penguin check now.",
+        schema: || object(&[], json!({ "recheck": { "type": "boolean", "description": "true: Penguin checks every address now (takes up to about 5 s) and answers with that round; omit or false: the latest automatic round (every 5 s)" } })),
+        // Never probes in tests.
+        example: || json!({}),
+        seconds: 20,
+        run: |a| Box::pin(network_status(a)),
     });
 }
 

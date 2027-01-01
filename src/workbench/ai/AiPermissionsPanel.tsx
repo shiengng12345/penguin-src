@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { Activity, ArrowUpRight, ChevronDown, Landmark, Layers, Link2, RadioTower, Rocket, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X } from 'lucide-react'
 
-import { FilterSelect, ICON_BUTTON, Monogram, PageHead, ROW_BUTTON, Segmented, Sheet, SheetHead, Tag, type LayerTone } from '../components/page'
+import { FilterSelect, ICON_BUTTON, Monogram, PageHead, ROW_BUTTON, Segmented, Sheet, SheetHead, Tag, usePinned } from '../components/page'
+import { t } from '../lib/i18n'
 import { cn } from '../features/workbench/cn'
 import { useSites } from '../sites/sitesApi'
 import { a, capabilityLabel, moduleLabel, useAiLanguage } from './ai.strings'
@@ -17,9 +18,9 @@ const WORD = { deny: 'perm.deny', ask: 'perm.ask', allow: 'perm.allow' } as cons
 const FILL: Record<Perm, string> = { deny: 'bg-muted-foreground/70', ask: 'bg-warning', allow: 'bg-success' }
 const INK: Record<Perm, string> = { deny: 'text-foreground', ask: 'text-[var(--pg-ly-warn-ink)]', allow: 'text-[var(--pg-ly-ok-ink)]' }
 
-const MODULE_MARK: Record<string, [ReactElement, LayerTone]> = {
-  ai: [<Sparkles />, 'accent'], client: [<ArrowUpRight />, 'accent'], rest: [<Link2 />, 'info'], broker: [<RadioTower />, 'ok'], vault: [<Landmark />, 'accent'],
-  argocd: [<Rocket />, 'violet'], jenkins: [<Wrench />, 'info'], sites: [<Layers />, 'neutral'], settings: [<SlidersHorizontal />, 'neutral'],
+const MODULE_MARK: Record<string, ReactElement> = {
+  ai: <Sparkles />, client: <ArrowUpRight />, rest: <Link2 />, broker: <RadioTower />, vault: <Landmark />,
+  argocd: <Rocket />, jenkins: <Wrench />, sites: <Layers />, settings: <SlidersHorizontal />,
 }
 
 /** 禁止 / 先问我 / 允许, the chosen one on a thumb of its own colour that slides to it. */
@@ -33,7 +34,7 @@ export function PermSwitch(props: { value: Perm; label: string; onChange(next: P
   return (
     <div ref={ref} role="radiogroup" aria-label={props.label} data-testid={props.testId}
       className={cn('relative flex max-w-full shrink-0 rounded-control border border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] p-[3px]', props.compact ? 'w-[228px]' : 'w-[264px]')}>
-      {thumb && <span aria-hidden="true" className={cn('pg-ly-slide absolute bottom-[3px] left-0 top-[3px] rounded-tip shadow-[0_1px_2px_rgb(0_0_0_/_20%)]', FILL[props.value])} style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }} />}
+      {thumb && <span aria-hidden="true" className={cn('pg-ly-slide absolute bottom-[3px] left-0 top-[3px] rounded-tip', FILL[props.value])} style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }} />}
       {PERMS.map((perm) => {
         const on = props.value === perm
         return (
@@ -85,12 +86,10 @@ export function AiPermissionsPanel(): ReactElement {
   const [rows, setRows] = useState<CapabilityRow[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
-  // Said above the modules, far from a row pressed near the page's end: the page goes to it.
-  const saveErrorAt = useRef<HTMLParagraphElement>(null)
-  useEffect(() => { if (saveError) saveErrorAt.current?.scrollIntoView({ block: 'nearest' }) }, [saveError])
   const [open, setOpen] = useState<string | null>(null)
   const [show, setShow] = useState<Show>('all')
   const [text, setText] = useState('')
+  const tools = usePinned<HTMLDivElement>(text, show)
   const load = useCallback(async () => {
     try {
       setRows(await listPermissions())
@@ -117,7 +116,7 @@ export function AiPermissionsPanel(): ReactElement {
         <PageHead icon={<ShieldCheck />} title={a('perm.title')} lead={a('perm.intro')} />
         <div role="alert" className="pg-ly-sheet flex items-center gap-3 px-4 py-3 text-sm text-destructive">
           <span className="flex-1">{a('perm.load_failed')}</span>
-          <button type="button" className={ROW_BUTTON} onClick={() => void load()}>{a('gate.recheck')}</button>
+          <button type="button" className={ROW_BUTTON} onClick={() => void load()}>{t('common.retry')}</button>
         </div>
       </div>
     )
@@ -134,7 +133,9 @@ export function AiPermissionsPanel(): ReactElement {
   return (
     <div data-testid="ai-permissions">
       <PageHead icon={<ShieldCheck />} title={a('perm.title')} lead={a('perm.intro')}><Standing rows={rows} /></PageHead>
-      <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+      {/* Pinned at the top of the page as the list scrolls under it (owner 2026-12-06). A save that failed is said in
+          it: the row pressed may be far down the page, and this bar is what stays in sight. */}
+      <div ref={tools} className="sticky top-0 z-10 -mx-7 -mt-2 mb-1.5 flex flex-wrap items-center gap-2.5 bg-[var(--pg-ly-canvas)] px-7 py-2 max-md:-mx-4 max-md:px-4" data-testid="ai-perm-tools">
         <label className="relative min-w-[200px] flex-1">
           <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           {/* No hint text inside the field: the magnifier says what it is, its name is for a screen reader. */}
@@ -143,14 +144,14 @@ export function AiPermissionsPanel(): ReactElement {
         </label>
         <Segmented<Show> label={a('perm.show')} value={show} onChange={setShow} testId="ai-perm-show"
           options={[{ value: 'all', label: a('perm.show_all') }, ...PERMS.map((perm) => ({ value: perm, label: a(WORD[perm]) })), { value: 'changed' as const, label: a('perm.show_changed') }]} />
+        {saveError && <p role="alert" className="basis-full rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">{saveError}</p>}
       </div>
-      {saveError && <p ref={saveErrorAt} role="alert" className="mb-3 rounded-control bg-destructive/10 px-3 py-2 text-sm text-destructive">{saveError}</p>}
       {modules.length === 0 && <Sheet className="px-4 py-6 text-center text-sm text-muted-foreground" testId="ai-perm-none">{a('perm.none_match')}</Sheet>}
       {modules.map(({ module, shown }) => {
-        const [mark, tone] = MODULE_MARK[module] ?? [<Activity />, 'neutral' as LayerTone]
+        const mark = MODULE_MARK[module] ?? <Activity />
         return (
           <Sheet key={module} label={moduleLabel(module)} testId={`ai-perm-module-${module}`}>
-            <SheetHead icon={mark} tone={tone} title={moduleLabel(module)} sub={a('perm.ops', { count: shown.length })}>
+            <SheetHead icon={mark} title={moduleLabel(module)} sub={a('perm.ops', { count: shown.length })}>
               <span className="flex gap-1" aria-hidden="true">{shown.map((row) => <i key={row.op} className={cn('h-2 w-2 rounded-round', FILL[row.perm])} />)}</span>
             </SheetHead>
             {shown.map((row) => {

@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:11Z",
+      "last_ts": "2026-12-22T06:17:11Z",
+      "message": "Scaled down replica set shop-api-58c9d7f6b5 from 1 to 0",
+      "reason": "ScalingReplicaSet",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:09Z",
+      "last_ts": "2026-12-22T06:17:09Z",
+      "message": "platform-agent ran action restart",
+      "reason": "ResourceActionRan",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:09Z",
+      "last_ts": "2026-12-22T06:17:09Z",
+      "message": "Scaled up replica set shop-api-6d5f7c9b8d from 0 to 1",
+      "reason": "ScalingReplicaSet",
+      "type": "Normal"
+    }
+  ],
+  "ok": true
+}

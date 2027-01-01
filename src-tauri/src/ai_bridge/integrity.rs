@@ -1,4 +1,4 @@
-//! Rows that decide what the AI may do (the `ai_permissions` table, the SASE gate config) live in the app's
+//! Rows that decide what the AI may do (the `ai_permissions` table, the network check config) live in the app's
 //! SQLite file, which any process of the same user can write. Each such row carries an HMAC-SHA256 whose key is kept
 //! in that same database (app value `KEY_NAME`, never sent to the page, never exported), so a row edited by hand
 //! without the key does not verify and is treated as refused. The owner's decision (2026-11-25): no keychain at all,
@@ -56,7 +56,7 @@ fn load_or_create() -> Result<Vec<u8>, String> {
     Ok(key)
 }
 
-/// The rows signed with the keychain's key, signed again with `key`: the AI permissions and the SASE gate config.
+/// The rows signed with the keychain's key, signed again with `key`: the AI permissions and the network check config.
 /// What is there now is taken as Penguin's, once (an "撤销导入" backup made before stays unsigned and is refused).
 #[cfg(not(test))]
 fn adopt(key: &[u8]) -> Result<(), String> {

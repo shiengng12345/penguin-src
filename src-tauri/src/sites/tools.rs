@@ -3,6 +3,7 @@
 //! (`crate::ai_bridge::register_tool`) registers them. A site never holds a credential, so nothing here can leak one.
 
 use super::{Site, SiteEnvInput, SiteSlsLogstore};
+use crate::ops::platform::{Link, Way};
 use rusqlite::Connection;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -29,11 +30,13 @@ pub const MODULE: &str = "sites";
 pub const TOOLS: &[ToolSpec] = &[
     ToolSpec { name: "sites_list", op: "list", default: DefaultPerm::Allow, per_site: false, description: "List Penguin's sites, each with its environments, Vault / Argo CD addresses, Vault default mount (vaultMount), bound Pulsar ids and SLS logstores (slsLogstores: project, logstore, region, in the owner's order; sls_find / sls_error_summary read them when given site and env without a logstore, each in its own region). A region not stored yet is found by Penguin as it lists them (regionError says why when it cannot be). No credentials." },
     ToolSpec { name: "jenkins_url_get", op: "list", default: DefaultPerm::Allow, per_site: false, description: "The shared Jenkins address." },
+    ToolSpec { name: "platform_status", op: "list", default: DefaultPerm::Allow, per_site: false, description: "The platform (平台) connection as Penguin keeps it; no call is made. Whether an address and a 平台令牌 are saved, the address's host, the token's state now (token: none, unread, valid, expiring = 7 days or less, expired, or rejected by the platform) with says: what it means and what to tell the user (expired or rejected: nothing goes through the platform until the user replaces the token in Penguin, 换令牌), and the last /me read (checkedAt): token name, expiry (state, daysLeft, hoursLeft), whether it may change things (canWrite), what it may view or change per system, and each 平台环境 (site, project, env) with its features and whether it is usable. Never the token or the address. Adding, testing or replacing the token is the owner's, in Settings › 连接与凭据 › 平台." },
     ToolSpec { name: "sites_upsert", op: "edit", default: DefaultPerm::Ask, per_site: true, description: "Add a site, or rename one (previous_key): its environments, bindings, Client and REST variables and Vault / Argo CD credentials follow." },
     ToolSpec { name: "site_env_upsert", op: "edit", default: DefaultPerm::Ask, per_site: true, description: "Add or change a site environment and its Vault / Argo CD addresses; previous_env renames it, and the Client and REST environments, AI overrides and Vault / Argo CD credentials on it follow. An address left out is kept; null clears it." },
     ToolSpec { name: "vault_default_mount_set", op: "edit", default: DefaultPerm::Ask, per_site: true, description: "Set the Vault mount the Vault page opens on at a site and environment (its default; sites_list shows it as vaultMount). Only where the page starts: every Vault tool still takes mount explicitly. Clearing it is the owner's, on the page." },
     ToolSpec { name: "site_env_sls_add", op: "edit", default: DefaultPerm::Ask, per_site: true, description: "Add SLS logstores (each a project and logstore, as sls_projects / sls_logstores list them) to the end of a site and environment's SLS 日志 (sites_list shows them as slsLogstores). Penguin finds each project's region itself when none is given (a project no SLS region holds is refused, with why). One already there is not added twice. Only adds: reordering and removing are the owner's, on the page." },
     ToolSpec { name: "site_env_grafana_add", op: "edit", default: DefaultPerm::Ask, per_site: true, description: "Add Grafana labels (name = value, exact) to a site and environment: the labels that mean this place in Grafana's data, all of which must hold (sites_list shows them as grafanaLabels; grafana_coverage and grafana_dashboard_read use them to tell an empty panel's data source does not cover the place from truly no data). The same pair again is nothing; a name already there with another value is refused. Only adds: changing and removing are the owner's, on the page." },
+    ToolSpec { name: "platform_route_set", op: "platform_edit", default: DefaultPerm::Ask, per_site: true, description: "Link a site environment to a 平台环境 and set 直连 or 经过平台 for its Vault and Argo CD. The 平台环境 must be one platform_status lists; 经过平台 needs it. What the platform does not do still goes direct. Always asks; unlinking is the owner's, in Settings." },
     ToolSpec { name: "sites_pulsar_bind", op: "edit_shared", default: DefaultPerm::Ask, per_site: false, description: "Bind a Pulsar connection to a site and environment (connection_id, site, env), or unbind it (site and env omitted)." },
     ToolSpec { name: "sls_default_project_set", op: "edit_shared", default: DefaultPerm::Ask, per_site: false, description: "Set the SLS default project: the one every sls_* call without a project reads, and Ops › 日志 shows when no other was opened or browsed (sls_projects shows it as defaultProject). Clearing it is the owner's, on the page." },
     ToolSpec { name: "jenkins_url_set", op: "edit_shared", default: DefaultPerm::Ask, per_site: false, description: "Set the shared Jenkins address (url), or clear it (null)." },
@@ -47,6 +50,19 @@ fn args<T: for<'de> Deserialize<'de>>(value: Value) -> Result<T, String> {
 fn sites_json(conn: &Connection) -> Result<Value, String> {
     let sites: Vec<Site> = super::try_list_sites(conn)?;
     serde_json::to_value(sites).map_err(|e| e.to_string())
+}
+
+/// platform_route_set: the AI always names a 平台环境 (unlinking is the owner's).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteArgs {
+    site: String,
+    env: String,
+    platform_site: String,
+    platform_project: String,
+    platform_env: String,
+    vault_route: Way,
+    argo_route: Way,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +168,7 @@ pub fn call(conn: &mut Connection, name: &str, input: Value) -> Result<Value, St
     match name {
         "sites_list" => sites_json(conn),
         "jenkins_url_get" => Ok(json!({ "url": super::jenkins_url(conn) })),
+        "platform_status" => crate::ops::platform::status_for_ai(conn, chrono::Utc::now()).map_err(|e| e.message_en),
         "sites_upsert" => {
             let a: SiteArgs = args(input)?;
             super::upsert_site(conn, &a.key, a.previous_key.as_deref())?;
@@ -196,6 +213,12 @@ pub fn call(conn: &mut Connection, name: &str, input: Value) -> Result<Value, St
         "jenkins_url_set" => {
             let a: UrlArgs = args(input)?;
             Ok(json!({ "url": super::set_jenkins_url(conn, a.url.as_deref())? }))
+        }
+        "platform_route_set" => {
+            let a: RouteArgs = args(input)?;
+            let link = Link { site: a.platform_site, project: a.platform_project, env: a.platform_env };
+            crate::ops::platform::set_route(conn, &a.site, &a.env, Some(&link), a.vault_route, a.argo_route).map_err(|e| e.message_en)?;
+            sites_json(conn)
         }
         "sites_merge" => {
             let a: MergeArgs = args(input)?;

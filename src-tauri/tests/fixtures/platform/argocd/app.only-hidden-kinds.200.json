@@ -1,0 +1,19 @@
+{
+  "app": {
+    "auto_sync": true,
+    "conditions": [],
+    "health": "Healthy",
+    "name": "alpha-shop-routes",
+    "namespace": "alpha-qat",
+    "operation": null,
+    "source": {
+      "path": "apps/shop-routes/qat",
+      "repo_url": "https://git.example.net/alpha/shop-deploy.git",
+      "target_revision": "main"
+    },
+    "sync": "OutOfSync",
+    "sync_revision": null
+  },
+  "ok": true,
+  "resources": []
+}

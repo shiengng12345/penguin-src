@@ -1,0 +1,5 @@
+{
+  "detail": "site, project and env query args are required",
+  "error": "scope_required",
+  "ok": false
+}

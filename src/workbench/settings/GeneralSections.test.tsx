@@ -11,7 +11,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     ipc.calls.push([cmd, args])
     if (cmd === 'db_list_app_values') return {}
     if (cmd === 'terms_status') return { required: false, termsVersion: '2026-12', record: { termsVersion: '2026-12', acceptedAt: Date.UTC(2026, 11, 1, 9, 30), name: 'Zhang San', appVersion: '1.16.0' } }
-    if (cmd === 'mcp_status') return { claude_code_configured: true, codex_configured: false }
+    if (cmd === 'mcp_status') return { claude_code_configured: true, codex_configured: false, installed_clients: [] }
     if (cmd.startsWith('db_list_')) return []
     if (cmd.startsWith('db_count_')) return 0
     if (cmd.startsWith('db_')) return null
@@ -27,14 +27,15 @@ vi.mock('../update/updateApi', () => ({ useAppUpdate: () => ({ ...update.snap, c
 import { deletePersistedValue, getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 import { DEFAULT_HEADERS_KEY, loadDefaultHeaders } from '@/lib/store-persistence-helpers'
 import { useAppStore } from '@/lib/store'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
 import { getLanguage, setLanguage } from '../lib/i18n'
-import { AppearanceSection, IntroAndTermsRows, RequestsSection, ShortcutsSection, pressedKeys } from './sections/GeneralSections'
+import { AiSection, AppearanceSection, IntroAndTermsRows, RequestsSection, ShortcutsSection, pressedKeys } from './sections/GeneralSections'
 import { PREVENT_SLEEP_SHORTCUT_KEY } from '../shell/preventSleep'
 
 beforeEach(() => {
   ipc.calls.length = 0
   setLanguage('en', { remember: false })
-  useAppStore.setState({ theme: 'penguin', userName: '', defaultHeaders: { 'grpc-web': [], grpc: [], sdk: [], rest: [] }, maxHistorySize: 500, historyTotal: 0 } as never)
+  useAppStore.setState({ theme: 'penguin', layout: 'tako', userName: '', defaultHeaders: { 'grpc-web': [], grpc: [], sdk: [], rest: [] }, maxHistorySize: 500, historyTotal: 0 } as never)
 })
 
 describe('Settings › 外观与更新', () => {
@@ -51,6 +52,27 @@ describe('Settings › 外观与更新', () => {
     expect(screen.getByTestId('theme-dark').getAttribute('aria-checked')).toBe('true')
     // Only the three: the themes that were taken away are not offered.
     expect(cards).toHaveLength(3)
+  })
+
+  it('the layout is picked from its picture (2 · Tako by default), saved, and applies at once', () => {
+    render(<AppearanceSection />)
+    const group = screen.getByRole('radiogroup', { name: 'Layout' })
+    const cards = within(group).getAllByRole('radio')
+    expect(cards.map((card) => [card.textContent, card.getAttribute('aria-checked')])).toEqual([['2 · Tako', 'true'], ['3 · Avren', 'false']])
+    // The theme group is its own: the layout cards are not in it.
+    expect(within(screen.getByRole('radiogroup', { name: 'Appearance' })).queryByTestId('layout-tako')).toBeNull()
+    fireEvent.click(screen.getByTestId('layout-avren'))
+    expect(useAppStore.getState().layout).toBe('avren')
+    expect(screen.getByTestId('layout-avren').getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByTestId('layout-tako').getAttribute('aria-checked')).toBe('false')
+    expect(getPersistedValue('penguin-layout')).toBe('avren')
+  })
+
+  it('every sheet head\'s icon tile is grey: colour only says a state (REVIEW-1 #4)', () => {
+    const page = render(<AppearanceSection />).container
+    const marks = page.querySelectorAll('header > span[aria-hidden="true"]')
+    expect(marks.length).toBeGreaterThan(2)
+    for (const mark of marks) expect(mark.className).not.toMatch(/accent-soft|violet-soft|info-soft|warn-soft|ok-soft/)
   })
 
   it('language is one switch; the name is saved only when it changed and is not empty', () => {
@@ -171,7 +193,10 @@ describe('Settings › 键盘快捷键', () => {
   })
 
   it('the search narrows the list to what matches, by what a shortcut does or by its keys', () => {
-    render(<ShortcutsSection />)
+    pinLook()
+    const page = render(<ShortcutsSection />).container
+    // It stays at the page's top while the list scrolls under it (owner 2026-12-06).
+    expectPinnedIn(screen.getByTestId('shortcut-search-bar'), page)
     const rows = (): string[] => screen.getAllByTestId('shortcut-row').map((row) => row.textContent ?? '')
     const all = rows().length
     expect(within(screen.getByTestId('shortcut-list')).getByText(String(all))).toBeTruthy()
@@ -285,5 +310,19 @@ describe('Settings › AI 接入: the MCP intro and the terms', () => {
     expect(screen.getByTestId('mcp-intro-done')).toBeEnabled()
     fireEvent.click(intro.querySelector('[data-pg-close]')!)
     expect(screen.queryByTestId('mcp-intro')).toBeNull()
+  })
+})
+
+describe('Settings › AI 接入: the scene', () => {
+  it('draws this computer as a plain icon in the colour of how MCP stands, never a penguin (RULES.md: mascot only twice)', async () => {
+    render(<AiSection />)
+    const scene = screen.getByTestId('ai-scene')
+    // The AI tools keep their own logos; no picture of the penguin.
+    expect([...scene.querySelectorAll('img')].map((img) => img.getAttribute('src')).filter((src) => /mascot/.test(src ?? ''))).toEqual([])
+    const computer = screen.getByTestId('ai-scene-computer')
+    expect(computer.querySelector('svg')).not.toBeNull()
+    // The server's health has no stand-in here: MCP reads as a problem, in the error colour.
+    await waitFor(() => expect(screen.getByTestId('ai-scene-computer').getAttribute('data-tone')).toBe('problem'))
+    expect(screen.getByTestId('ai-scene-computer').className).toContain('text-[var(--pg-err)]')
   })
 })

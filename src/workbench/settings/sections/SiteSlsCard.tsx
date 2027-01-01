@@ -49,7 +49,7 @@ export function SiteSlsCard(props: { site: Site; env: SiteEnv }): ReactElement |
   if (connected == null && list.length === 0) return null
   return (
     <Sheet label={s('sls_block.title')} testId="sls-block">
-      <SheetHead icon={<ScrollText />} tone="violet" title={s('sls_block.title')} sub={list.length > 0 ? s('sls_block.count', { count: list.length, projects }) : undefined}>
+      <SheetHead icon={<ScrollText />} tone="neutral" title={s('sls_block.title')} sub={list.length > 0 ? s('sls_block.count', { count: list.length, projects }) : undefined}>
         {list.length > 0 && <button type="button" className={ROW_BUTTON} onClick={() => openTarget({ module: 'sls', site: props.site.key, env: props.env.env })} data-testid="sls-block-open">{s('sls_block.open')}</button>}
         {connected != null && <button type="button" className={ROW_BUTTON} onClick={() => setPicking(true)} data-testid="sls-block-add">{s('sls_block.add')}</button>}
       </SheetHead>
@@ -193,9 +193,9 @@ function SiteSlsPicker(props: { place: string; env: string; have: readonly SiteS
   )
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-6 max-md:p-3" inert={props.leaving}>
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={s('sls_block.picker_title', { place: props.place })} data-pop-panel data-testid="site-sls-picker"
-        className={cn('pg-sheet-in relative flex h-[min(620px,86vh)] w-[min(900px,100%)] flex-col rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', props.leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex h-[min(620px,86vh)] w-[min(900px,100%)] flex-col rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)]', props.leaving && 'pg-leave')}>
         {/* Its own padding inside: under 768 px the kit makes every dialog the whole screen and takes a dialog's padding off. */}
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-4 pb-3 pt-3.5 max-md:px-3">
           <div className="flex items-center gap-2">

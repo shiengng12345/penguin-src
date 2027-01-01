@@ -1,0 +1,14 @@
+{"at":1796198313515,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198313617,"t":"list","tools":186,"bytes":81687}
+{"at":1796198316652,"t":"call","id":2,"name":"call_method","args":{"protocol":"grpc-web","methodName":"GetBalance","serviceName":"demo.player.PlayerService","environmentName":"QAT","site":"BX","body":"{}","trace":true}}
+{"at":1796198316659,"t":"result","id":2,"name":"call_method","isError":true,"bytes":707}
+{"at":1796198318156,"t":"call","id":3,"name":"list_environments","args":{}}
+{"at":1796198318158,"t":"result","id":3,"name":"list_environments","isError":false,"bytes":3050}
+{"at":1796198318250,"t":"call","id":4,"name":"sites_list","args":{}}
+{"at":1796198318252,"t":"result","id":4,"name":"sites_list","isError":false,"bytes":1114}
+{"at":1796198320487,"t":"call","id":5,"name":"call_method","args":{"protocol":"grpc","methodName":"GetBalance","serviceName":"demo.player.PlayerService","environmentId":"grpc:env-bx-qat","body":"{}","trace":true}}
+{"at":1796198320495,"t":"result","id":5,"name":"call_method","isError":false,"bytes":3440}
+{"at":1796198323150,"t":"call","id":6,"name":"sls_find","args":{"site":"BX","env":"QAT","id":"penguin-01a235c3-496c-7d6c-89a7-4b6a34a78ea3","from":1796198260,"to":1796198441}}
+{"at":1796198323152,"t":"result","id":6,"name":"sls_find","isError":false,"bytes":3032}
+{"at":1796198325243,"t":"call","id":7,"name":"penguin_open","args":{"module":"sls","log":"{\"store\":\"demo-bx-qat/app-log\",\"packId\":\"pk-1\",\"packMeta\":\"0|pm-1|1|0\"}","mark":"[\"requestId\",\"message\",\"level\"]"}}
+{"at":1796198325245,"t":"result","id":7,"name":"penguin_open","isError":false,"bytes":256}

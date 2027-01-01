@@ -1,8 +1,8 @@
-//! 使用须知 (docs/upgrade/terms-and-mcp-intro-plan-2026-11-30.md): after the Lark sign-in and before SASE, the person
+//! 使用须知 (docs/upgrade/terms-and-mcp-intro-plan-2026-11-30.md): after the Lark sign-in the person
 //! ticks the 8 items once per Lark account on this Mac. The record stays on this Mac only, in
 //! `~/.penguin/terms-state.json` (0600, atomic): `{version: 1, users: {<open_id>: {termsVersion, acceptedAt, name,
 //! appVersion}}}`. Accepted = the signed-in person has a record of `TERMS_VERSION`; raising it asks everyone again.
-//! Until then the SASE gate's `is_open`/`ensure_open` stay closed (every bridge call answers TERMS_REQUIRED) and
+//! Until then the app gate's `is_open`/`ensure_open` stay closed (every bridge call answers TERMS_REQUIRED) and
 //! login-state.json says `termsAccepted: false` for the MCP. Only the window accepts: no tool, and the command refuses
 //! inside an AI call. Builds without the sign-in (fixture builds, unit tests) keep it off, as the sign-in does.
 pub(crate) mod commands;
@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 
 /// Raised only when the text changes in substance (then everyone ticks again).
-pub(crate) const TERMS_VERSION: &str = "2026-12";
+pub(crate) const TERMS_VERSION: &str = "2026-12-23";
 const FILE: &str = "terms-state.json";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

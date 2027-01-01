@@ -534,7 +534,7 @@ fn verdict_counts_and_names_every_unhealthy_and_out_of_sync_resource() {
         r("Ingress", "cms-web", "Healthy", "OutOfSync", ""),
         r("Service", "auth-apiserver", "Healthy", "Synced", ""),
     ];
-    let v = verdict(&app, &resources);
+    let v = verdict(&app, &resources, true);
     assert_eq!(v.level, "problem");
     assert!(v.zh.starts_with("3 个部署异常，3 个资源未同步"), "{}", v.zh);
     assert!(v.en.starts_with("3 deployments unhealthy, 3 resources out of sync"), "{}", v.en);
@@ -547,7 +547,7 @@ fn verdict_counts_and_names_every_unhealthy_and_out_of_sync_resource() {
 /// CP UAT 2026-11-29: 173 apps with no sync status in the list, 138 shown 「已同步，健康」. Only an explicit Synced is 已同步.
 #[test]
 fn verdict_says_synced_only_when_argo_cd_says_synced() {
-    let of = |health: &str, sync: &str| verdict(&json!({ "status": { "health": { "status": health }, "sync": { "status": sync } } }), &[]);
+    let of = |health: &str, sync: &str| verdict(&json!({ "status": { "health": { "status": health }, "sync": { "status": sync } } }), &[], true);
     let v = of("Healthy", "");
     assert_eq!((v.level, v.zh.as_str(), v.en.as_str()), ("busy", "健康；未取得同步状态", "Healthy; sync status not fetched"));
     let v = of("Healthy", "Unknown");
@@ -576,15 +576,38 @@ fn missing_resources_come_before_pods_and_logs() {
 #[test]
 fn verdict_reports_a_failed_sync_first() {
     let app = json!({ "status": { "health": { "status": "Healthy" }, "sync": { "status": "Synced" }, "operationState": { "phase": "Failed", "message": "one or more objects failed to apply" } } });
-    let v = verdict(&app, &[]);
+    let v = verdict(&app, &[], true);
     assert_eq!(v.level, "problem");
     assert!(v.zh.starts_with("上次同步失败"));
     assert_eq!(v.en, "The last sync failed: one or more objects failed to apply");
     // No message (the list does not ask for it): the sentence ends there, without a dangling colon.
-    let bare = verdict(&json!({ "status": { "operationState": { "phase": "Failed" } } }), &[]);
+    let bare = verdict(&json!({ "status": { "operationState": { "phase": "Failed" } } }), &[], true);
     assert_eq!((bare.level, bare.zh.as_str(), bare.en.as_str()), ("problem", "上次同步失败", "The last sync failed"));
     let fine = json!({ "status": { "health": { "status": "Healthy" }, "sync": { "status": "Synced" } } });
-    assert_eq!(verdict(&fine, &[]).level, "ok");
+    assert_eq!(verdict(&fine, &[], true).level, "ok");
+}
+
+/// Resources that may be only part of the app's (the platform's): a count they cannot give is left out, never "1".
+#[test]
+fn a_verdict_from_part_of_the_resources_gives_no_count_it_cannot_know() {
+    let of = |health: &str, sync: &str, resources: &[Resource], whole: bool| verdict(&json!({ "status": { "health": { "status": health }, "sync": { "status": sync } } }), resources, whole);
+    let r = |health: &str, sync: &str| Resource { group: String::new(), kind: "Deployment".into(), namespace: "ns".into(), name: "api".into(), health: health.into(), message: String::new(), sync: sync.into(), hook: false };
+    let v = of("Missing", "Synced", &[], false);
+    assert_eq!((v.level, v.zh.as_str(), v.en.as_str()), ("problem", "有资源还没创建（Missing）", "Some resources do not exist yet (Missing)"));
+    assert_eq!(of("Missing", "Synced", &[], true).zh, "有 1 个资源还没创建（Missing）");
+    let v = of("Healthy", "OutOfSync", &[], false);
+    assert_eq!((v.level, v.zh.as_str(), v.en.as_str()), ("busy", "和 Git 不一致：有资源待同步", "Out of sync with Git: some resources differ"));
+    assert_eq!(of("Healthy", "OutOfSync", &[], true).zh, "和 Git 不一致：1 个资源待同步");
+    // What the part does name is counted as of what is listed, never as the app's whole count.
+    let v = of("Healthy", "Synced", &[r("Missing", "Synced")], false);
+    assert_eq!((v.zh.as_str(), v.en.as_str()), ("平台列出的资源中有 1 个还没创建（Missing）", "1 of the resources the platform lists do not exist yet (Missing)"));
+    let v = of("Healthy", "OutOfSync", &[r("Healthy", "OutOfSync"), r("Healthy", "OutOfSync")], false);
+    assert_eq!((v.zh.as_str(), v.en.as_str()), ("和 Git 不一致：平台列出的资源中有 2 个待同步", "Out of sync with Git: 2 of the resources the platform lists differ"));
+    // Unhealthy ones: counted of what is listed, and the fine ones not counted at all.
+    let v = of("Degraded", "OutOfSync", &[r("Degraded", "OutOfSync"), r("Healthy", "Synced")], false);
+    assert_eq!(v.zh, "平台列出的资源中：1 个部署异常，1 个资源未同步。异常：Deployment api（Degraded）。未同步：Deployment api。");
+    assert_eq!(v.en, "Of the resources the platform lists: 1 deployment unhealthy, 1 resource out of sync. Unhealthy: Deployment api (Degraded). Out of sync: Deployment api.");
+    assert!(of("Degraded", "OutOfSync", &[r("Degraded", "OutOfSync"), r("Healthy", "Synced")], true).zh.ends_with("1 个资源正常。"));
 }
 
 #[test]
@@ -807,7 +830,7 @@ fn verdict_names_progressing_and_unknown_resources_too() {
     let app = json!({ "status": { "health": { "status": "Degraded" }, "sync": { "status": "Synced" } } });
     let r = |kind: &str, name: &str, health: &str| Resource { group: String::new(), kind: kind.into(), namespace: "fpms-nt-new".into(), name: name.into(), health: health.into(), message: String::new(), sync: "Synced".into(), hook: false };
     let resources = vec![r("Deployment", "a", "Degraded"), r("Deployment", "b", "Missing"), r("Rollout", "c", "Progressing"), r("Deployment", "d", "Unknown"), r("Service", "e", "Healthy"), r("Service", "f", "Healthy")];
-    let v = verdict(&app, &resources);
+    let v = verdict(&app, &resources, true);
     assert!(v.zh.starts_with("2 个部署异常"), "{}", v.zh);
     assert!(v.zh.contains("2 个资源发布中或状态未知：Rollout c（Progressing）、Deployment d（Unknown）"), "{}", v.zh);
     assert!(v.zh.ends_with("2 个资源正常。"), "{}", v.zh);

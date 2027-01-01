@@ -1,13 +1,12 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { AlertCircle, Check, ChevronDown, ChevronUp, Coffee, Globe, Keyboard, LogOut, Palette, RefreshCw, Settings } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { AlertCircle, Box, Check, ChevronDown, ChevronUp, Code, Coffee, Globe, Keyboard, LogOut, Palette, RefreshCw, Rows3, Settings, UserRound } from 'lucide-react'
 
-import { ThemedMascotImg } from '@/components/common/ThemedMascotImg'
 import { useErrorLogUnread } from '@/hooks/useErrorLogUnread'
 import { useRuntime } from '@/hooks/useRuntime'
 import { togglePreventSleep } from '@/lib/runtime-store'
 import { useAppStore } from '@/lib/store'
 import { THEMES, type AppTheme } from '@/lib/theme'
-import { AppSidebar, ErrorBoundary, LANGUAGES, LanguageFlag, LeaveSiteGuard, ModulePages, Notifications, UnsavedChangesDialog, navigationAllowed, type SidebarPinned, type SidebarSection } from '../components/page'
+import { ErrorBoundary, LANGUAGES, LanguageFlag, LeaveSiteGuard, Notifications, UnsavedChangesDialog, navigationAllowed, type SidebarPinned, type SidebarSection } from '../components/page'
 import { installButtonFocus } from '../components/page/buttonFocus'
 import { installTooltips } from '../components/page/tooltip'
 import { cn } from '../features/workbench/cn'
@@ -15,19 +14,24 @@ import { buildVersion } from '../lib/crash'
 import { languageTag, setLanguage, t, tn, useLanguage } from '../lib/i18n'
 import { workbenchThemeAttributes } from '../lib/theme'
 import { LegacyLayer } from './LegacyModule'
+import { PlatformStrip } from '../vault/PlatformStrip'
 import { Avatar } from '../login/LoginGate'
 import { SignOutConfirm } from '../login/LarkLoginSection'
 import { signedIn, useLarkLogin } from '../login/loginApi'
 import { ago, l } from '../login/login.strings'
 import { MODULE_HASH, RAIL_ORDER, moduleOfHash, type MainModule } from './modules'
 import { isMac, keysLabel, preventSleepShortcut, usePreventSleepShortcut } from './preventSleep'
+import { AvrenSidebar } from './AvrenSidebar'
+import { ShellSlotsProvider, type ShellSlotTargets } from './slots'
+import { StatusBar } from './StatusBar'
+import { TakoRail } from './TakoRail'
 
 const ErrorLogDialog = lazy(() => import('@/components/error-log/ErrorLogDialog').then((m) => ({ default: m.ErrorLogDialog })))
 
-// The whole window is the workbench frame: one rail on every page (AppSidebar), then the module. Penguin's modules
-// that are not workbench pages yet render inside a legacy wrapper, their inside unchanged. The rail is Penguin's old
-// one: mascot tiles of the theme, the person's menu on top (update, theme, language, shortcuts, the error log, prevent
-// sleep, reload, online) and Settings at its foot.
+// The whole window is the workbench frame (ui-premium/RULES.md): the left side of the layout chosen in 设置 → 外观 → 布局
+// (2 · Tako: the rail and the sites column; 3 · Avren: one wide sidebar), then the module column, the same in both:
+// the platform strip, the module, the status bar. Columns meet at 1 px lines. The frame owns slots (the sites column,
+// Ops' tools, the status bar's two ends) that the module shown fills.
 
 export interface PenguinWorkbenchProps {
   /** The module shown. */
@@ -44,23 +48,20 @@ export interface PenguinWorkbenchProps {
   overlays?: ReactNode
 }
 
-/** A rail tile: the theme's mascot (public/nav, public/nav/<theme>/), ringed in the theme's primary when it is the page. */
-function MascotTile(props: { base: string; current: boolean }): ReactElement {
-  return <ThemedMascotImg base={props.base} alt="" draggable={false} data-testid="rail-mascot"
-    className={cn('h-8 w-8 rounded-tip transition-all', props.current ? 'shadow-sm ring-2 ring-primary' : 'opacity-75 saturate-[0.6] hover:opacity-100 hover:saturate-100')} />
-}
-
-/** Each module's tile. Themes without their own broker.png fall back to the penguin one (ThemedMascotImg). */
-function railIcon(module: MainModule, current: boolean): ReactElement {
-  return <MascotTile base={`/nav/${module}.png`} current={current} />
-}
+/** Each module's line icon (no mascot tiles: the penguin is only the app icon and one empty state). */
+const RAIL_ICONS = {
+  client: Code,
+  broker: Rows3,
+  rest: Globe,
+  vault: Box,
+  settings: Settings,
+} as const satisfies Record<MainModule, typeof Code>
 
 const RAIL_WORDS = {
   client: 'shell.client',
   broker: 'shell.broker',
   rest: 'shell.rest',
   vault: 'shell.vault',
-  bots: 'shell.bots',
   settings: 'shell.settings',
 } as const satisfies Record<MainModule, string>
 
@@ -119,7 +120,7 @@ interface MenuActions {
   onSignOut(): void
 }
 
-/** What the avatar at the rail's foot opens: who and where (version, online), language, theme, and Penguin's tools. */
+/** What the person at the rail's (the sidebar's) foot opens: who and where (version, online), language, theme, and Penguin's tools. */
 function AccountMenuItems(props: MenuActions): ReactElement {
   const language = useLanguage()
   const userName = useAppStore((state) => state.userName)
@@ -138,7 +139,7 @@ function AccountMenuItems(props: MenuActions): ReactElement {
   return (
     <>
       <div data-testid="account-menu-header" className="-mx-1 -mt-1 mb-1 flex items-center gap-3 border-b border-solid border-border bg-muted/50 px-3 py-3">
-        {me ? <Avatar src={me.avatar} name={me.name} className="h-11 w-11 text-lg" /> : <ThemedMascotImg base="/penguin.png" alt="" draggable={false} className="h-11 w-11 shrink-0 rounded-round object-contain" />}
+        {me ? <Avatar src={me.avatar} name={me.name} className="h-11 w-11 text-lg" /> : <span aria-hidden="true" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-round bg-[var(--pg-sel)] text-muted-foreground"><UserRound className="h-5 w-5" /></span>}
         <div className="flex min-w-0 flex-col items-start gap-1.5">
           <span data-testid="account-menu-name" className="max-w-full truncate text-base font-semibold leading-5">{me ? <>{me.name}{me.enName && me.enName.trim().toLowerCase() !== (me.name ?? '').trim().toLowerCase() && <small className="ml-1 text-xs font-medium text-muted-foreground">{me.enName}</small>}</> : userName.trim() || t('shell.productName')}</span>
           {role && <span data-testid="account-menu-role" className="-mt-1 max-w-full truncate text-xs text-muted-foreground">{role}</span>}
@@ -270,22 +271,34 @@ export function PenguinWorkbench(props: PenguinWorkbenchProps): ReactElement {
   const current = props.active
   useModuleRoute(current, props.onSelect)
 
-  const section = (key: MainModule): SidebarSection => ({ key, label: t(RAIL_WORDS[key]), href: MODULE_HASH[key], current: key === current, icon: railIcon(key, key === current), items: [] })
+  const userName = useAppStore((state) => state.userName).trim()
+  const layout = useAppStore((state) => state.layout)
+  // The slots' elements, set as the left side and the status bar mount (a layout switch moves `sites` and `tools`).
+  const [sitesSlot, setSitesSlot] = useState<HTMLElement | null>(null)
+  const [toolsSlot, setToolsSlot] = useState<HTMLElement | null>(null)
+  const [statusStart, setStatusStart] = useState<HTMLElement | null>(null)
+  const [statusEnd, setStatusEnd] = useState<HTMLElement | null>(null)
+  const slots = useMemo<ShellSlotTargets>(() => ({ sites: sitesSlot, tools: toolsSlot, statusStart, statusEnd, layout }), [sitesSlot, toolsSlot, statusStart, statusEnd, layout])
+
+  const section = (key: MainModule): SidebarSection => {
+    const Icon = RAIL_ICONS[key]
+    return { key, label: t(RAIL_WORDS[key]), href: MODULE_HASH[key], current: key === current, icon: <Icon /> }
+  }
   const sections = RAIL_ORDER.map(section)
   const attention = unread > 0
+  // Signed in: the Lark photo; else the name's first letter, or a plain person icon (the penguin is not an avatar).
+  const initial = [...userName][0]
   const pinned: SidebarPinned = {
     label: t('shell.account'),
     entryLabel: t('shell.userMenu'),
     entryTitle: attention ? t('shell.userMenuAttention') : t('shell.userMenu'),
     menuLabel: t('shell.account'),
-    href: '#penguin',
-    current: false,
-    name: t('shell.productName'),
-    items: [],
+    name: me?.name ?? (userName || t('shell.productName')),
     avatar: (
-      <span className="relative inline-flex h-7 w-7 shrink-0" data-testid="profile-avatar">
-        {me ? <Avatar src={me.avatar} name={me.name} className="h-7 w-7 text-xs" /> : <ThemedMascotImg base="/penguin.png" alt="" draggable={false} className="h-7 w-7 rounded-round object-contain" />}
-        {lark?.phase === 'grace' && <span data-testid="profile-lark-grace" aria-hidden="true" className="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-round border-2 border-background bg-warning" />}
+      <span className="relative inline-flex h-[var(--pg-avatar,28px)] w-[var(--pg-avatar,28px)] shrink-0" data-testid="profile-avatar">
+        {me ? <Avatar src={me.avatar} name={me.name} className="h-full w-full text-xs" />
+          : <span aria-hidden="true" className="inline-flex h-full w-full items-center justify-center rounded-round bg-[var(--pg-sel)] text-[11.5px] font-semibold text-foreground">{initial ?? <UserRound className="h-[60%] w-[60%] text-muted-foreground" />}</span>}
+        {lark?.phase === 'grace' && <span data-testid="profile-lark-grace" aria-hidden="true" className="absolute -bottom-0.5 -left-0.5 h-2.5 w-2.5 rounded-round border-2 border-[var(--pg-side)] bg-warning" />}
         {attention && <span data-testid="profile-attention" aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-round bg-destructive" />}
         {preventSleep && <span data-testid="profile-prevent-sleep" aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 inline-flex h-3 w-3 items-center justify-center rounded-round bg-success text-white"><Coffee className="h-2 w-2" /></span>}
       </span>
@@ -298,18 +311,29 @@ export function PenguinWorkbench(props: PenguinWorkbenchProps): ReactElement {
   }
 
   return (
-    <div className="pg-workbench flex h-screen w-full gap-1.5 overflow-hidden bg-background p-1.5 max-md:h-dvh max-md:flex-col" {...theme} lang={languageTag()} data-shell="product" data-module={current} data-testid="workbench">
+    // A flex row, not a grid: an empty sites column is not drawn, and the module column takes the rest.
+    <div className="pg-workbench flex h-screen w-full overflow-hidden bg-background" {...theme} lang={languageTag()} data-shell="product" data-layout={layout} data-module={current} data-testid="workbench">
       <Notifications />
       <UnsavedChangesDialog />
       <LeaveSiteGuard />
-      <AppSidebar sections={sections} pinned={pinned} footer={section('settings')} />
-      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border border-solid border-border max-md:flex-col">
-        <ModulePages sections={sections} pinned={pinned} />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="module-content">
+      <ShellSlotsProvider value={slots}>
+        {/* The left side is ONE element in either layout, so the module column keeps its place and is never remounted. */}
+        {layout === 'avren'
+          ? <AvrenSidebar sections={sections} pinned={pinned} footer={section('settings')} toolsRef={setToolsSlot} sitesRef={setSitesSlot} />
+          : (
+            <div className="contents">
+              <TakoRail sections={sections} pinned={pinned} footer={section('settings')} />
+              <aside ref={setSitesSlot} data-testid="shell-sites" className="flex w-[var(--pg-col2-w)] shrink-0 flex-col overflow-hidden border-r border-solid border-border bg-[var(--pg-side)] empty:hidden" />
+            </div>
+          )}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--pg-main)]" data-testid="module-content">
+          {/* The platform token's warning: a row of its own over every module, never on top of one. */}
+          <PlatformStrip />
           {props.kept}
           <ErrorBoundary key={current}>{props.children}</ErrorBoundary>
+          <StatusBar onOpenShortcuts={props.onOpenShortcuts} startRef={setStatusStart} endRef={setStatusEnd} />
         </div>
-      </div>
+      </ShellSlotsProvider>
       <LegacyLayer>
         {props.overlays}
         {signingOut && <SignOutConfirm onClose={() => setSigningOut(false)} />}

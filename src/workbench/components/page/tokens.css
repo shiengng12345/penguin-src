@@ -1,4 +1,5 @@
-/* The workbench's one token set: radius, type and the tokens drawn from Penguin's palettes. Geist is bundled in public/fonts. */
+/* The workbench's one token set: radius, type, the new look's surfaces (ui-premium/RULES.md, 12-30) and the tokens drawn
+   from Penguin's palettes. Geist stays bundled in public/fonts (no longer used: the system font is the new look's). */
 @font-face { font-family: 'Geist'; src: url('/fonts/Geist-Variable.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Geist Mono'; src: url('/fonts/GeistMono-Variable.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
 
@@ -7,18 +8,21 @@
   --radius-tiny: 4px;      /* checkboxes */
   --radius-tip: 6px;       /* badges, tiles, tooltips, code */
   --radius-control: 8px;   /* buttons, inputs, menu rows, sidebar rows, table frames */
-  --radius-card: 8px;      /* cards, dialogs, menus, toasts */
+  --radius-card: 8px;      /* cards, menus, toasts, lists */
   --radius-round: 999px;   /* avatars, dots, switches, counts */
+  --radius-popup: 12px;    /* centred popups (dialog, alertdialog) */
+  --radius-rail: 10px;     /* the icon rail's items */
+  --radius-icon: 11px;     /* the app icon */
 }
 
 /* Keys Penguin's own pages share (font, text scale): their workbench values hold only inside the workbench, so
    text-sm in a legacy module keeps Tailwind's size (legacy.css puts the defaults back under .penguin-legacy). */
 .pg-workbench {
-  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  /* The type scale: compact, base 13. */
-  --text-sm: 0.8125rem;
-  --text-sm--line-height: 1.125rem;
+  --font-sans: -apple-system, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --font-mono: 'SF Mono', Menlo, ui-monospace, monospace;
+  /* The type scale: body 13.5 (RULES.md), never larger. */
+  --text-sm: 0.84375rem;
+  --text-sm--line-height: 1.25rem;
   --text-base: 0.875rem;
   --text-base--line-height: 1.25rem;
   --text-lg: 1rem;
@@ -32,23 +36,46 @@
    module. Nothing below sets a palette colour; the workbench's own tokens are drawn from the palette. */
 :root, .pg-workbench {
   --pg-accent: var(--color-primary); --pg-on-accent: var(--color-primary-foreground); --pg-tip: oklch(0.205 0 0);
-  --pg-shadow-card: none; --pg-shadow-pop: 0 1px 4px rgb(133 146 173 / 20%), 0 0 0 1px rgb(0 0 0 / 6%);
+  /* Data pages have no shadow (RULES.md): only popups and menus do. */
+  --pg-shadow-card: none; --pg-shadow-pop: var(--pg-shadow-popup);
   /* Surfaces with no workbench token set around them. */
-  --pg-page: var(--color-background); --pg-card: var(--color-card); --pg-soft: var(--color-muted); --pg-ink: var(--color-foreground); --pg-muted: var(--color-muted-foreground); --pg-line: var(--color-border); --pg-danger: var(--color-destructive); --pg-ok: var(--color-success); --pg-warn: var(--color-warning);
+  --pg-page: var(--color-background); --pg-card: var(--color-card); --pg-soft: var(--color-muted); --pg-ink: var(--color-foreground); --pg-muted: var(--color-muted-foreground); --pg-line: var(--color-border);
+  /* The status colours: good, not set, error, waiting for you. */
+  --pg-ok: var(--color-success); --pg-err: var(--color-destructive); --pg-wait: var(--color-warning); --pg-danger: var(--pg-err); --pg-warn: var(--pg-wait);
+  /* The new look's surfaces, light: side (rail, sites column) one step darker than main, the selected block one more.
+     --pg-hover is a hover on the main surface; --pg-hover-side one on the side, always between side and selected, so a
+     hovered row moves the same way as the selected one in every theme. */
+  --pg-side: #F7F7F8; --pg-main: #FFFFFF; --pg-sel: #E9E9EB; --pg-hover: #F0F0F2; --pg-hover-side: #F0F0F2; --pg-line-side: #ECECEE; --pg-ink-3: #9A9AA2; --pg-off: #C4C4CA;
+  /* An environment's dot: QAT, UAT, STRESS by name; any other name takes one of p0..p4 by a stable hash of it (colour
+     only, never behaviour). */
+  --pg-env-qat: #6D5BD0; --pg-env-uat: #B87405; --pg-env-stress: #1D9488;
+  --pg-env-p0: #2F6FDB; --pg-env-p1: #B83C8F; --pg-env-p2: #6B7A1E; --pg-env-p3: #8A5A44; --pg-env-p4: #4B6584;
+  --pg-shadow-popup: 0 20px 56px rgb(0 0 0 / 16%), 0 2px 8px rgb(0 0 0 / 6%);
+  --pg-scrim: rgb(15 15 18 / 28%);
 }
 [data-theme="dark"] {
   --pg-tip: oklch(0.269 0 0);
-  --pg-shadow-pop: 0 1px 4px rgb(0 0 0 / 50%), 0 0 0 1px rgb(255 255 255 / 10%);
+  --pg-side: #262626; --pg-main: #0E0E0F; --pg-sel: #393939; --pg-hover: #1C1C1D; --pg-hover-side: #2F2F2F; --pg-line-side: #303030; --pg-ink-3: #6E6E73; --pg-off: #4A4A4F;
+  --pg-env-qat: #9A8CF0; --pg-env-uat: #E5A93C; --pg-env-stress: #2DC2B2;
+  --pg-env-p0: #6FA0F5; --pg-env-p1: #E57CC4; --pg-env-p2: #B5C24A; --pg-env-p3: #D19A7E; --pg-env-p4: #93A9C6;
+  --pg-shadow-popup: 0 24px 64px rgb(0 0 0 / 65%), 0 0 0 1px rgb(255 255 255 / 6%);
+  --pg-scrim: rgb(0 0 0 / 62%);
 }
-/* The rail: Penguin's old rail, a selected module tinted with the theme's primary. */
+/* The warm theme: the same structure in its warm values (env dots and status colours as light). */
+[data-theme="penguin"] {
+  --pg-side: #f0e5d6; --pg-main: #fffdfa; --pg-sel: #e8dac6; --pg-hover: #f8f1e7; --pg-hover-side: #ecdfcc; --pg-line-side: #eadfce; --pg-ink-3: oklch(0.62 0.014 75); --pg-off: #d4c7b4;
+  --pg-shadow-popup: 0 20px 56px rgb(70 45 15 / 18%), 0 2px 8px rgb(70 45 15 / 8%);
+  --pg-scrim: rgb(40 28 12 / 28%);
+}
+/* The rail and sidebars: the side surface, a selected item a grey block. */
 .pg-workbench.pg-workbench {
-  --sidebar-bg: var(--color-background);
+  --sidebar-bg: var(--pg-side);
   --sidebar-line: var(--color-border);
   --sidebar-strong: var(--color-foreground);
   --sidebar-text: var(--color-foreground);
   --sidebar-muted: var(--color-muted-foreground);
-  --sidebar-hover: var(--color-accent);
-  --sidebar-pinned: color-mix(in oklab, var(--color-primary) 15%, var(--color-background));
+  --sidebar-hover: var(--pg-hover-side);
+  --sidebar-pinned: var(--pg-sel);
   font-family: var(--font-sans);
 }
 
@@ -58,10 +85,24 @@
   .pg-workbench :is(button:not([role="tab"]), input:not([type="checkbox"], [type="radio"]), select, textarea, [role="option"], [role="menuitem"], [role="menuitemradio"]):not(.penguin-legacy *) { border-radius: var(--radius-control); }
   .pg-workbench input[type="checkbox"]:not(.penguin-legacy *) { border-radius: var(--radius-tiny); }
   .pg-workbench :is(input[type="radio"], [data-pg-round], [data-avatar]):not(.penguin-legacy *) { border-radius: var(--radius-round); }
-  :is(.pg-card, .pg-workbench :is([role="dialog"], [role="listbox"], [role="menu"])):not(.penguin-legacy *) { border-radius: var(--radius-card); }
+  :is(.pg-card, .pg-workbench :is([role="listbox"], [role="menu"])):not(.penguin-legacy *) { border-radius: var(--radius-card); }
+  .pg-workbench :is([role="dialog"], [role="alertdialog"]):not(.penguin-legacy *) { border-radius: var(--radius-popup); }
   .pg-workbench :is(pre, code):not(.penguin-legacy *) { border-radius: var(--radius-tip); }
-  .pg-workbench :focus-visible:not(.penguin-legacy *) { outline-color: var(--color-ring); }
+  /* Solid, so WebKit draws the ring in ink-2 and not in the system blue that `outline: auto` takes (RULES.md: no blue). */
+  .pg-workbench :focus-visible:not(.penguin-legacy *) { outline: 2px solid var(--color-ring); outline-offset: 1px; }
 }
 
 /* A link is the accent's, wherever the kit's underlined link is used. */
 .pg-workbench.pg-workbench a.underline:not(.penguin-legacy *) { color: var(--color-primary); }
+
+/* The frame's sizes (RULES.md, CSS px at 1512 × 949), one set per layout with its own breakpoints. --pg-col2-w is the
+   second column: Tako's sites column; in Avren only the Settings nav uses it. */
+.pg-workbench[data-layout] { --pg-foot-h: 28px; --pg-row-h: 32px; --pg-site-row-h: 30px; }
+.pg-workbench[data-layout="tako"] { --pg-col1-w: 76px; --pg-col2-w: 208px; --pg-list-w: 300px; --pg-head-h: 56px; }
+.pg-workbench[data-layout="avren"] { --pg-col1-w: 248px; --pg-col2-w: 208px; --pg-list-w: 312px; --pg-head-h: 50px; }
+@media (max-width: 1400px) { .pg-workbench[data-layout="tako"] { --pg-col1-w: 72px; --pg-col2-w: 196px; --pg-list-w: 268px; } }
+@media (max-width: 1280px) { .pg-workbench[data-layout="avren"] { --pg-col1-w: 232px; --pg-col2-w: 196px; --pg-list-w: 278px; } }
+@media (max-width: 1100px) {
+  .pg-workbench[data-layout="tako"] { --pg-col1-w: 64px; --pg-col2-w: 172px; --pg-list-w: 228px; }
+  .pg-workbench[data-layout="avren"] { --pg-col1-w: 196px; --pg-col2-w: 172px; --pg-list-w: 218px; }
+}

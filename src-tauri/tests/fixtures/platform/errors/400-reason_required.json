@@ -1,0 +1,5 @@
+{
+  "detail": "reason must be 5-500 characters",
+  "error": "reason_required",
+  "ok": false
+}

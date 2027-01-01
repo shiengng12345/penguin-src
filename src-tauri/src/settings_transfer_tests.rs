@@ -17,7 +17,6 @@ fn isolated(name: &str, body: impl FnOnce(&Path)) {
         assert!(crate::db::product_db_path().unwrap().starts_with(&root), "the product DB must be the fixture's");
         crate::rest::keychain::set_adapter_for_tests(Box::new(crate::rest::keychain::MockKeychain::new()));
         ai_store::use_test_db(Some(root.join("bridge.sqlite3")));
-        crate::sase_gate::force_for_tests(Some(true));
         registry::ensure_registered();
         body(&root);
         return;
@@ -72,6 +71,7 @@ fn caps() -> (crate::ai_bridge::Capability, crate::ai_bridge::Capability) {
 fn seed() {
     let mut conn = db();
     kv(&conn, "penguin-theme", "light");
+    kv(&conn, "penguin-layout", "avren");
     kv(&conn, "penguin-theme-default-onboarded", "penguin-1.15.0");
     kv(&conn, "penguin-username", "Owner");
     kv(&conn, "penguin.workbench.language", "en");
@@ -101,6 +101,8 @@ fn seed() {
     crate::sites::set_grafana_ca_pem(&conn, Some(GRAFANA_CA)).unwrap();
     crate::sites::set_grafana_argo_link(&conn, Some(&grafana_link())).unwrap();
     creds::set(System::Grafana, None, None, None, "glsa-grafana-secret".into(), creds::SecretKind::Token, Some("https://grafana.example")).unwrap();
+    crate::sites::set_platform_url(&conn, Some("https://platform.example.net")).unwrap();
+    creds::set(System::Platform, None, None, None, "pa_test_0000".into(), creds::SecretKind::Token, Some("https://platform.example.net")).unwrap();
 
     let draft: ConnectionDto = serde_json::from_value(json!({
         "id": "c1", "kind": "pulsar", "environmentKind": "test", "name": "Pulsar QAT", "color": "blue",
@@ -140,16 +142,7 @@ fn seed() {
     let ai = ai_store::open().unwrap();
     permissions::set(&ai, &global, None, None, Some(Perm::Allow)).unwrap();
     permissions::set(&ai, &sited, Some("CP"), Some("QAT"), Some(Perm::Allow)).unwrap();
-    crate::sase_gate::sase_gate_config_set(crate::sase_gate::Config { ranges: vec!["10.0.0.0/8".into()], extra_targets: vec!["extra.example:80".into()] }).unwrap();
-
-    let hook = crate::bots::Config::Webhook { url: "https://open.larksuite.com/open-apis/bot/v2/hook/hook-token-fixture".into(), secret: Some("bot-sign-secret".into()), keyword: None };
-    crate::bots::store::insert(&conn, "bot_w", "发布通知", &hook, 1, 1).unwrap();
-    let app = crate::bots::Config::App { platform: crate::bots::Platform::Feishu, app_id: "cli_fixture".into(), app_secret: "bot-app-secret".into(), listen: false };
-    crate::bots::store::insert(&conn, "bot_a", "值班小助手", &app, 1, 2).unwrap();
-    let template = crate::bots::Template { id: "tpl_1".into(), name: "通知".into(), kind: "text".into(), body: json!({ "text": "hi" }), created_at: 1, updated_at: 1 };
-    crate::bots::store::put_template(&conn, &template).unwrap();
-    let sent = crate::bots::HistoryEntry { id: 0, bot_id: "bot_a".into(), at: 1, direction: "out".into(), destination: "chat:oc_1".into(), summary: "history-line".into(), status: "sent".into(), error: None, message_id: None, ..Default::default() };
-    crate::bots::store::record(&conn, &sent, 10).unwrap();
+    crate::sase_gate::sase_gate_config_set(crate::sase_gate::Config { extra_targets: vec!["extra.example:80".into()], ..Default::default() }).unwrap();
 }
 
 /// The state as an export sees it, minus what a save stamps afresh (row times and revisions).
@@ -174,13 +167,12 @@ fn empty_file(root: &Path) -> PathBuf {
     section(&mut sections, "updates").insert("autoCheck".into(), Value::Null);
     section(&mut sections, "ops").insert("favourites".into(), Value::Null);
     section(&mut sections, "client").insert("maxHistorySize".into(), Value::Null);
-    section(&mut sections, "sites").extend([("sites".into(), json!([])), ("jenkinsUrl".into(), Value::Null), ("pulsarBindings".into(), json!([])), ("credentials".into(), json!([])), ("grafanaUrl".into(), Value::Null), ("grafanaCaPem".into(), Value::Null), ("grafanaArgoLink".into(), Value::Null)]);
+    section(&mut sections, "sites").extend([("sites".into(), json!([])), ("jenkinsUrl".into(), Value::Null), ("pulsarBindings".into(), json!([])), ("credentials".into(), json!([])), ("grafanaUrl".into(), Value::Null), ("grafanaCaPem".into(), Value::Null), ("grafanaArgoLink".into(), Value::Null), ("platformUrl".into(), Value::Null)]);
     section(&mut sections, "client").extend([("savedRequests".into(), json!([])), ("signingKeys".into(), json!([]))]);
     section(&mut sections, "rest").extend([("items".into(), json!({})), ("secrets".into(), json!([])), ("cookies".into(), json!([])), ("historySize".into(), Value::Null)]);
     section(&mut sections, "broker").insert("connections".into(), json!([]));
     section(&mut sections, "ai").insert("permissions".into(), json!([]));
     section(&mut sections, "sase").insert("config".into(), Value::Null);
-    section(&mut sections, "bots").extend([("bots".into(), json!([])), ("templates".into(), json!([]))]);
     let path = root.join("empty.json");
     std::fs::write(&path, document(sections).to_string()).unwrap();
     path
@@ -191,10 +183,11 @@ fn assert_empty() {
     assert_eq!(state["sites"]["sites"], json!([]));
     assert_eq!(state["sites"]["credentials"], json!([]));
     assert_eq!(state["sites"]["jenkinsUrl"], Value::Null);
-    for field in ["grafanaUrl", "grafanaCaPem", "grafanaArgoLink"] {
+    for field in ["grafanaUrl", "grafanaCaPem", "grafanaArgoLink", "platformUrl"] {
         assert_eq!(state["sites"][field], Value::Null, "{field}");
     }
     assert!(creds::export(System::Grafana, None, None).unwrap().is_none());
+    assert!(creds::export(System::Platform, None, None).unwrap().is_none());
     assert_eq!(state["client"]["grpcWebEnvironments"], Value::Null);
     assert_eq!(state["client"]["savedRequests"], json!([]));
     assert_eq!(state["client"]["signingKeys"], json!([]));
@@ -202,7 +195,6 @@ fn assert_empty() {
     assert_eq!(state["broker"]["connections"], json!([]));
     assert_eq!(state["ai"]["permissions"], json!([]));
     assert_eq!(state["sase"]["config"], Value::Null);
-    assert_eq!(state["bots"], json!({ "bots": [], "templates": [], "grafanaPushRules": [], "commands": [] }));
     assert_personal_kept();
     // The secrets went with them, not left behind in the keychain.
     let rest = crate::rest::commands::KEYCHAIN_SERVICE;
@@ -218,7 +210,7 @@ fn assert_empty() {
 /// What `seed` set that is personal or runtime: no import ever changes it.
 fn assert_personal_kept() {
     let conn = db();
-    for (key, value) in [("penguin-theme", "light"), ("penguin-username", "Owner"), ("penguin.workbench.language", "en"), ("penguin-auto-check-for-updates", "0"), ("penguin-max-history", "200"), ("penguin-rest-history-max", "500"), ("penguin-release-welcome-seen-version", "1.16.0"), ("penguin-mcp-intro-seen", "1")] {
+    for (key, value) in [("penguin-theme", "light"), ("penguin-layout", "avren"), ("penguin-username", "Owner"), ("penguin.workbench.language", "en"), ("penguin-auto-check-for-updates", "0"), ("penguin-max-history", "200"), ("penguin-rest-history-max", "500"), ("penguin-release-welcome-seen-version", "1.16.0"), ("penguin-mcp-intro-seen", "1")] {
         assert_eq!(app_value(&conn, key).unwrap().as_deref(), Some(value), "{key}");
     }
     assert!(app_value(&conn, "penguin.ops.local.v1").unwrap().unwrap().contains("job-a"));
@@ -234,17 +226,18 @@ fn round_trip_export_wipe_import_is_identical_including_secrets() {
         let file = root.join("export.json");
         let counts = export_to(&mut db(), &file, &[]).unwrap();
         assert_eq!(counts["brokerConnections"], 1);
-        assert_eq!(counts["credentials"], 3);
+        // Vault, Jenkins, Grafana and the platform.
+        assert_eq!(counts["credentials"], 4);
         // Default headers and Pulsar defaults: the environment list is counted as clientEnvironments.
         assert_eq!(counts["settings"], 2);
         assert_eq!(counts["clientEnvironments"], 1);
         assert!(!counts.contains_key("cookies"));
         let text = std::fs::read_to_string(&file).unwrap();
-        for secret in ["hvs.vault-secret", "jenkins-secret", "glsa-grafana-secret", "observe-token", "produce-token", "Bearer rest-token", "rest-api-key", SIGNING_KEY, "plain-token", "bot-sign-secret", "bot-app-secret", "hook-token-fixture"] {
+        for secret in ["hvs.vault-secret", "jenkins-secret", "glsa-grafana-secret", "pa_test_0000", "observe-token", "produce-token", "Bearer rest-token", "rest-api-key", SIGNING_KEY, "plain-token"] {
             assert!(text.contains(secret), "the file holds {secret}");
         }
         // Personal and runtime things are not settings: never in the file.
-        for personal in ["cookie-value", "\"Owner\"", "penguin-theme", "\"light\"", "job-a", "appearance", "updates", "maxHistorySize", "historySize", "history-line", "release-welcome", "mcp-intro"] {
+        for personal in ["cookie-value", "\"Owner\"", "penguin-theme", "\"light\"", "penguin-layout", "avren", "job-a", "appearance", "updates", "maxHistorySize", "historySize", "release-welcome", "mcp-intro"] {
             assert!(!text.contains(personal), "the file must not hold {personal}");
         }
         assert!(!text.contains("\"mac\""), "no MAC ever leaves the machine");
@@ -271,7 +264,7 @@ fn an_export_compared_with_this_machine_is_the_same_thing_by_thing() {
         let (_, text) = export_text(&mut db(), &[]).unwrap();
         let preview = preview_source(&Source::Pasted(text.into_bytes())).unwrap();
         let ids: Vec<&str> = preview.items.iter().map(|item| item.id.as_str()).collect();
-        for id in ["env:CP/QAT", "jenkins", "conn:c1", "client:grpcWebEnvironments:env1", "headers:grpc-web", "saved:s1", "brokerDefaults", "bot:bot_w", "bot:bot_a", "botTemplate:tpl_1"] {
+        for id in ["env:CP/QAT", "jenkins", "platform", "conn:c1", "client:grpcWebEnvironments:env1", "headers:grpc-web", "saved:s1", "brokerDefaults"] {
             assert!(ids.contains(&id), "{id} in {ids:?}");
         }
         assert!(preview.items.iter().all(|item| item.state == compare::State::Same), "{:?}", preview.items.iter().filter(|i| i.state != compare::State::Same).map(|i| &i.id).collect::<Vec<_>>());
@@ -325,42 +318,106 @@ fn an_import_takes_each_item_from_the_side_picked_and_keeps_what_only_this_machi
 }
 
 #[test]
-fn bots_compare_one_by_one_and_an_import_takes_the_side_picked_without_starting_anything() {
-    isolated("bots_compare_one_by_one_and_an_import_takes_the_side_picked_without_starting_anything", |_| {
+fn an_old_file_with_bots_imports_and_leaves_the_saved_bots_untouched() {
+    isolated("an_old_file_with_bots_imports_and_leaves_the_saved_bots_untouched", |_| {
         seed();
-        let (counts, text) = export_text(&mut db(), &[]).unwrap();
-        assert_eq!((counts["bots"], counts["botTemplates"]), (2, 1));
+        // A Mac that had the bots: their tables and rows stay in the database. The schema no longer makes them.
         let conn = db();
-        conn.execute("UPDATE bots SET name = '改过的名字' WHERE id = 'bot_w'", []).unwrap();
-        let only_here = crate::bots::Config::Webhook { url: "https://open.feishu.cn/open-apis/bot/v2/hook/only-here-fixture".into(), secret: None, keyword: None };
-        crate::bots::store::insert(&conn, "bot_x", "只在这里", &only_here, 1, 3).unwrap();
-        drop(conn);
+        let table = |name: &str| -> bool { conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [name], |r| r.get(0)).unwrap() };
+        assert!(!table("bots") && !table("grafana_push_rules"));
+        conn.execute_batch(
+            "CREATE TABLE bots (id TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT NOT NULL, revision INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, last_test TEXT);
+             INSERT INTO bots VALUES ('bot_w', '发布通知', 'webhook', '{\"url\":\"https://example.net/hook/fake\"}', 3, 1, 2, NULL);
+             CREATE TABLE grafana_push_rules (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+             INSERT INTO grafana_push_rules VALUES ('push_1', '{\"botId\":\"bot_w\",\"enabled\":true}', 2, 1, 2);",
+        )
+        .unwrap();
+        let rows = |name: &str| -> Vec<String> {
+            let sql = format!("SELECT json_array({}) FROM {name} ORDER BY rowid", if name == "bots" { "id, name, kind, payload, revision, created_at, updated_at, last_test" } else { "id, payload, revision, created_at, updated_at" });
+            conn.prepare(&sql).unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = (rows("bots"), rows("grafana_push_rules"));
+        // A bot.* permission Penguin signed when the bots were here, in the AI store.
+        let ai = ai_store::open().unwrap();
+        let mac = crate::ai_bridge::integrity::sign(permissions::DOMAIN, &["bot", "send", "", "", "allow"]).unwrap();
+        ai.execute("INSERT INTO ai_permissions (module, op, site, env, perm, updated_at, mac) VALUES ('bot', 'send', '', '', 'allow', 1, ?1)", [&mac]).unwrap();
+        let bot_rows = || permissions::signed_rows(&ai_store::open().unwrap()).unwrap().into_iter().filter(|row| row.0 == "bot").collect::<Vec<_>>();
+        assert_eq!(bot_rows().len(), 1);
 
-        let pasted = Source::Pasted(text.into_bytes());
+        // An old file: this machine's export plus a full bots section and a bot.send permission.
+        let (_, text) = export_text(&mut db(), &[]).unwrap();
+        let mut doc: Value = serde_json::from_str(&text).unwrap();
+        assert!(doc["sections"].get("bots").is_none(), "a new export carries no bots");
+        assert!(doc["sections"]["ai"]["permissions"].as_array().unwrap().iter().all(|row| row["module"] != "bot"), "nor a bot.* permission");
+        doc["sections"]["bots"] = json!({
+            "bots": [{ "id": "bot_w", "name": "文件里的", "config": { "kind": "webhook", "url": "https://example.net/hook/other" } }],
+            "templates": [{ "id": "tpl_1", "name": "通知", "kind": "text", "body": { "text": "hi" } }],
+            "grafanaPushRules": [{ "id": "push_1", "rule": { "name": "严重告警", "botId": "bot_w", "enabled": true } }],
+            "commands": [{ "id": "cmd_1", "botId": "bot_w", "command": { "trigger": "重启" } }],
+        });
+        doc["sections"]["ai"]["permissions"].as_array_mut().unwrap().push(json!({ "module": "bot", "op": "send", "site": "", "env": "", "perm": "deny" }));
+        let pasted = Source::Pasted(serde_json::to_vec(&doc).unwrap());
         let preview = preview_source(&pasted).unwrap();
-        let state = |id: &str| preview.items.iter().find(|item| item.id == id).map(|item| (item.state, item.area));
-        assert_eq!(state("bot:bot_w"), Some((compare::State::Differs, "bots")));
-        assert_eq!(state("bot:bot_a"), Some((compare::State::Same, "bots")));
-        assert_eq!(state("bot:bot_x"), Some((compare::State::OnlyHere, "bots")));
-        assert_eq!(state("botTemplate:tpl_1"), Some((compare::State::Same, "bots")));
+        assert!(preview.bots_ignored);
+        assert!(preview.items.iter().all(|item| !item.id.starts_with("ai:bot.") && item.area != "bots"), "nothing of the bots to pick");
+        for counted in ["bots", "botTemplates", "grafanaPushRules", "botCommands"] {
+            assert!(!preview.counts.contains_key(counted), "{counted}");
+        }
+        let applied = import_picked(&mut db(), &pasted, &preview.digest, Some(&BTreeMap::new())).unwrap();
+        assert_eq!(applied.warnings, vec![Warning::BotsIgnored], "one note, no unknown operation");
+        assert_eq!(serde_json::to_value(&applied.warnings[0]).unwrap(), json!({ "kind": "botsIgnored" }));
+        assert_eq!((rows("bots"), rows("grafana_push_rules")), before, "the saved bots and rules are as they were");
+        let kept = bot_rows();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].4, "allow", "the stored bot.send row is the one signed here, not the file's");
 
-        let picks = BTreeMap::from([("bot:bot_w".to_owned(), compare::Side::Here)]);
-        import_picked(&mut db(), &pasted, &preview.digest, Some(&picks)).unwrap();
-        let bots = crate::bots::store::all(&db()).unwrap();
-        let name = |id: &str| bots.iter().find(|b| b.id == id).map(|b| b.name.clone());
-        assert_eq!(name("bot_w").as_deref(), Some("改过的名字"), "picked here");
-        assert_eq!(name("bot_x").as_deref(), Some("只在这里"), "only here, not picked: stays");
-        assert!(bots.iter().all(|b| b.revision == 2), "every bot written gets a new revision");
-        // History is not a setting: a kept bot keeps its lines.
-        assert_eq!(crate::bots::store::history(&db(), Some("bot_a"), 10, None, &Default::default()).unwrap().len(), 1);
-
-        // Leaving the bots out of an export leaves them here on import.
-        let (_, text) = export_text(&mut db(), &["bots".to_string()]).unwrap();
-        assert!(!text.contains("bot-app-secret") && !text.contains("\"bots\""));
-        let pasted = Source::Pasted(text.into_bytes());
-        let preview = preview_source(&pasted).unwrap();
-        import_source(&mut db(), &pasted, &preview.digest).unwrap();
-        assert_eq!(crate::bots::store::all(&db()).unwrap().len(), 3);
+        // Nor can an export be asked to leave them out: the choice is gone.
+        assert!(export_text(&mut db(), &["bots".to_string()]).unwrap_err().contains("unknown export choice"));
+        // A later export still carries no bots, and an odd old value is skipped, not refused.
+        let (_, text) = export_text(&mut db(), &[]).unwrap();
+        let mut doc: Value = serde_json::from_str(&text).unwrap();
+        assert!(doc["sections"].get("bots").is_none());
+        assert!(doc["sections"]["ai"]["permissions"].as_array().unwrap().iter().all(|row| row["module"] != "bot"));
+        // The whole file, no picks (no compare items, or an undo): a bot.* permission is neither counted nor written.
+        let ai_rows = doc["sections"]["ai"]["permissions"].as_array().unwrap().len();
+        let bot_row = json!({ "module": "bot", "op": "send", "site": "", "env": "", "perm": "deny" });
+        doc["sections"]["bots"] = json!("an older shape");
+        doc["sections"]["ai"]["permissions"].as_array_mut().unwrap().push(bot_row);
+        let odd = Source::Pasted(serde_json::to_vec(&doc).unwrap());
+        let old_backup = serde_json::to_string_pretty(&doc).unwrap();
+        let preview = preview_source(&odd).unwrap();
+        assert!(preview.bots_ignored);
+        assert_eq!(preview.counts["aiPermissions"], ai_rows, "the bot.* row is not counted");
+        let applied = import_source(&mut db(), &odd, &preview.digest).unwrap();
+        assert_eq!((applied.warnings, applied.counts["aiPermissions"]), (vec![Warning::BotsIgnored], ai_rows));
+        // The old export always wrote the section, mostly as empty lists. A bot.* permission alone is still a bot
+        // setting, noted also where the compare left it out.
+        doc["sections"]["bots"] = json!({ "bots": [], "templates": [], "grafanaPushRules": [], "commands": [] });
+        let row_only = Source::Pasted(serde_json::to_vec(&doc).unwrap());
+        let preview = preview_source(&row_only).unwrap();
+        assert!(preview.bots_ignored);
+        assert_eq!(import_picked(&mut db(), &row_only, &preview.digest, Some(&BTreeMap::new())).unwrap().warnings, vec![Warning::BotsIgnored]);
+        // Without it, an older file that had no bots says nothing about them.
+        doc["sections"]["ai"]["permissions"].as_array_mut().unwrap().pop();
+        let empty = Source::Pasted(serde_json::to_vec(&doc).unwrap());
+        let preview = preview_source(&empty).unwrap();
+        assert!(!preview.bots_ignored);
+        let applied = import_source(&mut db(), &empty, &preview.digest).unwrap();
+        assert!(applied.warnings.is_empty());
+        // Nor does undoing an import whose backup an older build wrote with bots in it: Penguin's own copy, not a file.
+        let id = applied.backup_id.unwrap();
+        let name = format!("pre-import-{id}");
+        std::fs::write(backups_dir().unwrap().join(format!("{name}.json")), &old_backup).unwrap();
+        std::fs::write(backups_dir().unwrap().join(format!("{name}.mac")), backup_mac(&name, old_backup.as_bytes()).unwrap()).unwrap();
+        let undone = undo(&mut db(), &id).unwrap();
+        assert_eq!((undone.warnings, undone.counts["aiPermissions"]), (Vec::<Warning>::new(), ai_rows));
+        // A file that says nothing of the bots says nothing about them.
+        doc["sections"]["bots"] = Value::Null;
+        let none = Source::Pasted(serde_json::to_vec(&doc).unwrap());
+        let preview = preview_source(&none).unwrap();
+        assert!(!preview.bots_ignored);
+        assert!(import_source(&mut db(), &none, &preview.digest).unwrap().warnings.is_empty());
+        assert_eq!((rows("bots"), rows("grafana_push_rules"), bot_rows().len()), (before.0, before.1, 1));
     });
 }
 
@@ -393,13 +450,13 @@ fn an_export_leaves_out_what_the_owner_unticked_and_the_import_leaves_that_here(
     isolated("an_export_leaves_out_what_the_owner_unticked_and_the_import_leaves_that_here", |root| {
         seed();
         let file = root.join("picked.json");
-        let left_out: Vec<String> = ["jenkins", "grafana", "pulsarTokens", "signingKeys", "restSecrets", "ai"].map(String::from).into();
+        let left_out: Vec<String> = ["jenkins", "grafana", "platform", "pulsarTokens", "signingKeys", "restSecrets", "ai"].map(String::from).into();
         let counts = export_to(&mut db(), &file, &left_out).unwrap();
         assert_eq!(counts["credentials"], 1, "Vault only");
         assert!(!counts.contains_key("aiPermissions"));
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains("hvs.vault-secret"));
-        for secret in ["jenkins-secret", "glsa-grafana-secret", "observe-token", "produce-token", SIGNING_KEY, "rest-api-key", "Bearer rest-token", crate::client_signing::KEY_SET_MARKER] {
+        for secret in ["jenkins-secret", "glsa-grafana-secret", "pa_test_0000", "observe-token", "produce-token", SIGNING_KEY, "rest-api-key", "Bearer rest-token", crate::client_signing::KEY_SET_MARKER] {
             assert!(!text.contains(secret), "{secret} was unticked");
         }
         let document: Value = serde_json::from_str(&text).unwrap();
@@ -437,6 +494,7 @@ fn leaving_sites_out_takes_their_credentials_and_leaving_everything_out_writes_n
         assert!(!text.contains("hvs.vault-secret"), "a Vault credential is kept by a site: it goes out with them");
         assert!(!text.contains("jenkins-secret"), "a Jenkins credential is bound to the Jenkins address: it goes out with it");
         assert!(!text.contains("glsa-grafana-secret") && !text.contains("grafanaCaPem"), "Grafana goes out with the sites too");
+        assert!(!text.contains("pa_test_0000") && !text.contains("platformUrl"), "the platform goes out with the sites too");
         let document: Value = serde_json::from_str(&text).unwrap();
         assert!(document["sections"].get("sites").is_none(), "{}", document["sections"]);
 
@@ -1304,26 +1362,33 @@ fn a_client_environment_list_of_another_shape_refuses_the_whole_file() {
 }
 
 #[test]
-fn the_preview_says_how_a_file_changes_the_sase_check() {
-    isolated("the_preview_says_how_a_file_changes_the_sase_check", |root| {
+fn the_preview_says_how_a_file_changes_the_network_check() {
+    isolated("the_preview_says_how_a_file_changes_the_network_check", |root| {
         seed();
-        let file = |name: &str, config: Value| {
+        let write = |name: &str, config: Value| {
             let path = root.join(name);
             std::fs::write(&path, document(json!({ "sase": { "config": config } }).as_object().cloned().unwrap()).to_string()).unwrap();
-            preview(&path).unwrap().sase
+            path
         };
-        // Two halves of the internet: every address counts as inside SASE.
-        let wide = file("wide.json", json!({ "ranges": ["0.0.0.0/1", "128.0.0.0/1"], "extraTargets": [] })).expect("the change is shown");
-        assert_eq!(wide.ranges_added, ["0.0.0.0/1", "128.0.0.0/1"]);
-        assert_eq!(wide.ranges_removed, ["10.0.0.0/8"]);
-        assert_eq!(wide.targets_removed, ["extra.example:80"]);
-        assert!(wide.wide);
-        // The same config as here changes nothing; a narrow one is shown, not called wide.
-        assert_eq!(file("same.json", json!({ "ranges": ["10.0.0.0/8"], "extraTargets": ["extra.example:80"] })), None);
-        let narrow = file("narrow.json", json!({ "ranges": ["10.0.0.0/8", "172.16.0.0/12"], "extraTargets": ["extra.example:80", "more.example:443"] })).unwrap();
-        assert_eq!((narrow.ranges_added.as_slice(), narrow.targets_added.as_slice(), narrow.wide), (["172.16.0.0/12".to_string()].as_slice(), ["more.example:443".to_string()].as_slice(), false));
+        let file = |name: &str, config: Value| preview(&write(name, config)).unwrap().sase;
+        // An old file whose SASE ranges differ but whose extras are ours: no change, and no difference to pick.
+        let old = write("old.json", json!({ "ranges": ["0.0.0.0/1"], "extraTargets": ["extra.example:80"] }));
+        let seen = preview(&old).unwrap();
+        assert_eq!(seen.sase, None);
+        if let Some(item) = seen.items.iter().find(|i| i.id == "sase") {
+            assert_eq!(item.state, compare::State::Same, "{item:?}");
+        }
+        let more = file("more.json", json!({ "extraTargets": ["extra.example:80", "more.example:443"] })).expect("the change is shown");
+        assert_eq!((more.targets_added.as_slice(), more.targets_removed.as_slice()), (["more.example:443".to_string()].as_slice(), [].as_slice()));
         // A file with none puts the default back: said as a change too.
-        assert!(file("default.json", Value::Null).is_some());
+        let gone = file("default.json", Value::Null).expect("the change is shown");
+        assert_eq!(gone.targets_removed, ["extra.example:80"]);
+        // An old-format file imports, and what is stored has no ranges.
+        let applied = write("apply.json", json!({ "ranges": ["10.0.0.0/8"], "extraTargets": ["x.example:80"] }));
+        import_file(&mut db(), &applied).unwrap();
+        let stored = crate::sase_gate::stored_config().expect("stored and signed");
+        assert_eq!(stored.extra_targets, ["x.example:80"]);
+        assert!(!serde_json::to_string(&stored).unwrap().contains("ranges"));
     });
 }
 
@@ -1576,7 +1641,7 @@ fn grafana_is_one_item_its_address_ca_link_and_token_together() {
         let (_, text) = export_text(&mut db(), &["grafana".to_string()]).unwrap();
         assert!(!text.contains("glsa-grafana-secret") && text.contains("https://grafana.example") && text.contains("pods1"));
         let document: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(document["sections"]["sites"]["credentialSystems"], json!(["vault", "argocd", "jenkins", "sls"]));
+        assert_eq!(document["sections"]["sites"]["credentialSystems"], json!(["vault", "argocd", "jenkins", "sls", "platform"]));
 
         let (_, text) = export_text(&mut db(), &[]).unwrap();
         let pasted = Source::Pasted(text.clone().into_bytes());
@@ -1663,6 +1728,71 @@ fn a_jenkins_credential_never_arrives_without_its_address() {
 }
 
 #[test]
+fn the_platform_address_and_token_travel_as_one_item_and_never_apart() {
+    isolated("the_platform_address_and_token_travel_as_one_item_and_never_apart", |root| {
+        seed();
+        let here = "https://platform.example.net";
+        // Left out ("platform"): the token only; the address stays with the sites.
+        let (_, without) = export_text(&mut db(), &["platform".to_string()]).unwrap();
+        assert!(!without.contains("pa_test_0000") && without.contains(here));
+        let document: Value = serde_json::from_str(&without).unwrap();
+        assert_eq!(document["sections"]["sites"]["credentialSystems"], json!(["vault", "argocd", "jenkins", "grafana", "sls"]));
+        assert!(left_out_of(document["sections"].as_object().unwrap()).contains(&"platform".to_string()));
+
+        let (_, text) = export_text(&mut db(), &[]).unwrap();
+        let document: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(document["sections"]["sites"]["platformUrl"], here);
+        assert!(!left_out_of(document["sections"].as_object().unwrap()).contains(&"platform".to_string()));
+        let pasted = Source::Pasted(text.clone().into_bytes());
+        let preview = preview_source(&pasted).unwrap();
+        let item = preview.items.iter().find(|i| i.id == "platform").unwrap();
+        assert_eq!((item.state, item.area), (compare::State::Same, "sites"));
+        assert_eq!(item.file.as_ref().unwrap(), &vec![compare::Line { key: "platform.secret".into(), text: "pa_test_0000".into() }, compare::Line { key: "url".into(), text: here.into() }]);
+
+        // Here, another platform with its own token: each pick brings the address and the token of the same side.
+        let mine = "https://platform.mine.example.net";
+        crate::sites::set_platform_url(&db(), Some(mine)).unwrap();
+        creds::set(System::Platform, None, None, None, "pa_test_mine".into(), creds::SecretKind::Token, Some(mine)).unwrap();
+        let preview = preview_source(&pasted).unwrap();
+        assert_eq!(preview.items.iter().find(|i| i.id == "platform").unwrap().state, compare::State::Differs);
+        // The platform picked as it is here: its address and its token both stay.
+        import_picked(&mut db(), &pasted, &preview.digest, Some(&BTreeMap::from([("platform".to_owned(), compare::Side::Here)]))).unwrap();
+        assert_eq!(crate::sites::platform_url(&db()).as_deref(), Some(mine));
+        assert_eq!(creds::require(System::Platform, None, None, mine).unwrap().secret.as_str(), "pa_test_mine", "a per-item import keeps the token of the side kept");
+        let preview = preview_source(&pasted).unwrap();
+        // Picking another item only (the platform not picked: the file's) still brings the file's token with its address.
+        import_picked(&mut db(), &pasted, &preview.digest, Some(&BTreeMap::from([("jenkins".to_owned(), compare::Side::Here)]))).unwrap();
+        assert_eq!(crate::sites::platform_url(&db()).as_deref(), Some(here));
+        assert_eq!(creds::require(System::Platform, None, None, here).unwrap().secret.as_str(), "pa_test_0000");
+        assert!(creds::require(System::Platform, None, None, mine).is_err());
+
+        // A file from before the platform (no platformUrl) leaves the platform and its token here as they are.
+        let mut sections = document["sections"].as_object().unwrap().clone();
+        let sites = section(&mut sections, "sites");
+        sites.remove("platformUrl");
+        sites.remove("credentialSystems");
+        sites["credentials"].as_array_mut().unwrap().retain(|c| c["system"] != "platform");
+        assert!(left_out_of(&sections).contains(&"platform".to_string()));
+        let path = root.join("before-platform.json");
+        std::fs::write(&path, super::document(sections.clone()).to_string()).unwrap();
+        crate::sites::set_platform_url(&db(), Some(mine)).unwrap();
+        creds::set(System::Platform, None, None, None, "pa_test_mine".into(), creds::SecretKind::Token, Some(mine)).unwrap();
+        import_file(&mut db(), &path).unwrap();
+        assert_eq!(crate::sites::platform_url(&db()).as_deref(), Some(mine));
+        assert_eq!(creds::require(System::Platform, None, None, mine).unwrap().secret.as_str(), "pa_test_mine");
+
+        // A token without its address, or an address that is not one: refused before anything changes.
+        section(&mut sections, "sites")["credentials"].as_array_mut().unwrap().push(json!({ "system": "platform", "secret": "pa_test_0000", "origin": "https://platform.example.net:443" }));
+        std::fs::write(&path, super::document(sections.clone()).to_string()).unwrap();
+        assert!(super::preview(&path).unwrap_err().contains("platformUrl"));
+        section(&mut sections, "sites").insert("platformUrl".into(), json!("ftp://platform.example.net"));
+        std::fs::write(&path, super::document(sections).to_string()).unwrap();
+        assert!(super::preview(&path).unwrap_err().contains("Platform address"));
+        assert_eq!(creds::require(System::Platform, None, None, mine).unwrap().secret.as_str(), "pa_test_mine");
+    });
+}
+
+#[test]
 fn the_preview_says_every_loosening_of_the_owners_ai_limits() {
     isolated("the_preview_says_every_loosening_of_the_owners_ai_limits", |root| {
         let ai = ai_store::open().unwrap();
@@ -1694,6 +1824,42 @@ fn the_preview_says_every_loosening_of_the_owners_ai_limits() {
             { "module": asks.module, "op": asks.op, "site": "CP", "env": "PROD", "perm": "deny" },
         ]));
         assert_eq!(preview(&path).unwrap().ai_loosened, vec![]);
+    });
+}
+
+/// `vault.reveal_values` (the AI reads Vault values) in a colleague's file: named in the preview before it applies.
+#[test]
+fn an_imported_allow_for_vault_values_is_named_before_it_applies() {
+    isolated("an_imported_allow_for_vault_values_is_named_before_it_applies", |root| {
+        let ai = ai_store::open().unwrap();
+        let values = crate::ops::tools::VAULT_VALUES;
+        // The owner's own Deny for one site.
+        permissions::set(&ai, &values, Some("CP"), None, Some(Perm::Deny)).unwrap();
+        let path = root.join("theirs.json");
+        let write = |rows: Value| {
+            let mut sections = Map::new();
+            section(&mut sections, "ai").insert("permissions".into(), rows);
+            std::fs::write(&path, document(sections).to_string()).unwrap();
+        };
+        // A file without the row: the owner's Deny goes, and the AI may ask there again.
+        write(json!([]));
+        assert_eq!(
+            preview(&path).unwrap().ai_loosened,
+            vec![AiLoosened { module: "vault".into(), op: "reveal_values".into(), site: "CP".into(), env: String::new(), now: Perm::Deny, after: Perm::Ask, deny_dropped: true }]
+        );
+        // A file that allows it everywhere: listed everywhere and for the site the owner had closed.
+        write(json!([{ "module": "vault", "op": "reveal_values", "perm": "allow" }]));
+        let mut allows = preview(&path).unwrap().ai_allows;
+        allows.sort();
+        assert_eq!(allows, vec![allow("vault", "reveal_values", "", ""), allow("vault", "reveal_values", "CP", "")]);
+        // Only once the owner imports it does it apply, as a row signed on this machine.
+        assert_eq!(permissions::resolve(&ai, &values, Some("CP"), Some("UAT")).unwrap(), Perm::Deny);
+        drop(ai);
+        import_file(&mut db(), &path).unwrap();
+        let ai = ai_store::open().unwrap();
+        assert_eq!(permissions::resolve(&ai, &values, Some("CP"), Some("UAT")).unwrap(), Perm::Allow);
+        assert!(permissions::list(&ai).unwrap().iter().all(|row| !row.invalid), "the imported row verifies");
+        assert_eq!(permissions::signed_rows(&ai).unwrap().len(), 1);
     });
 }
 
@@ -1737,7 +1903,7 @@ fn sls_settings_and_access_key_travel_as_one_item_and_an_import_never_calls_sls(
         let (_, without) = export_text(&mut db(), &["sls".to_string()]).unwrap();
         assert!(!without.contains("ak-secret-value") && !without.contains("sts-token-value") && without.contains("demo-project"));
         let document: Value = serde_json::from_str(&without).unwrap();
-        assert_eq!(document["sections"]["sites"]["credentialSystems"], json!(["vault", "argocd", "jenkins", "grafana"]));
+        assert_eq!(document["sections"]["sites"]["credentialSystems"], json!(["vault", "argocd", "jenkins", "grafana", "platform"]));
 
         let pasted = Source::Pasted(text.clone().into_bytes());
         let preview = preview_source(&pasted).unwrap();
@@ -1774,56 +1940,6 @@ fn sls_settings_and_access_key_travel_as_one_item_and_an_import_never_calls_sls(
         std::fs::write(&path, super::document(sections).to_string()).unwrap();
         assert!(super::preview(&path).unwrap_err().contains("slsSettings"));
         assert_eq!(creds::require(System::Sls, None, None, endpoint).unwrap().secret.as_str(), "ak-secret-value");
-    });
-}
-
-#[test]
-fn grafana_push_rules_travel_with_their_bots_compare_one_by_one_and_arrive_turned_off() {
-    isolated("grafana_push_rules_travel_with_their_bots_compare_one_by_one_and_arrive_turned_off", |_| {
-        use crate::ops::grafana::push::{store as push_store, Mode, Rule};
-        seed();
-        let rule = |bot: &str| Rule {
-            name: "严重告警 → 发布群".into(),
-            enabled: true,
-            mode: Mode::New,
-            severities: vec!["critical".into()],
-            folders: vec![],
-            matchers: vec![],
-            include_broken: false,
-            bot_id: bot.into(),
-            chat_id: None,
-            chat_name: None,
-            quiet: None,
-            renotify_hours: 4,
-            send_resolved: true,
-            card: None,
-        };
-        push_store::insert(&db(), "push_1", &rule("bot_w"), 1, 1).unwrap();
-        let (counts, text) = export_text(&mut db(), &[]).unwrap();
-        assert_eq!(counts["grafanaPushRules"], 1);
-        let pasted = Source::Pasted(text.clone().into_bytes());
-        let preview = preview_source(&pasted).unwrap();
-        let item = preview.items.iter().find(|i| i.id == "grafanaPush:push_1").unwrap();
-        assert_eq!((item.area, item.label.as_str(), item.state), ("bots", "严重告警 → 发布群", compare::State::Same));
-
-        import_source(&mut db(), &pasted, &preview.digest).unwrap();
-        let rules = push_store::rules(&db()).unwrap();
-        assert_eq!((rules.len(), rules[0].rule.enabled, rules[0].revision), (1, false, 2), "an imported rule is off: an import never starts sending");
-
-        // A rule whose bot the file does not hold is refused before anything is written.
-        let mut doc: Value = serde_json::from_str(&text).unwrap();
-        doc["sections"]["bots"]["grafanaPushRules"][0]["rule"]["botId"] = json!("bot_not_in_file");
-        let bad = Source::Pasted(serde_json::to_vec(&doc).unwrap());
-        assert!(preview_source(&bad).unwrap_err().contains("does not hold"));
-
-        // Picking this machine's side for a bot it lacks drops the rule that used it (never a rule naming nothing).
-        let conn = db();
-        conn.execute("DELETE FROM bots WHERE id = 'bot_w'", []).unwrap();
-        drop(conn);
-        let preview = preview_source(&pasted).unwrap();
-        let picks = BTreeMap::from([("bot:bot_w".to_owned(), compare::Side::Here)]);
-        import_picked(&mut db(), &pasted, &preview.digest, Some(&picks)).unwrap();
-        assert!(push_store::rules(&db()).unwrap().is_empty());
     });
 }
 
@@ -2017,4 +2133,91 @@ fn the_idaas_sign_in_never_leaves_in_an_export_and_an_import_never_touches_it() 
         assert_eq!(keychain().get(service, "session").unwrap().as_deref(), Some(session));
         assert_eq!(keychain().get(service, "config").unwrap().as_deref(), Some(config));
     });
+}
+
+/// CP · QAT's 平台环境 and ways, as stored.
+fn cp_qat_platform() -> (Option<crate::ops::platform::Link>, crate::ops::platform::Way, crate::ops::platform::Way) {
+    let sites = crate::sites::try_list_sites(&db()).unwrap();
+    let qat = sites.iter().find(|s| s.key == "CP").unwrap().environments.iter().find(|e| e.env == "QAT").unwrap().clone();
+    (qat.platform, qat.vault_route, qat.argo_route)
+}
+
+#[test]
+fn a_places_platform_link_and_ways_go_with_its_environment_and_compare_on_their_own_lines() {
+    isolated("a_places_platform_link_and_ways_go_with_its_environment_and_compare_on_their_own_lines", |root| {
+        use crate::ops::platform::{Link, Way};
+        seed();
+        // Not linked: nothing of it in the file (as a file from before it).
+        let (_, plain) = export_text(&mut db(), &[]).unwrap();
+        let plain: Value = serde_json::from_str(&plain).unwrap();
+        let qat = &plain["sections"]["sites"]["sites"][0]["environments"][0];
+        assert!(qat.get("platform").is_none() && qat.get("vaultRoute").is_none() && qat.get("argoRoute").is_none(), "{qat}");
+        let link = Link { site: "alpha".into(), project: "alpha-shop".into(), env: "qat".into() };
+        crate::sites::set_platform_route(&db(), "CP", "QAT", Some(&link), Way::Platform, Way::Direct).unwrap();
+        let (_, text) = export_text(&mut db(), &[]).unwrap();
+        let file: Value = serde_json::from_str(&text).unwrap();
+        let qat = &file["sections"]["sites"]["sites"][0]["environments"][0];
+        assert_eq!((qat["platform"].clone(), qat["vaultRoute"].clone(), qat.get("argoRoute")), (json!({ "site": "alpha", "project": "alpha-shop", "env": "qat" }), json!("platform"), None));
+        // Changed here after the export: the compare shows both sides, each on its own line.
+        crate::sites::set_platform_route(&db(), "CP", "QAT", None, Way::Direct, Way::Direct).unwrap();
+        let pasted = Source::Pasted(text.clone().into_bytes());
+        let preview = preview_source(&pasted).unwrap();
+        let env = preview.items.iter().find(|item| item.id == "env:CP/QAT").unwrap();
+        assert_eq!(env.state, compare::State::Differs);
+        let file_lines = env.file.as_ref().unwrap();
+        assert!(file_lines.contains(&compare::Line { key: "platform".into(), text: "alpha / alpha-shop / qat".into() }), "{file_lines:?}");
+        assert!(file_lines.contains(&compare::Line { key: "vaultRoute".into(), text: "platform".into() }), "{file_lines:?}");
+        assert!(!file_lines.iter().any(|l| l.key == "argoRoute"), "a 直连 way has no line");
+        assert!(!env.here.as_ref().unwrap().iter().any(|l| l.key == "platform"), "{:?}", env.here);
+        // This machine's side picked: unlinked stays; nothing picked: the file's link and ways.
+        let picks = BTreeMap::from([("env:CP/QAT".to_owned(), compare::Side::Here)]);
+        import_picked(&mut db(), &pasted, &preview.digest, Some(&picks)).unwrap();
+        assert_eq!(cp_qat_platform(), (None, Way::Direct, Way::Direct));
+        let preview = preview_source(&pasted).unwrap();
+        import_picked(&mut db(), &pasted, &preview.digest, Some(&BTreeMap::new())).unwrap();
+        assert_eq!(cp_qat_platform(), (Some(link.clone()), Way::Platform, Way::Direct));
+        // A v2 file keeps them for an environment here.
+        let v2 = root.join("v2.json");
+        std::fs::write(&v2, json!({ "kind": "penguin-settings", "version": 2, "sites": [{ "key": "CP", "environments": [{ "env": "QAT", "vaultUrl": null }] }] }).to_string()).unwrap();
+        import_file(&mut db(), &v2).unwrap();
+        assert_eq!(cp_qat_platform(), (Some(link.clone()), Way::Platform, Way::Direct));
+        // A file from before them: unlinked, 直连.
+        let mut older = file.clone();
+        let place = older["sections"]["sites"]["sites"][0]["environments"][0].as_object_mut().unwrap();
+        place.remove("platform");
+        place.remove("vaultRoute");
+        let path = root.join("older.json");
+        std::fs::write(&path, older.to_string()).unwrap();
+        import_file(&mut db(), &path).unwrap();
+        assert_eq!(cp_qat_platform(), (None, Way::Direct, Way::Direct));
+        // 经过平台 with no 平台环境, or a 平台环境 that is not plain text: refused at preview, nothing written.
+        for (key, value) in [("platform", Value::Null), ("platform", json!({ "site": "alpha", "project": " alpha-shop", "env": "qat" })), ("platform", json!({ "site": "alpha", "project": "alpha-shop" }))] {
+            let mut bad = file.clone();
+            bad["sections"]["sites"]["sites"][0]["environments"][0][key] = value.clone();
+            let path = root.join("bad.json");
+            std::fs::write(&path, bad.to_string()).unwrap();
+            assert!(super::preview(&path).is_err(), "refused: {value}");
+        }
+        assert_eq!(cp_qat_platform(), (None, Way::Direct, Way::Direct));
+    });
+}
+
+/// rules-10: a file's platform link refused in one language (English, naming the file's fields, as every other field
+/// refusal here; the page's sentence above it is in the UI's language), never Chinese words in an English sentence.
+#[test]
+fn a_bad_platform_link_is_refused_in_one_language() {
+    let env = |more: Value| -> SiteEnvIn {
+        let mut env = json!({ "env": "UAT" });
+        env.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        serde_json::from_value(env).unwrap()
+    };
+    let no_link = platform_in(&env(json!({ "vaultRoute": "platform" }))).unwrap_err();
+    assert_eq!(no_link, "platform link of UAT: vaultRoute or argoRoute \"platform\" needs a platform link (platform)");
+    let spaced = platform_in(&env(json!({ "platform": { "site": "alpha ", "project": "shop", "env": "uat" }, "argoRoute": "platform" }))).unwrap_err();
+    assert_eq!(spaced, "platform link of UAT: platform.site must be 1 to 64 characters of plain text");
+    for refusal in [no_link, spaced] {
+        assert!(refusal.is_ascii(), "{refusal}");
+    }
+    assert!(platform_in(&env(json!({ "platform": { "site": "alpha", "project": "shop", "env": "uat" }, "vaultRoute": "platform" }))).is_ok());
+    assert!(platform_in(&env(json!({}))).is_ok());
 }

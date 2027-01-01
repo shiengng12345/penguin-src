@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           git clone --depth 1 "https://x-access-token:${RELEASES_TOKEN}@github.com/shiengng12345/penguin.git" /tmp/public-repo
           # Only the doc site itself — docs/ also holds internal notes
-          # (ai-knowledge-vault.md, superpowers/, DOWNLOAD.md) that must not
+          # (superpowers/, DOWNLOAD.md) that must not
           # be published.
           rm -rf /tmp/public-repo/docs /tmp/public-repo/config
           mkdir -p /tmp/public-repo/docs /tmp/public-repo/config

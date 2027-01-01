@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import { deletePersistedValue, setPersistedValue } from '@/lib/app-persistence'
-import { OUTCOME_MS } from '../motion'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
 import type { CertInfo, GrafanaAlert, GrafanaHit, OpsError } from '../opsApi'
 import { keep, resetOpsCache } from '../opsCache'
 import { OPS_LOCAL_KEY } from '../opsLocal'
@@ -21,8 +21,6 @@ import { PaneShown } from '../paneState'
 import { GrafanaCa } from './GrafanaCa'
 import { Rolling } from './grafanaMotion'
 import { GrafanaPane } from './GrafanaPane'
-import { GrafanaPush, PushDigestBanner } from './GrafanaPush'
-import type { DigestOffer, PushLogEntry, PushPreviewItem, PushRule, PushRuleView } from './grafanaPushApi'
 
 const URL = 'https://grafana.example.invalid'
 const DAY = 86_400_000
@@ -63,7 +61,6 @@ function grafana(patch: Partial<Grafana> = {}): Grafana {
       case 'grafana_datasources': return [{ uid: 'p1', name: 'prom', type: 'prometheus', isDefault: true }]
       case 'grafana_dashboard': return world.dashboard(String(a.uid))
       case 'grafana_query': return world.query()
-      case 'grafana_push_rules_digest_pending': case 'grafana_push_rules_list': return []
       default: return undefined
     }
   }
@@ -152,8 +149,6 @@ describe('a dashboard\'s cards', () => {
     expect(screen.getByTestId('grafana-panel-0-tag').querySelector('.pg-tick')!.textContent).toBe('Steady')
     const chart = screen.getByTestId('grafana-panel-0-chart')
     const tagWord = screen.getByTestId('grafana-panel-0-tag').firstElementChild
-    const counts = [...screen.getByTestId('grafana-verdict-counts').querySelectorAll('span')]
-    const countsText = screen.getByTestId('grafana-verdict-counts').textContent
 
     // The beat: the same cards are asked again, and their answers are held back.
     release = []
@@ -168,8 +163,6 @@ describe('a dashboard\'s cards', () => {
     expect(screen.getByTestId('grafana-panel-0-body')).toBe(body)
     expect(screen.getByTestId('grafana-panel-0-chart')).toBe(chart)
     expect(screen.getByTestId('grafana-panel-0-tag').firstElementChild).toBe(tagWord)
-    same([...screen.getByTestId('grafana-verdict-counts').querySelectorAll('span')], counts)
-    expect(screen.getByTestId('grafana-verdict-counts').textContent).toBe(countsText)
     // What came in has played, and is off: nothing is left on to play again when the page is shown again.
     expect(body.className).not.toMatch(/pg-swap-in|pg-route-[ab]/)
 
@@ -197,7 +190,7 @@ describe('a dashboard\'s cards', () => {
     expect(body.className).not.toMatch(/pg-route-[ab]/)
   })
 
-  it('opened on what it showed last, the same dashboard read again lights nothing and fades nothing', async () => {
+  it('opened on what it showed last, the same dashboard read again asks nothing again: nothing lights, fades or moves', async () => {
     remember('small')
     const saved = { dashboard: board('small', 3), folderTitle: 'DB', folderUid: 'f1' }
     keep(`grafana:board:${URL}:small`, saved)
@@ -207,16 +200,45 @@ describe('a dashboard\'s cards', () => {
     await waitFor(() => expect(cards().map((card) => card.dataset.kind)).toEqual(['steady', 'steady', 'steady']))
     expect(cards().some((card) => card.dataset.working !== undefined)).toBe(false)
     const body = screen.getByTestId('grafana-panel-0-body')
-    // The fresh read lands: the page reads its values anew and the cards ask again, quietly (it is not a new question).
+    const chart = screen.getByTestId('grafana-panel-0-chart')
+    const asked = callsOf('grafana_query').length
+    const reads = callsOf('grafana_dashboard_read').length
+    // The fresh read lands, word for word what was remembered: the page keeps what it has, so nothing is asked again.
     const release: Array<(value: unknown) => void> = []
     world.query = () => new Promise((resolve) => { release.push(resolve) })
     await act(async () => { land(JSON.parse(JSON.stringify(saved))) })
-    await waitFor(() => expect(release).toHaveLength(3))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(release).toEqual([])
+    expect(callsOf('grafana_query')).toHaveLength(asked)
+    expect(callsOf('grafana_dashboard_read')).toHaveLength(reads)
     expect(cards().some((card) => card.dataset.working !== undefined || card.classList.contains('pg-working'))).toBe(false)
-    await act(async () => { release.forEach((answer) => answer(ANSWER)) })
     expect(screen.getByTestId('grafana-panel-0-body')).toBe(body)
-    expect(body.className).toContain('pg-swap-in')
+    expect(screen.getByTestId('grafana-panel-0-chart')).toBe(chart)
     expect(body.className).not.toMatch(/pg-route-[ab]/)
+  })
+
+  it('the dashboard really changed in Grafana: only the card whose panel changed asks again, and it alone lights', async () => {
+    remember('small')
+    const saved = { dashboard: board('small', 3), folderTitle: 'DB', folderUid: 'f1' }
+    keep(`grafana:board:${URL}:small`, saved)
+    let land: (value: unknown) => void = () => undefined
+    const world = grafana({ dashboard: () => new Promise((resolve) => { land = resolve }) })
+    render(<GrafanaPane grafanaUrl={URL} />)
+    await waitFor(() => expect(cards().map((card) => card.dataset.kind)).toEqual(['steady', 'steady', 'steady']))
+    const asked = callsOf('grafana_query').length
+    const release: Array<(value: unknown) => void> = []
+    world.query = () => new Promise((resolve) => { release.push(resolve) })
+    // Someone edited the second panel's query; the others are as they were.
+    const edited = board('small', 3) as { panels: Array<Record<string, unknown>> }
+    edited.panels[1] = { ...edited.panels[1], targets: [{ refId: 'A', expr: 'm2_edited' }] }
+    await act(async () => { land({ ...saved, dashboard: edited }) })
+    await waitFor(() => expect(release).toHaveLength(1))
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(release).toHaveLength(1)
+    expect(callsOf('grafana_query').slice(asked).map((call) => ((call.args as { queries: Array<{ expr: string }> }).queries[0]!.expr))).toEqual(['m2_edited'])
+    expect(cards().map((card) => card.dataset.working)).toEqual([undefined, 'true', undefined])
+    await act(async () => { release.forEach((answer) => answer(ANSWER)) })
+    await waitFor(() => expect(cards()[1]!.dataset.working).toBeUndefined())
   })
 
   it('a panel that cannot be read brings its reason in, in place of the chart', async () => {
@@ -303,7 +325,7 @@ describe('a dashboard\'s cards', () => {
     await waitFor(() => expect(cards()).toHaveLength(3))
   })
 
-  it('a variable changed lights only the cards whose queries use it; the others are read again quietly', async () => {
+  it('a variable changed lights only the cards whose queries use it; the others keep their answer quietly', async () => {
     remember('vars')
     const varBoard = { uid: 'vars', title: 'Board vars', templating: { list: [{ name: 'pod', type: 'custom', label: 'Pod', query: 'a,b', current: { value: 'a' } }] },
       panels: [{ ...panel(1), targets: [{ refId: 'A', expr: 'cpu{pod="$pod"}' }] }, panel(2)] }
@@ -315,8 +337,9 @@ describe('a dashboard\'s cards', () => {
     hold = true
     fireEvent.click(screen.getByTestId('grafana-var-pod'))
     fireEvent.click(within(screen.getByTestId('grafana-var-pod-panel')).getByText('b'))
-    // Both are read again (the time moved on), but only the one whose query names the pod was asked something new.
-    await waitFor(() => expect(release).toHaveLength(2))
+    // Only the one whose query names the pod was asked something new; the other's question, asked under 5 seconds ago,
+    // shares the answer it has (F6), so it is not sent again.
+    await waitFor(() => expect(release).toHaveLength(1))
     expect(cards().map((card) => card.dataset.working)).toEqual(['true', undefined])
     await act(async () => { release.forEach((answer) => answer(ANSWER)) })
     await waitFor(() => expect(cards()[0]!.dataset.working).toBeUndefined())
@@ -568,25 +591,12 @@ describe('the picker row', () => {
     expect(title().className).toContain('pg-swap-in')
   })
 
-  it('switching between the charts and alert push swaps the view in; the view the page opened on did not', async () => {
-    grafana()
-    render(<GrafanaPane grafanaUrl={URL} />)
-    const charts = (): HTMLElement => screen.getByTestId('grafana-charts')
-    expect(charts().className).not.toContain('pg-swap-in')
-    // The view already shown, chosen again, does not come in again.
-    fireEvent.click(within(screen.getByTestId('grafana-view')).getByRole('radio', { name: 'Charts' }))
-    expect(charts().className).not.toContain('pg-swap-in')
-    fireEvent.click(within(screen.getByTestId('grafana-view')).getByRole('radio', { name: 'Alert push' }))
-    expect((await screen.findByTestId('grafana-push')).className).toContain('pg-swap-in')
-    fireEvent.click(within(screen.getByTestId('grafana-view')).getByRole('radio', { name: 'Charts' }))
-    expect(charts().className).toContain('pg-swap-in')
-  })
-
-  it('back from alert push, the charts are as they were left and are read again at once, quietly: the same cards and words, nothing rising again; hidden, their beat stops', async () => {
+  it('back in sight after another page was in front, the charts are as they were left and are read again at once, quietly: the same cards and words, nothing rising again; out of sight, their beat stops', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     remember('small')
     grafana()
-    render(<GrafanaPane grafanaUrl={URL} />)
+    const page = (shown: boolean): ReactElement => <PaneShown.Provider value={shown}><GrafanaPane grafanaUrl={URL} /></PaneShown.Provider>
+    const { rerender } = render(page(true))
     await waitFor(() => expect(cards().map((card) => card.dataset.kind)).toEqual(['steady', 'steady', 'steady']))
     // The first sight's marks are off.
     await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
@@ -594,13 +604,11 @@ describe('the picker row', () => {
     const tags = shown.map((_, i) => screen.getByTestId(`grafana-panel-${i}-tag`).firstElementChild!)
     const bodies = shown.map((_, i) => screen.getByTestId(`grafana-panel-${i}-body`))
     const asked = { queries: callsOf('grafana_query').length, alerts: callsOf('grafana_alerts').length }
-    const view = (name: string): void => { fireEvent.click(within(screen.getByTestId('grafana-view')).getByRole('radio', { name })) }
-    view('Alert push')
-    await screen.findByTestId('grafana-push')
+    rerender(page(false))
     await beat()
-    // Hidden, nothing is read.
+    // Out of sight, nothing is read.
     expect([callsOf('grafana_query').length, callsOf('grafana_alerts').length]).toEqual([asked.queries, asked.alerts])
-    view('Charts')
+    rerender(page(true))
     same(cards(), shown)
     // Back, the alerts and every card are read again at once (a beat is 30 seconds away: what fired meanwhile shows now).
     await waitFor(() => expect([callsOf('grafana_query').length, callsOf('grafana_alerts').length]).toEqual([asked.queries + 3, asked.alerts + 1]))
@@ -611,8 +619,6 @@ describe('the picker row', () => {
     same(shown.map((_, i) => screen.getByTestId(`grafana-panel-${i}-tag`).firstElementChild!), tags)
     expect(cards().some((card) => marked(card) || card.dataset.working !== undefined || card.matches(ENTRANCES))).toBe(false)
     expect(bodies.some((body) => body.matches(ENTRANCES))).toBe(false)
-    // One swap, for the view switched to.
-    expect(screen.getByTestId('grafana-charts').className).toContain('pg-swap-in')
   })
 
   it('back in sight after another page was in front, the alerts are read again at once: one that fired meanwhile comes in then, not up to 30 seconds later', async () => {
@@ -659,42 +665,33 @@ describe('the picker row', () => {
     }
   })
 
-  it('a view shown again finishes what had already played in it (display:none would start it over), never the swap of the switch itself', async () => {
+  it('the page shown again finishes what had already played in it (display:none would start it over)', async () => {
     remember('small')
     grafana()
-    render(<GrafanaPane grafanaUrl={URL} />)
+    const page = (shown: boolean): ReactElement => <PaneShown.Provider value={shown}><GrafanaPane grafanaUrl={URL} /></PaneShown.Provider>
+    const { rerender } = render(page(true))
     await waitFor(() => expect(cards().map((card) => card.dataset.kind)).toEqual(['steady', 'steady', 'steady']))
     // jsdom runs no animations. As a browser does when display:none comes off, every animation named under an element
-    // starts over: here the tag word that rolled from "loading" to what was read, and each swap class now on.
+    // starts over: here the tag word that rolled from "loading" to what was read.
     const word = screen.getByTestId('grafana-panel-0-tag').firstElementChild!
     const where = (el: Element): string => el.closest('[data-testid]')?.getAttribute('data-testid') ?? ''
     const finished: string[] = []
     const animation = (target: Element, name: string) => ({ animationName: name, effect: { target, pseudoElement: null, getComputedTiming: () => ({ endTime: 260 }) }, finish: () => { finished.push(`${name} ${where(target)}`) } })
     Object.defineProperty(HTMLElement.prototype, 'getAnimations', { configurable: true, value(this: HTMLElement) {
       const under = [this, ...this.querySelectorAll('*')]
-      return [...(under.includes(word) ? [animation(word, 'pg-tick')] : []), ...under.filter((el) => el.classList.contains('pg-swap-in')).map((el) => animation(el, 'pg-swap-in'))]
+      return under.includes(word) ? [animation(word, 'pg-tick')] : []
     } })
-    // What the browser says as each one starts (only where something is shown).
+    // What the browser says as it starts.
     const started = (el: Element, name: string): void => { el.dispatchEvent(Object.assign(new Event('animationstart', { bubbles: true }), { animationName: name, pseudoElement: '' })) }
-    const swapsStart = (): void => { document.querySelectorAll('.pg-swap-in').forEach((el) => { if (!el.closest('[hidden]')) started(el, 'pg-swap-in') }) }
-    const view = (name: string): void => { fireEvent.click(within(screen.getByTestId('grafana-view')).getByRole('radio', { name })) }
     try {
       started(word, 'pg-tick')
-      view('Alert push')
-      await screen.findByTestId('push-empty')
-      swapsStart()
-      view('Charts')
-      // Back on the charts: the roll that had played there is finished at once, and the view swaps in.
-      expect(finished.filter((one) => one.startsWith('pg-tick'))).toEqual(['pg-tick grafana-panel-0-tag'])
-      expect(screen.getByTestId('grafana-charts').className).toContain('pg-swap-in')
-      swapsStart()
-      // Each view shown a second time: the swap of the switch plays again, as it did the first time.
-      view('Alert push')
-      expect(screen.getByTestId('grafana-push').className).toContain('pg-swap-in')
-      view('Charts')
-      expect(screen.getByTestId('grafana-charts').className).toContain('pg-swap-in')
-      expect(finished.filter((one) => one.startsWith('pg-tick'))).toEqual(['pg-tick grafana-panel-0-tag', 'pg-tick grafana-panel-0-tag'])
-      expect(finished.filter((one) => /^pg-swap-in grafana-(charts|push)$/.test(one))).toEqual([])
+      rerender(page(false))
+      rerender(page(true))
+      // Back in sight: the roll that had played is finished at once; each time the page is shown again.
+      expect(finished).toEqual(['pg-tick grafana-panel-0-tag'])
+      rerender(page(false))
+      rerender(page(true))
+      expect(finished).toEqual(['pg-tick grafana-panel-0-tag', 'pg-tick grafana-panel-0-tag'])
     } finally {
       delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations
     }
@@ -704,12 +701,16 @@ describe('the picker row', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let down = true
     grafana({ alerts: () => { if (down) throw opsError('UNREACHABLE'); return [] } })
+    pinLook()
     render(<GrafanaPane grafanaUrl={URL} />)
     await screen.findByTestId('grafana-down-panels')
     expect(screen.queryByTestId('grafana-picker')).toBeNull()
     down = false
     await beat()
-    expect((await screen.findByTestId('grafana-picker')).className).toContain('pg-swap-in')
+    const picker = await screen.findByTestId('grafana-picker')
+    expect(picker.className).toContain('pg-swap-in')
+    // The row stays at the page's top while the panels scroll under it (owner 2026-12-06).
+    expectPinnedIn(picker, picker.closest('main'))
   })
 
   it('a panel fades out as it was (its search is cleared as it opens again), and a choice made gives the focus back to its button', async () => {
@@ -738,420 +739,11 @@ describe('the picker row', () => {
     expect(document.activeElement).toBe(trigger)
     // Closed by a click outside, the focus stays where that click put it.
     fireEvent.click(trigger)
-    const elsewhere = screen.getByTestId('grafana-view').querySelector<HTMLElement>('[role="radio"]')!
+    const elsewhere = screen.getByTestId('grafana-star-current')
     elsewhere.focus()
     fireEvent.mouseDown(elsewhere)
     expect(trigger.getAttribute('aria-expanded')).toBe('false')
     expect(document.activeElement).toBe(elsewhere)
-  })
-})
-
-// --- alert push ------------------------------------------------------------------------------------------
-
-const RULE: PushRule = {
-  name: 'Critical', enabled: true, mode: 'new', severities: ['critical'], folders: [], matchers: [], includeBroken: false,
-  botId: 'bot_hook', chatId: null, chatName: null, quiet: null, renotifyHours: 0, sendResolved: true,
-}
-const view = (n: number, patch: Partial<PushRule> = {}): PushRuleView => ({ id: `push_${n}`, rule: { ...RULE, name: `Rule ${n}`, ...patch }, revision: 1, createdAt: n, updatedAt: n, botName: 'Test group', botKind: 'webhook', botListens: false, sentToday: n })
-const PREVIEW: PushPreviewItem[] = Array.from({ length: 14 }, (_, i) => ({ fingerprint: `f${i}`, name: `Alert ${i}`, severity: 'critical' as const, folder: null, startsAt: new Date().toISOString(), verdict: 'send' as const }))
-const OFFER: DigestOffer[] = [{ ruleId: 'push_1', ruleName: 'Rule 1', quiet: false, alerts: [{ fingerprint: 'a', name: 'A', severity: 'critical', startsAt: new Date().toISOString() }] }]
-
-interface Push { rules: PushRuleView[]; save(args: Record<string, unknown>): unknown; test(): unknown; pending(): DigestOffer[]; digest(): unknown; preview(): unknown }
-function push(patch: Partial<Push> = {}): Push {
-  const world: Push = {
-    rules: [view(1), view(2), view(3)], pending: () => [], digest: () => [], test: () => ({ status: 'sent', messageId: 'om_1', error: null }), preview: () => PREVIEW,
-    save: (args) => ({ id: (args.id as string | null) ?? 'push_new', rule: args.rule, revision: 2, createdAt: 1, updatedAt: 1 }), ...patch,
-  }
-  tauri.answer = (cmd, args) => {
-    switch (cmd) {
-      case 'grafana_push_rules_list': return world.rules
-      case 'grafana_push_rules_log': return []
-      case 'grafana_push_rules_preview': return world.preview()
-      case 'grafana_push_rules_save': return world.save(args)
-      case 'grafana_push_rules_test_send': return world.test()
-      case 'grafana_push_rules_digest_pending': return world.pending()
-      case 'grafana_push_rules_digest_send': return world.digest()
-      case 'bot_list': return [{ id: 'bot_hook', name: 'Test group', kind: 'webhook', platform: null, listen: false, revision: 1, lastTest: null, updatedAt: 1 }]
-      case 'grafana_alerts': case 'grafana_search': return []
-      default: return undefined
-    }
-  }
-  return world
-}
-const ruleCards = (): HTMLElement[] => screen.getAllByTestId('push-rule-card')
-
-describe('alert push rules', () => {
-  it('rise one after another when they are read (the delay capped), the tile and the sheets under them last; a rule added later pops in', async () => {
-    const world = push({ rules: Array.from({ length: 14 }, (_, i) => view(i + 1)) })
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(14))
-    expect(ruleCards().every((card) => card.classList.contains('pg-rise-item'))).toBe(true)
-    expect(ruleCards().map(order)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '11', '11'])
-    expect([screen.getByTestId('push-rule-add-tile'), screen.getByTestId('push-under')].map((el) => [el.classList.contains('pg-rise-item'), order(el)])).toEqual([[true, '11'], [true, '11']])
-    // A rule saved in the sheet: the rules are read again, and only the new one is marked.
-    world.rules = [...world.rules, { ...view(15), id: 'push_new' }]
-    fireEvent.click(screen.getByTestId('push-add'))
-    const sheet = await screen.findByTestId('push-drawer')
-    fireEvent.change(within(sheet).getByTestId('push-name'), { target: { value: 'Rule 15' } })
-    await waitFor(() => expect(within(sheet).getByTestId('push-bot').querySelectorAll('option')).toHaveLength(2))
-    fireEvent.change(within(sheet).getByTestId('push-bot'), { target: { value: 'bot_hook' } })
-    fireEvent.click(within(sheet).getByTestId('push-save'))
-    await waitFor(() => expect(ruleCards()).toHaveLength(15))
-    const added = ruleCards().find((card) => card.dataset.id === 'push_new')!
-    expect(added.className).toContain('pg-item-new')
-    expect(ruleCards().filter((card) => card !== added).some((card) => card.classList.contains('pg-item-new'))).toBe(false)
-  })
-
-  it('rules after none (the last one deleted, then one added) rise again as a new list, the tile and the sheets with them', async () => {
-    const world = push({ rules: [view(1)] })
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(1))
-    await waitFor(() => expect(ruleCards().some(marked)).toBe(false), { timeout: 3000 })
-    fireEvent.click(within(ruleCards()[0]!).getByTestId('push-rule-edit'))
-    fireEvent.click(within(await screen.findByTestId('push-drawer')).getByTestId('push-delete'))
-    world.rules = []
-    fireEvent.click(screen.getByTestId('push-delete-confirm'))
-    fireEvent.click(await screen.findByTestId('push-empty-add'))
-    const sheet = await screen.findByTestId('push-drawer')
-    fireEvent.change(within(sheet).getByTestId('push-name'), { target: { value: 'Rule 2' } })
-    await waitFor(() => expect(within(sheet).getByTestId('push-bot').querySelectorAll('option')).toHaveLength(2))
-    fireEvent.change(within(sheet).getByTestId('push-bot'), { target: { value: 'bot_hook' } })
-    world.rules = [view(2)]
-    fireEvent.click(within(sheet).getByTestId('push-save'))
-    await waitFor(() => expect(ruleCards()).toHaveLength(1))
-    expect([ruleCards()[0]!, screen.getByTestId('push-rule-add-tile'), screen.getByTestId('push-under')].map((el) => [el.classList.contains('pg-rise-item'), order(el)]))
-      .toEqual([[true, '0'], [true, '1'], [true, '2']])
-  })
-
-  it('turning one on or off works on its card: a moving light until the rules are read again, then a settle; the same rules read again mark nothing', async () => {
-    let saved: (value: unknown) => void = () => undefined
-    const world = push({ save: (args) => new Promise((resolve) => { saved = () => resolve({ id: args.id, rule: args.rule, revision: 2, createdAt: 1, updatedAt: 1 }) }) })
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(3))
-    // The first-sight marks are taken off after a moment.
-    await waitFor(() => expect(ruleCards().some(marked)).toBe(false), { timeout: 3000 })
-    const card = ruleCards()[1]!
-    fireEvent.click(within(card).getByRole('switch'))
-    expect(card.dataset.state).toBe('working')
-    expect(card.className).toContain('pg-working')
-    // A second press while it runs is not taken.
-    fireEvent.click(within(card).getByRole('switch'))
-    expect(callsOf('grafana_push_rules_save')).toHaveLength(1)
-    world.rules = world.rules.map((one) => (one.id === 'push_2' ? { ...one, rule: { ...one.rule, enabled: false }, revision: 2 } : one))
-    await act(async () => { saved(undefined) })
-    await waitFor(() => expect(card.dataset.state).toBe('done'))
-    expect(card.className).toContain('pg-done')
-    expect(within(card).getByRole('switch').getAttribute('aria-checked')).toBe('false')
-    // Read again, the same three rules: the very same cards, none marked.
-    expect(ruleCards()[1]).toBe(card)
-    expect(ruleCards().some(marked)).toBe(false)
-    await waitFor(() => expect(card.dataset.state).toBeUndefined(), { timeout: OUTCOME_MS + 1000 })
-  })
-
-  it('a rule that could not be saved shakes its card', async () => {
-    push({ save: () => { throw opsError('CONFLICT') } })
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(3))
-    const card = ruleCards()[0]!
-    fireEvent.click(within(card).getByRole('switch'))
-    await waitFor(() => expect(card.dataset.state).toBe('failed'))
-    expect(card.className).toContain('pg-fail')
-    expect(within(card).getByRole('switch').getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('another rule chosen swaps in what is under the rules; the first one shown came with them, and a read again moves nothing', async () => {
-    // The preview is slower than the log (it asks Grafana): its answer is held until the log has landed.
-    let late: (value: unknown) => void = () => undefined
-    push({ preview: () => new Promise((resolve) => { late = resolve }) })
-    render(<GrafanaPush />)
-    await screen.findByTestId('push-log-none')
-    const sample = (): HTMLElement => screen.getByTestId('push-card-sample-body')
-    const side = (): HTMLElement => screen.getByTestId('push-side-body')
-    const [firstSample, firstSide] = [sample(), side()]
-    expect([firstSample.className, firstSide.className]).toEqual(['', ''])
-    // The second rule's preview: another rule, so both sheets swap in, each a new piece.
-    fireEvent.click(within(ruleCards()[1]!).getByTestId('push-rule-preview'))
-    expect(sample()).not.toBe(firstSample)
-    expect(side()).not.toBe(firstSide)
-    expect([sample().className, side().className]).toEqual(['pg-swap-in', 'pg-swap-in'])
-    // Its log, asked before the preview's answer came: the same rule's card stays, only the other sheet swaps in, and
-    // the preview that lands after it is dropped (the sheet does not flip back to it).
-    const [secondSample, secondSide] = [sample(), side()]
-    fireEvent.click(within(ruleCards()[1]!).getByTestId('push-rule-log'))
-    expect(sample()).toBe(secondSample)
-    expect(side()).not.toBe(secondSide)
-    await screen.findByTestId('push-log-none')
-    const logSide = side()
-    await act(async () => { late(PREVIEW) })
-    expect(screen.getByTestId('push-log')).toBeTruthy()
-    expect(screen.queryByTestId('push-preview-list')).toBeNull()
-    expect(side()).toBe(logSide)
-    // The rules read again (a rule turned off): the same pieces stay.
-    const [thirdSample, thirdSide] = [sample(), side()]
-    fireEvent.click(within(ruleCards()[0]!).getByRole('switch'))
-    await waitFor(() => expect(ruleCards()[0]!.dataset.state).toBe('done'))
-    same([sample(), side()], [thirdSample, thirdSide])
-  })
-
-  it('a preview asked for rises in, row after row (the delay capped)', async () => {
-    push()
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(3))
-    fireEvent.click(within(ruleCards()[0]!).getByTestId('push-rule-preview'))
-    const rows = await screen.findAllByTestId('push-preview-item')
-    expect(rows.every((row) => row.classList.contains('pg-rise-item'))).toBe(true)
-    expect(rows.map(order)).toEqual(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '11', '11'])
-    // Once risen, the marks are off: the page shown again does not raise them again.
-    await waitFor(() => expect(screen.getAllByTestId('push-preview-item').some(marked)).toBe(false), { timeout: 3000 })
-    same(screen.getAllByTestId('push-preview-item'), rows)
-  })
-
-  it('the first rule deleted: under the cards is the next rule\'s own log, not the deleted one\'s under its name', async () => {
-    push({ rules: [view(1), view(2)] })
-    const answer = tauri.answer
-    const sent: PushLogEntry[] = [{ id: 1, at: Date.now() - 60_000, alert: 'Disk', outcome: 'sent', error: null }]
-    // The rules read after the delete take a moment (as Rust's do): the page draws before they land.
-    let listed: (views: PushRuleView[]) => void = () => undefined
-    let hold = false
-    tauri.answer = (cmd, args) => (cmd === 'grafana_push_rules_log' ? (args.id === 'push_1' ? sent : [])
-      : cmd === 'grafana_push_rules_list' && hold ? new Promise((resolve) => { listed = resolve }) : answer(cmd, args))
-    render(<GrafanaPush />)
-    await screen.findByTestId('push-log-item')
-    fireEvent.click(within(ruleCards()[0]!).getByTestId('push-rule-edit'))
-    fireEvent.click(within(await screen.findByTestId('push-drawer')).getByTestId('push-delete'))
-    hold = true
-    fireEvent.click(screen.getByTestId('push-delete-confirm'))
-    await waitFor(() => expect(screen.queryByTestId('push-drawer')).toBeNull())
-    await act(async () => { listed([view(2)]) })
-    await waitFor(() => expect(ruleCards()).toHaveLength(1))
-    await screen.findByTestId('push-log-none')
-    expect(screen.getByTestId('push-log').textContent).toContain('Rule 2')
-    expect(screen.queryByTestId('push-log-item')).toBeNull()
-    // The deleted rule's log was never asked for again.
-    expect(callsOf('grafana_push_rules_log')).toEqual([{ id: 'push_1' }, { id: 'push_2' }])
-  })
-
-  it('back in sight, the rules and the log shown are read again quietly: the same ones mark nothing, a new send pops in', async () => {
-    let log: PushLogEntry[] = [{ id: 1, at: Date.now() - 60_000, alert: 'Disk', outcome: 'sent', error: null }]
-    push()
-    const answer = tauri.answer
-    tauri.answer = (cmd, args) => (cmd === 'grafana_push_rules_log' ? log : answer(cmd, args))
-    const page = (shown: boolean): ReactElement => <PaneShown.Provider value={shown}><GrafanaPush /></PaneShown.Provider>
-    const { rerender } = render(page(true))
-    const first = await screen.findByTestId('push-log-item')
-    await waitFor(() => expect([...ruleCards(), first].some(marked)).toBe(false), { timeout: 3000 })
-    const before = ruleCards()
-    const reads = [callsOf('grafana_push_rules_list').length, callsOf('grafana_push_rules_log').length]
-    rerender(page(false))
-    log = [{ id: 2, at: Date.now(), alert: 'CPU', outcome: 'sent', error: null }, ...log]
-    rerender(page(true))
-    await waitFor(() => expect(screen.getAllByTestId('push-log-item')).toHaveLength(2))
-    expect([callsOf('grafana_push_rules_list').length, callsOf('grafana_push_rules_log').length]).toEqual([reads[0]! + 1, reads[1]! + 1])
-    same(ruleCards(), before)
-    expect(ruleCards().some(marked)).toBe(false)
-    const [added, kept] = screen.getAllByTestId('push-log-item')
-    expect(added!.className).toContain('pg-item-new')
-    expect(kept).toBe(first)
-    expect(marked(kept!)).toBe(false)
-  })
-})
-
-describe('the rule sheet', () => {
-  const open = async (): Promise<HTMLElement> => {
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(3))
-    fireEvent.click(within(ruleCards()[0]!).getByTestId('push-rule-edit'))
-    const sheet = await screen.findByTestId('push-drawer')
-    await waitFor(() => expect((within(sheet).getByTestId('push-test-send') as HTMLButtonElement).disabled).toBe(false))
-    return sheet
-  }
-
-  it('a test send works on its own button: a moving light, then a settle; one that may not have arrived shakes it', async () => {
-    let sent: (value: unknown) => void = () => undefined
-    const world = push({ test: () => new Promise((resolve) => { sent = resolve }) })
-    const sheet = await open()
-    const test = within(sheet).getByTestId('push-test-send')
-    fireEvent.click(test)
-    expect(test.className).toContain('pg-working')
-    // The light is on the button pressed, not on Save.
-    expect(within(sheet).getByTestId('push-save').className).not.toContain('pg-working')
-    await act(async () => { sent({ status: 'sent', messageId: 'om_1', error: null }) })
-    await waitFor(() => expect(test.className).toContain('pg-done'))
-    await waitFor(() => expect(test.className).not.toContain('pg-done'), { timeout: OUTCOME_MS + 1000 })
-    world.test = () => ({ status: 'unknown', messageId: null, error: null })
-    fireEvent.click(test)
-    await waitFor(() => expect(test.className).toContain('pg-fail'))
-    expect(within(sheet).getByTestId('push-save').className).not.toContain('pg-fail')
-  })
-
-  it('stays in the middle of the window, and fades out whichever way it closes: dismissed, or saved (the rules are read again after the fade)', async () => {
-    push()
-    wantMotion(false)
-    let sheet = await open()
-    const dialog = (): HTMLElement => within(sheet).getByRole('dialog')
-    expect(sheet.className).toContain('place-items-center')
-    expect(dialog().className).toContain('pg-sheet-in')
-    fireEvent.keyDown(sheet, { key: 'Escape' })
-    expect(dialog().className).toContain('pg-leave')
-    expect(dialog().hasAttribute('inert')).toBe(true)
-    await waitFor(() => expect(screen.queryByTestId('push-drawer')).toBeNull())
-    // Saved: it fades too, and what follows the save happens once it is gone.
-    fireEvent.click(within(ruleCards()[0]!).getByTestId('push-rule-edit'))
-    sheet = await screen.findByTestId('push-drawer')
-    await waitFor(() => expect((within(sheet).getByTestId('push-save') as HTMLButtonElement).disabled).toBe(false))
-    const read = callsOf('grafana_push_rules_list').length
-    const logs = callsOf('grafana_push_rules_log').length
-    fireEvent.click(within(sheet).getByTestId('push-save'))
-    await waitFor(() => expect(dialog().className).toContain('pg-leave'))
-    expect(callsOf('grafana_push_rules_list')).toHaveLength(read)
-    // Escape on the way out (the page's key handler hears it through `inert`) changes nothing: the save's next step
-    // still runs once the sheet is gone.
-    fireEvent.keyDown(document, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByTestId('push-drawer')).toBeNull())
-    await waitFor(() => expect(callsOf('grafana_push_rules_list').length).toBeGreaterThan(read))
-    await waitFor(() => expect(callsOf('grafana_push_rules_log').slice(logs)).toEqual([{ id: 'push_1' }]))
-    expect(callsOf('grafana_push_rules_save')).toHaveLength(1)
-  })
-
-  it('the question before deleting fades out as it closes; deleting fades the sheet out too', async () => {
-    push()
-    wantMotion(false)
-    const sheet = await open()
-    // The sheet's own dialog comes first; the question is the one around its confirm button.
-    const own = (): HTMLElement => sheet.querySelector<HTMLElement>('[role="dialog"]')!
-    const ask = (): HTMLElement => screen.getByTestId('push-delete-confirm').closest<HTMLElement>('[role="dialog"]')!
-    fireEvent.click(within(sheet).getByTestId('push-delete'))
-    fireEvent.click(within(ask()).getByRole('button', { name: 'Cancel' }))
-    // Fading on a frame over the window (the dialog keeps its place), taking no click on the way.
-    const frame = ask().parentElement!.parentElement!
-    expect(frame.className).toContain('pg-leave')
-    expect(frame.hasAttribute('inert')).toBe(true)
-    expect(own().className).not.toContain('pg-leave')
-    await waitFor(() => expect(screen.queryByTestId('push-delete-confirm')).toBeNull())
-    // Deleted: the question and the sheet fade out together, then the rules are read again.
-    const read = callsOf('grafana_push_rules_list').length
-    fireEvent.click(within(sheet).getByTestId('push-delete'))
-    fireEvent.click(screen.getByTestId('push-delete-confirm'))
-    await waitFor(() => expect(own().className).toContain('pg-leave'))
-    expect(callsOf('grafana_push_rules_delete')).toEqual([{ id: 'push_1', revision: 1 }])
-    await waitFor(() => expect(screen.queryByTestId('push-drawer')).toBeNull())
-    await waitFor(() => expect(callsOf('grafana_push_rules_list').length).toBeGreaterThan(read))
-  })
-
-  it('what the form still needs is said again as it fills: new words fade in, the first ones came with the sheet', async () => {
-    push()
-    render(<GrafanaPush />)
-    await waitFor(() => expect(ruleCards()).toHaveLength(3))
-    fireEvent.click(screen.getByTestId('push-add'))
-    const sheet = await screen.findByTestId('push-drawer')
-    const first = within(sheet).getByTestId('push-missing')
-    expect(first.textContent).toBe('Enter a name')
-    expect(first.className).not.toContain('pg-message-in')
-    fireEvent.change(within(sheet).getByTestId('push-name'), { target: { value: 'Night' } })
-    const next = within(sheet).getByTestId('push-missing')
-    expect(next.textContent).toBe('Choose a bot')
-    expect(next).not.toBe(first)
-    expect(next.className).toContain('pg-message-in')
-  })
-
-  it('a label row added pops in; the rows already there do not', async () => {
-    push()
-    const sheet = await open()
-    fireEvent.click(within(sheet).getByTestId('push-matcher-add'))
-    fireEvent.click(within(sheet).getByTestId('push-matcher-add'))
-    expect(within(sheet).getAllByTestId('push-matcher').map((row) => row.classList.contains('pg-item-new'))).toEqual([false, true])
-    // Each entrance in it comes off once played: the page shown again with the sheet open brings nothing in again.
-    await waitFor(() => expect([...sheet.querySelectorAll(ENTRANCES)].map((el) => el.getAttribute('data-testid') ?? el.className)).toEqual([]), { timeout: 3000 })
-  })
-
-  it('the folders read after it opened rise one after another behind the ones it opened with (which came with it and never move), and one typed in pops in last', async () => {
-    let read: (hits: GrafanaHit[]) => void = () => undefined
-    push({ rules: [view(1, { folders: ['Mine', 'Zone'] }), view(2), view(3)] })
-    const answer = tauri.answer
-    tauri.answer = (cmd, args) => (cmd === 'grafana_search' ? new Promise((resolve) => { read = resolve }) : answer(cmd, args))
-    const sheet = await open()
-    const chips = (): HTMLElement[] => within(within(sheet).getByTestId('push-folders')).getAllByRole('checkbox')
-    const look = (chip: HTMLElement): string => (chip.classList.contains('pg-rise-item') ? `rise ${order(chip)}` : chip.classList.contains('pg-item-new') ? 'pop' : '')
-    expect(chips().map((chip) => [chip.textContent, look(chip)])).toEqual([['Mine', ''], ['Zone', '']])
-    const opened = chips()
-    // The read brings two new folders and one the rule already has: the chips there stay put, the new ones follow.
-    await act(async () => { read([{ uid: 'd1', title: 'D1', folderTitle: 'DB', tags: [], url: '/d/d1' }, { uid: 'd2', title: 'D2', folderTitle: 'Edge', tags: [], url: '/d/d2' }, { uid: 'd3', title: 'D3', folderTitle: 'Zone', tags: [], url: '/d/d3' }]) })
-    await waitFor(() => expect(chips()).toHaveLength(4))
-    expect(chips().map((chip) => [chip.textContent, look(chip)])).toEqual([['Mine', ''], ['Zone', ''], ['DB', 'rise 0'], ['Edge', 'rise 1']])
-    same(chips().slice(0, 2), opened)
-    fireEvent.change(within(sheet).getByTestId('push-folder-input'), { target: { value: 'Typed' } })
-    fireEvent.click(within(sheet).getByTestId('push-folder-add'))
-    expect(chips().map((chip) => chip.textContent)).toEqual(['Mine', 'Zone', 'DB', 'Edge', 'Typed'])
-    expect(look(chips().at(-1)!)).toBe('pop')
-    same(chips().slice(0, 2), opened)
-  })
-
-  it('预览 works on its own button: a moving light while it reads, then a settle, or a shake when it failed', async () => {
-    let answer: (value: unknown) => void = () => undefined
-    let fail = false
-    push({ preview: () => { if (fail) throw opsError('UNREACHABLE'); return new Promise((resolve) => { answer = resolve }) } })
-    const sheet = await open()
-    const run = within(sheet).getByTestId('push-preview-run')
-    fireEvent.click(run)
-    expect(run.className).toContain('pg-working')
-    await act(async () => { answer(PREVIEW) })
-    await waitFor(() => expect(run.className).toContain('pg-done'))
-    fail = true
-    fireEvent.click(run)
-    await waitFor(() => expect(run.className).toContain('pg-fail'))
-  })
-
-  it('a delete that failed closes its question and shakes 删除 in the sheet, where the reason is said', async () => {
-    push()
-    const answer = tauri.answer
-    tauri.answer = (cmd, args) => { if (cmd === 'grafana_push_rules_delete') throw opsError('CONFLICT'); return answer(cmd, args) }
-    const sheet = await open()
-    const remove = within(sheet).getByTestId('push-delete')
-    fireEvent.click(remove)
-    fireEvent.click(screen.getByTestId('push-delete-confirm'))
-    await waitFor(() => expect(remove.className).toContain('pg-fail'))
-    expect(screen.queryByTestId('push-delete-confirm')).toBeNull()
-    expect(within(sheet).getByRole('dialog')).toBeTruthy()
-  })
-})
-
-describe('the offer of what was missed', () => {
-  it('pops in, stays as it is when the same offer is read again, shakes its button when the send fails, and fades out once answered', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    let fail = true
-    push({ pending: () => OFFER, digest: () => { if (fail) throw opsError('UNREACHABLE'); return [{ ruleId: 'push_1', outcome: 'sent' }] } })
-    wantMotion(false)
-    render(<PushDigestBanner />)
-    const banner = await screen.findByTestId('push-digest')
-    expect(banner.className).toContain('pg-item-new')
-    const read = callsOf('grafana_push_rules_digest_pending').length
-    await beat()
-    expect(callsOf('grafana_push_rules_digest_pending').length).toBeGreaterThan(read)
-    expect(screen.getByTestId('push-digest')).toBe(banner)
-    expect(banner.querySelector('.pg-tick')).toBeNull()
-    const send = screen.getByTestId('push-digest-send')
-    fireEvent.click(send)
-    await waitFor(() => expect(send.className).toContain('pg-fail'))
-    expect(screen.getByTestId('push-digest')).toBe(banner)
-    fail = false
-    fireEvent.click(send)
-    await waitFor(() => expect(banner.className).toContain('pg-leave'))
-    await waitFor(() => expect(screen.queryByTestId('push-digest')).toBeNull())
-  })
-
-  it('不用了 answers too: its own light while it goes, and its own shake when it did not; the pop is off once played', async () => {
-    let fail = true
-    push({ pending: () => OFFER, digest: () => { if (fail) throw opsError('UNREACHABLE'); return [] } })
-    render(<PushDigestBanner />)
-    const skip = await screen.findByTestId('push-digest-skip')
-    fireEvent.click(skip)
-    expect(skip.className).toContain('pg-working')
-    await waitFor(() => expect(skip.className).toContain('pg-fail'))
-    expect(screen.getByTestId('push-digest-send').className).not.toContain('pg-fail')
-    await waitFor(() => expect(screen.getByTestId('push-digest').className).not.toContain('pg-item-new'), { timeout: 3000 })
-    fail = false
-    fireEvent.click(skip)
-    await waitFor(() => expect(screen.queryByTestId('push-digest')).toBeNull())
   })
 })
 

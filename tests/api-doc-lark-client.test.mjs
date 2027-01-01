@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { LarkCliDocumentClient } from "../packages/knowledge-cli/dist/lark-document-client.js";
+import { LarkCliDocumentClient } from "../packages/cli/dist/lark-document-client.js";
 
 test("real Lark client uses argv arrays, bounded XML fetch, and stdin content", async () => {
   const calls = [];

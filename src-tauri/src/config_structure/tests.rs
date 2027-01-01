@@ -232,25 +232,21 @@ fn shape_differences_are_reported_per_site() {
 }
 
 #[test]
-fn a_value_stops_the_report_without_echoing_it() {
-    for (body, secret) in [
-        (r#"{"DB":{"PASSWORD":"hunter2-secret"}}"#, "hunter2-secret"),
-        (r#"{"PORT":54321}"#, "54321"),
-        (r#"{"ON":true}"#, "true"),
-        (r#"{"HOSTS":["db-9.internal"]}"#, "db-9.internal"),
-        (r#"{"X":null}"#, "null"),
-    ] {
-        let f = three_sites();
-        f.put_raw(&format!("NP/{NS}/leak.json"), body);
-        let err = run(&f.0, Some("CP")).unwrap_err();
-        assert!(err.starts_with("NOT_KEYS_ONLY:"), "{err}");
-        assert!(err.contains("NP") && err.contains("leak.json"));
-        assert!(!err.contains(secret), "error echoed the value: {err}");
-        // And through the ZIP path.
-        let z = f.zip("leak.zip", &[(&format!("NP/{NS}/leak.json"), body)], zip::CompressionMethod::Deflated);
-        let err = run(&z, None).unwrap_err();
-        assert!(err.starts_with("NOT_KEYS_ONLY:") && !err.contains(secret), "{err}");
+fn values_are_never_checked_or_shown_only_keys_compared() {
+    let (blank, filled) = (three_sites(), three_sites());
+    blank.put(&format!("CP/{NS}/m.json"), &json!({ "A": { "B": "" }, "PORT": "", "ON": "", "X": "", "RATE": "", "NODES": [], "EMPTY": {} }));
+    let body = json!({ "A": { "B": "*******" }, "PORT": 54321, "ON": true, "X": null, "RATE": 0.25, "NODES": [{ "host": "db-9.internal" }, "hunter2-secret"], "EMPTY": {} });
+    filled.put(&format!("CP/{NS}/m.json"), &body);
+    let json = |root: &Path| serde_json::to_value(run(root, Some("CP")).unwrap().reports).unwrap();
+    assert_eq!(json(&filled.0), json(&blank.0));
+    let text = json(&filled.0).to_string();
+    assert!(text.contains("\"NODES\"") && text.contains("\"PORT\""), "the missing keys are listed");
+    for value in ["54321", "db-9.internal", "hunter2-secret", "*******"] {
+        assert!(!text.contains(value), "the report showed the value {value}");
     }
+    // And through the ZIP path.
+    let z = filled.zip("z.zip", &[(&format!("CP/{NS}/m.json"), &body.to_string())], zip::CompressionMethod::Deflated);
+    assert!(!serde_json::to_string(&run(&z, None).unwrap()).unwrap().contains("hunter2-secret"));
 }
 
 #[test]

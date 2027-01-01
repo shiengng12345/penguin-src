@@ -1,0 +1,173 @@
+{
+  "title": "局部修改 Vault 的值",
+  "target": "CP × UAT · Vault · FPMS-NT-V2/auth/uat",
+  "operation": "patch v1: append SIGNING.KEYS[1] [generated:new_key], add WEBHOOK_TOKEN [copied:token@v1]",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"mount\": \"FPMS-NT-V2\",\n  \"site\": \"CP\",\n  \"sources\": [\n    {\n      \"generate\": {\n        \"bytes\": 32,\n        \"encoding\": \"hex\"\n      },\n      \"id\": \"new_key\"\n    },\n    {\n      \"copyFrom\": {\n        \"field\": \"WEBHOOK_TOKEN\",\n        \"path\": \"shared/uat\"\n      },\n      \"id\": \"token\"\n    }\n  ],\n  \"targets\": [\n    {\n      \"ops\": [\n        {\n          \"op\": \"append\",\n          \"path\": \"SIGNING.KEYS\",\n          \"source\": \"new_key\"\n        },\n        {\n          \"op\": \"add\",\n          \"path\": \"WEBHOOK_TOKEN\",\n          \"source\": \"token\"\n        }\n      ],\n      \"path\": \"auth/uat\"\n    }\n  ]\n}",
+  "diff": [
+    "# 1 FPMS-NT-V2/auth/uat (v1)\n{\n  \"DB_HOST\": \"pg-auth.example.net\",\n  \"SIGNING\": {\n    \"KEYS\": [\n      \"k-old-0001\"\n    ]\n  }\n}\n",
+    "# 1 FPMS-NT-V2/auth/uat (v1)\n{\n  \"DB_HOST\": \"pg-auth.example.net\",\n  \"SIGNING\": {\n    \"KEYS\": [\n      \"k-old-0001\",\n      \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n    ]\n  },\n  \"WEBHOOK_TOKEN\": \"tok-example-0001\"\n}\n"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 改 1 个 Vault secret：新增 2 个值，不删除任何内容",
+      "en": "Change 1 Vault secret on CP UAT: add 2 values, remove nothing"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "只增改，不删除",
+      "en": "Adds and changes only"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "Penguin 生成的新密钥 new_key",
+          "en": "New key made by Penguin: new_key"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "新密钥",
+              "en": "New key"
+            },
+            "rawKey": "new_key",
+            "value": {
+              "kind": "code",
+              "text": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ],
+        "note": {
+          "zh": "32 字节，64 位小写十六进制，写入 1 处，AI 看不到",
+          "en": "32 bytes, 64 lowercase hex characters, written to 1 place; the AI never sees it"
+        }
+      },
+      {
+        "title": {
+          "zh": "从 Vault 复制的值 token",
+          "en": "Value copied from Vault: token"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "值",
+              "en": "Value"
+            },
+            "rawKey": "token",
+            "value": {
+              "kind": "code",
+              "text": "tok-example-0001"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "来源",
+              "en": "From"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "FPMS-NT-V2/shared/uat · WEBHOOK_TOKEN"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ],
+        "note": {
+          "zh": "从第 1 版复制，写入 1 处，AI 看不到",
+          "en": "Copied from version 1, written to 1 place; the AI never sees it"
+        }
+      }
+    ],
+    "warnings": [],
+    "cards": [
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "auth/uat",
+        "base": 1,
+        "writes": true,
+        "before": {
+          "DB_HOST": "pg-auth.example.net",
+          "SIGNING": {
+            "KEYS": [
+              "k-old-0001"
+            ]
+          }
+        },
+        "after": {
+          "DB_HOST": "pg-auth.example.net",
+          "SIGNING": {
+            "KEYS": [
+              "k-old-0001",
+              "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            ]
+          },
+          "WEBHOOK_TOKEN": "tok-example-0001"
+        },
+        "notes": []
+      }
+    ],
+    "note": {
+      "zh": "键的顺序就是写入后 Vault 里的顺序（Vault 按字母排，大写在前）",
+      "en": "Keys are in the order Vault keeps them after the write (sorted A to Z, capitals first)"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "改 1 个 Vault secret：新增 2 个值，不删除任何内容",
+      "en": "Change 1 Vault secret: add 2 values, remove nothing"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "FPMS-NT-V2/auth/uat",
+        "en": "FPMS-NT-V2/auth/uat"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改 Vault 的值",
+        "en": "Change Vault values"
+      },
+      "sub": {
+        "zh": "只增改，不删除",
+        "en": "Adds and changes only"
+      },
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

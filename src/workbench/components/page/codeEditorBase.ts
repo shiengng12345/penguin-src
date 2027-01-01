@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { bracketMatching, foldGutter, HighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, foldedRanges, foldGutter, HighlightStyle, indentOnInput, syntaxHighlighting, unfoldEffect } from '@codemirror/language'
 import { lintGutter } from '@codemirror/lint'
-import type { Extension } from '@codemirror/state'
-import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from '@codemirror/view'
+import { SearchQuery } from '@codemirror/search'
+import { EditorSelection, StateEffect, StateField, Text, type Extension } from '@codemirror/state'
+import { Decoration, drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, type DecorationSet } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { editorCspNonce } from '@/lib/csp-nonce'
 
@@ -78,6 +79,57 @@ export function editorBase(label: string): Extension[] {
     // Tab indents; Escape then Tab leaves the editor (CodeMirror's tab focus mode).
     keymap.of([...closeBracketsKeymap, ...defaultKeymap.filter((binding) => !PAGE_KEYS.has(binding.key ?? '')), ...historyKeymap, indentWithTab]),
   ]
+}
+
+// --- search: every match lit, the current one outlined (a toolbar's FindBar drives it) ---
+
+export interface Match { from: number; to: number; /** 1-based line. */ line: number }
+export interface Found { matches: ReadonlyArray<{ from: number; to: number }>; /** The current one (-1: none here). */ at: number }
+
+/** Every place `query` stands in `text`, as CodeMirror's search finds it (plain text, any case). */
+export function findAll(text: string, query: string): Match[] {
+  if (query === '') return []
+  const doc = Text.of(text.split('\n'))
+  const cursor = new SearchQuery({ search: query, literal: true }).getCursor(doc)
+  const out: Match[] = []
+  for (let next = cursor.next(); !next.done; next = cursor.next()) out.push({ from: next.value.from, to: next.value.to, line: doc.lineAt(next.value.from).number })
+  return out
+}
+
+const setFound = StateEffect.define<Found>()
+const foundMark = Decoration.mark({ class: 'pg-found', attributes: { 'data-found': '' } })
+const foundHere = Decoration.mark({ class: 'pg-found pg-found-here', attributes: { 'data-found': 'here' } })
+
+/** The matches `showFound` hands over; an edit moves them with the text. */
+export const foundMarks: Extension = [
+  StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(marks, tr) {
+      for (const effect of tr.effects) {
+        if (!effect.is(setFound)) continue
+        const { matches, at } = effect.value
+        return Decoration.set(matches.flatMap((one, i) => (one.from < one.to && one.to <= tr.state.doc.length ? [(i === at ? foundHere : foundMark).range(one.from, one.to)] : [])), true)
+      }
+      return marks.map(tr.changes)
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  }),
+  EditorView.baseTheme({
+    '.pg-found': { backgroundColor: 'color-mix(in oklab, var(--color-warning, #d97706) 28%, transparent)', borderRadius: '3px' },
+    '.pg-found-here': { backgroundColor: 'color-mix(in oklab, var(--color-warning, #d97706) 85%, transparent)', outline: '2px solid var(--color-warning, #d97706)' },
+  }),
+]
+
+/** Lights `found` in `view`; `scroll`: the current one comes out of any fold and to the middle, the whole of it in view
+ *  (a match far along a long line is not left half outside). */
+export function showFound(view: EditorView, found: Found, scroll: boolean): void {
+  const here = found.matches[found.at]
+  const effects: StateEffect<unknown>[] = [setFound.of(found)]
+  if (scroll && here) {
+    foldedRanges(view.state).between(here.from, here.to, (from, to) => { effects.push(unfoldEffect.of({ from, to })) })
+    effects.push(EditorView.scrollIntoView(EditorSelection.range(here.from, here.to), { y: 'center', xMargin: 24 }))
+  }
+  view.dispatch({ effects })
 }
 
 /**

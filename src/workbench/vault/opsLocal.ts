@@ -3,6 +3,8 @@
 // (Jenkins itself keeps every build's parameters), so an unreadable value just starts empty.
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 
+import type { SlsWhy } from './opsApi'
+
 export const OPS_LOCAL_KEY = 'penguin.ops.local.v1'
 
 export interface OpsLocal {
@@ -94,17 +96,16 @@ export interface SlsTab {
   /** The connection address (and its region's name) it was opened under. Under another one it is kept, greyed, and never
    *  queried: the address would be the wrong region's. Tabs from before it was kept get the one in use (stampTabs). */
   endpoint?: string; region?: string
-  /** The one log a link opened (`<time>|<packId>|<packMeta>`), shown as a card above the list until closed, and the field
-   *  names to mark in it. `logAt`: that link's own id (the view starts again for each). `logRan`: its related-id search
-   *  (traceId, requestId) has run, so a change of query since stays. */
-  log?: string; mark?: string[]; logAt?: string; logRan?: boolean
+  /** The one log a link opened (`<time>|<packId>|<packMeta>`), opened in its place in the search (its own page and row,
+   *  sls_logs with `at`), and the field names to mark in it. `logAt`: that link's own id (the view starts again for
+   *  each). `placed`: true once the log was placed (or its tab paged away while it was being placed), else why not and
+   *  the number its words name; unset, the view's first look places it, so a tab shown again never jumps back to it. */
+  log?: string; mark?: string[]; logAt?: string; placed?: true | { why: SlsWhy; n?: number }
   /** The order and page size a link read the logs in (newest first and the owner's size when not given). */
   order?: 'newest' | 'oldest'; size?: number
   /** The site · environment it was opened for (Settings › 站点与环境, or a link): its header says it. */
   place?: { site: string; env: string }
 }
-/** One investigation (排查): its own tabs and the one shown. */
-export interface SlsCase { id: string; name: string; tabs: SlsTab[]; active?: string }
 /** `json`: how a value holding JSON is first shown (none kept yet: 对象). `colour`: 彩色 (none kept yet) or 黑白 (false). */
 /** How several application logs in one SLS log are shown (owner 2026-12-01): a table, a timeline or cards. */
 export type AppLogLayout = 'table' | 'timeline' | 'cards'
@@ -116,11 +117,12 @@ export interface SlsLocal {
   project?: string
   /** Per connection address: the project browsed last there, shown again when that region is used again. */
   projectBy?: Record<string, string>
-  /** Before 排查: the open tabs and the one shown (read once into the first case, see slsCases.ts). */
+  /** The open tabs and the one shown. */
   tabs?: SlsTab[]
   active?: string
-  cases?: SlsCase[]
-  /** The case shown. */
+  /** Kept from when the page had investigations (排查, until 2026-12-24) and `tabs` was not kept: the one shown
+   *  (`caseId`) gives its tabs to `tabs` (upgraded below); the others stay as they are, no longer shown, never deleted. */
+  cases?: Array<{ id: string; name: string; tabs: SlsTab[]; active?: string }>
   caseId?: string
   favourites?: string[]
   saved?: SlsSaved[]
@@ -133,8 +135,17 @@ export interface SlsLocal {
   perPage?: number
 }
 
-export const slsLocal = (): SlsLocal => readLocal().sls ?? {}
-export const writeSlsLocal = (change: (current: SlsLocal) => SlsLocal): SlsLocal => writeLocal((local) => ({ ...local, sls: change(local.sls ?? {}) })).sls!
+/** What is kept, read as the page now uses it: kept with investigations, the one shown gives its tabs (and the one shown
+ *  there); a tab kept before `placed` existed reads its `logRan` (the link had run) as placed, so it never jumps to its
+ *  old log. */
+export function upgradeSls(sls: SlsLocal): SlsLocal {
+  const shown = sls.tabs === undefined && sls.cases?.length ? sls.cases.find((one) => one.id === sls.caseId) ?? sls.cases[0]! : undefined
+  const now = shown ? { ...sls, tabs: shown.tabs, active: shown.active } : sls
+  if (!now.tabs?.some((tab) => 'logRan' in tab)) return now
+  return { ...now, tabs: now.tabs.map(({ logRan, ...tab }: SlsTab & { logRan?: boolean }) => (logRan ? { ...tab, placed: true } : tab)) }
+}
+export const slsLocal = (): SlsLocal => upgradeSls(readLocal().sls ?? {})
+export const writeSlsLocal = (change: (current: SlsLocal) => SlsLocal): SlsLocal => writeLocal((local) => ({ ...local, sls: change(upgradeSls(local.sls ?? {})) })).sls!
 
 export const DEFAULT_SLS_DISPLAY: SlsDisplay = { wrap: true, timeFormat: 'short', hiddenTags: [], json: 'object', colour: true, appLogs: 'table' }
 /** Told on `window` after every display change, so each open log page shows it (sls/SlsView.tsx). */

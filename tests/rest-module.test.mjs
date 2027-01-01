@@ -158,15 +158,18 @@ test("REST FE — RestRequestEditor wires Send button to Tauri command", async (
   assert.match(editor, /Sending/);
 });
 
-test("Modules (src/workbench/shell/modules.ts) — REST is on the rail for everyone, with its mascot tile", async () => {
+test("Modules (src/workbench/shell/modules.ts) — REST is on the rail for everyone, as a line icon (no mascot tile)", async () => {
   const modules = await loadSource("../src/workbench/shell/modules.ts");
   assert.match(modules, /export type MainModule = 'client' \| 'broker' \| 'rest' \| 'vault' \| 'settings'/);
   assert.match(modules, /RAIL_ORDER[^=]*= \['client', 'broker', 'rest', 'vault'\]/);
   // No gate tiers at all any more (Dev Mode is gone).
   assert.doesNotMatch(modules, /requires:|super-admin|token/);
-  // REST's rail tile is the theme's mascot image (the old rail's look), not a lucide icon.
+  // The new look (ui-premium/RULES.md, 12-30): every rail tile is a lucide line icon; the penguin is only the app icon.
   const shell = await loadSource("../src/workbench/shell/PenguinWorkbench.tsx");
-  assert.match(shell, /base=\{`\/nav\/\$\{module\}\.png`\}/);
+  assert.match(shell, /const RAIL_ICONS = \{[^}]*\brest: \w+,/);
+  assert.match(shell, /from 'lucide-react'/);
+  assert.doesNotMatch(shell, /\/nav\//);
+  assert.doesNotMatch(await loadSource("../src/workbench/shell/TakoRail.tsx"), /\/nav\//);
 });
 
 test("App.tsx — REST module routed for everyone (no token required)", async () => {

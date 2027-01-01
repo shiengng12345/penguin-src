@@ -8,9 +8,9 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ChevronUp, WrapText }
 
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 import { cn } from '../../features/workbench/cn'
-import { t } from '../../lib/i18n'
-import { Code, copyRow, FoldMark, Num, ROW_TEXT, LineMenu, RowTools, scrollToLine, StatusBar, type MenuAt, type MenuItem } from './JsonParts'
-import { alignJson, changedMark, foldSame, hunkStarts, onlyRuns, pathOf, type Json, type Ln, type Pair, type Side, type Step } from './jsonLines'
+import { t, tn } from '../../lib/i18n'
+import { Code, copyRow, FillToggle, findCode, FindBar, FoldMark, Num, ROW_TEXT, LineMenu, RowTools, scrollToLine, StatusBar, useFillLook, useFind, useFindKey, type MenuAt, type MenuItem } from './JsonParts'
+import { alignJson, changedMark, foldSame, hunkStarts, jsonLines, onlyRuns, pathOf, type Json, type Ln, type Pair, type Side, type Step } from './jsonLines'
 import { TOOL, TOOL_ON } from './JsonViewer'
 
 export const MERGED_KEY = 'penguin.json.diff.merged'
@@ -19,10 +19,13 @@ const NARROW = 900
 const CONTEXT = 3
 export type Copied = Array<{ at: Step[]; value: Json }>
 const other = (side: Side): Side => (side === 'L' ? 'R' : 'L')
+const lineKey = (line: Ln): string => JSON.stringify([line.at, !!line.close])
+const lineNumbers = (value: Json): Map<string, number> => new Map(jsonLines(value).map((line, i) => [lineKey(line), i + 1]))
 
 export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, ReactNode]; title: ReactNode
   pending?: Partial<Record<Side, ReadonlySet<string>>>
   /** Copy to `to` (the change waits there to be saved). */ onCopyAcross?(to: Side, items: Copied): void
+  /** Sides nothing is copied to: they cannot be written where they come from. */ locked?: Partial<Record<Side, boolean>>
   /** A value waiting to be saved, typed again. */ onEdit?(side: Side, at: Step[], value: Json): void
   toolbarEnd?: ReactNode; status?: ReactNode; footer?: ReactNode; /** Bumped: every opened stretch folds again. */ foldAll?: number }): ReactElement {
   const pairs = useMemo(() => alignJson(props.left, props.right, props.pending), [props.left, props.right, props.pending])
@@ -38,11 +41,70 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
   const [menu, setMenu] = useState<MenuAt | null>(null)
   const [frame, setFrame] = useState({ top: 0, height: 100 })
   const box = useRef<HTMLDivElement>(null)
+  const horizontal = useRef<HTMLDivElement>(null)
+  const track = useRef<HTMLDivElement>(null)
+  const [overflow, setOverflow] = useState(0)
   useEffect(() => { setOpened(new Set()) }, [props.foldAll, onlyDiff])
   // Another set of differences (a copy made, a new read): the counter starts over.
   useEffect(() => { setHunk(-1) }, [hunks.length])
-  const segs = useMemo(() => foldSame(pairs, onlyDiff ? 0 : CONTEXT, opened), [pairs, onlyDiff, opened])
-  const nums = useMemo(() => { let l = 0; let r = 0; return pairs.map((p) => ({ ln: p.L ? ++l : l, rn: p.R ? ++r : r })) }, [pairs])
+  const stretches = useMemo(() => foldSame(pairs, onlyDiff ? 0 : CONTEXT, opened), [pairs, onlyDiff, opened])
+  const find = useFind()
+  const findInput = useRef<HTMLInputElement>(null)
+  useFindKey(findInput)
+  const { query } = find
+  const matches = useMemo(() => pairs.map((pair) => ({
+    L: query !== '' && pair.L ? findCode(pair.L, query) : undefined,
+    R: query !== '' && pair.R && (!merged || pair.kind !== 'same') ? findCode(pair.R, query) : undefined,
+  })), [merged, pairs, query])
+  const found = useMemo(() => matches.flatMap((pair, i) => (['L', 'R'] as const).flatMap((side) => {
+    const one = pair[side]
+    return one ? one.map((_, occurrence) => ({ i, side, occurrence })) : []
+  })), [matches])
+  const foundAt = Math.min(find.at, Math.max(0, found.length - 1))
+  const current = found[foundAt]
+  const segs = useMemo(() => {
+    if (found.length === 0) return stretches
+    const matchingRows = new Set(found.map(({ i }) => i))
+    const visible = new Set(opened)
+    for (const stretch of stretches) {
+      if (!('gap' in stretch)) continue
+      for (let i = stretch.from; i < stretch.from + stretch.gap; i += 1) {
+        if (matchingRows.has(i)) { visible.add(stretch.from); break }
+      }
+    }
+    return foldSame(pairs, onlyDiff ? 0 : CONTEXT, visible)
+  }, [found, stretches, opened, pairs, onlyDiff])
+  // The semantic diff may display keys in a different order from the source on one side.
+  const nums = useMemo(() => {
+    const left = lineNumbers(props.left)
+    const right = lineNumbers(props.right)
+    return pairs.map((p) => ({
+      ln: p.L ? left.get(lineKey(p.L)) ?? '' as const : '' as const,
+      rn: p.R ? right.get(lineKey(p.R)) ?? '' as const : '' as const,
+    }))
+  }, [pairs, props.left, props.right])
+
+  // One vertical grid keeps each pair level. One horizontal position moves every unwrapped row by the same amount (the
+  // list's --vc-x, json.css), so neighbouring rows stay lined up whatever their length.
+  useEffect(() => {
+    const viewport = box.current
+    const bar = horizontal.current
+    if (!viewport || !bar || merged) return
+    const cells = [...viewport.querySelectorAll<HTMLElement>('[data-scroll-code]')]
+    const sync = (): void => { viewport.style.setProperty('--vc-x', String(bar.scrollLeft)) }
+    const measure = (): void => {
+      // The widest row's text (its inner span is as wide as the text; a value being typed has none).
+      const extra = cells.reduce((max, cell) => Math.max(max, (cell.querySelector<HTMLElement>(':scope > .vc-x')?.offsetWidth ?? cell.scrollWidth) - cell.clientWidth), 0)
+      if (track.current) track.current.style.width = `calc(100% + ${extra}px)`
+      setOverflow(extra)
+      sync()
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(viewport)
+    bar.addEventListener('scroll', sync)
+    return () => { observer.disconnect(); bar.removeEventListener('scroll', sync) }
+  }, [merged, segs, wrap, openRows, editing])
 
   const show = (i: number, side?: Side): void => {
     const gap = segs.find((s) => 'gap' in s && s.from <= i && i < s.from + s.gap)
@@ -58,6 +120,39 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
     show(hunks[next]!)
   }
   const chooseMerged = (on: boolean): void => { setMerged(on); setPersistedValue(MERGED_KEY, String(on)) }
+  const [hatch, setHatch] = useFillLook()
+  // The current match to the list's middle when it is out of sight (the list only: the page does not move). Merged, a
+  // changed pair is two rows and an opened one is several lines tall: the match, not its row's top, is what is shown.
+  const centreMatch = (): void => {
+    const list = box.current
+    const mark = list?.querySelector<HTMLElement>('[data-diff-match="current"]')
+    if (!list || !mark) return
+    const m = mark.getBoundingClientRect()
+    const b = list.getBoundingClientRect()
+    if (m.top < b.top || m.bottom > b.bottom) list.scrollTop += m.top - b.top - list.clientHeight / 2 + m.height / 2
+  }
+  const opening = useRef(false)
+  useEffect(() => {
+    if (!current) return
+    // The search moved: its row is the selected one (the breadcrumb, ⌘C and the arrows go on from there).
+    setSelected({ i: current.i, side: current.side })
+    scrollToLine(box.current, current.i, true)
+    centreMatch()
+    const mark = box.current?.querySelector<HTMLElement>('[data-diff-match="current"]')
+    const code = mark?.closest<HTMLElement>('[data-code]')
+    if (!mark || !code) return
+    const rect = mark.getBoundingClientRect()
+    const line = code.getBoundingClientRect()
+    // Merged, a long line is cut short: its row opens, as a click opens it, so the match is seen.
+    if (!code.hasAttribute('data-scroll-code')) {
+      if (rect.right > line.right) { opening.current = true; setOpenRows((now) => new Set(now).add(current.i)) }
+      return
+    }
+    const bar = horizontal.current
+    if (bar && (rect.left < line.left || rect.right > line.right)) bar.scrollLeft += rect.left - line.left - code.clientWidth / 3
+  }, [current, find.n])
+  // The row the search opened wraps now: its match may have moved down out of sight.
+  useEffect(() => { if (opening.current) { opening.current = false; centreMatch() } }, [openRows])
 
   // The rows the arrows walk: one per pair side by side, one per drawn line merged.
   const slots = useMemo(() => segs.flatMap((s) => {
@@ -90,13 +185,14 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
   }
 
   // ── what a line offers ──
+  const copies = (to: Side): boolean => props.onCopyAcross !== undefined && props.locked?.[to] !== true
   const editable = (p: Pair, side: Side): boolean => !!props.onEdit && p.pending === side && !!p[side] && !p[side]!.open && !p[side]!.close
   const menuFor = (p: Pair, side: Side, i: number, x: number, y: number): void => {
     const ln = p[side]
     if (!ln) return
     const extra: MenuItem[] = []
     const to = other(side)
-    if (props.onCopyAcross && p.kind !== 'same' && !ln.close) {
+    if (copies(to) && p.kind !== 'same' && !ln.close) {
       extra.push({ label: t(to === 'R' ? 'json.copy_to_right' : 'json.copy_to_left'), onClick: () => props.onCopyAcross!(to, [{ at: ln.at, value: ln.node }]) })
     }
     if (editable(p, side)) extra.push({ label: t('json.edit'), hint: '↩', onClick: () => setEditing({ i, side }) })
@@ -110,6 +206,7 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
   const line = (p: Pair, i: number, side: Side, cls: string | undefined, testId: string, extra?: ReactNode, markCls?: string, tail?: ReactNode): ReactElement => {
     const ln = p[side]!
     const rowWrap = wrap || openRows.has(i)
+    const activeMatch = current?.i === i && current.side === side ? current.occurrence : -1
     const on = selected?.i === i && selected.side === side
     return (
       <div data-i={i} data-testid={testId} data-path={ln.path} data-close={ln.close ? 'true' : undefined} data-wrap={rowWrap ? 'on' : 'off'} role="option" aria-selected={on}
@@ -119,6 +216,7 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
         {extra}
         <FoldMark ln={ln} folded={false} />
         <Code ln={ln} wrap={rowWrap} mark={changedMark(p, side)} markCls={markCls}
+          matches={matches[i]?.[side]} activeMatch={activeMatch} scrollCode={!merged}
           editing={editing?.i === i && editing.side === side} onCommit={(value) => { setEditing(null); props.onEdit?.(side, ln.at, value); box.current?.focus() }} onCancel={() => setEditing(null)} />
         {isFirstPending(i, side) && <span className="shrink-0 rounded-tiny bg-[var(--vc-add-bar)] px-1.5 font-sans text-[11px] font-semibold leading-5 text-white">{t('json.unsaved')}</span>}
         {tail}
@@ -130,13 +228,13 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
     <button type="button" onClick={(event) => { event.stopPropagation(); props.onCopyAcross!(missing, run.items) }}
       className={cn(place, 'inline-flex h-[22px] shrink-0 items-center gap-1.5 rounded-control bg-primary px-2.5 font-sans text-xs font-medium text-primary-foreground shadow-[var(--pg-ly-shadow-pop)]')}>
       {missing === 'R' ? <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />}
-      {t(missing === 'R' ? 'json.copy_right' : 'json.copy_left')}<span className="opacity-75">{t('json.lines', { n: run.length })}</span>
+      {t(missing === 'R' ? 'json.copy_right' : 'json.copy_left')}<span className="opacity-75">{tn('json.lines', run.length)}</span>
     </button>
   )
   const gapCell = (i: number, missing: Side): ReactElement => {
-    const run = props.onCopyAcross ? runs.get(i) : undefined
+    const run = copies(missing) ? runs.get(i) : undefined
     return (
-      <div className="vc-hatch relative min-h-[24px]" data-testid={`diff-gap-${missing}`} data-i={i}>
+      <div className={cn(hatch ? 'vc-hatch' : 'vc-blank', 'relative h-full min-h-[24px]')} data-testid={`diff-gap-${missing}`} data-i={i}>
         {run && chip(missing, run, 'absolute left-3 top-px z-10')}
       </div>
     )
@@ -159,7 +257,9 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
     let count = 0
     if (inHunk) for (let i = start; i < pairs.length && pairs[i]!.kind === pairs[start]!.kind; i += 1) if (pairs[i]![side]) count += 1
     const sign = side === 'L' ? '-' : '+'
-    const from = inHunk ? (side === 'L' ? nums[start]!.ln : nums[start]!.rn) : 0
+    // A side with no line where the difference starts gives its line before it, as a diff does (-47,0: none, after 47).
+    let from = 0
+    for (let i = inHunk ? start : -1; i >= 0 && from === 0; i -= 1) from = (side === 'L' ? nums[i]!.ln : nums[i]!.rn) || 0
     const jump = (k: number): void => {
       const path = pathOf(steps.slice(0, k + 1))
       const i = pairs.findIndex((p) => p[side]?.path === path && !p[side]!.close)
@@ -181,7 +281,7 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
     const side: Side = sign === '+' ? 'R' : 'L'
     const cls = sign === '−' ? 'vc-del vc-red' : sign === '+' ? 'vc-add vc-green' : p.pending ? 'vc-pend' : undefined
     const n = nums[i]!
-    const run = props.onCopyAcross && sign !== ' ' && p.kind !== 'diff' ? runs.get(i) : undefined
+    const run = sign !== ' ' && p.kind !== 'diff' && copies(other(side)) ? runs.get(i) : undefined
     const tail = run ? chip(other(side), run, '') : undefined
     return (
       <div key={key} data-testid="diff-merged" data-path={p.path} data-sign={sign}>
@@ -198,11 +298,14 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
   )
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col gap-3" data-testid="json-diff" data-mode={merged ? 'merged' : 'side'}>
+    <div className="flex min-h-0 w-full flex-1 flex-col gap-3" data-testid="json-diff" data-mode={merged ? 'merged' : 'side'} data-find-scope="">
+      {/* Not pinned: the compare below fills the page, so the page does not scroll and the toolbar stays in view. In a
+          window too short even for that, it scrolls with the page instead of covering the compare's headings. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <h2 className="text-[16px] font-semibold">{props.title}</h2>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" data-testid="compare-toolbar">
           {seg([[!merged, t('json.side')], [merged, t('json.merged')]])}
+          {!merged && <FillToggle hatch={hatch} onChange={setHatch} className="h-8 text-[13px]" />}
           <button type="button" aria-pressed={onlyDiff} className={cn(TOOL, onlyDiff && TOOL_ON)} onClick={() => setOnlyDiff(!onlyDiff)}>{t('json.only_diff')}</button>
           <button type="button" aria-pressed={wrap} className={cn(TOOL, wrap && TOOL_ON)} onClick={() => setWrap(!wrap)}><WrapText className="h-4 w-4" aria-hidden="true" />{t('json.wrap')}</button>
           <span className="ml-1 flex items-center gap-0.5 text-[13px] text-muted-foreground">
@@ -210,16 +313,21 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
             <span className="whitespace-nowrap tabular-nums" data-testid="diff-counter">{hunks.length === 0 ? t('json.none') : t('json.nth', { n: hunk + 1, total: hunks.length })}</span>
             <button type="button" title={t('json.next')} aria-label={t('json.next')} disabled={hunks.length === 0} className={cn(TOOL, 'px-1.5')} onClick={() => goHunk(hunk + 1)}><ChevronDown className="h-4 w-4" /></button>
           </span>
-          <span className="relative ml-auto flex items-center gap-1">{props.toolbarEnd}</span>
+          <FindBar className="ml-auto" query={query} at={foundAt} total={found.length} onStep={(by) => find.step(by, found.length)}
+            inputRef={findInput} onType={find.type} />
+          <span className="relative flex items-center gap-1">{props.toolbarEnd}</span>
         </div>
       </div>
-      <div className="vc-ed flex h-[calc(100vh-190px)] min-h-[480px] flex-col overflow-hidden rounded-card border shadow-[var(--pg-ly-shadow)]">
+      {/* As tall as the page leaves it (the toolbar may take two or three rows), at least 300 px: the page does not
+          scroll in any window the app allows (900 x 600 and up), nor at 728 x 600. */}
+      <div className="vc-ed flex min-h-[300px] flex-1 flex-col overflow-hidden rounded-card border shadow-[var(--pg-ly-shadow)]" data-testid="compare-card">
         <div className={cn('vc-head vc-bd border-b pr-4', merged ? 'flex flex-col divide-y divide-[var(--vc-line)]' : 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-[var(--vc-line)]')}>{props.heads[0]}{props.heads[1]}</div>
         <div className={cn('vc-bd grid border-b pr-4', merged ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-[var(--vc-line)]')} data-testid="sticky-crumbs">
           {merged ? crumb(selected?.side ?? 'L') : <>{crumb('L')}{crumb('R')}</>}
         </div>
         <div className="flex min-h-0 flex-1">
           <div ref={box} role="listbox" aria-label={t('json.lines_label')} tabIndex={0} onKeyDown={keys} onScroll={scrolled} data-testid="diff-lines"
+            onWheel={(event) => { if (horizontal.current && event.deltaX) horizontal.current.scrollLeft += event.deltaX }}
             className={cn('relative min-w-0 flex-1 overflow-y-auto overflow-x-hidden outline-none', ROW_TEXT)}>
             {merged ? (
               <div className="py-1">
@@ -237,7 +345,8 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
                 {segs.map((s, k) => {
                   if (!('pair' in s)) return gapLine(s, `g${k}`)
                   const p = s.pair
-                  const cell = (side: Side): ReactElement => (p[side] ? line(p, s.index, side, tone(p, side), `diff-${side}`, <Num n={side === 'L' ? s.ln : s.rn} />) : gapCell(s.index, side))
+                  const n = nums[s.index]!
+                  const cell = (side: Side): ReactElement => (p[side] ? line(p, s.index, side, tone(p, side), `diff-${side}`, <Num n={side === 'L' ? n.ln : n.rn} />) : gapCell(s.index, side))
                   return <Fragment key={k}><div className="vc-bd min-w-0 border-r">{cell('L')}</div><div className="min-w-0">{cell('R')}</div></Fragment>
                 })}
               </div>
@@ -253,6 +362,10 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
             <div className="pointer-events-none absolute inset-x-0 border-y border-[var(--vc-num)] bg-[color-mix(in_oklab,var(--vc-ink)_10%,transparent)]" style={{ top: `${frame.top}%`, height: `${frame.height}%` }} />
           </div>
         </div>
+        {!merged && <div ref={horizontal} className={cn('vc-head', overflow === 0 ? 'h-0 overflow-hidden' : 'overflow-x-scroll')}
+          role="region" aria-label={t('json.horizontal_scroll')} tabIndex={overflow ? 0 : -1} data-testid="compare-horizontal-scroll">
+          <div ref={track} className={overflow ? 'h-px' : 'h-0'} />
+        </div>}
         {props.footer}
         <StatusBar diff>
           {props.status && <span>{props.status}</span>}

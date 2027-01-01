@@ -19,7 +19,7 @@ export async function buildServer(outDir, patch) {
   const plugins = patch
     ? [{ name: "patch-index", setup(b) { b.onLoad({ filter: /packages\/mcp\/src\/index\.ts$/ }, async (args) => ({ contents: patch(await import("node:fs/promises").then((fs) => fs.readFile(args.path, "utf8"))), loader: "ts" })); } }]
     : [];
-  await build({ entryPoints: [join(root, "packages/mcp/src/index.ts")], bundle: true, platform: "node", target: "node18", format: "esm", outfile, external: ["better-sqlite3", "onnxruntime-node"], logLevel: "silent", banner: { js: BANNER }, plugins });
+  await build({ entryPoints: [join(root, "packages/mcp/src/index.ts")], bundle: true, platform: "node", target: "node18", format: "esm", outfile, logLevel: "silent", banner: { js: BANNER }, plugins });
   return outfile;
 }
 

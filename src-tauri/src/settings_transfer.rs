@@ -1,14 +1,14 @@
 //! 导出全部设置 / 导入全部设置 (Settings › 数据与缓存): everything Penguin owns that the owner set up, in one file.
 //!
-//! - The file holds secrets in plain text (the owner's decision): Vault / Argo CD / Jenkins / Grafana / SLS credentials with the
-//!   address each is bound to, Pulsar tokens, REST secrets, Client signing keys, the Lark / Feishu bots' credentials. Rust writes it with mode 0600.
+//! - The file holds secrets in plain text (the owner's decision): Vault / Argo CD / Jenkins / Grafana / SLS credentials and the 平台令牌, each with the
+//!   address each is bound to, Pulsar tokens, REST secrets, Client signing keys. Rust writes it with mode 0600.
 //! - Import REPLACES: each section in the file replaces that area here; a field missing from a section leaves it
 //!   as it is (an old v2 file carries only some), and `null` clears it. A v2 file was made without credentials, so
 //!   its Client environments and headers are merged over these and every local credential stays. Before anything
 //!   is written the current state is backed up (`VACUUM INTO` plus a full v3 export, both 0600, in
 //!   `<db folder>/backups`), and a failed import puts that export back. `settings_import_undo` puts it back on
 //!   request, after backing up in turn. Only the newest backup is kept: older plaintext copies are deleted.
-//! - Signed rows are never copied: AI permissions go through `permissions::set` and the SASE config through
+//! - Signed rows are never copied: AI permissions go through `permissions::set` and the network check config through
 //!   `sase_gate_config_set`, which sign them with this machine's key. Secrets go through each module's own save,
 //!   so keychain handles are made fresh.
 //! - Settings only: what a colleague needs to work the same way. Personal and runtime things (user name, theme,
@@ -31,6 +31,7 @@ use serde_json::{json, Map, Value};
 use crate::ai_bridge::{permissions, registry, store as ai_store, Perm};
 use crate::broker::commands::ConnectionDto;
 use crate::ops::http::creds::{self, System};
+use crate::ops::platform::{Link, Way};
 
 pub(crate) const KIND: &str = "penguin-settings";
 pub(crate) const VERSION: u64 = 3;
@@ -47,14 +48,16 @@ const KV: &[(&str, &str, &str, bool)] = &[
     ("broker", "defaults", "penguin.broker.connectionDefaults", true),
 ];
 const ENVIRONMENT_FIELDS: [&str; 3] = ["grpcWebEnvironments", "grpcEnvironments", "sdkEnvironments"];
-const SECTIONS: [&str; 7] = ["sites", "client", "rest", "broker", "ai", "sase", "bots"];
-const CREDENTIAL_SYSTEMS: [System; 5] = [System::Vault, System::Argocd, System::Jenkins, System::Grafana, System::Sls];
+/// The removed bots module's AI permissions (`bot.*`): kept in the table, never exported, compared or imported.
+const BOT_MODULE: &str = "bot";
+const SECTIONS: [&str; 6] = ["sites", "client", "rest", "broker", "ai", "sase"];
+const CREDENTIAL_SYSTEMS: [System; 6] = [System::Vault, System::Argocd, System::Jenkins, System::Grafana, System::Sls, System::Platform];
 
-/// What the owner can leave out of an export (Settings › 数据与缓存's checklist): the seven areas, then the
+/// What the owner can leave out of an export (Settings › 数据与缓存's checklist): the six areas, then the
 /// credentials by system. A credential of an area left out goes with it (Vault / Argo CD: with the sites).
 /// `clientSecrets`: the credential values in Client environments and default headers (TOKEN, PASSWORD, API_KEY,
 /// Authorization, Cookie…, `credential_name`), signing keys aside (`signingKeys`).
-pub(crate) const CHOICES: [&str; 16] = ["sites", "client", "rest", "broker", "ai", "sase", "bots", "vault", "argocd", "jenkins", "grafana", "sls", "pulsarTokens", "restSecrets", "signingKeys", "clientSecrets"];
+pub(crate) const CHOICES: [&str; 16] = ["sites", "client", "rest", "broker", "ai", "sase", "vault", "argocd", "jenkins", "grafana", "sls", "platform", "pulsarTokens", "restSecrets", "signingKeys", "clientSecrets"];
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -81,16 +84,45 @@ struct SiteEnvIn {
     /// Grafana labels here (`crate::sites::grafana_labels::set_grafana_labels`); a file from before them has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     grafana_labels: Vec<crate::sites::grafana_labels::GrafanaLabel>,
+    /// The 平台环境 linked here and the way Vault and Argo CD go (`crate::ops::platform::set_route`); a file from before
+    /// them has none (not linked, both 直连).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    platform: Option<Link>,
+    #[serde(default, skip_serializing_if = "Way::is_direct")]
+    vault_route: Way,
+    #[serde(default, skip_serializing_if = "Way::is_direct")]
+    argo_route: Way,
 }
 
 /// An environment of the sites list as the file holds it.
 fn env_in(e: &crate::sites::SiteEnv) -> SiteEnvIn {
-    SiteEnvIn { env: e.env.clone(), vault_url: e.vault_url.clone(), argo_url: e.argo_url.clone(), vault_mount: e.vault_mount.clone(), sls_logstores: e.sls_logstores.clone(), grafana_labels: e.grafana_labels.clone() }
+    SiteEnvIn {
+        env: e.env.clone(),
+        vault_url: e.vault_url.clone(),
+        argo_url: e.argo_url.clone(),
+        vault_mount: e.vault_mount.clone(),
+        sls_logstores: e.sls_logstores.clone(),
+        grafana_labels: e.grafana_labels.clone(),
+        platform: e.platform.clone(),
+        vault_route: e.vault_route,
+        argo_route: e.argo_route,
+    }
+}
+
+/// A file's 平台环境 link of an environment, checked: plain values, and 经过平台 only with a link. English and naming the
+/// file's fields, as the other refusals here (the page shows its own sentence in the UI's language above it).
+fn platform_in(env: &SiteEnvIn) -> Result<(), String> {
+    if let Some(link) = &env.platform {
+        link.checked().map_err(|e| format!("platform link of {}: {e}", env.env))?;
+    } else if !(env.vault_route.is_direct() && env.argo_route.is_direct()) {
+        return Err(format!("platform link of {}: vaultRoute or argoRoute \"platform\" needs a platform link (platform)", env.env));
+    }
+    Ok(())
 }
 
 /// A file's SLS 日志 of an environment, checked as the page's own list is.
 fn sls_logstores_in(env: &SiteEnvIn) -> Result<Vec<crate::sites::SiteSlsLogstore>, String> {
-    crate::sites::checked_sls_list(&env.sls_logstores).map_err(|e| format!("SLS 日志 of {}: {e}", env.env))
+    crate::sites::checked_sls_list(&env.sls_logstores).map_err(|e| format!("SLS logstores of {}: {e}", env.env))
 }
 
 /// A file's Grafana labels of an environment, checked as the card's own list is.
@@ -169,6 +201,8 @@ struct Plan {
     jenkins: Option<Option<String>>,
     jenkins_offset: Option<i32>,
     grafana: Option<Option<String>>,
+    /// The platform's address (`sites.platformUrl`); its token is among `credentials`.
+    platform: Option<Option<String>>,
     grafana_ca: Option<Option<String>>,
     grafana_link: Option<Option<crate::sites::GrafanaArgoLink>>,
     /// SLS's endpoint, region and default project (`sites.slsSettings`).
@@ -184,15 +218,9 @@ struct Plan {
     broker: Option<Vec<BrokerIn>>,
     ai: Option<Vec<AiRow>>,
     sase: Option<Option<crate::sase_gate::Config>>,
-    /// The Lark / Feishu bots (credentials in plain text) and their message templates; the delivery history is not a
-    /// setting and is never in the file.
-    bots: Option<Vec<crate::bots::BotOut>>,
-    bot_templates: Option<Vec<crate::bots::TemplateOut>>,
-    /// 告警推送's rules (Ops › Grafana), in the bots' area because each names a bot by id: one the file holds, or (a
-    /// file that leaves the bots as they are) one here. They always arrive turned off.
-    grafana_push: Option<Vec<crate::ops::grafana::push::RuleOut>>,
-    /// The app bots' chat commands (机器人 › 命令). They always arrive turned off, as do the bots' 听 @ 命令 switches.
-    bot_commands: Option<Vec<crate::bots::chat::CommandOut>>,
+    /// The file holds bots (`holds_bots`: its `bots` section, its bot.* AI permissions): the module is gone, so they
+    /// are never read, and the import says once that they were skipped (`Warning::BotsIgnored`).
+    bots_ignored: bool,
     /// How many Client environments the file's lists hold (None: it replaces no list).
     client_environments: Option<usize>,
     /// From a v2 file: its Client environments and headers merge over these (`merge_v2`).
@@ -225,9 +253,10 @@ pub(crate) struct Preview {
     /// or an owner's Deny the file drops while the built-in default still refuses (vault.read_value: then
     /// `vault_copy_to_keychain`, which follows only the owner's Deny, works again there).
     pub ai_loosened: Vec<AiLoosened>,
-    /// How the file changes the SASE check (None: it leaves it as it is): a wider range lets the gate open, and every
-    /// AI tool behind it run, off the company network.
+    /// How the file changes the network check's extra addresses (None: it leaves them as they are).
     pub sase: Option<SaseChange>,
+    /// The file holds bots (`holds_bots`), which the import skips (`Warning::BotsIgnored`).
+    pub bots_ignored: bool,
     /// SHA-256 of the file's bytes: the import applies the file only while it still is what this preview showed.
     pub digest: String,
     /// Each thing of the file next to the same thing here (`compare`), for the owner to pick a side; none for a v2
@@ -235,48 +264,21 @@ pub(crate) struct Preview {
     pub items: Vec<compare::Item>,
 }
 
-/// What an import changes in the SASE check: ranges and extra targets added or removed. `wide`: the ranges after it
-/// cover more than a /7 of IPv4 (more than all private ranges together) or a /32 of IPv6: far more than a company
-/// network, so almost any address may count as inside SASE.
+/// What an import changes in the network check: extra addresses added or removed (old files' SASE ranges are read
+/// and ignored).
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SaseChange {
-    pub ranges_added: Vec<String>,
-    pub ranges_removed: Vec<String>,
     pub targets_added: Vec<String>,
     pub targets_removed: Vec<String>,
-    pub wide: bool,
 }
 
 /// `file` replacing `here` (None: Penguin's default config).
 fn sase_change(file: Option<&crate::sase_gate::Config>, here: Option<crate::sase_gate::Config>) -> Option<SaseChange> {
     let (file, here) = (file.cloned().unwrap_or_default(), here.unwrap_or_default());
     let less = |a: &[String], b: &[String]| a.iter().filter(|x| !b.iter().any(|y| y.trim().eq_ignore_ascii_case(x.trim()))).cloned().collect::<Vec<_>>();
-    let change = SaseChange {
-        ranges_added: less(&file.ranges, &here.ranges),
-        ranges_removed: less(&here.ranges, &file.ranges),
-        targets_added: less(&file.extra_targets, &here.extra_targets),
-        targets_removed: less(&here.extra_targets, &file.extra_targets),
-        wide: wide_ranges(&file.ranges),
-    };
-    let same = change.ranges_added.is_empty() && change.ranges_removed.is_empty() && change.targets_added.is_empty() && change.targets_removed.is_empty();
-    (!same).then_some(change)
-}
-
-/// Whether `ranges` (valid CIDRs) together cover more than a /7 of IPv4 or a /32 of IPv6 (overlaps counted twice:
-/// it can only say wide too often, never too seldom).
-fn wide_ranges(ranges: &[String]) -> bool {
-    let (mut v4, mut v6) = (0u128, false);
-    for range in ranges {
-        let Some((addr, prefix)) = range.trim().split_once('/') else { continue };
-        let Ok(prefix) = prefix.parse::<u32>() else { continue };
-        match addr.parse::<std::net::IpAddr>() {
-            Ok(std::net::IpAddr::V4(_)) => v4 += 1u128 << 32u32.saturating_sub(prefix),
-            Ok(std::net::IpAddr::V6(_)) => v6 |= prefix < 32,
-            Err(_) => {}
-        }
-    }
-    v6 || v4 > 1 << 25
+    let change = SaseChange { targets_added: less(&file.extra_targets, &here.extra_targets), targets_removed: less(&here.extra_targets, &file.extra_targets) };
+    (!change.targets_added.is_empty() || !change.targets_removed.is_empty()).then_some(change)
 }
 
 /// One operation the AI may run without asking at a place (`site` / `env` empty: everywhere, or on every environment).
@@ -308,6 +310,9 @@ pub(crate) struct AiLoosened {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Warning {
     AiUnknownOp { module: String, op: String },
+    /// The file's bots (`holds_bots`: bots, alert push rules, commands, bot.* AI permissions) were skipped; the ones
+    /// saved here stay as they are.
+    BotsIgnored,
     AiRejected { module: String, op: String, site: String, env: String },
     BindingFailed { connection: String, site: String, env: String },
     /// A plaintext signing key in the imported environments stayed where it was (retried at the next start).
@@ -394,6 +399,7 @@ fn export_sections(conn: &mut Connection) -> Result<Map<String, Value>, String> 
     credentials.extend(creds::export(System::Jenkins, None, None)?);
     credentials.extend(creds::export(System::Grafana, None, None)?);
     credentials.extend(creds::export(System::Sls, None, None)?);
+    credentials.extend(creds::export(System::Platform, None, None)?);
     let site_list: Vec<SiteIn> = sites
         .iter()
         .map(|site| SiteIn {
@@ -409,6 +415,7 @@ fn export_sections(conn: &mut Connection) -> Result<Map<String, Value>, String> 
     out.insert("grafanaCaPem".into(), json!(crate::sites::grafana_ca_pem(conn)));
     out.insert("grafanaArgoLink".into(), json!(crate::sites::grafana_argo_link(conn)));
     out.insert("slsSettings".into(), json!(crate::sites::sls_settings(conn)));
+    out.insert("platformUrl".into(), json!(crate::sites::platform_url(conn)));
     out.insert("pulsarBindings".into(), json!(bindings));
     out.insert("credentials".into(), json!(credentials));
 
@@ -494,15 +501,10 @@ fn export_sections(conn: &mut Connection) -> Result<Map<String, Value>, String> 
     section(&mut sections, "broker").insert("connections".into(), json!(connections));
 
     let rows = permissions::signed_rows(&ai_store::open()?)?;
-    let rows: Vec<Value> = rows.into_iter().map(|(module, op, site, env, perm)| json!({ "module": module, "op": op, "site": site, "env": env, "perm": perm })).collect();
+    // A stored bot.* row stays in the table (the bots module is gone) but no longer travels.
+    let rows: Vec<Value> = rows.into_iter().filter(|(module, ..)| module != BOT_MODULE).map(|(module, op, site, env, perm)| json!({ "module": module, "op": op, "site": site, "env": env, "perm": perm })).collect();
     section(&mut sections, "ai").insert("permissions".into(), Value::Array(rows));
     section(&mut sections, "sase").insert("config".into(), json!(crate::sase_gate::stored_config()));
-    let (bots, templates) = crate::bots::export(conn)?;
-    let out = section(&mut sections, "bots");
-    out.insert("bots".into(), json!(bots));
-    out.insert("templates".into(), json!(templates));
-    out.insert("grafanaPushRules".into(), json!(crate::ops::grafana::push::export(conn)?));
-    out.insert("commands".into(), json!(crate::bots::chat::export(conn)?));
     Ok(sections)
 }
 
@@ -514,6 +516,7 @@ fn choice_of(system: System) -> &'static str {
         System::Jenkins => "jenkins",
         System::Grafana => "grafana",
         System::Sls => "sls",
+        System::Platform => "platform",
     }
 }
 
@@ -529,7 +532,7 @@ fn leave_out(sections: &mut Map<String, Value>, left_out: &[String]) -> Result<(
     }
     if let Some(sites) = sections.get_mut("sites").and_then(Value::as_object_mut) {
         if out("sites") {
-            for field in ["sites", "jenkinsUrl", "jenkinsTagOffsetMinutes", "pulsarBindings", "grafanaUrl", "grafanaCaPem", "grafanaArgoLink", "slsSettings"] {
+            for field in ["sites", "jenkinsUrl", "jenkinsTagOffsetMinutes", "pulsarBindings", "grafanaUrl", "grafanaCaPem", "grafanaArgoLink", "slsSettings", "platformUrl"] {
                 sites.remove(field);
             }
         }
@@ -538,8 +541,9 @@ fn leave_out(sections: &mut Map<String, Value>, left_out: &[String]) -> Result<(
         if out("broker") {
             sites.remove("pulsarBindings");
         }
-        // A Vault / Argo CD credential is kept by its site × environment, a Jenkins or Grafana one is bound to that
-        // address (`jenkinsUrl`, `grafanaUrl`, in this section): each goes out with the sites, never apart from its address.
+        // A Vault / Argo CD credential is kept by its site × environment, a Jenkins, Grafana or platform one is bound to
+        // that address (`jenkinsUrl`, `grafanaUrl`, `platformUrl`, in this section): each goes out with the sites, never
+        // apart from its address.
         let kept: Vec<System> = CREDENTIAL_SYSTEMS.into_iter().filter(|system| !out(choice_of(*system)) && !out("sites")).collect();
         if kept.is_empty() {
             sites.remove("credentials");
@@ -913,6 +917,7 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
                 vault_mount_in(env)?;
                 sls_logstores_in(env)?;
                 grafana_labels_in(env)?;
+                platform_in(env)?;
             }
         }
         plan.jenkins = field::<String>(sites, "jenkinsUrl")?;
@@ -926,6 +931,10 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
         plan.grafana = field::<String>(sites, "grafanaUrl")?;
         if let Some(Some(url)) = &plan.grafana {
             crate::sites::validate_url("Grafana address", Some(url))?;
+        }
+        plan.platform = field::<String>(sites, "platformUrl")?;
+        if let Some(Some(url)) = &plan.platform {
+            crate::sites::validate_url("Platform address", Some(url))?;
         }
         plan.grafana_ca = field::<String>(sites, "grafanaCaPem")?;
         if let Some(Some(pem)) = &plan.grafana_ca {
@@ -952,6 +961,10 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
         if !sites.contains_key("slsSettings") && !plan.credentials.iter().flatten().any(|item| item.system == System::Sls) {
             plan.credential_systems.retain(|system| *system != System::Sls);
         }
+        // And a file from before the platform (no platformUrl) leaves the 平台令牌 here as it is.
+        if !sites.contains_key("platformUrl") && !plan.credentials.iter().flatten().any(|item| item.system == System::Platform) {
+            plan.credential_systems.retain(|system| *system != System::Platform);
+        }
         if let Some(item) = plan.credentials.iter().flatten().find(|item| !plan.credential_systems.contains(&item.system)) {
             return Err(format!("NOT_SETTINGS_FILE: sites.credentials has a {} credential, which sites.credentialSystems leaves out", item.system.label()));
         }
@@ -967,6 +980,10 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
         // And SLS's AccessKey, bound to its endpoint.
         if plan.sls.is_none() && plan.credentials.iter().flatten().any(|item| item.system == System::Sls) {
             return Err("NOT_SETTINGS_FILE: sites.credentials has an SLS credential but the file has no SLS settings (sites.slsSettings)".into());
+        }
+        // The 平台令牌 likewise, bound to the platform's address.
+        if plan.platform.is_none() && plan.credentials.iter().flatten().any(|item| item.system == System::Platform) {
+            return Err("NOT_SETTINGS_FILE: sites.credentials has a platform token but the file has no platform address (sites.platformUrl)".into());
         }
         // What `creds::import` would refuse once every credential here is cleared.
         for item in plan.credentials.iter().flatten() {
@@ -1037,7 +1054,8 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
         plan.signing_keys = Some(Vec::new());
     }
     if let Some(ai) = get("ai")? {
-        plan.ai = list(ai, "permissions")?;
+        // An old file's bot.* rows: the module is gone, so they are neither counted nor written (`holds_bots`).
+        plan.ai = list::<AiRow>(ai, "permissions")?.map(|rows| rows.into_iter().filter(|row| row.module != BOT_MODULE).collect());
     }
     if let Some(sase) = get("sase")? {
         plan.sase = field::<crate::sase_gate::Config>(sase, "config")?;
@@ -1045,20 +1063,24 @@ fn plan(sections: &Map<String, Value>, merge_client: bool) -> Result<Plan, Strin
             config.validate()?;
         }
     }
-    if let Some(bots) = get("bots")? {
-        plan.bots = list(bots, "bots")?;
-        plan.bot_templates = list(bots, "templates")?;
-        crate::bots::check_import(plan.bots.as_deref(), plan.bot_templates.as_deref())?;
-        plan.grafana_push = list(bots, "grafanaPushRules")?;
-        if let Some(rules) = &plan.grafana_push {
-            crate::ops::grafana::push::check_import(rules, plan.bots.as_deref())?;
-        }
-        plan.bot_commands = list(bots, "commands")?;
-        if let Some(commands) = &plan.bot_commands {
-            crate::bots::chat::check_import(commands, plan.bots.as_deref())?;
+    plan.bots_ignored = holds_bots(sections);
+    Ok(plan)
+}
+
+/// Whether an old file holds anything of the removed bots: a `bots` section with something in it (the old export
+/// always wrote one, mostly as empty lists) or a bot.* AI permission. Read off the JSON, not through `get`: an odd old
+/// value must not refuse the whole file.
+fn holds_bots(sections: &Map<String, Value>) -> bool {
+    fn something(v: &Value) -> bool {
+        match v {
+            Value::Null => false,
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(fields) => fields.values().any(something),
+            _ => true,
         }
     }
-    Ok(plan)
+    let permissions = sections.get("ai").and_then(|ai| ai.get("permissions")).and_then(Value::as_array);
+    permissions.into_iter().flatten().any(|row| row.get("module").and_then(Value::as_str) == Some(BOT_MODULE)) || sections.get("bots").is_some_and(something)
 }
 
 impl Plan {
@@ -1091,10 +1113,6 @@ impl Plan {
         put("brokerConnections", self.broker.as_ref().map(Vec::len));
         put("aiPermissions", self.ai.as_ref().map(Vec::len));
         put("saseConfig", self.sase.as_ref().map(|c| usize::from(c.is_some())));
-        put("bots", self.bots.as_ref().map(Vec::len));
-        put("botTemplates", self.bot_templates.as_ref().map(Vec::len));
-        put("grafanaPushRules", self.grafana_push.as_ref().map(Vec::len));
-        put("botCommands", self.bot_commands.as_ref().map(Vec::len));
         counts
     }
 }
@@ -1459,7 +1477,8 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
             conn.execute("INSERT INTO sites (key, position, is_default, created_at, updated_at) VALUES (?1, ?2, 0, ?3, ?3)", params![key, position as i64, now]).map_err(err)?;
             for (env_position, env) in site.environments.iter().enumerate() {
                 conn.execute(
-                    "INSERT INTO site_envs (site_key, env, position, vault_url, argo_url, updated_at, vault_mount) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    "INSERT INTO site_envs (site_key, env, position, vault_url, argo_url, updated_at, vault_mount, platform_site, platform_project, platform_env, vault_route, argo_route) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                     params![
                         key,
                         crate::sites::validate_code("Environment", &env.env)?,
@@ -1467,7 +1486,12 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
                         crate::sites::validate_url("Vault address", env.vault_url.as_deref())?,
                         crate::sites::validate_url("Argo CD address", env.argo_url.as_deref())?,
                         now,
-                        vault_mount_in(env)?
+                        vault_mount_in(env)?,
+                        env.platform.as_ref().map(|l| &l.site),
+                        env.platform.as_ref().map(|l| &l.project),
+                        env.platform.as_ref().map(|l| &l.env),
+                        env.vault_route.word(),
+                        env.argo_route.word()
                     ],
                 )
                 .map_err(err)?;
@@ -1475,6 +1499,8 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
                 crate::sites::grafana_labels::write_grafana(conn, &key, &env.env, &grafana_labels_in(env)?)?;
             }
         }
+        // Where Vault and Argo CD calls go may have changed: what the owner said yes to before is asked again.
+        crate::ai_bridge::confirm::forget_all();
     }
     if let Some(url) = &plan.jenkins {
         crate::sites::set_jenkins_url(conn, url.as_deref())?;
@@ -1490,6 +1516,9 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
     }
     if let Some(link) = &plan.grafana_link {
         crate::sites::set_grafana_argo_link(conn, link.as_ref())?;
+    }
+    if let Some(url) = &plan.platform {
+        crate::sites::set_platform_url(conn, url.as_deref())?;
     }
     // Saved only: an import never calls SLS.
     if let Some(settings) = &plan.sls {
@@ -1631,7 +1660,8 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
     if let Some(rows) = &plan.ai {
         registry::ensure_registered();
         let ai = ai_store::open()?;
-        ai.execute("DELETE FROM ai_permissions", []).map_err(err)?;
+        // Stored bot.* rows stay as they are; plan() left a file's out (said once, as `BotsIgnored`).
+        ai.execute("DELETE FROM ai_permissions WHERE module <> ?1", [BOT_MODULE]).map_err(err)?;
         for row in rows {
             let Some(cap) = registry::capability(&row.module, &row.op) else {
                 warnings.push(Warning::AiUnknownOp { module: row.module.clone(), op: row.op.clone() });
@@ -1645,18 +1675,9 @@ fn apply(conn: &mut Connection, mut plan: Plan) -> Result<Vec<Warning>, String> 
         }
         crate::ai_bridge::permissions_changed();
     }
-    // Nothing starts: no token is fetched, nothing is sent.
-    crate::bots::import(conn, plan.bots.as_deref(), plan.bot_templates.as_deref())?;
-    // Imported rules arrive off, so nothing is sent because of an import; a rule whose bot went is turned off too.
-    if let Some(rules) = &plan.grafana_push {
-        crate::ops::grafana::push::import(conn, rules)?;
+    if plan.bots_ignored {
+        warnings.push(Warning::BotsIgnored);
     }
-    crate::ops::grafana::push::disable_orphans(conn)?;
-    // Imported commands arrive off (nothing acts on Lark's word because of an import); a command whose bot went goes.
-    if let Some(commands) = &plan.bot_commands {
-        crate::bots::chat::import(conn, commands)?;
-    }
-    crate::bots::chat::drop_orphans(conn)?;
     match plan.sase {
         Some(Some(config)) => {
             crate::sase_gate::sase_gate_config_set(config)?;
@@ -1680,7 +1701,7 @@ fn backups_dir() -> Result<PathBuf, String> {
 const BACKUP_KINDS: [&str; 2] = ["pre-import", "pre-undo"];
 
 /// A backup's export is plain JSON any process of this user can write: 撤销导入 puts back only one Penguin wrote,
-/// so a file put there cannot have its AI allows and SASE config signed as the owner's (ai_bridge/integrity.rs).
+/// so a file put there cannot have its AI allows and network check config signed as the owner's (ai_bridge/integrity.rs).
 const BACKUP_MAC_DOMAIN: &str = "settings-backup";
 
 /// What a backup's MAC covers: its name (`pre-import-<id>`) and the SHA-256 of its export's bytes.
@@ -1966,6 +1987,7 @@ pub(crate) fn preview_source(source: &Source) -> Result<Preview, String> {
         ai_allows,
         ai_loosened,
         sase: plan.sase.as_ref().and_then(|file| sase_change(file.as_ref(), crate::sase_gate::stored_config())),
+        bots_ignored: plan.bots_ignored,
         digest,
         items: if version == 2 { Vec::new() } else { compare::compare(&here_like(&mut conn, &sections)?, &sections) },
     })
@@ -1981,7 +2003,7 @@ fn left_out_of(file: &Map<String, Value>) -> Vec<String> {
             Some(list) => serde_json::from_value(list.clone()).unwrap_or_default(),
             None => CREDENTIAL_SYSTEMS.to_vec(),
         };
-        out.extend(CREDENTIAL_SYSTEMS.into_iter().filter(|s| !systems.contains(s) || (*s == System::Grafana && !sites.contains_key("grafanaUrl")) || (*s == System::Sls && !sites.contains_key("slsSettings"))).map(|s| choice_of(s).to_owned()));
+        out.extend(CREDENTIAL_SYSTEMS.into_iter().filter(|s| !systems.contains(s) || (*s == System::Grafana && !sites.contains_key("grafanaUrl")) || (*s == System::Sls && !sites.contains_key("slsSettings")) || (*s == System::Platform && !sites.contains_key("platformUrl"))).map(|s| choice_of(s).to_owned()));
     }
     let flag = |section: &str, name: &str| file.get(section).and_then(|s| s.get(name)) == Some(&Value::Bool(true));
     if flag("client", "signingKeysLeftOut") {
@@ -2031,11 +2053,13 @@ pub(crate) fn import_picked(conn: &mut Connection, source: &Source, digest: &str
         return Err("NOT_SETTINGS_FILE: the file changed after it was previewed; choose it again".into());
     }
     let (version, sections) = sections_of(&document)?;
-    let sections = match picks.filter(|_| version != 2) {
-        Some(picks) => compare::merge(&here_like(conn, &sections)?, &sections, picks),
-        None => sections,
+    let merged = match picks.filter(|_| version != 2) {
+        Some(picks) => Some(compare::merge(&here_like(conn, &sections)?, &sections, picks)),
+        None => None,
     };
-    let plan = plan(&sections, version == 2)?;
+    let mut plan = plan(merged.as_ref().unwrap_or(&sections), version == 2)?;
+    // The merge leaves an old file's bot.* permissions out (nothing to pick): the note follows the file, as the preview's.
+    plan.bots_ignored = holds_bots(&sections);
     let counts = plan.counts();
     let (warnings, backup_id) = backed_up_apply(conn, plan, "pre-import")?;
     Ok(Applied { counts, warnings, backup_id: Some(backup_id) })
@@ -2052,7 +2076,9 @@ fn plan_and_apply(conn: &mut Connection, sections: &Map<String, Value>) -> Resul
 pub(crate) fn undo(conn: &mut Connection, id: &str) -> Result<Applied, String> {
     prune_old_backups()?;
     let (_, sections) = sections_of(&backup_document(id)?)?;
-    let plan = plan(&sections, false)?;
+    let mut plan = plan(&sections, false)?;
+    // A backup an older build made can hold bots: an undo puts back Penguin's own copy, so there is no file to note.
+    plan.bots_ignored = false;
     let counts = plan.counts();
     let (warnings, _) = backed_up_apply(conn, plan, "pre-undo")?;
     Ok(Applied { counts, warnings, backup_id: None })

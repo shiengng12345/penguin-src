@@ -1,0 +1,8 @@
+{
+  "audit_id": "00000000000000000000000000000102",
+  "detail": "cas is required",
+  "error": "bad_request",
+  "ok": false,
+  "results": [],
+  "status": "failed"
+}

@@ -1,6 +1,6 @@
 // The MCP side of the AI bridge: the client (APP_NOT_RUNNING, token checks,
-// cancellation), the SASE gate (app state file, stale file probe, override),
-// and the real MCP server forwarding tools to a fake app over the socket.
+// cancellation) and the real MCP server forwarding tools to a fake app over the
+// socket. No network check here: the app refuses a down service's tools itself.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,13 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
-// The real server below is packages/mcp/dist; its checks follow the code-knowledge switch it ships with.
-import { CODE_KNOWLEDGE_TOOLS_ENABLED as SHIPPED_CODE_KNOWLEDGE } from "../packages/mcp/dist/knowledge-tool-defs.js";
 
 const root = new URL("..", import.meta.url).pathname;
 
 async function loadBridge() {
-  const entry = `export * from "./bridge-client.ts"; export * from "./sase-gate.ts"; export * from "./bridge-tools.ts"; export { KNOWLEDGE_TOOL_DEFS, LOG_INVESTIGATION_TOOL_DEFS, CODE_KNOWLEDGE_OFF } from "./knowledge-tool-defs.ts";`;
+  const entry = `export * from "./bridge-client.ts"; export * from "./bridge-tools.ts"; export { LOG_INVESTIGATION_TOOL_DEFS } from "./log-investigation-tool-defs.ts";`;
   const result = await build({
     stdin: { contents: entry, resolveDir: join(root, "packages/mcp/src"), loader: "ts" },
     bundle: true,
@@ -72,10 +70,6 @@ function fakeApp(dir, answer) {
   });
   writePrivate(join(dir, "bridge.token"), TOKEN);
   return new Promise((resolve) => server.listen(join(dir, "bridge.sock"), () => resolve({ server, seen })));
-}
-
-function gateFile(dir, state) {
-  writePrivate(join(dir, "gate-state.json"), JSON.stringify({ version: 1, phase: "open", open: true, overrideUntil: null, updatedAt: Date.now(), ranges: ["197.18.0.0/15"], targets: ["a.b:80"], ...state }));
 }
 
 // --- client ------------------------------------------------------------------------------
@@ -159,113 +153,6 @@ test("bridge echo round trip p50/p95 (one connection per call)", async () => {
   }
 });
 
-// --- gate --------------------------------------------------------------------------------
-
-test("gate follows the app's fresh state file", async () => {
-  const dir = tempDir();
-  const never = async () => assert.fail("no probe while the app's state is fresh");
-  try {
-    gateFile(dir, {});
-    assert.deepEqual(await mod.checkGate({ dir, probe: never }), { open: true, source: "app" });
-    gateFile(dir, { phase: "blocked", open: false });
-    assert.equal((await mod.checkGate({ dir, probe: never })).error.code, "SASE_REQUIRED");
-    gateFile(dir, { phase: "checking", open: false });
-    assert.equal((await mod.checkGate({ dir, probe: never })).error.code, "SASE_CHECKING");
-    gateFile(dir, { phase: "blocked", open: false, overrideUntil: Date.now() + 60_000 });
-    assert.equal((await mod.checkGate({ dir, probe: never })).open, true, "the owner's 'use anyway' reaches MCP");
-    gateFile(dir, { phase: "blocked", open: false, overrideUntil: Date.now() - 1 });
-    assert.equal((await mod.checkGate({ dir, probe: never })).open, false);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("a tool call while the app is still checking waits for its decision, at most a bound", async () => {
-  const dir = tempDir();
-  const never = async () => assert.fail("no probe while the app's state is fresh");
-  let timer;
-  try {
-    // SASE is connected: the round opens while the call waits, and the call goes through.
-    gateFile(dir, { phase: "checking", open: false });
-    timer = setTimeout(() => gateFile(dir, {}), 100);
-    let started = Date.now();
-    assert.deepEqual(await mod.waitForGate({ dir, probe: never }), { open: true, source: "app" });
-    assert.ok(Date.now() - started < 2_000, "decided soon after the round");
-    // The rounds block while the call waits: the blocked error.
-    gateFile(dir, { phase: "checking", open: false });
-    timer = setTimeout(() => gateFile(dir, { phase: "blocked", open: false }), 100);
-    assert.equal((await mod.waitForGate({ dir, probe: never })).error.code, "SASE_REQUIRED");
-    // Still checking at the bound: SASE_CHECKING, after waiting.
-    gateFile(dir, { phase: "checking", open: false });
-    started = Date.now();
-    assert.equal((await mod.waitForGate({ dir, probe: never, waitMs: 300 })).error.code, "SASE_CHECKING");
-    assert.ok(Date.now() - started >= 300, "it waited first");
-  } finally {
-    clearTimeout(timer);
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("gate probes itself when the state file is stale, missing or not private", async () => {
-  const dir = tempDir();
-  try {
-    let asked;
-    const probe = async (targets, ranges) => {
-      asked = { targets, ranges };
-      return false;
-    };
-    // No state file and no range: nothing is set up, so nothing is checked and nothing is probed.
-    assert.deepEqual(await mod.checkGate({ dir, probe }), { open: true, source: "probe" });
-    assert.equal(asked, undefined);
-    // Set up with no range (a config the app could not verify): the probe lets nothing through.
-    gateFile(dir, { updatedAt: Date.now() - 60_000, setUp: true, ranges: [], targets: ["x.y:81"] });
-    assert.equal((await mod.checkGate({ dir, probe })).error.code, "SASE_REQUIRED");
-    gateFile(dir, { updatedAt: Date.now() - 60_000, ranges: ["10.0.0.0/8"], targets: ["x.y:81"] });
-    assert.deepEqual(await mod.checkGate({ dir, probe: async () => true }), { open: true, source: "probe" });
-    await mod.checkGate({ dir, probe });
-    assert.deepEqual(asked, { targets: ["x.y:81"], ranges: ["10.0.0.0/8"] }, "the app's last ranges and targets");
-    gateFile(dir, {});
-    chmodSync(join(dir, "gate-state.json"), 0o644);
-    assert.equal((await mod.checkGate({ dir, probe })).source, "probe", "a file others could write is ignored");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("range check matches the app's rule", () => {
-  assert.equal(mod.inRange("197.18.0.1", "197.18.0.0/15"), true);
-  assert.equal(mod.inRange("197.19.255.254", "197.18.0.0/15"), true);
-  assert.equal(mod.inRange("197.20.0.1", "197.18.0.0/15"), false);
-  assert.equal(mod.inRange("::ffff:197.18.3.4", "197.18.0.0/15"), true);
-  assert.equal(mod.inRange("fd12::1", "fd00::/8"), true);
-  assert.equal(mod.inRange("2001:db8::1", "fd00::/8"), false);
-  assert.equal(mod.inRange("10.0.0.1", "fd00::/8"), false);
-  assert.deepEqual(mod.parseTarget("http://vault-uat.example.test/ui"), { host: "vault-uat.example.test", port: 80 });
-  assert.equal(mod.parseTarget("ftp://x"), undefined);
-});
-
-test("a real probe counts only addresses inside a SASE range the user saved (review F1)", async () => {
-  const server = createServer(() => {});
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address();
-  try {
-    // A configured target such as a local dev Vault connects with SASE off: it must not open the gate.
-    assert.equal(await mod.probeOnce([`127.0.0.1:${port}`], ["197.18.0.0/15"]), false);
-    assert.equal(await mod.probeOnce([`localhost:${port}`], ["197.18.0.0/15"]), false);
-    assert.equal(await mod.probeOnce([`127.0.0.1:${port}`], ["127.0.0.0/8"]), true);
-    assert.equal(await mod.probeOnce(["no-such-host.invalid:80"], ["127.0.0.0/8"]), false);
-  } finally {
-    server.close();
-  }
-  // Nothing listens any more: refused counts as not connected.
-  assert.equal(await mod.probeOnce([`127.0.0.1:${port}`], ["127.0.0.0/8"]), false);
-  assert.equal(mod.counts("10.1.2.3", ["197.18.0.0/15"]), false);
-  assert.equal(mod.counts("197.18.0.9", ["197.18.0.0/15"]), true);
-  assert.equal(mod.counts("197.18.0.9", []), false, "no range: no address counts");
-  assert.equal(mod.DEFAULT_TARGETS, undefined, "nothing preset");
-  assert.equal(mod.DEFAULT_RANGES, undefined, "nothing preset");
-});
-
 // --- manifest and tool list ---------------------------------------------------------------------
 
 test("penguin_open is listed for the AI; recording a call's view is internal to call_method", async () => {
@@ -280,6 +167,9 @@ test("penguin_open is listed for the AI; recording a call's view is internal to 
   const line = bridgeSummaryText({ logs: [] }, { tool: "sls_logs", truncated: false, bytes: 10, openInPenguin: "penguin://open/sls?logstore=a" });
   assert.match(line, /open in Penguin: penguin:\/\/open\/sls\?logstore=a/);
   assert.doesNotMatch(bridgeSummaryText({}, { tool: "x", truncated: false, bytes: 2 }), /open in Penguin/);
+  // An answer that came through the platform says so in the line the model reads; a direct one says nothing.
+  assert.equal(bridgeSummaryText([], { tool: "argocd_list_apps", truncated: false, bytes: 2, cache: "hit", via: "platform" }), "argocd_list_apps · 0 items · 2 bytes · cache hit · via platform: what it does not give is left empty");
+  assert.doesNotMatch(line, /via /);
 });
 
 test("every bridged tool is listed, except internal ones; write tools take a reason, read tools no longer list one", () => {
@@ -299,6 +189,8 @@ test("every bridged tool is listed, except internal ones; write tools take a rea
   assert.equal(mod.splitReason({ reason: ` ${"r".repeat(500)} ` }).reason.length, 500);
   assert.throws(() => mod.splitReason({ reason: "r".repeat(501) }), (error) => error.code === "INVALID_ARGS" && /500/.test(error.message));
   assert.ok(!mod.BRIDGE_MANIFEST.tools.some((t) => mod.BRIDGE_MANIFEST.aiForbiddenCommands.includes(t.uiCommand)));
+  // The commands that set the platform address, read its card, or send the 平台令牌 for 测试连接 are the owner's alone.
+  for (const command of ["platform_url_set", "platform_state", "ops_check"]) assert.ok(mod.BRIDGE_MANIFEST.aiForbiddenCommands.includes(command), command);
 });
 
 // --- the real MCP server -------------------------------------------------------------------------
@@ -344,7 +236,7 @@ function toolJson(response) {
   return JSON.parse(response.result.content[0].text);
 }
 
-test("MCP server: gate first, then APP_NOT_RUNNING, then forwarding to the app", async () => {
+test("MCP server: no network gate, APP_NOT_RUNNING, then forwarding to the app", async () => {
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
@@ -359,7 +251,7 @@ test("MCP server: gate first, then APP_NOT_RUNNING, then forwarding to the app",
     // Discovery: the index first, then entry points; every argument says what it is.
     assert.equal(names[0], "penguin_tools", "the tool index leads tools/list");
     const tierOf = new Map(mod.BRIDGE_MANIFEST.tools.map((t) => [t.name, t.tier]));
-    for (const entry of ["ops_investigate", "sls_error_summary", "call_method", ...(SHIPPED_CODE_KNOWLEDGE ? ["knowledge_explore"] : [])]) {
+    for (const entry of ["ops_investigate", "sls_error_summary", "call_method"]) {
       assert.ok(names.indexOf(entry) < names.indexOf("vault_list"), `${entry} (tier 1) is listed before tier-2 tools`);
     }
     assert.ok(names.indexOf("argocd_rollback") > names.indexOf("argocd_app"), "writes (tier 3) come after reads");
@@ -372,21 +264,14 @@ test("MCP server: gate first, then APP_NOT_RUNNING, then forwarding to the app",
         if (sub.items && typeof sub.items === "object") walk(sub.items, `${at}.${key}[]`);
       }
     };
-    for (const tool of list.result.tools) walk(tool.inputSchema, tool.name);
+    // The signed stubs list their arguments' names and types only, by design (index.ts SIGNED_STUBS; mcp-tool-surface pins it).
+    const signedStubs = new Set(["resolve_environment", "penguin_open", "argocd_pod", "jenkins_image_origin", "vault_read_values"]);
+    for (const tool of list.result.tools.filter((t) => !signedStubs.has(t.name))) walk(tool.inputSchema, tool.name);
     assert.deepEqual(undescribed, [], "every input property of every listed tool has a description");
     const install = { protocol: "grpc-web", packageSpec: "@snsoft/demo-grpc-web@1.0.0", reason: "need the demo client" };
 
-    gateFile(dir, { phase: "blocked", open: false });
     let r = await mcp.request("tools/call", { name: "install_package", arguments: install });
     assert.equal(r.result.isError, true);
-    assert.equal(toolJson(r).error.code, "SASE_REQUIRED");
-    r = await mcp.request("tools/call", { name: "list_packages", arguments: {} });
-    assert.equal(toolJson(r).error.code, "SASE_REQUIRED", "local tools refuse too");
-    r = await mcp.request("tools/call", { name: "mcp_health", arguments: {} });
-    assert.notEqual(r.result.isError, true, "health stays available");
-
-    gateFile(dir, {});
-    r = await mcp.request("tools/call", { name: "install_package", arguments: install });
     assert.equal(toolJson(r).error.code, "APP_NOT_RUNNING");
 
     const { server, seen } = await fakeApp(dir, (msg) => ({ t: "result", ok: true, data: { tool: msg.tool, args: msg.args } }));
@@ -408,20 +293,48 @@ test("MCP server: gate first, then APP_NOT_RUNNING, then forwarding to the app",
   }
 });
 
+test("MCP server: no network check on the MCP side; mcp_health has no SASE gate and local tools need no gate file", async () => {
+  const dir = tempDir();
+  const home = join(dir, "h");
+  mkdirSync(home);
+  const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home });
+  try {
+    await mcp.init();
+    let r = await mcp.request("tools/call", { name: "mcp_health", arguments: {} });
+    assert.notEqual(r.result.isError, true);
+    const health = toolJson(r);
+    assert.equal("saseGate" in health, false, JSON.stringify(Object.keys(health)));
+    // No ~/.penguin/gate-state.json anywhere: a local tool is served, never refused for the network.
+    r = await mcp.request("tools/call", { name: "list_packages", arguments: {} });
+    assert.ok(!/SASE_|NETWORK_DOWN/.test(r.result.content[0].text), r.result.content[0].text);
+    assert.notEqual(r.result.isError, true, r.result.content[0].text);
+    // network_status is a bridged tool (the app answers it): listed, read-only.
+    const names = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
+    assert.ok(names.includes("network_status"));
+    const tool = mod.BRIDGE_MANIFEST.tools.find((t) => t.name === "network_status");
+    assert.equal(tool.access, "read");
+    assert.equal(tool.capability, "settings.network_read");
+    assert.ok(!mod.BRIDGE_MANIFEST.aiForbiddenCommands.includes("sase_gate_override"));
+    assert.ok(mod.BRIDGE_MANIFEST.aiForbiddenCommands.includes("sase_gate_config_set"));
+  } finally {
+    mcp.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("MCP server for an Agent 任务 run: carries the run id, lists and serves read tools only", async () => {
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
   const run = "run-0123456789abcdef";
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home, PENGUIN_AGENT_RUN_ID: run });
-  gateFile(dir, {});
   const { server, seen } = await fakeApp(dir, (msg) => ({ t: "result", ok: true, data: { tool: msg.tool } }));
   try {
     await mcp.init();
     const names = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
     const access = new Map(mod.BRIDGE_MANIFEST.tools.map((t) => [t.name, t.access]));
     for (const name of names) assert.ok(access.get(name) === "read" || ["mcp_health", "penguin_login_status", "penguin_update_status", "penguin_guide"].includes(name), `${name} is listed for a run`);
-    for (const name of ["install_package", "argocd_restart_pod", "call_method", "stream_read", "vault_write"]) assert.ok(!names.includes(name), name);
+    for (const name of ["install_package", "argocd_restart_pod", "call_method", "stream_read", "vault_write", "vault_read_values"]) assert.ok(!names.includes(name), name);
     for (const name of ["argocd_restart_pod", "call_method", "install_package"]) {
       const r = await mcp.request("tools/call", { name, arguments: {} });
       assert.equal(toolJson(r).error.code, "AGENT_READ_ONLY", name);
@@ -437,7 +350,7 @@ test("MCP server for an Agent 任务 run: carries the run id, lists and serves r
   }
 });
 
-test("MCP server: code knowledge is turned off for AI clients: not listed, a call by name refused in Chinese and English", { skip: SHIPPED_CODE_KNOWLEDGE && "the shipped server has code knowledge on; tests/knowledge-mcp-tools.test.mjs covers the off state with a server built off" }, async () => {
+test("MCP server: the log-investigation tools are folded out of tools/list and still served by name", async () => {
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
@@ -445,24 +358,10 @@ test("MCP server: code knowledge is turned off for AI clients: not listed, a cal
   try {
     await mcp.init();
     const names = (await mcp.request("tools/list", {})).result.tools.map((t) => t.name);
-    const codeKnowledge = new Set(mod.KNOWLEDGE_TOOL_DEFS.map((t) => t.name));
-    assert.deepEqual(names.filter((name) => codeKnowledge.has(name)), [], "no code-knowledge tool is listed");
     // Folded out of tools/list (owner 12-01, sls_* covers them), still served by name (below).
     for (const { name } of mod.LOG_INVESTIGATION_TOOL_DEFS) assert.ok(!names.includes(name), `${name}: folded out of tools/list`);
-    // The refusal does not depend on SASE: it comes before the gate, so connecting SASE would not change it.
-    gateFile(dir, { phase: "blocked", open: false });
-    for (const name of ["knowledge_explore", "knowledge_capabilities", "get_node", "knowledge.search"]) {
-      const r = await mcp.request("tools/call", { name, arguments: {} });
-      assert.equal(r.result.isError, true, name);
-      assert.deepEqual(toolJson(r), { error: { ...mod.CODE_KNOWLEDGE_OFF, message: `${mod.CODE_KNOWLEDGE_OFF.message_zh} / ${mod.CODE_KNOWLEDGE_OFF.message_en}` } }, name);
-    }
-    assert.match(mod.CODE_KNOWLEDGE_OFF.message_zh, /代码知识库已关闭/);
-    assert.match(mod.CODE_KNOWLEDGE_OFF.message_en, /The code knowledge base is turned off/);
-    // A log-investigation tool is still served: only the gate stops it.
-    let r = await mcp.request("tools/call", { name: "list_sls_targets", arguments: {} });
-    assert.equal(toolJson(r).error.code, "SASE_REQUIRED");
-    gateFile(dir, {});
-    // Past the gate it reads the app's sites (the owner's SLS 日志; nothing preset).
+    // A log-investigation tool is still served: it reads the app's sites (the owner's SLS 日志; nothing preset).
+    let r;
     const { server } = await fakeApp(dir, (msg) => (msg.tool === "sites_list" ? { t: "result", ok: true, data: [{ key: "CP", environments: [{ env: "QAT", slsLogstores: [{ project: "qat-logs", logstore: "api-qat", region: "ap-southeast-1" }] }] }] } : undefined));
     try {
       r = await mcp.request("tools/call", { name: "list_sls_targets", arguments: {} });
@@ -481,12 +380,11 @@ test("MCP server: environments and calls run in the app; no token passes through
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home });
   const environment = { protocol: "grpc", site: "CP", name: "QAT", url: "http://qat.example:9090", production: false, variables: [{ key: "TOKEN", value: "[redacted]" }], defaultHeaderNames: ["authorization"] };
+  // call_method's one round trip: client_call gets no url, resolves the environment in the app and answers which one.
   const { server, seen } = await fakeApp(dir, (msg) => {
-    if (msg.tool === "resolve_environment") return { t: "result", ok: true, data: environment };
-    if (msg.tool === "client_call") return { t: "result", ok: true, data: { code: 0, stdout: JSON.stringify({ statusCode: 0, body: { ok: true }, headers: {} }), stderr: "" } };
+    if (msg.tool === "client_call") return { t: "result", ok: true, data: { code: 0, stdout: JSON.stringify({ statusCode: 0, body: { ok: true }, headers: {} }), stderr: "", environment } };
     return { t: "result", ok: false, error: { code: "UNKNOWN_TOOL", message_zh: "x", message_en: "x", retryable: false } };
   });
   try {
@@ -499,10 +397,14 @@ test("MCP server: environments and calls run in the app; no token passes through
     assert.notEqual(r.result.isError, true, r.result.content[0].text);
     const call = seen.find((m) => m.t === "call" && m.tool === "client_call");
     assert.ok(call, "the call ran in the app");
-    assert.equal(call.args.environmentName, "QAT");
+    assert.deepEqual(seen.filter((m) => m.t === "call").map((m) => m.tool), ["client_call"], "one bridge round trip");
+    assert.equal(call.args.environmentName, "qat");
     assert.equal(call.args.site, "CP");
     const input = JSON.parse(call.args.input);
-    assert.equal(input.url, "http://qat.example:9090");
+    assert.equal(input.url, "", "the app fills in the environment's own address");
+    assert.equal(call.args.view.servicePath, "/a.B/C", "the view goes with the call");
+    assert.equal(toolJson(r).url, "http://qat.example:9090");
+    assert.equal(toolJson(r).environment, "QAT");
     const sent = input.metadata; // native gRPC input: { name: value }
     assert.ok(!Object.keys(sent).some((k) => k.toLowerCase() === "authorization"), "the MCP process never adds a token");
     assert.equal(sent.reqId, "typed-1", "a typed identity header wins");
@@ -516,7 +418,42 @@ test("MCP server: environments and calls run in the app; no token passes through
     const prod = await mcp.request("tools/call", { name: "call_method", arguments: { protocol: "grpc", environmentName: "prod", site: "CP", servicePath: "/a.B/C", body: "{}" } });
     assert.notEqual(prod.result.isError, true, prod.result.content[0].text);
     const calls = seen.filter((m) => m.t === "call" && m.tool.startsWith("client_call"));
-    assert.deepEqual(calls.map((m) => [m.tool, m.args.environmentName]), [["client_call", "QAT"], ["client_call", "PROD"]]);
+    assert.deepEqual(calls.map((m) => [m.tool, m.args.environmentName]), [["client_call", "qat"], ["client_call", "prod"]]);
+    assert.equal(toolJson(prod).environment, "PROD");
+  } finally {
+    server.close();
+    mcp.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// One round trip that fails after it may have been sent (sidecar timeout): still an ERROR answer with the request id
+// and trace, never a bare error; only the app's refusals of the environment are thrown.
+test("MCP server: a one-trip call that fails after sending keeps its request id and trace", async () => {
+  const dir = tempDir();
+  const home = join(dir, "h");
+  mkdirSync(home);
+  const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home });
+  const environment = { protocol: "grpc", site: "CP", name: "QAT", url: "http://qat.example:9090", variables: [], defaultHeaderNames: [] };
+  const failed = { code: "FAILED", message_zh: "操作失败：node sidecar timed out", message_en: "Operation failed: node sidecar timed out", retryable: false };
+  const { server, seen } = await fakeApp(dir, (msg) => {
+    if (msg.tool === "client_call") return { t: "result", ok: false, error: failed };
+    if (msg.tool === "resolve_environment") return { t: "result", ok: true, data: environment };
+    if (msg.tool === "sls_find") return { t: "result", ok: true, data: { logstores: [] } };
+    return { t: "result", ok: false, error: { code: "UNKNOWN_TOOL", message_zh: "x", message_en: "x", retryable: false } };
+  });
+  try {
+    await mcp.init();
+    const r = await mcp.request("tools/call", { name: "call_method", arguments: { protocol: "grpc", environmentName: "qat", site: "CP", servicePath: "/a.B/C", body: "{}", trace: true } });
+    assert.notEqual(r.result.isError, true, r.result.content[0].text);
+    const answer = toolJson(r);
+    assert.equal(answer.status, "ERROR");
+    assert.match(answer.error, /timed out/);
+    assert.equal(answer.environment, "QAT");
+    assert.match(answer.headers["x-penguin-id"], /^penguin-/);
+    const find = seen.find((m) => m.t === "call" && m.tool === "sls_find");
+    assert.deepEqual([find?.args.site, find?.args.env, find?.args.id], ["CP", "QAT", answer.headers["x-penguin-id"]], "trace looks up the sent id");
+    assert.ok(answer.trace, "trace is kept");
   } finally {
     server.close();
     mcp.close();
@@ -530,14 +467,13 @@ test("MCP server: an ambiguous environment answers candidates with ready call_me
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home }, await serverFromSource(dir));
   const set = (id) => ({ environmentId: id, set: { environmentId: id }, retry: { protocol: "grpc", environmentId: id } });
   const ambiguous = { code: "AMBIGUOUS_ENVIRONMENT", message_zh: "x", message_en: "CP/UAT has 2 grpc entries and no rule picks one; pass environmentId", retryable: false, details: { candidates: [set("grpc:a"), set("grpc:b")], fix: "Retry with the environmentId of the entry you mean" } };
   const picked = { protocol: "grpc", site: "CP", name: "UAT", url: "http://uat.example:9090", environmentId: "grpc:b", picked: { environmentId: "grpc:b", why: "rule A", others: [{ environmentId: "grpc:a" }] }, variables: [], defaultHeaderNames: [] };
+  // The app resolves the environment in client_call itself (one round trip) and refuses before sending.
   const { server, seen } = await fakeApp(dir, (msg) => {
-    if (msg.tool === "resolve_environment") return msg.args.environmentId ? { t: "result", ok: true, data: picked } : { t: "result", ok: false, error: ambiguous };
-    if (msg.tool === "client_call") return { t: "result", ok: true, data: { code: 0, stdout: JSON.stringify({ statusCode: 0, body: {}, headers: {} }), stderr: "" } };
+    if (msg.tool === "client_call") return msg.args.environmentId ? { t: "result", ok: true, data: { code: 0, stdout: JSON.stringify({ statusCode: 0, body: {}, headers: {} }), stderr: "", environment: picked } } : { t: "result", ok: false, error: structuredClone(ambiguous) };
     return { t: "result", ok: false, error: { code: "UNKNOWN_TOOL", message_zh: "x", message_en: "x", retryable: false } };
   });
   try {
@@ -550,11 +486,10 @@ test("MCP server: an ambiguous environment answers candidates with ready call_me
     assert.equal(error.details.fix, ambiguous.details.fix);
     assert.deepEqual(error.details.candidates.map((c) => c.retry), [{ ...args, environmentId: "grpc:a" }, { ...args, environmentId: "grpc:b" }], "call_method's arguments, not resolve_environment's");
     assert.equal(error.details.retry, undefined, "two candidates: none is guessed");
-    assert.ok(!seen.some((m) => m.t === "call" && m.tool === "client_call"), "nothing was sent");
 
     const ok = await mcp.request("tools/call", { name: "call_method", arguments: error.details.candidates[1].retry });
     assert.notEqual(ok.result.isError, true, ok.result.content[0].text);
-    const call = seen.find((m) => m.t === "call" && m.tool === "client_call");
+    const call = seen.findLast((m) => m.t === "call" && m.tool === "client_call");
     assert.deepEqual([call.args.environmentId, call.args.site, call.args.environmentName], ["grpc:b", "CP", "UAT"], "the app is told exactly which entry");
     const answer = toolJson(ok);
     assert.equal(answer.environmentId, "grpc:b");
@@ -570,7 +505,6 @@ test("client_plan_call: a dry run lists the route, URL and header names, sends n
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home });
   const environment = { protocol: "grpc", site: "CP", name: "PROD-CP", url: "http://prod.example:9090/", variables: [{ key: "TOKEN", value: "[redacted]" }], defaultHeaderNames: ["x-env-tag", "authorization"] };
   const { server, seen } = await fakeApp(dir, (msg) =>
@@ -670,7 +604,6 @@ test("MCP server: meta in structuredContent, a summary line, progress while the 
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home });
   const { server, seen } = await fakeApp(dir, (msg) => {
     const meta = { tool: msg.tool, truncated: false, bytes: 20, requestId: msg.id, nextTools: ["sls_logstores"], cache: "hit" };
@@ -702,10 +635,6 @@ test("MCP server: meta in structuredContent, a summary line, progress while the 
     assert.ok(local, "the MCP process's own tools are in the index");
     const names = local.tools.map((t) => t.name);
     for (const name of ["call_method", "search_methods", "stream_read", "plan_log_investigation"]) assert.ok(names.includes(name), name);
-    const codeKnowledge = new Set(mod.KNOWLEDGE_TOOL_DEFS.map((t) => t.name));
-    assert.equal(names.some((name) => codeKnowledge.has(name)), SHIPPED_CODE_KNOWLEDGE, "code knowledge is in the index only while the switch is on");
-    assert.equal(names.includes("knowledge_search"), SHIPPED_CODE_KNOWLEDGE, "knowledge_search");
-    assert.equal(/knowledge/.test(local.purpose), SHIPPED_CODE_KNOWLEDGE, "and so is what the module says it serves");
     assert.ok(!names.includes("sls_logs"), "bridged tools stay in their own modules");
     r = await mcp.request("tools/call", { name: "penguin_tools", arguments: { module: "sls" } });
     assert.ok(!r.result.structuredContent.modules.some((m) => m.module === "mcp"), "a module filter keeps them out");
@@ -728,7 +657,7 @@ async function serverFromSource(dir) {
   const outfile = join(dir, "index.js");
   await build({
     entryPoints: [join(root, "packages/mcp/src/index.ts")], bundle: true, platform: "node", target: "node18", format: "esm",
-    outfile, external: ["better-sqlite3", "onnxruntime-node"], logLevel: "silent",
+    outfile, logLevel: "silent",
     banner: { js: 'import { createRequire as __pgvCreateRequire } from "node:module"; import { fileURLToPath as __pgvFileURLToPath } from "node:url"; import { dirname as __pgvDirname } from "node:path"; const require = __pgvCreateRequire(import.meta.url); const __filename = __pgvFileURLToPath(import.meta.url); const __dirname = __pgvDirname(__filename);' },
   });
   return outfile;
@@ -753,7 +682,6 @@ test("MCP server: a method in two services lists every candidate; one match (or 
   // No .proto, the same _connect.d.ts shipped twice: the parser yields dup.DupService twice.
   const connect = `export declare const DupService: { readonly typeName: "dup.DupService"; readonly methods: { readonly ping: { readonly name: "Ping"; readonly I: typeof PingRequest; readonly O: typeof PingResponse; readonly kind: MethodKind.Unary; }; }; };`;
   fakePackage("dup-grpc-web", { "dist/cjs/d_connect.d.ts": connect, "dist/esm/d_connect.d.ts": connect });
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home }, await serverFromSource(dir));
   const candidates = [
     { packageName: "@snsoft/player-grpc-web", serviceName: "player.PlayerService", method: "GetPlayerProfileByJwt" },
@@ -806,7 +734,6 @@ test("MCP server: local tools refuse missing/misnamed arguments and an over-long
   mkdirSync(join(pkg, "proto"), { recursive: true });
   writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@snsoft/player-grpc-web", version: "1.0.0" }));
   writeFileSync(join(pkg, "proto/player.proto"), `syntax = "proto3"; package player; message Req {} message Res {} service PlayerService { rpc GetBalance(Req) returns (Res); }`);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home }, await serverFromSource(dir));
   const call = (name, args) => mcp.request("tools/call", { name, arguments: args });
   const invalid = async (name, args, ...words) => {
@@ -861,7 +788,6 @@ test("MCP server: every listed tool carries readOnly / openWorld hints derived f
   const dir = tempDir();
   const home = join(dir, "h");
   mkdirSync(home);
-  gateFile(dir, {});
   const mcp = mcpServer({ PENGUIN_BRIDGE_DIR: dir, HOME: home }, await serverFromSource(dir));
   try {
     await mcp.init();
@@ -869,13 +795,13 @@ test("MCP server: every listed tool carries readOnly / openWorld hints derived f
     const missing = tools.filter((t) => typeof t.annotations?.readOnlyHint !== "boolean" || typeof t.annotations?.openWorldHint !== "boolean").map((t) => t.name);
     assert.deepEqual(missing, []);
     const hints = (name) => tools.find((t) => t.name === name).annotations;
-    assert.deepEqual([hints("argocd_app").readOnlyHint, hints("argocd_app").openWorldHint, hints("argocd_app").destructiveHint], [true, true, false]);
+    assert.deepEqual([hints("argocd_app").readOnlyHint, hints("argocd_app").openWorldHint, hints("argocd_app").destructiveHint], [true, true, undefined], "a read-only tool carries no destructiveHint (KB Phase 1)");
     assert.equal(hints("vault_write").readOnlyHint, false);
     assert.equal(hints("sites_list").openWorldHint, false);
     assert.deepEqual([hints("call_method").readOnlyHint, hints("call_method").openWorldHint], [false, true]);
     assert.deepEqual([hints("list_methods").readOnlyHint, hints("list_methods").openWorldHint], [true, false]);
     assert.equal(hints("penguin_guide").readOnlyHint, true);
-    assert.equal(hints("bot_send").readOnlyHint, false, "a stub keeps its hints");
+    assert.equal(hints("argocd_rollback").readOnlyHint, false, "a stub keeps its hints");
     assert.equal(hints("mcp_health").title, "Penguin MCP health", "a tool's own annotations are kept");
   } finally {
     mcp.close();

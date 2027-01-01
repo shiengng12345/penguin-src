@@ -1,0 +1,8 @@
+{"at":1796198631175,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198631335,"t":"list","tools":186,"bytes":81687}
+{"at":1796198640699,"t":"call","id":2,"name":"ops_pod_triage","args":{"site":"CP","env":"UAT","app":"demo-orders"}}
+{"at":1796198640704,"t":"result","id":2,"name":"ops_pod_triage","isError":false,"bytes":10106}
+{"at":1796198646979,"t":"call","id":3,"name":"argocd_workload","args":{"site":"CP","env":"UAT","app":"demo-orders","namespace":"demo","workload":"demo-orders"}}
+{"at":1796198646979,"t":"call","id":4,"name":"argocd_logs","args":{"site":"CP","env":"UAT","app":"demo-orders","pod":"demo-orders-7c9d8f6b5-x2k4p","namespace":"demo","tail_lines":2000}}
+{"at":1796198646981,"t":"result","id":3,"name":"argocd_workload","isError":false,"bytes":198}
+{"at":1796198646981,"t":"result","id":4,"name":"argocd_logs","isError":false,"bytes":509}

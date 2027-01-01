@@ -3,13 +3,16 @@
 //! site × environments. Token auth (`X-Vault-Token`). The UI commands and the AI tools both call these.
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{json, Map, Value};
 use url::Url;
 use zeroize::Zeroizing;
 
 use super::http::{self, base_url, client, json_or_error, path_segments};
 use crate::ai_bridge::BridgeError;
+
+pub mod patch;
 
 const SYSTEM: &str = "Vault";
 /// Versions a single delete / undelete / destroy may name.
@@ -127,23 +130,53 @@ pub struct Secret {
     pub created_time: Option<String>,
     pub deleted: bool,
     pub destroyed: bool,
+    /// The platform put `*******` in place of every value (a 平台环境 it only lets be viewed): the names are real,
+    /// the values are not the secret's.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
 }
 
-fn secret_of(path: &str, answer: &Value) -> Option<Secret> {
-    let meta = answer.pointer("/data/metadata")?;
+/// A data answer: `data.data` kept as Vault sent it (`read_raw`).
+#[derive(Deserialize)]
+struct Answer {
+    data: Option<AnswerData>,
+}
+
+#[derive(Deserialize)]
+struct AnswerData {
+    #[serde(default)]
+    data: Option<Box<RawValue>>,
+    metadata: Option<Value>,
+}
+
+fn secret_of(path: &str, text: &str) -> Option<(Secret, Option<Box<RawValue>>)> {
+    let answer: AnswerData = serde_json::from_str::<Answer>(text).ok()?.data?;
+    let meta = answer.metadata?;
     let deletion = meta.get("deletion_time").and_then(Value::as_str).unwrap_or("");
-    Some(Secret {
+    let data = answer.data.as_ref().and_then(|raw| serde_json::from_str::<Value>(raw.get()).ok()).and_then(|v| match v {
+        Value::Object(map) => Some(map),
+        _ => None,
+    });
+    let secret = Secret {
         path: path.to_owned(),
-        data: answer.pointer("/data/data").and_then(Value::as_object).cloned(),
+        data,
         version: meta.get("version").and_then(Value::as_u64).unwrap_or(0),
         created_time: meta.get("created_time").and_then(Value::as_str).map(str::to_owned),
         deleted: !deletion.is_empty(),
         destroyed: meta.get("destroyed").and_then(Value::as_bool).unwrap_or(false),
-    })
+        masked: false,
+    };
+    Some((secret, answer.data))
 }
 
 /// One secret (latest, or `version`). Values come back in full: the person sees them as they are.
 pub async fn read(t: &Target, mount: &str, path: &str, version: Option<u64>) -> Result<Option<Secret>, BridgeError> {
+    Ok(read_raw(t, mount, path, version).await?.map(|(secret, _)| secret))
+}
+
+/// `read`, with `data.data` also exactly as Vault sent it (`None` when it is null: deleted or destroyed), so a patch
+/// can send every untouched byte back unchanged.
+pub async fn read_raw(t: &Target, mount: &str, path: &str, version: Option<u64>) -> Result<Option<(Secret, Option<Box<RawValue>>)>, BridgeError> {
     let mount = check_mount(mount)?;
     let parts = path_segments("path", path, false)?;
     let mut at = url(t, &mount, "data", &parts);
@@ -155,11 +188,13 @@ pub async fn read(t: &Target, mount: &str, path: &str, version: Option<u64>) -> 
     if status == 404 {
         // A deleted version still answers with its metadata; a path that never existed has none.
         let text = http::body_text(SYSTEM, response).await?;
-        let answer: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
-        return Ok(secret_of(&parts.join("/"), &answer));
+        return Ok(secret_of(&parts.join("/"), &text));
     }
-    let answer = json_or_error(SYSTEM, response).await.map_err(forbidden_as_rejected)?;
-    secret_of(&parts.join("/"), &answer).map(Some).ok_or_else(|| http::bad_response(SYSTEM, "read"))
+    let text = http::body_text(SYSTEM, response).await?;
+    if !(200..300).contains(&status) {
+        return Err(forbidden_as_rejected(http::status_error(SYSTEM, status, &text)));
+    }
+    secret_of(&parts.join("/"), &text).map(Some).ok_or_else(|| http::bad_response(SYSTEM, "read"))
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -169,6 +204,8 @@ pub struct VersionInfo {
     pub created_time: Option<String>,
     pub deletion_time: Option<String>,
     pub destroyed: bool,
+    /// Deleted (it can be restored). The platform says so without a time, so `deletion_time` alone cannot.
+    pub deleted: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -199,10 +236,12 @@ pub async fn versions(t: &Target, mount: &str, path: &str) -> Result<Option<Vers
         .map(|m| {
             m.iter()
                 .filter_map(|(k, v)| {
+                    let deletion_time = text(v.get("deletion_time"));
                     Some(VersionInfo {
                         version: k.parse().ok()?,
                         created_time: text(v.get("created_time")),
-                        deletion_time: text(v.get("deletion_time")),
+                        deleted: deletion_time.is_some(),
+                        deletion_time,
                         destroyed: v.get("destroyed").and_then(Value::as_bool).unwrap_or(false),
                     })
                 })
@@ -234,12 +273,19 @@ pub fn check_data(data: &Map<String, Value>) -> Result<(), BridgeError> {
 /// Writes a new version with check-and-set: `cas` is the version the change was made on (0 = the secret
 /// must not exist yet). Someone else's newer version is never overwritten. Returns the new version.
 pub async fn write(t: &Target, mount: &str, path: &str, data: &Map<String, Value>, cas: u64) -> Result<u64, BridgeError> {
+    check_data(data)?;
+    let data = serde_json::to_string(data).map_err(|e| BridgeError::internal(e.to_string()))?;
+    write_raw(t, mount, path, &data, cas).await
+}
+
+/// `write` with the data as JSON text, sent exactly as given (a patch keeps untouched bytes as Vault returned them).
+pub async fn write_raw(t: &Target, mount: &str, path: &str, data: &str, cas: u64) -> Result<u64, BridgeError> {
     let mount = check_mount(mount)?;
     let parts = path_segments("path", path, false)?;
-    check_data(data)?;
     let at = url(t, &mount, "data", &parts);
-    let body = json!({ "options": { "cas": cas }, "data": data });
-    let response = send(t, client().post(at.clone()).json(&body), &at).await?;
+    let body = format!(r#"{{"options":{{"cas":{cas}}},"data":{data}}}"#);
+    let builder = client().post(at.clone()).header(reqwest::header::CONTENT_TYPE, "application/json").body(body);
+    let response = send(t, builder, &at).await?;
     let status = response.status().as_u16();
     let text = http::body_text(SYSTEM, response).await?;
     if status == 400 && text.contains("check-and-set") {
@@ -371,16 +417,25 @@ fn field_statuses(path: &str, l: Option<&Value>, r: Option<&Value>, out: &mut Ve
 }
 
 pub async fn compare_keys(left: Side<'_>, right: Side<'_>) -> Result<KeyCompare, BridgeError> {
-    let (left_path, right_path) = (path_segments("path", left.2, false)?.join("/"), path_segments("right_path", right.2, false)?.join("/"));
+    let (left_path, right_path) = compare_paths(left.2, right.2)?;
     let (l, r) = tokio::join!(read(left.0, left.1, left.2, None), read(right.0, right.1, right.2, None));
-    let (l, r) = (l?, r?);
+    Ok(compared(left_path, right_path, l?, r?))
+}
+
+/// Both paths of a compare, as its answer names them.
+pub(crate) fn compare_paths(left: &str, right: &str) -> Result<(String, String), BridgeError> {
+    Ok((path_segments("path", left, false)?.join("/"), path_segments("right_path", right, false)?.join("/")))
+}
+
+/// The comparison of the two secrets as read (none: no such secret), by field name only.
+pub(crate) fn compared(left_path: String, right_path: String, l: Option<Secret>, r: Option<Secret>) -> KeyCompare {
     let (lk, rk) = (keys_of(&l), keys_of(&r));
     let empty = BTreeSet::new();
     let (lks, rks) = (lk.as_ref().unwrap_or(&empty), rk.as_ref().unwrap_or(&empty));
     let data = |s: &Option<Secret>| s.as_ref().and_then(|s| s.data.clone()).map(Value::Object).unwrap_or_else(|| Value::Object(Map::new()));
     let mut fields = Vec::new();
     field_statuses("", Some(&data(&l)), Some(&data(&r)), &mut fields);
-    Ok(KeyCompare {
+    KeyCompare {
         path: left_path,
         right_path,
         left_exists: lk.is_some(),
@@ -389,12 +444,12 @@ pub async fn compare_keys(left: Side<'_>, right: Side<'_>) -> Result<KeyCompare,
         only_on_right: rks.difference(lks).cloned().collect(),
         in_both: lks.intersection(rks).cloned().collect(),
         fields,
-    })
+    }
 }
 
 /// One step of a field path: a name, or `[n]` in a list.
-#[derive(Debug, PartialEq)]
-enum Step {
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Step {
     Name(String),
     Index(usize),
 }

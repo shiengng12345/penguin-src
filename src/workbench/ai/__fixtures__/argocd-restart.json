@@ -1,0 +1,154 @@
+{
+  "title": "重启 Argo CD 里的部署",
+  "target": "NP × UAT · Argo CD · fpms-nt-public-uat · Rollout provider-public",
+  "operation": "rolling restart",
+  "payloadPreview": "{\n  \"app\": \"fpms-nt-public-uat\",\n  \"env\": \"UAT\",\n  \"group\": \"argoproj.io\",\n  \"kind\": \"Rollout\",\n  \"namespace\": \"fpms-nt\",\n  \"resource\": \"provider-public\",\n  \"site\": \"NP\"\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 NP UAT 滚动重启 Rollout provider-public",
+      "en": "Rolling restart of Rollout provider-public on NP UAT"
+    },
+    "place": {
+      "site": "NP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "应用",
+              "en": "Application"
+            },
+            "rawKey": "app",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt-public-uat"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "类型",
+              "en": "Kind"
+            },
+            "rawKey": "kind",
+            "value": {
+              "kind": "text",
+              "text": "Rollout"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "名字",
+              "en": "Name"
+            },
+            "rawKey": "resource",
+            "value": {
+              "kind": "text",
+              "text": "provider-public"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "API 组",
+              "en": "API group"
+            },
+            "rawKey": "group",
+            "value": {
+              "kind": "text",
+              "text": "argoproj.io"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "命名空间",
+              "en": "Namespace"
+            },
+            "rawKey": "namespace",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "滚动重启：新的副本起来后旧的才停",
+          "en": "Rolling restart: old replicas stop once new ones are up"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "滚动重启 Rollout provider-public",
+      "en": "Rolling restart of Rollout provider-public"
+    },
+    "chips": [
+      "NP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "NP UAT",
+        "en": "NP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "服务",
+        "en": "Service"
+      },
+      "value": {
+        "zh": "provider-public",
+        "en": "provider-public"
+      },
+      "sub": {
+        "zh": "Rollout · 应用 fpms-nt-public-uat",
+        "en": "Rollout · application fpms-nt-public-uat"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "滚动重启",
+        "en": "Rolling restart"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

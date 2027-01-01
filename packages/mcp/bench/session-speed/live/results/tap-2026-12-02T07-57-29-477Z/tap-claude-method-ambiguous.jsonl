@@ -1,0 +1,10 @@
+{"at":1796198389558,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198389666,"t":"list","tools":186,"bytes":81687}
+{"at":1796198392865,"t":"call","id":2,"name":"call_method","args":{"protocol":"grpc-web","methodName":"GetPlayerProfileByJwt","environmentName":"QAT","site":"BX","body":"{}","trace":true}}
+{"at":1796198392870,"t":"result","id":2,"name":"call_method","isError":true,"bytes":707}
+{"at":1796198394482,"t":"call","id":3,"name":"list_environments","args":{}}
+{"at":1796198394484,"t":"result","id":3,"name":"list_environments","isError":false,"bytes":3050}
+{"at":1796198394664,"t":"call","id":4,"name":"sites_list","args":{}}
+{"at":1796198394666,"t":"result","id":4,"name":"sites_list","isError":false,"bytes":1114}
+{"at":1796198397436,"t":"call","id":5,"name":"call_method","args":{"protocol":"grpc","methodName":"GetPlayerProfileByJwt","environmentId":"grpc:env-bx-qat","body":"{}","trace":true}}
+{"at":1796198397446,"t":"result","id":5,"name":"call_method","isError":true,"bytes":3437}

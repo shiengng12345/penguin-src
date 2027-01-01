@@ -23,7 +23,7 @@ impl Env {
         let dir = std::env::temp_dir().join(format!("pgai-{}", &uuid::Uuid::new_v4().simple().to_string()[..10]));
         std::fs::create_dir_all(&dir).unwrap();
         store::use_test_db(Some(dir.join("t.sqlite3")));
-        crate::sase_gate::force_for_tests(Some(true));
+        crate::sase_gate::force_status_for_tests(None);
         confirm::set_presenter(None);
         confirm::forget_all();
         confirm::set_timeout_for_tests(confirm::DEFAULT_TIMEOUT);
@@ -39,7 +39,7 @@ impl Env {
 impl Drop for Env {
     fn drop(&mut self) {
         store::use_test_db(None);
-        crate::sase_gate::force_for_tests(None);
+        crate::sase_gate::force_status_for_tests(None);
         confirm::set_presenter(None);
         let _ = std::fs::remove_dir_all(&self.dir);
     }
@@ -49,6 +49,7 @@ const SITE_CAP: Capability = crate::capability!(test, site_op, Allow, site);
 const ASK_CAP: Capability = crate::capability!(test, ask_op, Ask);
 const NOAUTH_CAP: Capability = crate::capability!(test, noauth_op, Allow);
 const PARENT_CAP: Capability = crate::capability!(test, parent_op, Allow);
+const PACED_CAP: Capability = crate::capability!(test, paced_op, Allow);
 
 fn register_test_tools() {
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -75,6 +76,12 @@ fn register_test_tools() {
                             diff: Some(("old-secret-value".into(), "new-secret-value".into())),
                             ai_reason: None,
                             never_remember: false,
+                            // The dialog's plain view holds the values too: the audit tests below find neither.
+                            readable: Some(super::readable::Readable::new(super::readable::t("echo", "echo")).section(
+                                super::readable::t("v", "v"),
+                                vec![super::readable::row(super::readable::t("k", "k"), Some("k"), super::readable::ReadableValue::Change { before: Some("old-secret-value".into()), after: Some("new-secret-value".into()) })],
+                            )),
+                            facts: None,
                         };
                         authorize(&SITE_CAP, site.as_deref(), env.as_deref(), summary).await?;
                         Ok(json!({ "echo": args }))
@@ -146,6 +153,48 @@ fn register_test_tools() {
                             Ok(child) => json!({ "child": child }),
                             Err(e) => json!({ "child_error": e.code }),
                         })
+                    })
+                },
+            },
+        );
+        register_tool(
+            "test_paced_slow",
+            PACED_CAP,
+            FnTool {
+                description: "test",
+                schema: || json!({ "type": "object", "properties": { "paced": { "type": "boolean" } } }),
+                ui_command: "test_cmd",
+                example: || json!({}),
+                mcp_name: None,
+                timeout: Duration::from_millis(100),
+                run: |args| {
+                    Box::pin(async move {
+                        if args["paced"].as_bool() == Some(true) {
+                            mark_paced("读得慢", "read slowly");
+                        }
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        Ok(json!("late"))
+                    })
+                },
+            },
+        );
+        register_tool(
+            "test_paced_parent",
+            PARENT_CAP,
+            FnTool {
+                description: "test",
+                schema: || json!({ "type": "object" }),
+                ui_command: "test_cmd",
+                example: || json!({}),
+                mcp_name: None,
+                timeout: Duration::from_millis(400),
+                run: |_| {
+                    Box::pin(async move {
+                        authorize(&PARENT_CAP, None, None, ConfirmSummary { title: "parent".into(), ..Default::default() }).await?;
+                        // A child whose reads a pace held back runs out of time; the parent then runs out of its own.
+                        let child = dispatch_child("test_paced_slow", json!({ "paced": true })).await;
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        child
                     })
                 },
             },
@@ -318,25 +367,90 @@ async fn handler_that_skips_the_check_returns_nothing() {
     assert_eq!(error.code, "INTERNAL");
 }
 
-#[tokio::test]
-async fn closed_gate_refuses_every_tool() {
-    let env = Env::new();
-    crate::sase_gate::force_for_tests(Some(false));
-    for tool in registry::tools() {
-        let error = call(tool.name, tool.handler.example_args()).await.unwrap_err();
-        assert!(error.code.starts_with("SASE_"), "{} -> {error:?}", tool.name);
+/// A status as the network check reports it: Jenkins down, Vault CP/QAT down, Vault CP/UAT up, the round fresh.
+fn network_down_status() -> crate::sase_gate::Status {
+    use crate::sase_gate::machine::Phase;
+    use crate::sase_gate::probe::Reason;
+    let check = |module, site: Option<&str>, env: Option<&str>, state| crate::sase_gate::Check {
+        module,
+        site: site.map(Into::into),
+        env: env.map(Into::into),
+        extra: None,
+        target: format!("{module}.example.test:80"),
+        state,
+        ok: Some(state == Phase::Up),
+        latency_ms: (state == Phase::Up).then_some(12),
+        reason: (state == Phase::Down).then_some(Reason::Timeout { seconds: 2.5 }),
+        fails: if state == Phase::Down { 3 } else { 0 },
+        down_since: (state == Phase::Down).then_some(1),
+        checked_at: Some(1),
+        opened_anyway: false,
+    };
+    let checks = vec![
+        check("jenkins", None, None, Phase::Down),
+        check("vault", Some("CP"), Some("QAT"), Phase::Down),
+        check("vault", Some("CP"), Some("UAT"), Phase::Up),
+    ];
+    crate::sase_gate::Status {
+        last_round_at: Some(store::now_ms()),
+        round_every_seconds: 5,
+        fails_to_down: 3,
+        up: 1,
+        total: checks.len() as u32,
+        checks,
+        timeline: Vec::new(),
     }
-    let page = audit::list(&env.conn(), &audit::Query::default()).unwrap();
-    assert!(page.entries.iter().all(|e| e.decision == "blocked_gate"));
 }
 
 #[tokio::test]
-async fn closed_login_gate_refuses_every_tool_before_sase() {
+async fn a_down_service_refuses_only_its_own_tools() {
     let env = Env::new();
-    // Login is asked first: a closed login gate says LOGIN_REQUIRED even while SASE is up (and while it is down).
+    let shown = presenter(Some((true, false)));
+    crate::sase_gate::force_status_for_tests(Some(network_down_status()));
+    let error = call("jenkins_queue", json!({})).await.unwrap_err();
+    assert_eq!(error.code, "NETWORK_DOWN", "{error:?}");
+    assert!(error.message_zh.starts_with("Jenkins 现在连不上："), "{}", error.message_zh);
+    assert!(shown.shown.lock().unwrap().is_empty(), "no confirm dialog for a down service");
+    let page = audit::list(&env.conn(), &audit::Query::default()).unwrap();
+    let row = page.entries.iter().find(|e| e.tool == "jenkins_queue").expect("audited");
+    assert_eq!(row.decision, "blocked_gate");
+    assert_eq!(row.error_code.as_deref(), Some("NETWORK_DOWN"));
+    // Every other tool still works.
+    call("ai_permissions_read", json!({})).await.unwrap();
+    call("network_status", json!({})).await.unwrap();
+    assert!(!refuses(None, &crate::ops::tools::VAULT_LIST, Some("CP"), Some("UAT")));
+    assert!(refuses(None, &crate::ops::tools::VAULT_LIST, Some("CP"), Some("QAT")));
+    // No round yet: nothing is refused for the network.
+    crate::sase_gate::force_status_for_tests(None);
+    let answer = call("jenkins_queue", json!({})).await;
+    assert!(answer.as_ref().err().is_none_or(|e| e.code != "NETWORK_DOWN"), "{answer:?}");
+}
+
+#[tokio::test]
+async fn network_status_reports_the_table() {
+    let _env = Env::new();
+    crate::sase_gate::force_status_for_tests(Some(network_down_status()));
+    let table = call("network_status", json!({})).await.unwrap();
+    assert_eq!(table["rechecked"], false);
+    assert_eq!(table["roundEverySeconds"], 5);
+    assert_eq!(table["failsToDown"], 3);
+    assert!(table["notChecked"].as_str().unwrap().contains("Pulsar"));
+    assert_eq!(table["summary"], "1/3 连得上");
+    assert_eq!((table["up"].as_u64(), table["total"].as_u64()), (Some(1), Some(3)));
+    assert_eq!(table["checks"][0]["label"], "Jenkins");
+    assert_eq!(table["checks"][0]["state"], "down");
+    assert_eq!(table["checks"][0]["reason"], "等了 2.5 秒没有回应");
+    assert_eq!(table["checks"][1]["site"], "CP");
+    assert_eq!(table["checks"][2]["latencyMs"], 12);
+}
+
+#[tokio::test]
+async fn closed_login_gate_refuses_every_tool_before_the_network() {
+    let env = Env::new();
+    // Login is asked first: a closed login gate says LOGIN_REQUIRED, also for a service that is down.
     crate::lark_login::force_for_tests(Some(false));
-    for sase in [true, false] {
-        crate::sase_gate::force_for_tests(Some(sase));
+    for down in [false, true] {
+        crate::sase_gate::force_status_for_tests(down.then(network_down_status));
         for tool in registry::tools() {
             let error = call(tool.name, tool.handler.example_args()).await.unwrap_err();
             assert_eq!(error.code, "LOGIN_REQUIRED", "{} -> {error:?}", tool.name);
@@ -388,6 +502,18 @@ async fn ask_approved_rejected_and_remembered() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_calls_reason_is_shown_bounded_and_with_its_joiners() {
+    let _env = Env::new();
+    let shown = presenter(Some((false, false)));
+    // A family emoji is one picture made of three people and two joiners: shown as written, not as three people.
+    let long = format!("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467} {}", "r".repeat(600));
+    let reason = |r: &str| dispatch("test-client 1.0", "test_ask_slow", json!({}), Some(r.to_owned()));
+    assert_eq!(reason(&long).await.unwrap_err().code, "CONFIRM_REJECTED");
+    let said = shown.shown.lock().unwrap()[0].summary.ai_reason.clone().unwrap();
+    assert_eq!(said, format!("{}…", long.chars().take(500).collect::<String>()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ask_without_answer_times_out_as_rejection() {
     let _env = Env::new();
     confirm::set_timeout_for_tests(Duration::from_millis(150));
@@ -396,6 +522,28 @@ async fn ask_without_answer_times_out_as_rejection() {
     assert_eq!(call("test_ask_slow", json!({})).await.unwrap_err().code, "CONFIRM_TIMEOUT");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(confirm::pending().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_time_out_says_why_when_a_pace_held_the_reads_back() {
+    let _env = Env::new();
+    confirm::set_timeout_for_tests(Duration::from_millis(100));
+    let plain = call("test_paced_slow", json!({ "paced": false })).await.unwrap_err();
+    let paced = call("test_paced_slow", json!({ "paced": true })).await.unwrap_err();
+    assert_eq!((plain.code.as_str(), paced.code.as_str()), ("TIMEOUT", "TIMEOUT"));
+    assert!(!plain.message_en.contains("read slowly"), "{}", plain.message_en);
+    assert!(paced.message_zh.ends_with("读得慢") && paced.message_en.ends_with("read slowly"), "{} / {}", paced.message_zh, paced.message_en);
+    assert!(paced.retryable);
+}
+
+/// RECHECK N5: a child call shares its parent's pace note, so a composite cut by its time says the pace is why.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_parent_whose_child_was_paced_says_why_when_it_times_out() {
+    let _env = Env::new();
+    confirm::set_timeout_for_tests(Duration::from_millis(100));
+    let parent = call("test_paced_parent", json!({})).await.unwrap_err();
+    assert_eq!(parent.code, "TIMEOUT");
+    assert!(parent.message_zh.ends_with("读得慢") && parent.message_en.ends_with("read slowly"), "{} / {}", parent.message_zh, parent.message_en);
 }
 
 /// Approves the n-th dialog after `delays[n]` ms.
@@ -422,13 +570,14 @@ impl confirm::Presenter for SlowPresenter {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_dialog_gets_its_own_confirm_window_and_a_sent_change_is_never_cut() {
     let _env = Env::new();
-    confirm::set_timeout_for_tests(Duration::from_millis(600));
-    // One window allows 200 + 600 ms; the first approval takes most of it, the second 300 ms more.
-    confirm::set_presenter(Some(Arc::new(SlowPresenter { delays: vec![550, 300], shown: Mutex::new(0) }) as Arc<dyn confirm::Presenter>));
+    confirm::set_timeout_for_tests(Duration::from_millis(1500));
+    // One window allows 200 + 1500 ms; the two approvals take 1000 + 800 ms, past it. Each is 500 ms or more inside
+    // its own dialog's 1500 ms, so a slow machine (heavy.sh runs tests at a low priority) cannot time a dialog out.
+    confirm::set_presenter(Some(Arc::new(SlowPresenter { delays: vec![1000, 800], shown: Mutex::new(0) }) as Arc<dyn confirm::Presenter>));
     assert_eq!(call("test_ask_twice", json!({})).await.unwrap(), json!("both"));
-    // Past even two windows (200 + 1200 ms) once the change was sent: it still answers.
+    // Past even two windows (200 + 3000 ms) once the change was sent: it still answers.
     confirm::set_presenter(Some(Arc::new(SlowPresenter { delays: vec![20, 20], shown: Mutex::new(0) }) as Arc<dyn confirm::Presenter>));
-    assert_eq!(call("test_ask_twice", json!({ "sleepMs": 1600 })).await.unwrap(), json!("both"));
+    assert_eq!(call("test_ask_twice", json!({ "sleepMs": 3400 })).await.unwrap(), json!("both"));
 }
 
 #[tokio::test]
@@ -770,6 +919,8 @@ async fn penguin_tools_lists_every_tool_once_with_its_current_permission() {
     assert_eq!((index["access"].as_str(), index["tier"].as_u64(), index["permissionId"].as_str()), (Some("read"), Some(0), Some("ai.read_permissions")));
     assert!(!listed.contains(&"client_call"));
     assert_eq!(tool("vault_write")["access"], "write");
+    assert_eq!(tool("vault_patch")["access"], "write");
+    assert_eq!(tool("vault_read_values")["access"], "write");
     let sls = modules.iter().find(|m| m["module"] == "sls").unwrap();
     assert_eq!(sls["environment"], "remote (read only)");
     for m in modules.iter() {
@@ -824,6 +975,22 @@ fn catalog_is_complete() {
         for n in *next {
             assert!(known(n), "catalog::NEXT: {name} -> {n}");
         }
+    }
+}
+
+/// The popup's 动作 cell: every tool that changes something (and so can ask the owner) has its own short verb in
+/// `readable::VERBS`, and the table names no tool that does not exist.
+#[test]
+fn every_tool_that_asks_has_a_verb() {
+    let _env = Env::new();
+    registry::ensure_registered();
+    let writes: Vec<&'static str> = registry::tools().iter().filter(|t| t.cap.module != "test" && catalog::access(&t.cap) == "write").map(|t| t.name).collect();
+    assert!(writes.len() >= 50, "{writes:?}");
+    let missing: Vec<&&str> = writes.iter().filter(|name| readable::verb(name).is_none()).collect();
+    assert!(missing.is_empty(), "add a verb to readable::VERBS for {missing:?}");
+    for (tool, ..) in readable::VERBS {
+        // Two forms of jenkins_trigger (from_build; a used idempotency key) have their own verbs.
+        assert!(matches!(*tool, "jenkins_rerun" | "jenkins_receipt") || registry::tool(tool).is_some(), "readable::VERBS names {tool}, which is not a tool");
     }
 }
 
@@ -1224,16 +1391,16 @@ async fn internal_tools_are_never_shown_by_their_own_name() {
 }
 
 #[tokio::test]
-async fn terms_not_accepted_refuse_every_tool_after_login_before_sase() {
+async fn terms_not_accepted_refuse_every_tool_after_login_before_the_network() {
     let _env = Env::new();
-    // 使用须知: TERMS_REQUIRED once signed in, whatever SASE says; a closed sign-in is said first.
+    // 使用须知: TERMS_REQUIRED once signed in, whatever the network check says; a closed sign-in is said first.
     crate::terms::force_for_tests(Some(false));
-    for sase in [true, false] {
-        crate::sase_gate::force_for_tests(Some(sase));
+    for down in [false, true] {
+        crate::sase_gate::force_status_for_tests(down.then(network_down_status));
         for tool in registry::tools() {
             let error = call(tool.name, tool.handler.example_args()).await.unwrap_err();
             assert_eq!(error.code, "TERMS_REQUIRED", "{} -> {error:?}", tool.name);
-            assert_eq!(error.message_zh, "请先在 Penguin 里阅读并同意使用须知");
+            assert_eq!(error.message_zh, "请先在 Penguin 窗口里阅读并同意使用须知（点菜单栏的 Penguin 图标 › 打开 Penguin 窗口）");
         }
     }
     crate::lark_login::force_for_tests(Some(false));
@@ -1245,7 +1412,7 @@ async fn terms_not_accepted_refuse_every_tool_after_login_before_sase() {
     crate::app_update::force_for_tests(None);
     crate::lark_login::force_for_tests(Some(true));
     crate::terms::force_for_tests(Some(true));
-    crate::sase_gate::force_for_tests(Some(true));
+    crate::sase_gate::force_status_for_tests(None);
     let manifest = registry::manifest();
     let forbidden = manifest["aiForbiddenCommands"].as_array().unwrap();
     for command in ["terms_status", "terms_accept"] {
@@ -1254,13 +1421,13 @@ async fn terms_not_accepted_refuse_every_tool_after_login_before_sase() {
 }
 
 #[tokio::test]
-async fn a_required_update_refuses_every_tool_before_login_and_sase() {
+async fn a_required_update_refuses_every_tool_before_login_and_the_network() {
     let env = Env::new();
-    // 强制更新 is asked first: UPDATE_REQUIRED whatever the sign-in and SASE say.
+    // 强制更新 is asked first: UPDATE_REQUIRED whatever the sign-in and the network check say.
     crate::app_update::force_for_tests(Some(true));
-    for (login, sase) in [(true, true), (false, false)] {
+    for (login, down) in [(true, false), (false, true)] {
         crate::lark_login::force_for_tests(Some(login));
-        crate::sase_gate::force_for_tests(Some(sase));
+        crate::sase_gate::force_status_for_tests(down.then(network_down_status));
         for tool in registry::tools() {
             let error = call(tool.name, tool.handler.example_args()).await.unwrap_err();
             assert_eq!(error.code, "UPDATE_REQUIRED", "{} -> {error:?}", tool.name);

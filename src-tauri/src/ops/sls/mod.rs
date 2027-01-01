@@ -272,26 +272,232 @@ pub fn signature(secret: &str, string_to_sign: &str) -> String {
 
 /// Every request this module sends: a signed GET. A project's request goes to the region that holds the project:
 /// the one known for it (`region_of`'s), else the connected one, and when that one says the project is not there,
-/// the region found to hold it (once; then known).
+/// the region found to hold it (once; then known). In IDaaS mode a refusal names the role (`role_refused`).
 async fn get(t: &Target, project: Option<&str>, path: &str, query: &[(&str, String)]) -> Result<(HeaderMap, String), BridgeError> {
-    let Some(name) = project else { return answered(send(t, None, path, query).await?) };
+    let (there, reply) = routed(t, project, path, query).await?;
+    answer_for(there.as_ref().unwrap_or(t), project, path, query, reply, OFFER_ROLES.try_with(|offer| *offer).unwrap_or(true)).await
+}
+
+tokio::task_local! {
+    /// False while `insight::locate` counts and asks for context: a refusal answers at once, no other role is asked.
+    static OFFER_ROLES: bool;
+}
+
+/// `offer_roles`: a refused role's answer also says which other roles can read (not while looking for a region).
+async fn answer_for(t: &Target, project: Option<&str>, path: &str, query: &[(&str, String)], reply: (u16, HeaderMap, String), offer_roles: bool) -> Result<(HeaderMap, String), BridgeError> {
+    if let Some(role) = t.role.as_deref().filter(|_| !(200..300).contains(&reply.0)) {
+        if let Some(e) = Box::pin(role_refused(t, role, project, path, query, (reply.0, &reply.2, sls_request_id(&reply.1)), offer_roles)).await {
+            return Err(with_where(e, &reply.2, &reply.1));
+        }
+    }
+    answered(reply)
+}
+
+/// `get`'s routing: the answer, and the region's target that gave it (None: `t` itself).
+async fn routed(t: &Target, project: Option<&str>, path: &str, query: &[(&str, String)]) -> Result<(Option<Target>, (u16, HeaderMap, String)), BridgeError> {
+    let Some(name) = project else { return Ok((None, send(t, None, path, query).await?)) };
     let known = known_region(t, name);
     let away = t.elsewhere(known.as_deref());
-    let first = away.as_ref().unwrap_or(t);
-    let reply = send(first, project, path, query).await?;
+    let reply = send(away.as_ref().unwrap_or(t), project, path, query).await?;
     if !project_missing(&reply) {
-        return answered(reply);
+        return Ok((away, reply));
     }
     // Not in this region (or no longer in the one known): find the region that holds it and ask there.
     forget_region(t, name);
     let region = region_of(t, name).await?;
     // The region found may be the connected one itself (a stale region was asked first).
     let there = t.elsewhere(Some(&region));
-    let there = there.as_ref().unwrap_or(t);
-    if there.base == first.base {
-        return answered(reply);
+    if there.as_ref().unwrap_or(t).base == away.as_ref().unwrap_or(t).base {
+        return Ok((away, reply));
     }
-    answered(send(there, project, path, query).await?)
+    let reply = send(there.as_ref().unwrap_or(t), project, path, query).await?;
+    Ok((there, reply))
+}
+
+/// SLS's codes for "RAM or the role's policy does not allow this action here".
+fn denied(code: &str) -> bool {
+    matches!(code, "Unauthorized" | "AccessDenied" | "Forbidden")
+}
+
+/// IDaaS mode, a refusal of the role's temporary credentials, in the role's words (never the AccessKey's): `Unauthorized`
+/// (RAM or the role's policy does not allow this action here) names the role and, when `offer_roles`, the owner's other
+/// roles that may do it (`able_roles`); credentials SLS did not take at all say so with SLS's code (IDAAS_STS_REJECTED:
+/// IDaaS issued them, so a new sign-in is not the fix); a 401 or 403
+/// with no SLS code (a page from something on the way) says no reason was given (ROLE_REFUSED: retry or another role,
+/// no other role asked). None: another kind of answer (throttling, a bad query, a failure: `sls_error`'s words).
+async fn role_refused(at: &Target, role: &str, project: Option<&str>, path: &str, query: &[(&str, String)], (status, body, request): (u16, &str, Option<&str>), offer_roles: bool) -> Option<BridgeError> {
+    static ACTION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"action:\s*(log:[A-Za-z]+)").expect("pattern"));
+    static ACCOUNT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"acs:log:[a-z0-9-]*:(\d+):").expect("pattern"));
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let code = parsed.get("errorCode").and_then(Value::as_str).unwrap_or("");
+    let message = parsed.get("errorMessage").and_then(Value::as_str).unwrap_or("");
+    match code {
+        code if denied(code) => {}
+        "SignatureNotMatch" | "InvalidAccessKeyId" | "InvalidAccessKeyId.NotFound" | "SecurityTokenExpired" | "InvalidSecurityToken" => {
+            let name = super::aliyun_idaas::role_label(role);
+            let mut e = BridgeError::new(
+                "IDAAS_STS_REJECTED",
+                format!("SLS 没有接受角色 {name} 的临时凭据（{code}）。这不是 IDaaS 登录过期，重新登录多半没用。可以重试；一直这样的话换一个角色，或请 IDaaS 管理员检查这个角色的云上信任设置。"),
+                format!("SLS did not accept the temporary credentials for role {name} ({code}). This is not an expired IDaaS sign-in; signing in again is unlikely to help. Retry; if it keeps happening, try another role, or ask the IDaaS admin to check this role's cloud-side trust."),
+                true,
+            )
+            .with_details(Vec::new(), "Tell the owner this exact message; signing in again will not help. Retry once; then only the owner can pick another role, and the IDaaS admin checks the role's cloud-side trust. details.forAdmin is the text to send the admin.");
+            let (said_code, said) = super::aliyun_idaas::idaas_said(&parsed);
+            let said = [said_code, said].into_iter().flatten().collect::<Vec<_>>().join(" - ");
+            if let Some(details) = e.details.as_deref_mut() {
+                details["requestId"] = json!(request);
+                details["forAdmin"] = super::aliyun_idaas::for_admin(super::aliyun_idaas::SLS_ACCEPT, status, &said, Some(role), request, false);
+            }
+            return Some(e);
+        }
+        "" if matches!(status, 401 | 403) => {
+            let name = super::aliyun_idaas::role_label(role);
+            return Some(
+                BridgeError::new(
+                    "ROLE_REFUSED",
+                    format!("SLS 拒绝了当前角色 {name} 的请求（HTTP {status}），没有说明原因。可以重试，或换一个角色。"),
+                    format!("SLS refused the request from the current role {name} (HTTP {status}) without giving a reason. Retry, or switch to another role."),
+                    true,
+                )
+                .with_details(Vec::new(), "SLS gave no reason. Retry once; if it is refused again, ask the owner to switch the SLS role on the Logs page. An AI cannot switch roles."),
+            );
+        }
+        _ => return None,
+    }
+    let me = super::aliyun_idaas::role_label(role);
+    let action = ACTION.captures(message).map(|c| c[1].to_owned());
+    let account = ACCOUNT.captures(message).map(|c| c[1].to_owned());
+    let (zd, ed) = action.as_deref().map(|a| (format!("（阿里云拒绝了 {a}）"), format!(" (Alibaba Cloud refused {a})"))).unwrap_or_default();
+    let mut zh = format!("当前角色 {me} 没有权限读这里{zd}。");
+    let mut en = format!("The current role {me} is not allowed to read this{ed}.");
+    let checked = if offer_roles { able_roles(at, role, account.as_deref(), project, path, query).await } else { None };
+    let (able, unchecked) = checked.map_or((None, None), |(roles, unchecked)| (Some(roles), Some(unchecked)));
+    match (able.as_deref(), unchecked) {
+        (Some([]), Some(0)) => {
+            let (za, ea) = action.as_deref().map_or_else(|| ("这项".to_owned(), "this permission".to_owned()), |a| (format!(" {a} "), format!("the {a} permission")));
+            zh.push_str(&format!("你的其他角色也都读不了这里。请管理员给当前角色开通{za}权限。"));
+            en.push_str(&format!(" None of your other roles can read this either. Ask an administrator to grant the current role {ea}."));
+        }
+        (Some([_, ..]), _) => {
+            let names = able.iter().flatten().map(super::aliyun_idaas::Role::label).collect::<Vec<_>>();
+            zh.push_str(&format!("你的这些角色可以读：{}，换成其中一个即可。", names.join("、")));
+            en.push_str(&format!(" These roles of yours can read it: {}; switch to one of them.", names.join(", ")));
+        }
+        _ => {}
+    }
+    if let Some(n) = unchecked.filter(|n| *n > 0) {
+        // Never "no other role can": some were not asked (the cap) or did not answer in time.
+        zh.push_str(&format!("还有 {n} 个角色没检查完，稍后重试会继续检查。"));
+        en.push_str(&format!(" {n} more of your roles could not be checked yet; retry in a moment."));
+    }
+    let candidates = able.iter().flatten().map(|r| json!({ "arn": r.arn, "accountName": r.account_name, "templateName": r.template_name, "roleName": r.role_name, "label": r.label() })).collect();
+    let fix = if able.as_ref().is_some_and(|roles| !roles.is_empty()) {
+        "Ask the owner to choose a verified role in the Switch role dialog on the Logs page. An AI cannot switch roles."
+    } else {
+        "No alternate role was verified. Ask the owner to check the selected account and role."
+    };
+    let mut e = BridgeError::new("ROLE_DENIED", zh, en, false).with_details(candidates, fix);
+    if let Some(details) = e.details.as_deref_mut() {
+        details["role"] = json!(me);
+        details["action"] = json!(action);
+        details["unchecked"] = json!(unchecked);
+    }
+    Some(e)
+}
+
+/// How long a role found able (or not) to send one kind of request is remembered.
+const ABLE_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// How long a role that gave no answer either way is left alone before it is asked again.
+const UNSURE_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+/// Other roles newly asked at most, per refusal (the rest are said to be unchecked, and asked on a later refusal).
+const MAX_ROLE_PROBES: usize = 8;
+/// One refusal's whole check of the other roles: waiting its turn, reading the role list and asking every role.
+#[cfg(not(test))]
+const ROLE_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(6);
+#[cfg(test)]
+pub(crate) const ROLE_CHECK_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// By session, role, endpoint, project, path and kind of request: may it (None: it did not say), and since when.
+type AbleCache = std::sync::Mutex<std::collections::HashMap<String, (Option<bool>, std::time::Instant)>>;
+static ABLE: std::sync::LazyLock<AbleCache> = std::sync::LazyLock::new(Default::default);
+type AbleTurns = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>;
+static ABLE_TURNS: std::sync::LazyLock<AbleTurns> = std::sync::LazyLock::new(Default::default);
+
+/// The owner's other IDaaS roles (in the refused resource's account, when SLS named it) that may send this kind of
+/// request, and how many gave no verdict: each asked at once with its own temporary credentials (`role_probes`), all
+/// within `ROLE_CHECK_WAIT`, the verdicts kept `ABLE_FOR` (no answer: `UNSURE_FOR`) per role, project, logstore and
+/// kind. One check runs at a time per kind, so the reads refused together (counts, levels) share it. None: the roles
+/// could not be read, or the session changed meanwhile. Nothing is switched here: the owner picks.
+async fn able_roles(at: &Target, current: &str, account: Option<&str>, project: Option<&str>, path: &str, query: &[(&str, String)]) -> Option<(Vec<super::aliyun_idaas::Role>, usize)> {
+    let until = tokio::time::Instant::now() + ROLE_CHECK_WAIT;
+    let epoch = super::aliyun_idaas::session_epoch();
+    let kind = query.iter().find(|(k, _)| *k == "type").map(|(_, v)| v.as_str()).unwrap_or("");
+    let check = format!("{epoch}|{}|{}|{path}|{kind}", at.base, project.unwrap_or(""));
+    let turn = {
+        let mut turns = ABLE_TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        turns.retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
+        turns.entry(check.clone()).or_default().clone()
+    };
+    // Not our turn in time: only what is already known is said, nobody is asked.
+    let ours = tokio::time::timeout_at(until, turn.lock()).await.ok();
+    let roles = tokio::time::timeout_at(until, super::aliyun_idaas::roles()).await.ok()?.ok()?;
+    let in_account = |arn: &str| account.is_none_or(|a| arn.split(':').nth(3) == Some(a));
+    let others: Vec<_> = roles.into_iter().filter(|r| r.arn != current && in_account(&r.arn)).collect();
+    let key = |arn: &str| format!("{check}|{arn}");
+    let known = |arn: &str| ABLE.lock().unwrap_or_else(|e| e.into_inner()).get(&key(arn)).map(|(able, _)| *able);
+    ABLE.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, (able, time)| time.elapsed() < if able.is_some() { ABLE_FOR } else { UNSURE_FOR });
+    let probes = role_probes(query);
+    let (probes, key) = (&probes, &key);
+    let asked = others.iter().filter(|r| known(&r.arn).is_none()).take(if ours.is_some() { MAX_ROLE_PROBES } else { 0 });
+    let answers = futures::future::join_all(asked.map(|role| async move {
+        let probe = async move {
+            let sts = super::aliyun_idaas::sts(&role.arn).await.ok()?;
+            for params in probes {
+                let (status, _, body) = send_once(at, Some(&sts), project, path, params).await.ok()?;
+                if !probe_decision(status, &body)? {
+                    return Some(false);
+                }
+            }
+            Some(true)
+        };
+        (key(&role.arn), tokio::time::timeout_at(until, probe).await.ok().flatten())
+    }))
+    .await;
+    ABLE.lock().unwrap_or_else(|e| e.into_inner()).extend(answers.into_iter().map(|(key, able)| (key, (able, std::time::Instant::now()))));
+    let unchecked = others.iter().filter(|r| known(&r.arn).flatten().is_none()).count();
+    let found = others.into_iter().filter(|r| known(&r.arn) == Some(Some(true))).collect();
+    (epoch == super::aliyun_idaas::session_epoch()).then_some((found, unchecked))
+}
+
+/// What a candidate role is asked. A search (chart or logs): the same action on the same logstore with `*` over the
+/// request's last minute at most, one line: permission goes by action and logstore, so the owner's own query and range
+/// are not run again for every role; a chart's check also reads one log (a role that could only draw the chart would
+/// leave the page unusable after the switch). Any other request: as it is.
+fn role_probes<'a>(query: &[(&'a str, String)]) -> Vec<Vec<(&'a str, String)>> {
+    let value = |name: &str| query.iter().find(|(k, _)| *k == name).map(|(_, v)| v.as_str());
+    let kind = value("type").unwrap_or("");
+    let Some(to) = value("to").and_then(|v| v.parse::<i64>().ok()).filter(|_| matches!(kind, "histogram" | "log")) else { return vec![query.to_vec()] };
+    let from = value("from").and_then(|v| v.parse::<i64>().ok()).unwrap_or(0).max(to - 60);
+    let window = |kind: &str| vec![("type", kind.to_owned()), ("from", from.to_string()), ("to", to.to_string()), ("query", "*".to_owned())];
+    let mut sample = window("log");
+    sample.extend([("line", "1".to_owned()), ("offset", "0".to_owned()), ("reverse", "false".to_owned()), ("powerSql", "false".to_owned())]);
+    if kind == "histogram" { vec![window("histogram"), sample] } else { vec![sample] }
+}
+
+/// What a candidate's answer says of its permission: it may (2xx), RAM or its policy refuses it (`denied`), or nothing
+/// either way (throttled, expired, failed), whatever the HTTP status.
+fn probe_decision(status: u16, body: &str) -> Option<bool> {
+    if (200..300).contains(&status) {
+        return Some(true);
+    }
+    let code = serde_json::from_str::<Value>(body).ok().and_then(|v| v.get("errorCode").and_then(Value::as_str).map(str::to_owned)).unwrap_or_default();
+    denied(&code).then_some(false)
+}
+
+/// Tests: forget every role check.
+#[cfg(test)]
+pub(crate) fn forget_able_roles() {
+    ABLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
 /// A non-2xx answer in the owner's words.
@@ -313,8 +519,7 @@ fn with_where(mut e: BridgeError, body: &str, headers: &HeaderMap) -> BridgeErro
         zh.push(format!("第 {} 行第 {} 列", &c[1], &c[2]));
         en.push(format!("line {}, column {}", &c[1], &c[2]));
     }
-    let id = headers.get("x-log-requestid").and_then(|v| v.to_str().ok()).filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
-    if let Some(id) = id {
+    if let Some(id) = sls_request_id(headers) {
         zh.push(format!("SLS 请求 ID：{id}"));
         en.push(format!("SLS request id {id}"));
     }
@@ -323,6 +528,11 @@ fn with_where(mut e: BridgeError, body: &str, headers: &HeaderMap) -> BridgeErro
         e.message_en.push_str(&format!(" ({})", en.join("; ")));
     }
     e
+}
+
+/// SLS's request id (`x-log-requestid`), id characters only.
+fn sls_request_id(headers: &HeaderMap) -> Option<&str> {
+    headers.get("x-log-requestid").and_then(|v| v.to_str().ok()).filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
 }
 
 /// SLS answered that the project is not in the region asked.
@@ -390,7 +600,7 @@ fn json_of(text: &str) -> Result<Value, BridgeError> {
     serde_json::from_str(text).map_err(|_| http::bad_response(SYSTEM, "not JSON"))
 }
 
-/// A send that failed before any answer, in the owner's words. `gate_open`: the SASE gate (tests pass it).
+/// A send that failed before any answer, in the owner's words. `gate_open`: the app gate (sign-in, terms; tests pass it).
 pub(crate) fn send_error(gate_open: bool, url: &Url, error: &reqwest::Error) -> BridgeError {
     let host = url.host_str().unwrap_or("?");
     if !gate_open {
@@ -762,14 +972,20 @@ fn name_filter(filter: Option<&str>) -> Result<String, BridgeError> {
 
 /// ListProject.
 pub async fn projects(t: &Target, filter: Option<&str>, offset: Option<u32>, size: Option<u32>) -> Result<Projects, BridgeError> {
+    projects_at(t, filter, offset, size, true).await
+}
+
+/// `projects`; `offer_roles` false for region discovery: every region is asked, and a refusal there offers no switch.
+async fn projects_at(t: &Target, filter: Option<&str>, offset: Option<u32>, size: Option<u32>, offer_roles: bool) -> Result<Projects, BridgeError> {
     let (offset, size) = list_bounds(offset, size)?;
     let mut query = vec![("offset", offset), ("size", size)];
     let filter = name_filter(filter)?;
     if !filter.is_empty() {
         query.push(("projectName", filter));
     }
-    // Not `get`: no project to route, and `get` itself asks `region_of`, which lists projects.
-    let (_, body) = answered(send(t, None, "/", &query).await?)?;
+    // ListProject has no project to route. Region discovery itself uses this call.
+    let reply = send(t, None, "/", &query).await?;
+    let (_, body) = answer_for(t, None, "/", &query, reply, offer_roles).await?;
     let v = json_of(&body)?;
     let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
     let projects = v.get("projects").and_then(Value::as_array).ok_or_else(|| http::bad_response(SYSTEM, "no projects"))?;
@@ -1059,6 +1275,18 @@ pub async fn sql_rows(t: &Target, s: &Search<'_>) -> Result<SqlRows, BridgeError
     Ok(SqlRows { rows: rows.iter().take(MAX_LINES as usize).cloned().collect(), complete: complete(&headers), processed_rows: header_u64(&headers, "x-log-processed-rows") })
 }
 
+/// How many logs the search part of `s` matches, read through GetLogs (`search | select count(*)`), and whether SLS read
+/// it whole: the count for a role that may read logs but not the histogram (GetLogStoreHistogram refused).
+pub async fn count(t: &Target, s: &Search<'_>) -> Result<(u64, bool), BridgeError> {
+    let all = query_or_all(s.query);
+    let search = split_query(&all).0.trim();
+    let sql = format!("{} | select count(*) as n", if search.is_empty() { "*" } else { search });
+    let rows = sql_rows(t, &Search { query: Some(&sql), ..*s }).await?;
+    let total = rows.rows.first().and_then(|r| number(r.get("n"))).and_then(|n| u64::try_from(n).ok())
+        .ok_or_else(|| http::bad_response(SYSTEM, "SLS did not return a log count"))?;
+    Ok((total, rows.complete))
+}
+
 fn check_pack(what: &str, value: &str) -> Result<(), BridgeError> {
     if value.is_empty() || value.len() > 512 || !value.chars().all(|c| c.is_ascii_graphic()) {
         return Err(BridgeError::invalid(format!("{what} is the value a log of sls_logs carries (packId / packMeta)")));
@@ -1126,9 +1354,14 @@ pub async fn regions(t: &Target) -> Result<Vec<RegionFound>, BridgeError> {
     regions_of(probes.collect()).await
 }
 
+/// The region answered, and refused these credentials: the AccessKey, or in IDaaS mode the role or its sign-in.
+fn refused(e: &BridgeError) -> bool {
+    matches!(e.code.as_str(), "CREDENTIALS_REJECTED" | "ROLE_DENIED" | "ROLE_REFUSED" | "IDAAS_LOGIN_REQUIRED" | "IDAAS_STS_REJECTED")
+}
+
 async fn regions_of(probes: Vec<(String, String, Target)>) -> Result<Vec<RegionFound>, BridgeError> {
     let asked = probes.iter().map(|(region, endpoint, t)| async move {
-        let answer = match tokio::time::timeout(REGION_WAIT, projects(t, None, Some(0), Some(1))).await {
+        let answer = match tokio::time::timeout(REGION_WAIT, projects_at(t, None, Some(0), Some(1), false)).await {
             Ok(answer) => answer,
             Err(_) => Err(BridgeError::new("TIMEOUT", "SLS 没有及时应答", "SLS did not answer in time", true)),
         };
@@ -1140,7 +1373,7 @@ async fn regions_of(probes: Vec<(String, String, Target)>) -> Result<Vec<RegionF
         let errors: Vec<&BridgeError> = answers.iter().filter_map(|(_, _, answer)| answer.as_ref().err()).collect();
         let answered = answers.len() - errors.len();
         if answered == 0 {
-            if let Some(refused) = errors.iter().find(|e| e.code == "CREDENTIALS_REJECTED").or(errors.first()) {
+            if let Some(refused) = errors.iter().find(|e| refused(e)).or(errors.first()) {
                 return Err((*refused).clone());
             }
         }
@@ -1176,7 +1409,7 @@ pub async fn region_of(t: &Target, project: &str) -> Result<String, BridgeError>
     }
     let asked = t.probe_regions().into_iter().map(|region| async move {
         let there = t.in_region(&region);
-        let answer = tokio::time::timeout(REGION_WAIT, projects(&there, Some(project), Some(0), Some(100))).await.unwrap_or_else(|_| Err(BridgeError::new("TIMEOUT", "SLS 没有及时应答", "SLS did not answer in time", true)));
+        let answer = tokio::time::timeout(REGION_WAIT, projects_at(&there, Some(project), Some(0), Some(100), false)).await.unwrap_or_else(|_| Err(BridgeError::new("TIMEOUT", "SLS 没有及时应答", "SLS did not answer in time", true)));
         (region, answer)
     });
     let answers = futures::future::join_all(asked).await;
@@ -1191,12 +1424,12 @@ pub async fn region_of(t: &Target, project: &str) -> Result<String, BridgeError>
     }
     let errors: Vec<&BridgeError> = answers.iter().filter_map(|(_, answer)| answer.as_ref().err()).collect();
     if errors.len() == answers.len() {
-        if let Some(first) = errors.iter().find(|e| e.code == "CREDENTIALS_REJECTED").or(errors.first()) {
+        if let Some(first) = errors.iter().find(|e| refused(e)).or(errors.first()) {
             return Err((*first).clone());
         }
     }
     // A region that refused the key cannot see the project either; one that did not answer may hold it.
-    let silent: Vec<(&str, &BridgeError)> = answers.iter().filter_map(|(region, answer)| answer.as_ref().err().filter(|e| e.code != "CREDENTIALS_REJECTED").map(|e| (region.as_str(), e))).collect();
+    let silent: Vec<(&str, &BridgeError)> = answers.iter().filter_map(|(region, answer)| answer.as_ref().err().filter(|e| !refused(e)).map(|e| (region.as_str(), e))).collect();
     if let Some((_, first)) = silent.first() {
         let names = silent.iter().map(|(region, _)| *region).collect::<Vec<_>>().join(", ");
         return Err(BridgeError::new(
@@ -1204,6 +1437,15 @@ pub async fn region_of(t: &Target, project: &str) -> Result<String, BridgeError>
             format!("暂时找不到 project {project} 在哪个 SLS 区域：这些区域没有应答（{names}），它可能就在其中，请稍后再试（{}）", first.message_zh),
             format!("Cannot tell yet which SLS region holds project {project}: these regions did not answer ({names}) and it may be in one of them; try again later ({})", first.message_en),
             true,
+        ));
+    }
+    if let Some(role) = &t.role {
+        let name = super::aliyun_idaas::role_label(role);
+        return Err(BridgeError::new(
+            "NOT_FOUND",
+            format!("当前角色 {name} 在任何 SLS 区域都看不到项目 {project}。请检查项目名称和角色。"),
+            format!("Role {name} cannot see project {project} in any SLS region. Check the project name and role."),
+            false,
         ));
     }
     Err(BridgeError::new(

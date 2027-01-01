@@ -1,6 +1,6 @@
 // 强制更新 on the MCP side (docs/upgrade/force-update-plan-2026-11-30.md). While a newer Penguin is required, every
 // tool but mcp_health, penguin_login_status and penguin_update_status refuses with UPDATE_REQUIRED; that is asked
-// before the sign-in and SASE. The running app (src-tauri/src/app_update) writes ~/.penguin/update-state.json (0600):
+// before the sign-in. The running app (src-tauri/src/app_update) writes ~/.penguin/update-state.json (0600):
 // {version, enabled, current, required, phase, downloaded, total, lastCheckAt, lastCheckOk, updatedAt, pid}. The
 // requirement holds while the app is closed too (it is remembered until installed or withdrawn). Nothing here, and no
 // tool, downloads, installs or restarts: only the person can, in the Penguin window.
@@ -11,8 +11,8 @@ import { bridgeDir, type BridgeErrorShape } from "./bridge-client.js";
 
 export const UPDATE_REQUIRED: BridgeErrorShape = {
   code: "UPDATE_REQUIRED",
-  message_zh: "Penguin 有新版本，需要先在 Penguin 窗口里更新；更新后 AI 工具自动恢复（AI 不能代你更新）",
-  message_en: "A newer Penguin is out and must be installed first, in the Penguin window; AI tools resume after the update (an AI cannot update it)",
+  message_zh: "Penguin 有新版本，需要先在 Penguin 窗口里更新（点菜单栏的 Penguin 图标 › 打开 Penguin 窗口）；更新后 AI 工具自动恢复（AI 不能代你更新）",
+  message_en: "A newer Penguin is out and must be installed first, in the Penguin window (menu bar Penguin icon › 打开 Penguin 窗口); AI tools resume after the update (an AI cannot update it)",
   retryable: true,
 };
 

@@ -103,12 +103,15 @@ describe('the page reads the panels the way the AI does', () => {
     expect(screen.getByTestId('grafana-panel-2-sentence').textContent).not.toContain('not read')
   })
 
-  it('the page line counts Rust\'s verdicts and says the memory line and a partial read', async () => {
+  it('Rust\'s page lines (summary, memory, partial read) stay the AI\'s: the page shows none of them', async () => {
     tauri.answer = answer(() => READ)
     render(<GrafanaPane grafanaUrl={URL} />)
-    await waitFor(() => expect(screen.getByTestId('grafana-verdict-notes').textContent).toContain('占硬上限 47.0%'))
-    expect(screen.getByTestId('grafana-verdict-notes').textContent).toContain('部分完成，已读 2/3')
+    // Rust's read has landed (the Ready card takes its verdict), and the page's word still counts it.
+    await waitFor(() => expect(screen.getByTestId('grafana-panel-0').dataset.kind).toBe('state_recovered'))
     await waitFor(() => expect(screen.getByTestId('grafana-verdict').dataset.tone).toBe('warn'))
+    expect(screen.queryByTestId('grafana-verdict-notes')).toBeNull()
+    expect(document.body.textContent).not.toContain('部分完成，已读 2/3')
+    expect(document.body.textContent).not.toContain('占硬上限 47.0%')
   })
 
   it('without the Rust read (it failed), the cards still read their panels', async () => {

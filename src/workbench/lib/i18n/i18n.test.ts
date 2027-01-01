@@ -120,6 +120,31 @@ describe('switching', () => {
     expect(tn('shell.unreadErrors', 1)).toBe('自上次查看后新增 1 个错误')
   })
 
+  it('a counted English text says one thing for 1 and another for more; Chinese says the same for both (final review U6)', () => {
+    const cases: Array<[Parameters<typeof tn>[0], string, string]> = [
+      ['ops.vault.items_n', '1 item', '2 items'],
+      ['ops.creds.plat_saved_n', 'Saved; 1 platform environment read', 'Saved; 2 platform environments read'],
+      ['ops.creds.route_n_no_direct', '1 has no direct connection', '2 have no direct connection'],
+      ['ops.creds.plat_envs_show', 'Show this one', 'Show these 2'],
+      ['ops.time.days', '1 day ago', '2 days ago'],
+      ['ops.argo.map.band_ok_all', '1 pod healthy', '2 pods healthy'],
+      ['ops.argo.map.band_busy_all', '1 pod starting', '2 pods starting'],
+    ]
+    for (const [key, one, more] of cases) {
+      expect(tn(key, 1)).toBe(one)
+      expect(tn(key, 2)).toBe(more)
+    }
+    setLanguage('zh')
+    expect(tn('ops.creds.route_n_no_direct', 1)).toBe('1 项未添加直连')
+    expect(tn('ops.vault.items_n', 1)).toBe('1 项')
+    for (const [key] of cases) expect(tn(key, 1).replace('1', '2')).toBe(tn(key, 2))
+  })
+
+  it('no English text holds Chinese characters or 「」, except the Lark app\'s own name (final review C14)', () => {
+    const cjk = /[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/
+    expect(Object.entries(en).filter(([, text]) => cjk.test(text.replaceAll('企鹅APP', ''))).map(([key]) => key)).toEqual([])
+  })
+
   it('a source word falls back to the source text', () => {
     expect(tOr('status.NEVER_HEARD_OF_IT', 'NEVER HEARD OF IT')).toBe('NEVER HEARD OF IT')
     setLanguage('zh')

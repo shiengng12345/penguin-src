@@ -40,9 +40,9 @@ export function ArgoKindSheet(props: { place: Place; app: ArgoAppDetail; kind: s
   }
   return (
     <div className="fixed inset-0 z-40 grid place-items-center p-6 max-md:p-3" data-testid="argo-kind-sheet">
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', closing.leaving && 'pg-leave')} onClick={closing.close} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', closing.leaving && 'pg-leave')} onClick={closing.close} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={title} inert={closing.leaving}
-        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', closing.leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex h-[min(960px,92vh,calc(100vh-48px))] w-[min(1280px,94vw,calc(100vw-48px))] flex-col overflow-hidden rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)]', closing.leaving && 'pg-leave')}>
         <header className="flex items-center gap-3 border-b border-[var(--pg-ly-line)] px-5 py-3.5">
           <span className="grid h-9 w-9 shrink-0 place-items-center rounded-control bg-primary/12 text-primary">{LINES}</span>
           <div className="min-w-0 flex-1">

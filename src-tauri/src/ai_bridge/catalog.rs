@@ -14,18 +14,17 @@ pub(crate) const MODULES: &[(&str, &str, &str)] = &[
     ("ai", "Penguin's AI bridge itself: this tool index, the AI's own permissions and its own recent activity (read only).", "local"),
     ("client", "Call gRPC / gRPC-Web / SDK methods of installed @snsoft packages, plus saved requests and call history.", "remote"),
     ("app", "Penguin's own window: open the page that shows what you found (penguin_open; navigates and pre-fills only, sends nothing).", "local"),
-    ("sites", "Sites and their environments (Vault / Argo CD addresses, the Vault default mount, Pulsar bindings, SLS logstores per environment, the Jenkins address).", "local"),
+    ("sites", "Sites and their environments (Vault / Argo CD addresses, the Vault default mount, Pulsar bindings, SLS logstores per environment, the Jenkins address), the platform (平台) connection's state, and each environment's link to a 平台环境 with 直连 / 经过平台 for its Vault and Argo CD.", "local"),
     ("vault", "HashiCorp Vault of a site's environment: mounts, key names, versions; values only when the owner allows.", "remote"),
     ("argocd", "Argo CD apps of a site's environment: health, diff, history, pod logs and events; sync / restart / rollback.", "remote"),
     ("jenkins", "Jenkins jobs, builds, consoles and queue; trigger and abort builds.", "remote"),
     ("grafana", "Grafana alerts, dashboards, panels and datasource queries.", "remote (read only)"),
     ("sls", "Aliyun SLS logs: projects, logstores, error summaries, patterns, histograms, raw logs and context.", "remote (read only)"),
     ("ops", "One bounded investigation that combines the Grafana, SLS, Argo CD and Jenkins read tools on any configured site and environment.", "remote (read only)"),
-    ("bot", "The owner's Lark / Feishu bots: list bots and chats, read send history, send a message or card.", "local"),
     ("rest", "The REST page: projects, collections and requests; send HTTP requests, cookies and history.", "remote"),
     ("broker", "Pulsar console: connections, tenants, namespaces, topics, message reading and (confirmed) sending.", "remote"),
     ("agent_tasks", "Agent 任务: reports of the owner's background read-only agent runs (patrols, alert triage, why a pod died, where a release is stuck): list templates and runs, read a report. Runs are started by the owner only.", "local"),
-    ("settings", "Penguin settings: appearance, request defaults, client environment variables, signing keys, broker defaults, log display, prevent sleep.", "local"),
+    ("settings", "Penguin settings: appearance, request defaults, client environment variables, signing keys, broker defaults, log display, prevent sleep, network check (which intranet services answer now).", "local"),
 ];
 
 /// Entry points, listed first (tier 1): where an agent should start for each kind of question.
@@ -37,15 +36,14 @@ pub(crate) const ENTRY_TOOLS: &[&str] = &[
     "sls_find",
     "argocd_list_apps",
     "jenkins_builds",
-    "bot_list",
     "broker_list_connections",
     "broker_overview",
     "sites_list",
     "list_environments",
 ];
 
-/// Capabilities that only read. Every other capability's tools change something (or call a service that may)
-/// and are tier 3; `capabilities_are_classified` keeps both lists complete.
+/// Capabilities that only read. Every other capability's tools change something, call a service that may, or hand
+/// the AI a secret value (`vault.reveal_values`), and are tier 3; `catalog_is_complete` keeps both lists complete.
 pub(crate) const READ_CAPABILITIES: &[&str] = &[
     "ai.read_permissions",
     "ai.read_audit",
@@ -59,8 +57,6 @@ pub(crate) const READ_CAPABILITIES: &[&str] = &[
     "grafana.read",
     "sls.read",
     "ops.investigate",
-    "bot.list",
-    "bot.history",
     "client.read",
     "rest.read",
     "broker.read",
@@ -72,6 +68,7 @@ pub(crate) const READ_CAPABILITIES: &[&str] = &[
     "settings.sls_display_read",
     "settings.structure_report_read",
     "settings.prevent_sleep_read",
+    "settings.network_read",
     "agent_tasks.read",
 ];
 
@@ -84,15 +81,15 @@ pub(crate) const WRITE_CAPABILITIES: &[&str] = &[
     "client.call",
     "sites.edit",
     "sites.edit_shared",
+    "sites.platform_edit",
     "vault.write_value",
+    "vault.reveal_values",
     "vault.copy_to_keychain",
     "argocd.sync",
     "argocd.restart",
     "argocd.rollback",
     "jenkins.trigger",
     "jenkins.abort",
-    "bot.send",
-    "bot.template_edit",
     "rest.edit",
     "rest.import_curl",
     "rest.send",
@@ -148,13 +145,8 @@ pub(crate) const NEXT: &[(&str, &[&str])] = &[
     ("jenkins_console", &["stream_read"]),
     ("vault_mounts", &["vault_list"]),
     ("vault_list", &["vault_versions", "vault_compare_keys"]),
-    ("bot_list", &["bot_list_chats", "bot_history", "bot_list_templates"]),
-    ("bot_list_chats", &["bot_preview", "bot_send"]),
-    ("bot_list_templates", &["bot_card_template_read", "bot_preview"]),
-    ("bot_card_template_read", &["bot_card_preview", "bot_card_template_save"]),
-    ("bot_card_preview", &["bot_card_template_save", "bot_send"]),
-    ("bot_card_from_history", &["bot_card_preview", "bot_card_template_save", "bot_send"]),
-    ("bot_preview", &["bot_send"]),
+    ("vault_read", &["vault_read_values", "vault_patch"]),
+    ("vault_compare_keys", &["vault_patch"]),
     ("broker_list_connections", &["broker_overview", "broker_list_tenants"]),
     ("broker_overview", &["broker_list_topics", "broker_topic_detail"]),
     ("broker_list_tenants", &["broker_list_namespaces"]),
@@ -304,17 +296,13 @@ pub(crate) fn index(rows: &[permissions::CapabilityRows], module_filter: Option<
         })
         .collect();
     json!({
-        "note": index_note(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED),
+        "note": INDEX_NOTE,
         "modules": modules,
     })
 }
 
-/// The `penguin_tools` note. It names the code-knowledge tools only while code knowledge is on for AI clients
-/// (crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED): the MCP server lists none of them while it is off.
-fn index_note(code_knowledge: bool) -> String {
-    let knowledge = if code_knowledge { "knowledge_*, " } else { "" };
-    format!("Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself ({knowledge}call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.")
-}
+/// The `penguin_tools` note.
+const INDEX_NOTE: &str = "Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself (call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.";
 
 /// The manifest's `modules` section.
 pub(crate) fn manifest_modules() -> Value {
@@ -324,13 +312,10 @@ pub(crate) fn manifest_modules() -> Value {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_note_names_code_knowledge_tools_only_while_the_switch_is_on() {
+    fn the_note_names_the_tools_the_mcp_process_serves_itself() {
         let note = super::index(&[], None, None)["note"].as_str().unwrap().to_string();
-        assert_eq!(note.contains("knowledge_*"), crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED, "{note}");
-        assert_eq!(note, super::index_note(crate::knowledge::CODE_KNOWLEDGE_TOOLS_ENABLED));
-        // On: the note as it was before the switch, word for word. Off: no code knowledge in it at all.
-        assert_eq!(super::index_note(true), "Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself (knowledge_*, call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.");
-        assert!(!super::index_note(false).contains("knowledge"));
-        assert!(super::index_note(false).contains("(call_method, search_methods, stream_read, log investigation)"));
+        assert_eq!(note, super::INDEX_NOTE);
+        // Word for word what 2.0.1 sent.
+        assert_eq!(note, "Permissions: allow runs, ask waits for the owner's confirmation in Penguin, deny refuses; only the owner changes them (Settings > AI permissions). Tools the MCP process serves itself (call_method, search_methods, stream_read, log investigation) are added by the MCP server as the module \"mcp\". The other modules' tools run inside the Penguin app (open it first) under these permissions. A tool tools/list shows without arguments: ask penguin_tools with its module (or a query) for its whole definition (description, inputSchema), then call it by name.");
     }
 }

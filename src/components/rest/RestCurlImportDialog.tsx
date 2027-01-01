@@ -248,13 +248,13 @@ export function RestCurlImportDialog(props: RestCurlImportDialogProps) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        className="pg-scrim-in fixed inset-0 bg-[var(--pg-scrim)]"
         onClick={props.onClose}
       />
       <div
         role="dialog"
         aria-labelledby="rest-curl-import-title"
-        className="relative z-50 w-full max-w-xl rounded-lg border border-border bg-popover shadow-xl overflow-hidden"
+        className="relative z-50 w-full pg-dialog-in max-w-xl rounded-popup border border-border bg-popover shadow-[var(--pg-shadow-popup)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">

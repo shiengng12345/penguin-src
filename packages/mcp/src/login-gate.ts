@@ -1,5 +1,5 @@
 // The Lark sign-in on the MCP side (design §6.7). Every tool but mcp_health and penguin_login_status refuses while
-// nobody is signed in to Penguin; that is asked before SASE. The running app writes its state to
+// nobody is signed in to Penguin. The running app writes its state to
 // ~/.penguin/login-state.json (0600): {version, setUp, signedIn, validUntil, checking, updatedAt, pid}. It never holds
 // who signed in, a token or the sign-in link, and neither does anything here (the AI sees no profile data).
 // No file (Penguin never ran a build with the sign-in) or a fixture build (setUp false): not set up, open.
@@ -13,8 +13,8 @@ const DECISION_POLL_MS = 200;
 
 export const LOGIN_REQUIRED: BridgeErrorShape = {
   code: "LOGIN_REQUIRED",
-  message_zh: "Penguin 需要先用 Lark 登录：请在 Penguin 窗口里登录（AI 不能代你登录）",
-  message_en: "Penguin needs a Lark sign-in first: sign in in the Penguin window (an AI cannot sign in for you)",
+  message_zh: "Penguin 需要先用 Lark 登录：点菜单栏的 Penguin 图标 › 打开 Penguin 窗口，在窗口里登录（AI 不能代你登录）",
+  message_en: "Penguin needs a Lark sign-in first: click the Penguin icon in the menu bar › 打开 Penguin 窗口 (Open Penguin window) and sign in there (an AI cannot sign in for you)",
   retryable: true,
 };
 export const LOGIN_CHECKING: BridgeErrorShape = {
@@ -66,7 +66,7 @@ export function checkLogin(options: { dir?: string; now?: number } = {}): LoginD
   let present = true;
   try { statSync(path); } catch { present = false; }
   const state = readLoginState(options.dir);
-  // No file at all: not set up (as SASE's). A file this user does not own, or others could write: closed.
+  // No file at all: not set up. A file this user does not own, or others could write: closed.
   if (!present) return { open: true, state: "not_set_up", validUntil: null };
   if (!state) return { open: false, state: "needs_login", validUntil: null, error: LOGIN_REQUIRED };
   if (!state.setUp) return { open: true, state: "not_set_up", validUntil: null };

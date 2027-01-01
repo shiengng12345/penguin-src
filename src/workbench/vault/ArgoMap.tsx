@@ -5,18 +5,20 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Search } from 'lucide-react'
 
-import { SlideMark, useThumb } from '../components/page'
+import { BELOW_PINS, SlideMark, usePinned, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
-import { ActionIcon, ArgoActionDialog, canRestart, type ArgoAction } from './ArgoActions'
+import { ActionIcon, ArgoActionDialog, type ArgoAction } from './ArgoActions'
 import { ArgoKindSheet } from './ArgoKindSheet'
 import { ArgoNodeDrawer } from './ArgoNodeDrawer'
+import { allowed, restartable, useCaps } from './capabilities'
 import { buildMap, keyOf, kindGroups, toneOf, type AppMap, type MapVersion, type MapWorkload, type Tone } from './argoTree'
 import { motionWanted, OUTCOME_MS, STAGGER_CAP, useEntrance, useLeave, useLeaving, useListMotion, useMoves, useTicked, type RowMotion } from './motion'
 import type { ArgoAppDetail, ArgoTreeNode, Place } from './opsApi'
+import { tn } from '../lib/i18n'
 import { o } from './ops.strings'
 import { usePaneShown } from './paneState'
 import { dialogOpen } from './sls/slsParts'
-import { ago, Leaving, Tick, useNow } from './parts'
+import { ago, Leaving, SlowRead, Tick, useNow, useSlowRead } from './parts'
 
 export type MapStyle = 'tree' | 'rows'
 const STYLE_KEY = 'penguin.argo.map-style'
@@ -28,7 +30,7 @@ function savedStyle(): MapStyle {
 
 const DOT: Record<Tone, string> = { ok: 'bg-success', busy: 'bg-sky-500', bad: 'bg-destructive' }
 
-const BAND_ALL = { ok: 'argo.map.band_ok_all', busy: 'argo.map.band_busy_all', bad: 'argo.map.band_bad_all' } as const
+const BAND_ALL = { ok: 'ops.argo.map.band_ok_all', busy: 'ops.argo.map.band_busy_all', bad: 'ops.argo.map.band_bad_all' } as const
 
 const kindLabel = (n: ArgoTreeNode): string => (n.kind === 'Deployment' ? o('argo.map.deployment') : n.kind)
 
@@ -94,13 +96,6 @@ const matches = (name: string | undefined, query: string): boolean => query !== 
 const WORKING_MS = 45_000
 const FOLLOW_AT = [2_000, 6_000, 12_000, 25_000, 40_000]
 const SHOWS: Show[] = ['all', 'bad', 'busy', 'ok']
-/** The box `el` scrolls in, and how far below its top a pinned bar sits (its top padding). */
-const scrollRoot = (el: HTMLElement): HTMLElement | null => {
-  let root = el.parentElement
-  while (root && !/(auto|scroll)/.test(getComputedStyle(root).overflowY)) root = root.parentElement
-  return root
-}
-const topPad = (root: HTMLElement | null): number => (root ? parseFloat(getComputedStyle(root).paddingTop) || 0 : 0)
 
 const newest = (w: MapWorkload): string | null => w.versions.find((v) => v.node?.revision)?.node?.revision ?? null
 
@@ -111,6 +106,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   /** A row of 资源 clicked: its sheet opens at once (its kind's, for a fine resource), and closing it calls `onJumpBack`. */
   jump?: { kind: string; name: string; namespace: string; group: string } | null; onJumpBack?(): void }): ReactElement {
   const map = useMemo(() => buildMap(props.app.tree), [props.app.tree])
+  const caps = useCaps()
   const [style, setStyle] = useState<MapStyle>(savedStyle)
   const [jumped] = useState(() => { const j = props.jump; return j ? [...map.byKey.values()].find((n) => n.kind === j.kind && n.name === j.name && n.namespace === j.namespace && n.group === j.group) ?? null : null })
   const fromJump = useRef(jumped !== null)
@@ -127,11 +123,12 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const [at, setAt] = useState(0)
   const [press, setPress] = useState(0)
   const findBox = useRef<HTMLInputElement>(null)
-  const findBar = useRef<HTMLDivElement>(null)
   // With one workload or none the search and the state chips are not shown, so what was picked there does not apply.
   const filtering = map.workloads.length > 1
   const query = filtering ? find.trim().toLowerCase() : ''
   const showing: Show = filtering ? show : 'all'
+  // Another filter is read from the map's top.
+  const tools = usePinned<HTMLDivElement>(showing)
   // A restart or sync just done: its card shows it is working, and the map is read again a few times to follow it.
   // It ends once the card was seen moving (starting, rolling) and stands healthy again, or (a sync) once Argo CD has
   // finished it and the card stands; it settles then, or shakes when the card is still broken. One still rolling out
@@ -189,9 +186,11 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   // The app card's 刷新: the card carries the light while the app is read again, then settles. A read that failed puts
   // its problem (which swaps in) in the detail's place, and the map is gone by the time it answers.
   const alive = useRef(true)
+  // The 刷新 read, when it waits long behind the shared pace (PLAN D16b), says so under the map's sentence.
+  const [slow, track] = useSlowRead()
   const refresh = (): void => {
     setWorking((now) => new Set(now).add(APP_KEY))
-    void Promise.resolve(props.onChanged()).then((ok) => {
+    void track(Promise.resolve(props.onChanged())).then((ok) => {
       if (!alive.current) return
       stopWorking(APP_KEY)
       if (ok !== false) markEnded(APP_KEY, 'pg-done')
@@ -201,20 +200,6 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   // Typing and every find key bring the current match to the middle of the view (once a fold holding it has opened);
   // a re-read of the map leaves the view where it is.
   const currentRef = useRef<string | null>(null)
-  // While finding, the box pins to the top of the page as the map scrolls under it; `stuck`: it is pinned now (it then
-  // covers the page's top padding and casts a shadow). Seen by a mark at the foot of the row above it.
-  const finding = query !== ''
-  const pinMark = useRef<HTMLSpanElement>(null)
-  const [stuck, setStuck] = useState(false)
-  useEffect(() => {
-    const mark = pinMark.current
-    if (!finding || !mark || typeof IntersectionObserver === 'undefined') { setStuck(false); return }
-    const root = scrollRoot(mark)
-    const pad = topPad(root)
-    const watch = new IntersectionObserver(([entry]) => setStuck(entry ? !entry.isIntersecting : false), { root, rootMargin: `-${pad}px 0px 0px 0px` })
-    watch.observe(mark)
-    return () => watch.disconnect()
-  }, [finding])
   // Typing: once it pauses a moment, after the browser has kept the caret in sight (which stops a smooth scroll).
   const typedRef = useRef(false)
   useEffect(() => {
@@ -224,11 +209,8 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
     const go = (): void => {
       const key = currentRef.current
       const card = key === null ? null : mapBox.current?.querySelector<HTMLElement>(`[data-testid="argo-map-node"][data-key="${CSS.escape(key)}"]`)
-      if (card) {
-        // The pinned bar (and the page's top padding it sits under) covers the top of the view: centred in what is seen under it.
-        card.style.scrollMarginTop = `${(findBar.current?.offsetHeight ?? 0) + topPad(scrollRoot(card))}px` // i18n-ignore: a length, not words
-        card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: motionWanted() ? 'smooth' : 'auto' })
-      }
+      // Centred in what is seen below the pinned rows: the card's scroll margin is how far down they reach (usePinned).
+      if (card) card.scrollIntoView({ block: 'center', inline: 'nearest', behavior: motionWanted() ? 'smooth' : 'auto' })
       else if (key !== null && tries++ < 12) frame = requestAnimationFrame(go)
     }
     const typed = typedRef.current
@@ -302,16 +284,33 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   if (acting) lastActing.current = acting
   const actingOut = useLeave(acting !== null)
   const asked = acting ?? (actingOut.shown ? lastActing.current : null)
-  if (props.app.tree.length === 0) return <p className="text-sm text-muted-foreground" data-testid="argo-map-empty">{o('argo.map.no_tree')}</p>
+  // Nothing created yet (CP UAT 2026-11-29: 69 resources Missing): say so, and the way to the list of them.
+  if (props.app.tree.length === 0) {
+    const none = props.app.resources.length > 0 && props.app.resources.every((r) => r.health === 'Missing')
+    return <p className="text-sm text-muted-foreground" data-testid="argo-map-empty">{none
+      ? <>{o('argo.map.none_created', { n: props.app.resources.length })} <button type="button" className="text-foreground underline underline-offset-[3px]" onClick={props.onResources} data-testid="argo-map-see-missing">{o('argo.map.see_resources')}</button></>
+      : o('argo.map.no_tree')}
+      {/* No tree (its read failed) mid-rollout: no card can open a stuck one's 事件, so its name and Rust's reason are here. */}
+      {props.app.blocking?.map((b) => <span key={`${b.kind}/${b.namespace}/${b.name}`} className="mt-2 block text-foreground">{o('argo.map.lead_stuck', { name: b.name })}
+        <span className="mt-0.5 line-clamp-3 break-words text-[12.5px] text-muted-foreground" title={b.message}>{b.message}</span></span>)}</p>
+  }
 
   const bad = map.pods.filter((p) => toneOf(p.health) === 'bad').length
   const busy = map.pods.filter((p) => toneOf(p.health) === 'busy').length
   const roll = rolling(map)
-  const lead = map.pods.length === 0 ? o('argo.no_pods')
-    : bad > 0 ? o('argo.map.lead_bad', { total: map.pods.length, n: bad })
-      : roll.length > 0 ? o('argo.map.lead_rolling', { name: roll.map((w) => w.node.name).join('、') })
-        : busy > 0 ? o('argo.map.lead_busy', { total: map.pods.length, n: busy })
-          : o('argo.map.lead_ok', { total: map.pods.length })
+  // Rust's blockers (a rollout in progress whose newest event is a warning): named by workload, never by reason code.
+  const stuck = props.app.blocking ?? []
+  // One stuck: its own sheet's 事件 has the warning (the map's 事件 buttons are the versions', with the ReplicaSet's events).
+  const stuckAt = stuck.length === 1 ? map.workloads.find((w) => w.node.kind === stuck[0].kind && w.node.name === stuck[0].name && w.node.namespace === stuck[0].namespace) : undefined
+  const canSeeWhy = stuckAt !== undefined && allowed(caps, 'argocd_events', stuckAt.node.kind)
+  const lead = bad > 0 ? o('argo.map.lead_bad', { total: map.pods.length, n: bad })
+    : stuck.length === 1 ? o('argo.map.lead_stuck', { name: stuck[0].name })
+      : stuck.length > 1 ? o('argo.map.lead_stuck_n', { n: stuck.length })
+        : map.pods.length === 0 ? o('argo.no_pods')
+          : roll.length === 1 ? o('argo.map.lead_rolling', { name: roll[0].node.name })
+            : roll.length > 1 ? o('argo.map.lead_rolling_n', { n: roll.length })
+              : busy > 0 ? o('argo.map.lead_busy', { total: map.pods.length, n: busy })
+                : o('argo.map.lead_ok', { total: map.pods.length })
   const counts: Record<Show, number> = { all: map.workloads.length, bad: 0, busy: 0, ok: 0 }
   for (const w of map.workloads) counts[workloadTone(w, map)]++
   // The filter keeps the workloads in that state; the folded "other resources" lines belong to "all" only.
@@ -362,25 +361,26 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const sheetKeys = sheet ? [keyOf(sheet.node), map.parentOf.get(keyOf(sheet.node)), sheet.workload ? keyOf(sheet.workload) : undefined].filter((key): key is string => key !== undefined) : []
   return (
     <div ref={mapBox} className="flex flex-col gap-5" data-testid="argo-map" data-style={style}>
-      <div className="relative flex flex-wrap items-center gap-3">
-        <span ref={pinMark} className="pointer-events-none absolute bottom-0 left-0 h-px w-px" aria-hidden="true" />
+      <div className={cn('flex flex-wrap items-center gap-3', filtering && '-mb-2')}>
         <p className={cn('flex min-w-0 flex-1 items-center gap-2 text-[15px]', bad > 0 && 'font-medium text-destructive')} data-testid="argo-map-lead">
-          <span className={cn('h-2 w-2 shrink-0 rounded-round', DOT[bad > 0 ? 'bad' : roll.length > 0 || busy > 0 ? 'busy' : 'ok'])} aria-hidden="true" /><Tick value={lead} />
+          <span className={cn('h-2 w-2 shrink-0 rounded-round', DOT[bad > 0 ? 'bad' : stuck.length > 0 || roll.length > 0 || busy > 0 ? 'busy' : 'ok'])} aria-hidden="true" /><Tick value={lead} />
+          {bad === 0 && stuckAt && canSeeWhy && <button type="button" className="shrink-0 text-foreground underline underline-offset-[3px]" onClick={() => onOpen(keyOf(stuckAt.node), 'events')} data-testid="argo-map-stuck-why">{o('argo.map.see_why')}</button>}
         </p>
         <div ref={styleRef} role="radiogroup" aria-label={o('argo.map.style')} className="relative inline-flex rounded-round bg-[var(--pg-ly-well)] p-[3px]">
-          <SlideMark thumb={styleThumb} className="absolute bottom-[3px] left-0 top-[3px] rounded-round bg-card shadow-[0_1px_2px_rgb(0_0_0_/_14%)]" />
+          <SlideMark thumb={styleThumb} className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-round border border-solid border-border bg-[var(--pg-main)]" />
           {(['tree', 'rows'] as const).map((one) => (
             <button key={one} type="button" role="radio" aria-checked={style === one} onClick={() => pick(one)} data-testid={`argo-map-style-${one}`}
-              className={cn('relative z-[1] rounded-round px-3 py-[3px] text-[12.5px] transition-colors', style === one ? cn('font-semibold text-foreground', !styleThumb && 'bg-card shadow-[0_1px_2px_rgb(0_0_0_/_14%)]') : 'text-muted-foreground hover:text-foreground')}>
+              className={cn('relative z-[1] rounded-round px-3 py-[3px] text-[12.5px] transition-colors', style === one ? cn('font-semibold text-foreground', !styleThumb && 'bg-[var(--pg-main)]') : 'text-muted-foreground hover:text-foreground')}>
               {o(`argo.map.style_${one}`)}
             </button>
           ))}
         </div>
       </div>
-      {map.workloads.length > 1 && (
-        // While finding, the box stays at the top of the page (covering the page's 24px top padding) as the map scrolls under
-        // it: the count and the keys stay in sight.
-        <div ref={findBar} className={cn('-mx-2 -mb-2 -mt-4 flex flex-wrap items-center gap-1.5 px-2 py-2', finding && 'sticky top-0 z-[5]', finding && stuck && 'rounded-card bg-background shadow-[0_-24px_0_0_var(--color-background),0_8px_14px_-12px_rgb(0_0_0_/_35%)]')} data-testid="argo-map-find-bar">
+      <SlowRead seconds={slow} className="max-w-[560px]" />
+      {/* The find and the filter stay pinned under the app's bar as the map scrolls under them (owner 2026-12-06):
+          argo.css .pg-argo-tools. The sentence and the style switch above them scroll away: they are read once. */}
+      {filtering && (
+        <div ref={tools} className="pg-argo-tools flex flex-wrap items-center gap-1.5" data-testid="argo-map-tools">
         <div role="search" className="relative flex h-[30px] min-w-[220px] flex-1 items-center sm:max-w-[320px]" data-testid="argo-map-find">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           {/* Enter / Shift+Enter go to the next / previous one; Esc empties it and leaves. */}
@@ -478,7 +478,7 @@ function bandOf(pods: ArgoTreeNode[], map: AppMap): { tone: Tone; text: string }
   if (pods.length === 0) return { tone: 'ok', text: o('argo.map.no_pods_here') }
   const n = tone === 'ok' ? pods.length : pods.filter((p) => (tone === 'bad' ? map.trouble.has(keyOf(p)) : toneOf(p.health) === 'busy')).length
   // "of N" only when some of the pods are not in that state.
-  return { tone, text: n === pods.length ? o(BAND_ALL[tone], { n }) : o(tone === 'bad' ? 'argo.map.band_bad' : 'argo.map.band_busy', { n, total: pods.length }) }
+  return { tone, text: n === pods.length ? tn(BAND_ALL[tone], n) : o(tone === 'bad' ? 'argo.map.band_bad' : 'argo.map.band_busy', { n, total: pods.length }) }
 }
 
 function Spinner(): ReactElement {
@@ -512,8 +512,11 @@ function Band(props: { pods: ArgoTreeNode[]; map: AppMap; selected: string | nul
 
 interface FootButton { icon: ReactNode; label: string; onClick(): void; disabled?: boolean; testId: string; ariaLabel?: string }
 
-/** Every card's foot: two buttons split down the middle, or one across. */
-function Foot(props: { buttons: [FootButton, FootButton] | [FootButton] }): ReactElement {
+/** Every card's foot: two buttons split down the middle, or one across; none when nothing can be done from the card
+ *  at this place (the card keeps its size, its band then at the bottom: no empty strip where buttons would be). */
+const footOf = (buttons: FootButton[]): ReactElement | null => (buttons.length > 0 ? <Foot buttons={buttons} /> : null)
+
+function Foot(props: { buttons: FootButton[] }): ReactElement {
   const look = 'flex h-8 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-40 disabled:hover:bg-transparent'
   return (
     <span className={cn('-mx-3.5 mt-auto grid divide-x divide-[var(--pg-ly-line)] border-t border-[var(--pg-ly-line)]', props.buttons.length === 2 ? 'grid-cols-2' : 'grid-cols-1')} data-testid="argo-map-actions">
@@ -547,12 +550,11 @@ function Card(props: { id: string; kind: string; badges: (string | null)[]; name
         {badges.map((i, n) => <span key={n} className="shrink-0 rounded-tiny bg-[var(--pg-ly-well)] px-1.5 text-[11px]"><Tick value={i} /></span>)}
       </span>
       <span className="mt-1 flex items-center gap-2"><span className="min-w-0 truncate text-[13px] font-semibold" title={props.name}>{props.name}</span><Mark tone={props.trouble ? 'bad' : props.tone} className={props.dot} /></span>
-      {props.band}
-      {props.foot}
+      {props.foot ? <>{props.band}{props.foot}</> : <span className="mb-3 mt-auto flex flex-col" data-testid="argo-map-no-actions">{props.band}</span>}
     </>
   )
   // Every card in the tree is the same size, whatever it holds.
-  const cardLook = cn(props.motion?.className, 'relative z-[1] flex h-[138px] w-full flex-col overflow-hidden rounded-card border bg-card px-3.5 pt-3 text-left transition-[color,background-color,border-color,opacity] duration-200',
+  const cardLook = cn(props.motion?.className, BELOW_PINS, 'relative z-[1] flex h-[138px] w-full flex-col overflow-hidden rounded-card border bg-card px-3.5 pt-3 text-left transition-[color,background-color,border-color,opacity] duration-200',
     working && 'pg-working', ended, current ? 'pg-card-current' : hit && 'pg-card-match', look.dim && !look.lit.has(props.id) && 'opacity-55',
     props.selected ? 'border-foreground' : props.trouble ? 'border-destructive/55' : 'border-[var(--pg-ly-line)] hover:border-muted-foreground/50')
   if (!props.onSelect) return <div data-testid="argo-map-node" data-key={props.id} data-trouble={props.trouble || undefined} data-working={working || undefined} data-ended={ended} data-find={current ? 'current' : hit ? 'hit' : undefined} style={props.motion?.style} className={cardLook}>{body}</div>
@@ -578,6 +580,9 @@ function wire(a: DOMRect, b: DOMRect, at: DOMRect): { d: string; arrow: string }
 
 function Tree(props: ViewProps): ReactElement {
   const { map, app } = props
+  const caps = useCaps()
+  const canSync = allowed(caps, 'argocd_sync_resource')
+  const canSyncApp = allowed(caps, 'argocd_sync')
   const box = useRef<HTMLDivElement>(null)
   // Each card's grid cell, which the wires join: a cell stays where it is laid out while its card rises or slides in.
   const cards = useRef(new Map<string, HTMLElement>())
@@ -708,14 +713,15 @@ function Tree(props: ViewProps): ReactElement {
           <Card id={key} kind={kindLabel(w.node)} badges={[w.node.workloadState ? o(`workload.tag_${w.node.workloadState}`) : null, w.node.createdAt ? ago(w.node.createdAt, now) : null, rev ? o('argo.map.version', { n: rev }) : null]}
             name={w.node.name} tone={workloadTone(w, map)} trouble={map.trouble.has(key)} selected={props.selected === key} onSelect={select(key)} motion={cardIn(key)} dot={cardsIn.dot(key)}
             band={<Band pods={pods} map={map} selected={props.selected} onSelect={props.onSelect} />}
-            foot={<Foot buttons={[
-              { icon: ActionIcon.restart, label: o('argo.act.do_restart'), ariaLabel: o('argo.act.ask_restart', { name: w.node.name }), disabled: !canRestart(w.node), onClick: () => props.onAct('restart', w.node), testId: 'argo-map-restart' },
-              { icon: ActionIcon.sync, label: o('argo.act.do_sync'), ariaLabel: o('argo.act.ask_sync', { name: w.node.name }), onClick: () => props.onAct('sync', w.node), testId: 'argo-map-sync' },
-            ]} />} />
+            foot={footOf([
+              ...(restartable(caps, w.node.kind) ? [{ icon: ActionIcon.restart, label: o('argo.act.do_restart'), ariaLabel: o('argo.act.ask_restart', { name: w.node.name }), onClick: () => props.onAct('restart', w.node), testId: 'argo-map-restart' }] : []),
+              ...(canSync ? [{ icon: ActionIcon.sync, label: o('argo.act.do_sync'), ariaLabel: o('argo.act.ask_sync', { name: w.node.name }), onClick: () => props.onAct('sync', w.node), testId: 'argo-map-sync' }] : []),
+            ])} />
           {w.versions.length > 0 && (
             <button type="button" aria-expanded={!isFolded} aria-label={isFolded ? o('argo.map.unfold', { name: w.node.name }) : o('argo.map.fold', { name: w.node.name })} onClick={() => fold(key)} data-testid="argo-map-fold"
-              style={{ top: CARD_MIDDLE - 9 }} className="absolute -right-[9px] z-[2] grid h-[18px] w-[18px] place-items-center rounded-tiny border border-[var(--pg-ly-line)] bg-card text-xs leading-none text-muted-foreground hover:text-foreground">
-              {isFolded ? '+' : '−'}
+              style={{ top: CARD_MIDDLE - 9 }} className="absolute -right-[9px] z-[2] grid h-[18px] w-[18px] place-items-center text-xs leading-none text-muted-foreground hover:text-foreground max-md:-mr-[13px] max-md:-mt-[13px]">
+              {/* Narrow, page.css makes every button 44 square to touch: the square drawn stays 18, in its middle. */}
+              <span aria-hidden="true" className="grid h-[18px] w-[18px] place-items-center rounded-tiny border border-[var(--pg-ly-line)] bg-card">{isFolded ? '+' : '−'}</span>
             </button>
           )}
         </div>
@@ -735,7 +741,7 @@ function Tree(props: ViewProps): ReactElement {
         <div data-move={key} className={cn('relative z-[1]', move.className)} style={move.style}>
           <Card id={key} kind={g.kind} badges={[]} name={o('argo.map.group', { n: g.nodes.length, kind: g.kind })} tone="ok" trouble={false} selected={false} onSelect={all} motion={cardIn(key)} dot={cardsIn.dot(key)}
             band={<GroupBand nodes={g.nodes} />}
-            foot={<Foot buttons={[{ icon: <span aria-hidden="true">›</span>, label: o('argo.map.group_all'), onClick: all, testId: 'argo-map-group-all' }]} />} />
+            foot={footOf([{ icon: <span aria-hidden="true">›</span>, label: o('argo.map.group_all'), onClick: all, testId: 'argo-map-group-all' }])} />
         </div>
       </div>,
     )
@@ -761,10 +767,10 @@ function Tree(props: ViewProps): ReactElement {
           <Card id={APP_KEY} kind={o('argo.map.app')} badges={[app.sync ? o(`argo.state_${app.sync}` as never) : null]} name={app.name}
             tone={rolling(map).length > 0 ? 'busy' : toneOf(app.health)} trouble={map.trouble.size > 0} selected={false} motion={cardIn(APP_KEY)} dot={cardsIn.dot(APP_KEY)}
             band={<Band pods={map.pods} map={map} selected={props.selected} onSelect={props.onSelect} />}
-            foot={<Foot buttons={[
+            foot={footOf([
               { icon: ActionIcon.refresh, label: o('argo.act.refresh'), onClick: props.onRefresh, testId: 'argo-map-refresh' },
-              { icon: ActionIcon.sync, label: o('argo.act.sync_app'), onClick: props.onSyncApp, testId: 'argo-map-sync-app' },
-            ]} />} />
+              ...(canSyncApp ? [{ icon: ActionIcon.sync, label: o('argo.act.sync_app'), onClick: props.onSyncApp, testId: 'argo-map-sync-app' }] : []),
+            ])} />
         </div>
         {cells}
         <div style={{ gridColumn: 3, gridRow: row }}>
@@ -787,6 +793,10 @@ function Version(props: { v: MapVersion; w: MapWorkload; map: AppMap; row: numbe
   /** Its entrance; its slide when the layout moved it; leaving (scaled to nothing): it fades out where it stands. */
   motion?: RowMotion; move: RowMotion; leaving: boolean; dot: string }): ReactElement {
   const { v, map } = props
+  const caps = useCaps()
+  const canLogs = allowed(caps, 'argocd_logs')
+  // Pods held directly have no version of their own: the events are a pod's.
+  const canEvents = allowed(caps, 'argocd_events', v.node?.kind ?? 'Pod') // i18n-ignore: a resource kind
   const tone = podsTone(v.pods, map)
   const trouble = v.node ? map.trouble.has(v.key) : tone === 'bad'
   const label = v.node ? (v.node.revision ? o('argo.map.version', { n: v.node.revision }) : v.node.kind) : o('argo.map.pods_direct')
@@ -799,10 +809,11 @@ function Version(props: { v: MapVersion; w: MapWorkload; map: AppMap; row: numbe
         <Card id={v.key} kind={label} badges={[v.node?.createdAt ? ago(v.node.createdAt, props.now) : null]} name={v.node?.name ?? props.w.node.name} tone={tone} trouble={trouble}
           selected={props.selected === v.key} onSelect={target ? () => props.onSelect(target) : undefined} motion={props.motion} dot={props.dot}
           band={<Band pods={v.pods} map={map} selected={props.selected} onSelect={props.onSelect} squares />}
-          foot={<Foot buttons={[
-            { icon: LOG_ICON, label: o('argo.node.tab_logs'), disabled: !target || v.pods.length === 0, onClick: () => target && props.onOpen(target, 'logs'), testId: 'argo-map-open-logs' },
-            { icon: EVENT_ICON, label: o('argo.node.tab_events'), disabled: !target, onClick: () => target && props.onOpen(target, 'events'), testId: 'argo-map-open-events' },
-          ]} />} />
+          foot={footOf([
+            ...(canLogs ? [{ icon: LOG_ICON, label: o('argo.node.tab_logs'), disabled: !target || v.pods.length === 0, onClick: () => target && props.onOpen(target, 'logs'), testId: 'argo-map-open-logs' }] : []),
+            // Its events are those of what the card opens: the version's own node, or its first pod.
+            ...(canEvents ? [{ icon: EVENT_ICON, label: o('argo.node.tab_events'), disabled: !target, onClick: () => target && props.onOpen(target, 'events'), testId: 'argo-map-open-events' }] : []),
+          ])} />
       </div>
     </div>
   )
@@ -839,6 +850,8 @@ function Fold(props: { label: string | null; items: string[]; open: boolean; onT
 
 function Rows(props: ViewProps & { onResources(): void }): ReactElement {
   const { map } = props
+  const caps = useCaps()
+  const canSync = allowed(caps, 'argocd_sync_resource')
   const look = useContext(Look)
   const box = useRef<HTMLDivElement>(null)
   // Rows rise one after another on first sight and pods pop in; one new on a re-read pops in (in turn with the others
@@ -855,7 +868,7 @@ function Rows(props: ViewProps & { onResources(): void }): ReactElement {
         const trouble = map.trouble.has(key)
         const pods = w.versions.flatMap((v) => v.pods)
         const rev = newest(w)
-        const path = [rev ? o('argo.map.version', { n: rev }) : kindLabel(w.node), o('argo.map.pods_n', { n: pods.length })].join('，')
+        const path = [rev ? o('argo.map.version', { n: rev }) : kindLabel(w.node), tn('ops.argo.map.pods_n', pods.length)].join('，')
         // The row stands for its versions too: a pod restarted works on its version.
         const keys = [key, ...w.versions.map((v) => v.key)]
         const working = keys.some((one) => look.working.has(one))
@@ -870,7 +883,7 @@ function Rows(props: ViewProps & { onResources(): void }): ReactElement {
           <div key={key} data-move={key} className={cn('relative', move.className)} style={move.style}>
           <div role="button" tabIndex={0} onClick={() => props.onSelect(key)} onKeyDown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); props.onSelect(key) } }}
             data-testid="argo-map-node" data-key={key} data-trouble={trouble || undefined} data-working={working || undefined} data-ended={ended} data-find={current ? 'current' : hit ? 'hit' : undefined} aria-current={current || undefined} aria-pressed={props.selected === key} style={enter.style}
-            className={cn(enter.className, 'relative grid w-full cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-card border bg-card px-[18px] py-4 text-left outline-none transition-[color,background-color,border-color,opacity] duration-200 focus-visible:ring-2 focus-visible:ring-ring',
+            className={cn(enter.className, BELOW_PINS, 'relative grid w-full cursor-pointer grid-cols-[1fr_auto] items-center gap-3 rounded-card border bg-card px-[18px] py-4 text-left outline-none transition-[color,background-color,border-color,opacity] duration-200 focus-visible:ring-2 focus-visible:ring-ring',
               working && 'pg-working overflow-hidden', current ? 'pg-card-current' : hit && 'pg-card-match', look.dim && !look.lit.has(key) && 'opacity-55',
               props.selected === key ? 'border-foreground' : trouble ? 'border-destructive/55' : 'border-transparent hover:border-[var(--pg-ly-line)]')}>
             <span className="min-w-0">
@@ -881,10 +894,10 @@ function Rows(props: ViewProps & { onResources(): void }): ReactElement {
             <span className="flex items-center gap-3">
               <Pods pods={pods} map={map} selected={props.selected} onSelect={props.onSelect} className="max-w-[260px] justify-end" />
               <span className="flex">
-                <button type="button" title={o('argo.act.do_restart')} aria-label={o('argo.act.ask_restart', { name: w.node.name })} disabled={!canRestart(w.node)} onClick={(event) => { event.stopPropagation(); props.onAct('restart', w.node) }}
-                  className="grid h-7 w-7 place-items-center rounded-tip text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-40">{ActionIcon.restart}</button>
-                <button type="button" title={o('argo.act.do_sync')} aria-label={o('argo.act.ask_sync', { name: w.node.name })} onClick={(event) => { event.stopPropagation(); props.onAct('sync', w.node) }}
-                  className="grid h-7 w-7 place-items-center rounded-tip text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground">{ActionIcon.sync}</button>
+                {restartable(caps, w.node.kind) && <button type="button" title={o('argo.act.do_restart')} aria-label={o('argo.act.ask_restart', { name: w.node.name })} onClick={(event) => { event.stopPropagation(); props.onAct('restart', w.node) }}
+                  className="grid h-7 w-7 place-items-center rounded-tip text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground">{ActionIcon.restart}</button>}
+                {canSync && <button type="button" title={o('argo.act.do_sync')} aria-label={o('argo.act.ask_sync', { name: w.node.name })} onClick={(event) => { event.stopPropagation(); props.onAct('sync', w.node) }}
+                  className="grid h-7 w-7 place-items-center rounded-tip text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground">{ActionIcon.sync}</button>}
               </span>
             </span>
           </div>

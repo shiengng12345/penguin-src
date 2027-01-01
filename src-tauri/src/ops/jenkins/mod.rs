@@ -2,9 +2,11 @@
 //! every write carries a CSRF crumb from `/crumbIssuer` and the session cookie it was issued for; an
 //! expired crumb is fetched again once. Jobs by full path (`FPMS_NT/player-service-deploy`), builds with
 //! the last parameters (so a trigger can reuse them), the console read by byte offset
-//! (`progressiveText`), the queue, trigger and abort.
+//! (`progressiveText`), the queue, trigger and abort, and a build run again with its parameters (`rerun`).
 pub mod ledger;
+pub mod notice;
 pub mod origin;
+pub mod rerun;
 pub mod stages;
 pub mod uno;
 
@@ -268,6 +270,9 @@ pub struct ParamDef {
     /// The list's only line said there is nothing to pick ("No services configured"): an empty list, not a choice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub empty_text: Option<String>,
+    /// A box of several lines (a text parameter, or an Active Choices `<textarea>`): its line breaks are its value.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub multiline: bool,
 }
 
 /// What an AI is shown in place of a hidden or password parameter's value (Penguin itself sends the real one).
@@ -362,7 +367,16 @@ pub struct Build {
     pub by: Option<String>,
     /// The parameters this build ran with (password values never come back from Jenkins, and are left out).
     pub parameters: Map<String, Value>,
+    /// The queue item it left (a trigger's answer names the same number).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub queue_id: Option<u64>,
+    /// The build it ran again: Penguin's own record, else the Rebuild plugin's cause.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rerun_of: Option<rerun::RerunOf>,
 }
+
+/// The cause the Rebuild plugin adds to a build rebuilt on Jenkins' page (an upstream cause naming the build).
+const REBUILD_CAUSE: &str = "com.sonyericsson.rebuild.RebuildCause";
 
 /// What a build ran with; a reference parameter's value without the web form's trailing comma (`commas`).
 fn parameters_of(build: &Value, commas: &[&str]) -> Map<String, Value> {
@@ -409,7 +423,7 @@ pub async fn builds(t: &Target, job: &str, limit: Option<u32>, with_page_choices
     let segments = job_segments(job)?;
     let limit = limit.unwrap_or(BUILDS_LISTED).clamp(1, MAX_BUILDS_LISTED);
     let tree = format!(
-        "fullName,buildable,property[parameterDefinitions[name,type,description,choices,defaultParameterValue[value]]],builds[number,result,building,timestamp,duration,actions[causes[userName,shortDescription],parameters[_class,name,value]]]{{0,{limit}}}"
+        "fullName,buildable,property[parameterDefinitions[name,type,description,choices,defaultParameterValue[value]]],builds[number,queueId,result,building,timestamp,duration,actions[causes[_class,userName,shortDescription,upstreamBuild],parameters[_class,name,value]]]{{0,{limit}}}"
     );
     let answer = get_json(t, at(t, &segments, &["api", "json"]), &tree).await?;
     let parameters: Vec<ParamDef> = answer
@@ -448,6 +462,7 @@ pub async fn builds(t: &Target, job: &str, limit: Option<u32>, with_page_choices
             labels: Vec::new(),
             referenced: Vec::new(),
             empty_text: None,
+            multiline: kind == "TextParameterDefinition",
         }})
         .collect();
     let mut parameters = parameters;
@@ -461,14 +476,13 @@ pub async fn builds(t: &Target, job: &str, limit: Option<u32>, with_page_choices
     let builds = raw_builds
         .iter()
         .map(|b| {
-            let by = b
-                .get("actions")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|a| a.get("causes").and_then(Value::as_array))
-                .flatten()
-                .find_map(|c| c.get("userName").or_else(|| c.get("shortDescription")).and_then(Value::as_str))
+            let causes: Vec<&Value> = b.get("actions").and_then(Value::as_array).into_iter().flatten().filter_map(|a| a.get("causes").and_then(Value::as_array)).flatten().collect();
+            let rebuild = |c: &&Value| c.get("_class").and_then(Value::as_str) == Some(REBUILD_CAUSE);
+            // Who: a person first (the plugin's cause may come before theirs), else the first other cause's words.
+            let by = causes
+                .iter()
+                .find_map(|c| c.get("userName").and_then(Value::as_str))
+                .or_else(|| causes.iter().filter(|c| !rebuild(c)).find_map(|c| c.get("shortDescription").and_then(Value::as_str)))
                 .map(str::to_owned);
             Build {
                 number: b.get("number").and_then(Value::as_u64).unwrap_or(0),
@@ -478,6 +492,10 @@ pub async fn builds(t: &Target, job: &str, limit: Option<u32>, with_page_choices
                 duration_ms: b.get("duration").and_then(Value::as_i64).unwrap_or(0),
                 by,
                 parameters: parameters_of(b, &commas),
+                // Jenkins says -1 when it does not know.
+                queue_id: b.get("queueId").and_then(Value::as_u64).filter(|id| *id > 0),
+                // A rerun of a rerun carries the causes copied from its source too: the largest build is the one rerun.
+                rerun_of: causes.iter().filter(|c| rebuild(c)).filter_map(|c| c.get("upstreamBuild")?.as_u64()).max().map(|build| rerun::RerunOf { build, source: "jenkins" }),
             }
         })
         .collect();
@@ -845,11 +863,19 @@ pub struct Triggered {
     pub queue_id: Option<u64>,
 }
 
-/// Starts a build; with parameters through `buildWithParameters`.
+/// A job that defines parameters (Jenkins refuses `build` for it with an empty form: 400 "Nothing is submitted").
+async fn has_parameters(t: &Target, segments: &[String]) -> Result<bool, BridgeError> {
+    let answer = get_json(t, at(t, segments, &["api", "json"]), "property[parameterDefinitions[name]]").await?;
+    Ok(answer.get("property").and_then(Value::as_array).into_iter().flatten().any(|p| p.get("parameterDefinitions").and_then(Value::as_array).is_some_and(|d| !d.is_empty())))
+}
+
+/// Starts a build; a job with parameters through `buildWithParameters` (what is not sent takes the job's default).
 pub async fn trigger(t: &Target, job: &str, parameters: &Map<String, Value>) -> Result<Triggered, BridgeError> {
     let segments = job_segments(job)?;
     let mut form = check_parameters(parameters)?;
-    if !form.is_empty() {
+    // Only an empty form costs this read.
+    let parameterized = !form.is_empty() || has_parameters(t, &segments).await?;
+    if parameterized {
         // A hidden parameter not given (an AI is never shown its value) or given as the AI's placeholder: Penguin
         // reads it as Jenkins' form fills it. The placeholder itself is never sent.
         let hidden = uno::hidden(t, job).await.unwrap_or_default();
@@ -869,7 +895,7 @@ pub async fn trigger(t: &Target, job: &str, parameters: &Map<String, Value>) -> 
             *value = format!("{},", without_form_comma(value));
         }
     }
-    let tail = if form.is_empty() { "build" } else { "buildWithParameters" };
+    let tail = if parameterized { "buildWithParameters" } else { "build" };
     let response = ok_or_error(post(t, at(t, &segments, &[tail]), &form).await?).await?;
     let queue_id = response
         .headers()
@@ -889,6 +915,8 @@ pub async fn abort(t: &Target, job: &str, build: u64) -> Result<(), BridgeError>
     Ok(())
 }
 
+#[cfg(test)]
+mod rerun_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

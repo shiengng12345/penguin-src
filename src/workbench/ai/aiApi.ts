@@ -1,7 +1,9 @@
-// The AI bridge's Tauri commands (src-tauri/src/ai_bridge, src-tauri/src/sase_gate). The setters exist only here,
+// The AI bridge's Tauri commands (src-tauri/src/ai_bridge; src-tauri/src/sase_gate: the network check). The setters exist only here,
 // in the app's own UI: no MCP tool reaches them.
 import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+
+import type { Json, KeyOrder, Step } from '../components/json/jsonLines'
 
 export type Perm = 'deny' | 'ask' | 'allow'
 
@@ -18,6 +20,96 @@ export interface CapabilityRow {
   tools: string[]
 }
 
+export interface LocalizedText { zh: string; en: string }
+
+/** One value in the readable view. `change`: before/after of one edited item (null: it did not exist / it goes). */
+export type ReadableValue =
+  | { kind: 'text'; text: string }
+  | { kind: 'code'; text: string }
+  | { kind: 'list'; items: string[] }
+  | { kind: 'bool'; value: boolean }
+  | { kind: 'link'; url: string; text: string | null }
+  | { kind: 'change'; before: string | null; after: string | null }
+
+export interface ReadableRow {
+  label: LocalizedText
+  /** The argument's own name (FPMS_NT_SERVICES), shown small under the label. */
+  rawKey: string | null
+  value: ReadableValue
+  change: 'add' | 'change' | 'remove' | null
+  /** `penguin`: a fact Penguin knows itself (a saved connection's name), not something the AI said. */
+  source: 'ai' | 'penguin'
+}
+
+/** `note`: one line under the rows, in both languages (a row's value is one text for both). */
+export interface ReadableSection { title: LocalizedText; rows: ReadableRow[]; note?: LocalizedText }
+
+/** One secret a vault_patch writes (Rust's `readable::SecretCard`): its whole JSON now and after the write, keys in the
+ *  order Vault keeps them (sorted at every level). JSON.parse puts integer-like keys ("10", "2") first in a JS object:
+ *  for such objects Rust sends Vault's order in `beforeOrder` / `afterOrder`, and the popup draws by it.
+ *  shortcut: whole numbers past 2^53 are rounded by JSON.parse; Rust warns about such numbers. */
+export interface SecretCard {
+  mount: string
+  path: string
+  /** The version read; a write makes `base + 1`. */
+  base: number
+  /** Something is written to this secret. */
+  writes: boolean
+  before: Json
+  after: Json
+  /** What the JSON cannot show (a value already there, a field holding JSON as text). */
+  notes: LocalizedText[]
+  /** Fields holding JSON as text to open for reading, each as its steps (JSON.parse keeps the text's own order, which
+   *  Vault keeps too). Rust lists only those that then still read exactly as stored. */
+  opened?: Step[][]
+  /** Where each `set` writes: kept open and marked, also when the value reads the same as now. */
+  sets?: Step[][]
+  /** Objects of `before` / `after` whose keys a JS object would hold in another order than Vault's: their steps from
+   *  the root and all their keys in Vault's order (absent when none). */
+  beforeOrder?: KeyOrder[]
+  afterOrder?: KeyOrder[]
+}
+
+export type WarningLevel = 'info' | 'warn' | 'danger'
+
+/** The request in plain words, built by Rust for the capabilities it knows (src-tauri/src/ai_bridge). */
+export interface Readable {
+  headline: LocalizedText
+  /** `derivedFrom`: where the site and env were read from when the call has none of its own ("SITE / ENV_TYPE"). */
+  place: { site: string | null; env: string | null; derivedFrom: string | null } | null
+  badge: LocalizedText | null
+  sections: ReadableSection[]
+  warnings: Array<{ level: WarningLevel; text: LocalizedText }>
+  /** The reason card's title when it is not the AI's own word (a change through the platform: 原因). */
+  reasonTitle?: LocalizedText
+  /** vault_patch: one card per secret, drawn on the first screen in place of the strip. */
+  cards?: SecretCard[]
+  /** One quiet line under the cards. */
+  note?: LocalizedText
+}
+
+/** One of the first screen's three cells (Rust's `readable::Fact`). */
+export interface Fact {
+  label: LocalizedText
+  value: LocalizedText
+  sub: LocalizedText | null
+  /** `nobody`: nothing was found (「看不出」), no one's word: no tag. */
+  source: 'ai' | 'penguin' | 'nobody'
+}
+
+/** The first screen: 环境 / 服务·对象 / 动作 and what the call is (Rust's `readable::facts`, the one rule for every tool). */
+export interface Facts {
+  /** The call in one sentence, without the place (the 环境 cell has it). */
+  sentence: LocalizedText
+  /** Site and env as chips; empty: the 环境 cell shows `place.value`. */
+  chips: string[]
+  place: Fact
+  object: Fact
+  action: Fact
+  /** Changes (old → new), lists, bodies, the branch: shown on the first screen. */
+  strip: ReadableRow[]
+}
+
 export interface ConfirmSummary {
   title: string
   target: string
@@ -25,6 +117,10 @@ export interface ConfirmSummary {
   payloadPreview: string
   diff: [string, string] | null
   aiReason: string | null
+  /** Absent from older builds: the dialog then humanises `payloadPreview` itself. */
+  readable?: Readable | null
+  /** Added by Rust for every request it shows; absent: the dialog has no fact cells. */
+  facts?: Facts | null
 }
 
 export interface ConfirmRequest {
@@ -67,30 +163,54 @@ export interface AuditQuery { limit?: number; offset?: number; problemsOnly?: bo
 /** One day of the log as counts: what became of the calls, and how many fell in each hour (`problems`: not gone through). */
 export interface AuditSummary { total: number; done: number; rejected: number; blocked: number; failed: number; hours: Array<{ total: number; problems: number }> }
 
-export type GatePhase = 'checking' | 'open' | 'blocked'
+// The network check (src-tauri/src/sase_gate): every configured intranet address, checked every few seconds.
+export type NetModule = 'vault' | 'argocd' | 'jenkins' | 'grafana' | 'platform' | 'extra'
+export type NetState = 'up' | 'down' | 'checking'
+export type NetReason =
+  | { kind: 'dns'; detail: string }
+  | { kind: 'timeout'; seconds: number }
+  | { kind: 'refused' }
+  | { kind: 'error'; detail: string }
 
-export interface GateTarget {
+export interface NetCheck {
+  module: NetModule
+  /** null: one for every site (Jenkins, Grafana, an extra address). */
+  site: string | null
+  env: string | null
+  /** module 'extra': the address as the owner typed it in Settings; null otherwise. */
+  extra: string | null
+  /** host:port */
   target: string
-  dns: { Ok: string[] } | { Err: string }
-  addrs: Array<{ addr: string; inRange: boolean; tcp: string }>
-  ok: boolean
+  state: NetState
+  /** The last round's own result; null before the first round. */
+  ok: boolean | null
+  latencyMs: number | null
+  reason: NetReason | null
+  /** Failed rounds in a row. */
+  fails: number
+  /** Wall-clock ms it turned down; set only while state is 'down'. */
+  downSince: number | null
+  checkedAt: number | null
+  /** The user pressed 仍然打开 for this outage: the AI is not refused for this row until it answers or a new outage starts. */
+  openedAnyway: boolean
 }
 
-export interface GateStatus {
-  phase: GatePhase
-  open: boolean
-  failures: number
-  overrideUntil: number | null
-  overrideAvailableAt: number | null
+export interface NetworkRound { at: number; ok: boolean; up: number; total: number }
+
+export interface NetworkStatus {
   lastRoundAt: number | null
-  saseRunning: boolean | null
-  targets: GateTarget[]
   roundEverySeconds: number
-  /** The recent rounds, oldest first: when, and whether the intranet answered. */
-  timeline: Array<{ at: number; ok: boolean }>
+  /** Failed rounds in a row before a service counts as down (3). */
+  failsToDown: number
+  /** checks with state 'up' / all checks. */
+  up: number
+  total: number
+  checks: NetCheck[]
+  /** The recent rounds, oldest first. */
+  timeline: NetworkRound[]
 }
 
-export interface GateConfig { ranges: string[]; extraTargets: string[] }
+export interface NetworkConfig { extraTargets: string[] }
 
 export const listPermissions = (): Promise<CapabilityRow[]> => invoke<CapabilityRow[]>('ai_permissions_list')
 
@@ -116,14 +236,15 @@ export const onConfirm = (handler: (request: ConfirmRequest) => void): Promise<U
 export const onConfirmWithdrawn = (handler: (id: string) => void): Promise<UnlistenFn> =>
   listen<string>('ai-confirm-withdrawn', (event) => handler(event.payload))
 
-export const gateStatus = (): Promise<GateStatus> => invoke<GateStatus>('sase_gate_status')
-export const gateRecheck = (): Promise<GateStatus> => invoke<GateStatus>('sase_gate_recheck')
-export const gateOverride = (): Promise<GateStatus> => invoke<GateStatus>('sase_gate_override')
-export const gateOpenSase = (): Promise<void> => invoke<void>('sase_gate_open_sase')
-export const gateDiagnostics = (): Promise<string> => invoke<string>('sase_gate_diagnostics')
-export const gateConfig = (): Promise<GateConfig> => invoke<GateConfig>('sase_gate_config_get')
-export const setGateConfig = (config: GateConfig): Promise<GateConfig> => invoke<GateConfig>('sase_gate_config_set', { config })
-
-/** Resolves to a no-op when events cannot be heard (no Tauri): the gate then follows its status calls alone. */
-export const onGate = (handler: (status: GateStatus) => void): Promise<UnlistenFn> =>
-  listen<GateStatus>('sase-gate', (event) => handler(event.payload)).catch(() => () => {})
+/** The first call also starts the check and the AI bridge in Rust. */
+export const networkStatus = (): Promise<NetworkStatus> => invoke<NetworkStatus>('sase_gate_status')
+export const networkRecheck = (): Promise<NetworkStatus> => invoke<NetworkStatus>('sase_gate_recheck')
+/** 仍然打开 on a row's card: the AI is let through for that row while this outage (its downSince) lasts. */
+export const networkOpenAnyway = (check: Pick<NetCheck, 'module' | 'site' | 'env' | 'downSince'>): Promise<NetworkStatus> =>
+  invoke<NetworkStatus>('sase_gate_open_anyway', { module: check.module, site: check.site, env: check.env, downSince: check.downSince })
+export const networkDiagnostics = (): Promise<string> => invoke<string>('sase_gate_diagnostics')
+export const networkConfig = (): Promise<NetworkConfig> => invoke<NetworkConfig>('sase_gate_config_get')
+export const setNetworkConfig = (config: NetworkConfig): Promise<NetworkConfig> => invoke<NetworkConfig>('sase_gate_config_set', { config })
+/** Resolves to a no-op when events cannot be heard (no Tauri). */
+export const onNetwork = (handler: (status: NetworkStatus) => void): Promise<UnlistenFn> =>
+  listen<NetworkStatus>('network-check', (event) => handler(event.payload)).catch(() => () => {})

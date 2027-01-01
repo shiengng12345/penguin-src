@@ -1,0 +1,331 @@
+{
+  "title": "局部修改 Vault 的值",
+  "target": "CP × UAT · Vault · FPMS-NT-V2/payment/uat + FPMS-NT-V2/payment/uat-lane-risk-guard-phase1",
+  "operation": "patch v2: add KAFKA.RISK.BROKERS [literal], add KAFKA.RISK.TOPIC [literal] | v1: add KAFKA.RISK.BROKERS [literal], add KAFKA.RISK.TOPIC [literal]",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"mount\": \"FPMS-NT-V2\",\n  \"site\": \"CP\",\n  \"targets\": [\n    {\n      \"ops\": [\n        {\n          \"createParents\": true,\n          \"op\": \"add\",\n          \"path\": \"KAFKA.RISK.BROKERS\",\n          \"value\": \"kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092\"\n        },\n        {\n          \"createParents\": true,\n          \"op\": \"add\",\n          \"path\": \"KAFKA.RISK.TOPIC\",\n          \"value\": \"risk_guard_events_uat\"\n        }\n      ],\n      \"path\": \"payment/uat\"\n    },\n    {\n      \"ops\": [\n        {\n          \"createParents\": true,\n          \"op\": \"add\",\n          \"path\": \"KAFKA.RISK.BROKERS\",\n          \"value\": \"kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092\"\n        },\n        {\n          \"createParents\": true,\n          \"op\": \"add\",\n          \"path\": \"KAFKA.RISK.TOPIC\",\n          \"value\": \"risk_guard_events_uat\"\n        }\n      ],\n      \"path\": \"payment/uat-lane-risk-guard-phase1\"\n    }\n  ]\n}",
+  "diff": [
+    "# 1 FPMS-NT-V2/payment/uat (v2)\n{\n  \"APP_ENV\": \"uat\",\n  \"APP_NAME\": \"payment-service\",\n  \"APP_PORT\": 8080,\n  \"AUDIT_LOG_ENABLED\": true,\n  \"AUTH_ISSUER\": \"https://auth.demo.example.internal\",\n  \"AUTH_JWKS_URL\": \"https://auth.demo.example.internal/.well-known/jwks.json\",\n  \"BANK_CODE_DEFAULT\": \"DEMO01\",\n  \"CACHE_TTL_SECONDS\": 300,\n  \"CALLBACK_BASE_URL\": \"https://pay-callback.demo.example.internal\",\n  \"CORS_ORIGINS\": \"https://admin.demo.example.internal\",\n  \"CRON_SETTLE\": \"0 5 * * *\",\n  \"CURRENCY_DEFAULT\": \"USD\",\n  \"DB\": {\n    \"HOST\": \"pay-db.demo.example.internal\",\n    \"NAME\": \"payment\",\n    \"PORT\": 5432,\n    \"USER\": \"payment_app\"\n  },\n  \"DB_POOL_MAX\": 20,\n  \"DB_POOL_MIN\": 2,\n  \"EMAIL_FROM\": \"no-reply@demo.example.internal\",\n  \"FEATURE_FLAGS\": {\n    \"NEW_CHECKOUT\": true,\n    \"SPLIT_REFUND\": false\n  },\n  \"FEE_RATE\": \"0.006\",\n  \"GRPC_PORT\": 9090,\n  \"HEALTH_PATH\": \"/healthz\",\n  \"HTTP_TIMEOUT_MS\": 5000,\n  \"I18N_DEFAULT\": \"en\",\n  \"JWT_TTL_SECONDS\": 3600,\n  \"LOG_FORMAT\": \"json\",\n  \"LOG_LEVEL\": \"info\",\n  \"MAX_RETRY\": 3,\n  \"METRICS_PORT\": 9100,\n  \"MQ_PREFETCH\": 50,\n  \"NOTIFY_URL\": \"https://notify.demo.example.internal/v1/send\",\n  \"OTEL_ENDPOINT\": \"http://otel.demo.example.internal:4317\",\n  \"PAGE_SIZE\": 50,\n  \"PARTNER_ID\": \"demo-partner-7\",\n  \"PAYOUT_LIMIT\": 100000,\n  \"RATE_LIMIT_RPS\": 200,\n  \"REDIS\": {\n    \"DB\": 2,\n    \"HOST\": \"pay-redis.demo.example.internal\",\n    \"PORT\": 6379\n  },\n  \"REFUND_WINDOW_DAYS\": 30,\n  \"REGION\": \"demo-1\",\n  \"RETRY_BACKOFF_MS\": 800,\n  \"RISK_SCORE_MIN\": 40,\n  \"SENTRY_DSN\": \"https://sentry.demo.example.internal/12\",\n  \"SESSION_TTL_SECONDS\": 1800,\n  \"SETTLE_BATCH_SIZE\": 500,\n  \"SIGN_ALGO\": \"HMAC-SHA256\",\n  \"SMS_PROVIDER\": \"demo-sms\",\n  \"STATEMENT_DAY\": 1,\n  \"SUPPORT_EMAIL\": \"support@demo.example.internal\",\n  \"TIMEZONE\": \"UTC\",\n  \"TRACE_SAMPLE_RATE\": \"0.1\",\n  \"UPLOAD_MAX_MB\": 10,\n  \"WALLET_URL\": \"https://wallet.demo.example.internal\",\n  \"WEBHOOK_RETRY\": 5,\n  \"WEBHOOK_SECRET_NAME\": \"payment-webhook\",\n  \"WEBHOOK_TIMEOUT_MS\": 3000,\n  \"WITHDRAW_MAX\": 50000,\n  \"WITHDRAW_MIN\": 10,\n  \"WORKER_COUNT\": 4,\n  \"ZONE\": \"demo-1a\"\n}\n# 2 FPMS-NT-V2/payment/uat-lane-risk-guard-phase1 (v1)\n{\n  \"APP_ENV\": \"uat\",\n  \"APP_NAME\": \"risk-guard\",\n  \"APP_PORT\": 8080,\n  \"BATCH_SIZE\": 100,\n  \"CACHE_TTL_SECONDS\": 120,\n  \"DB_POOL_MAX\": 10,\n  \"FEATURE_FLAGS\": {\n    \"SHADOW_MODE\": true\n  },\n  \"GRPC_PORT\": 9090,\n  \"HEALTH_PATH\": \"/healthz\",\n  \"HTTP_TIMEOUT_MS\": 3000,\n  \"KAFKA\": {\n    \"MAIN\": {\n      \"TOPIC\": \"demo_main_uat\"\n    }\n  },\n  \"LANE\": \"uat-lane-risk-guard-phase1\",\n  \"LOG_LEVEL\": \"debug\",\n  \"MAX_RETRY\": 2,\n  \"METRICS_PORT\": 9100,\n  \"OTEL_ENDPOINT\": \"http://otel.demo.example.internal:4317\",\n  \"RATE_LIMIT_RPS\": 50,\n  \"REDIS_HOST\": \"risk-redis.demo.example.internal\",\n  \"REDIS_PORT\": 6379,\n  \"REGION\": \"demo-1\",\n  \"RULES_VERSION\": \"v7\",\n  \"SCORE_THRESHOLD\": 70,\n  \"SENTRY_DSN\": \"https://sentry.demo.example.internal/31\",\n  \"TIMEZONE\": \"UTC\",\n  \"TRACE_SAMPLE_RATE\": \"1.0\",\n  \"WORKER_COUNT\": 2,\n  \"ZONE\": \"demo-1a\"\n}\n",
+    "# 1 FPMS-NT-V2/payment/uat (v2)\n{\n  \"APP_ENV\": \"uat\",\n  \"APP_NAME\": \"payment-service\",\n  \"APP_PORT\": 8080,\n  \"AUDIT_LOG_ENABLED\": true,\n  \"AUTH_ISSUER\": \"https://auth.demo.example.internal\",\n  \"AUTH_JWKS_URL\": \"https://auth.demo.example.internal/.well-known/jwks.json\",\n  \"BANK_CODE_DEFAULT\": \"DEMO01\",\n  \"CACHE_TTL_SECONDS\": 300,\n  \"CALLBACK_BASE_URL\": \"https://pay-callback.demo.example.internal\",\n  \"CORS_ORIGINS\": \"https://admin.demo.example.internal\",\n  \"CRON_SETTLE\": \"0 5 * * *\",\n  \"CURRENCY_DEFAULT\": \"USD\",\n  \"DB\": {\n    \"HOST\": \"pay-db.demo.example.internal\",\n    \"NAME\": \"payment\",\n    \"PORT\": 5432,\n    \"USER\": \"payment_app\"\n  },\n  \"DB_POOL_MAX\": 20,\n  \"DB_POOL_MIN\": 2,\n  \"EMAIL_FROM\": \"no-reply@demo.example.internal\",\n  \"FEATURE_FLAGS\": {\n    \"NEW_CHECKOUT\": true,\n    \"SPLIT_REFUND\": false\n  },\n  \"FEE_RATE\": \"0.006\",\n  \"GRPC_PORT\": 9090,\n  \"HEALTH_PATH\": \"/healthz\",\n  \"HTTP_TIMEOUT_MS\": 5000,\n  \"I18N_DEFAULT\": \"en\",\n  \"JWT_TTL_SECONDS\": 3600,\n  \"KAFKA\": {\n    \"RISK\": {\n      \"BROKERS\": \"kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092\",\n      \"TOPIC\": \"risk_guard_events_uat\"\n    }\n  },\n  \"LOG_FORMAT\": \"json\",\n  \"LOG_LEVEL\": \"info\",\n  \"MAX_RETRY\": 3,\n  \"METRICS_PORT\": 9100,\n  \"MQ_PREFETCH\": 50,\n  \"NOTIFY_URL\": \"https://notify.demo.example.internal/v1/send\",\n  \"OTEL_ENDPOINT\": \"http://otel.demo.example.internal:4317\",\n  \"PAGE_SIZE\": 50,\n  \"PARTNER_ID\": \"demo-partner-7\",\n  \"PAYOUT_LIMIT\": 100000,\n  \"RATE_LIMIT_RPS\": 200,\n  \"REDIS\": {\n    \"DB\": 2,\n    \"HOST\": \"pay-redis.demo.example.internal\",\n    \"PORT\": 6379\n  },\n  \"REFUND_WINDOW_DAYS\": 30,\n  \"REGION\": \"demo-1\",\n  \"RETRY_BACKOFF_MS\": 800,\n  \"RISK_SCORE_MIN\": 40,\n  \"SENTRY_DSN\": \"https://sentry.demo.example.internal/12\",\n  \"SESSION_TTL_SECONDS\": 1800,\n  \"SETTLE_BATCH_SIZE\": 500,\n  \"SIGN_ALGO\": \"HMAC-SHA256\",\n  \"SMS_PROVIDER\": \"demo-sms\",\n  \"STATEMENT_DAY\": 1,\n  \"SUPPORT_EMAIL\": \"support@demo.example.internal\",\n  \"TIMEZONE\": \"UTC\",\n  \"TRACE_SAMPLE_RATE\": \"0.1\",\n  \"UPLOAD_MAX_MB\": 10,\n  \"WALLET_URL\": \"https://wallet.demo.example.internal\",\n  \"WEBHOOK_RETRY\": 5,\n  \"WEBHOOK_SECRET_NAME\": \"payment-webhook\",\n  \"WEBHOOK_TIMEOUT_MS\": 3000,\n  \"WITHDRAW_MAX\": 50000,\n  \"WITHDRAW_MIN\": 10,\n  \"WORKER_COUNT\": 4,\n  \"ZONE\": \"demo-1a\"\n}\n# 2 FPMS-NT-V2/payment/uat-lane-risk-guard-phase1 (v1)\n{\n  \"APP_ENV\": \"uat\",\n  \"APP_NAME\": \"risk-guard\",\n  \"APP_PORT\": 8080,\n  \"BATCH_SIZE\": 100,\n  \"CACHE_TTL_SECONDS\": 120,\n  \"DB_POOL_MAX\": 10,\n  \"FEATURE_FLAGS\": {\n    \"SHADOW_MODE\": true\n  },\n  \"GRPC_PORT\": 9090,\n  \"HEALTH_PATH\": \"/healthz\",\n  \"HTTP_TIMEOUT_MS\": 3000,\n  \"KAFKA\": {\n    \"MAIN\": {\n      \"TOPIC\": \"demo_main_uat\"\n    },\n    \"RISK\": {\n      \"BROKERS\": \"kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092\",\n      \"TOPIC\": \"risk_guard_events_uat\"\n    }\n  },\n  \"LANE\": \"uat-lane-risk-guard-phase1\",\n  \"LOG_LEVEL\": \"debug\",\n  \"MAX_RETRY\": 2,\n  \"METRICS_PORT\": 9100,\n  \"OTEL_ENDPOINT\": \"http://otel.demo.example.internal:4317\",\n  \"RATE_LIMIT_RPS\": 50,\n  \"REDIS_HOST\": \"risk-redis.demo.example.internal\",\n  \"REDIS_PORT\": 6379,\n  \"REGION\": \"demo-1\",\n  \"RULES_VERSION\": \"v7\",\n  \"SCORE_THRESHOLD\": 70,\n  \"SENTRY_DSN\": \"https://sentry.demo.example.internal/31\",\n  \"TIMEZONE\": \"UTC\",\n  \"TRACE_SAMPLE_RATE\": \"1.0\",\n  \"WORKER_COUNT\": 2,\n  \"ZONE\": \"demo-1a\"\n}\n"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 改 2 个 Vault secret：新增 4 个值，不删除任何内容",
+      "en": "Change 2 Vault secrets on CP UAT: add 4 values, remove nothing"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "只增改，不删除",
+      "en": "Adds and changes only"
+    },
+    "sections": [],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "两个 secret 分开写：第二个如果失败，第一个已经写好，不会撤回",
+          "en": "The two secrets are written one after the other: if the second fails, the first stays written"
+        }
+      }
+    ],
+    "cards": [
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "payment/uat",
+        "base": 2,
+        "writes": true,
+        "before": {
+          "APP_ENV": "uat",
+          "APP_NAME": "payment-service",
+          "APP_PORT": 8080,
+          "AUDIT_LOG_ENABLED": true,
+          "AUTH_ISSUER": "https://auth.demo.example.internal",
+          "AUTH_JWKS_URL": "https://auth.demo.example.internal/.well-known/jwks.json",
+          "BANK_CODE_DEFAULT": "DEMO01",
+          "CACHE_TTL_SECONDS": 300,
+          "CALLBACK_BASE_URL": "https://pay-callback.demo.example.internal",
+          "CORS_ORIGINS": "https://admin.demo.example.internal",
+          "CRON_SETTLE": "0 5 * * *",
+          "CURRENCY_DEFAULT": "USD",
+          "DB": {
+            "HOST": "pay-db.demo.example.internal",
+            "NAME": "payment",
+            "PORT": 5432,
+            "USER": "payment_app"
+          },
+          "DB_POOL_MAX": 20,
+          "DB_POOL_MIN": 2,
+          "EMAIL_FROM": "no-reply@demo.example.internal",
+          "FEATURE_FLAGS": {
+            "NEW_CHECKOUT": true,
+            "SPLIT_REFUND": false
+          },
+          "FEE_RATE": "0.006",
+          "GRPC_PORT": 9090,
+          "HEALTH_PATH": "/healthz",
+          "HTTP_TIMEOUT_MS": 5000,
+          "I18N_DEFAULT": "en",
+          "JWT_TTL_SECONDS": 3600,
+          "LOG_FORMAT": "json",
+          "LOG_LEVEL": "info",
+          "MAX_RETRY": 3,
+          "METRICS_PORT": 9100,
+          "MQ_PREFETCH": 50,
+          "NOTIFY_URL": "https://notify.demo.example.internal/v1/send",
+          "OTEL_ENDPOINT": "http://otel.demo.example.internal:4317",
+          "PAGE_SIZE": 50,
+          "PARTNER_ID": "demo-partner-7",
+          "PAYOUT_LIMIT": 100000,
+          "RATE_LIMIT_RPS": 200,
+          "REDIS": {
+            "DB": 2,
+            "HOST": "pay-redis.demo.example.internal",
+            "PORT": 6379
+          },
+          "REFUND_WINDOW_DAYS": 30,
+          "REGION": "demo-1",
+          "RETRY_BACKOFF_MS": 800,
+          "RISK_SCORE_MIN": 40,
+          "SENTRY_DSN": "https://sentry.demo.example.internal/12",
+          "SESSION_TTL_SECONDS": 1800,
+          "SETTLE_BATCH_SIZE": 500,
+          "SIGN_ALGO": "HMAC-SHA256",
+          "SMS_PROVIDER": "demo-sms",
+          "STATEMENT_DAY": 1,
+          "SUPPORT_EMAIL": "support@demo.example.internal",
+          "TIMEZONE": "UTC",
+          "TRACE_SAMPLE_RATE": "0.1",
+          "UPLOAD_MAX_MB": 10,
+          "WALLET_URL": "https://wallet.demo.example.internal",
+          "WEBHOOK_RETRY": 5,
+          "WEBHOOK_SECRET_NAME": "payment-webhook",
+          "WEBHOOK_TIMEOUT_MS": 3000,
+          "WITHDRAW_MAX": 50000,
+          "WITHDRAW_MIN": 10,
+          "WORKER_COUNT": 4,
+          "ZONE": "demo-1a"
+        },
+        "after": {
+          "APP_ENV": "uat",
+          "APP_NAME": "payment-service",
+          "APP_PORT": 8080,
+          "AUDIT_LOG_ENABLED": true,
+          "AUTH_ISSUER": "https://auth.demo.example.internal",
+          "AUTH_JWKS_URL": "https://auth.demo.example.internal/.well-known/jwks.json",
+          "BANK_CODE_DEFAULT": "DEMO01",
+          "CACHE_TTL_SECONDS": 300,
+          "CALLBACK_BASE_URL": "https://pay-callback.demo.example.internal",
+          "CORS_ORIGINS": "https://admin.demo.example.internal",
+          "CRON_SETTLE": "0 5 * * *",
+          "CURRENCY_DEFAULT": "USD",
+          "DB": {
+            "HOST": "pay-db.demo.example.internal",
+            "NAME": "payment",
+            "PORT": 5432,
+            "USER": "payment_app"
+          },
+          "DB_POOL_MAX": 20,
+          "DB_POOL_MIN": 2,
+          "EMAIL_FROM": "no-reply@demo.example.internal",
+          "FEATURE_FLAGS": {
+            "NEW_CHECKOUT": true,
+            "SPLIT_REFUND": false
+          },
+          "FEE_RATE": "0.006",
+          "GRPC_PORT": 9090,
+          "HEALTH_PATH": "/healthz",
+          "HTTP_TIMEOUT_MS": 5000,
+          "I18N_DEFAULT": "en",
+          "JWT_TTL_SECONDS": 3600,
+          "KAFKA": {
+            "RISK": {
+              "BROKERS": "kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092",
+              "TOPIC": "risk_guard_events_uat"
+            }
+          },
+          "LOG_FORMAT": "json",
+          "LOG_LEVEL": "info",
+          "MAX_RETRY": 3,
+          "METRICS_PORT": 9100,
+          "MQ_PREFETCH": 50,
+          "NOTIFY_URL": "https://notify.demo.example.internal/v1/send",
+          "OTEL_ENDPOINT": "http://otel.demo.example.internal:4317",
+          "PAGE_SIZE": 50,
+          "PARTNER_ID": "demo-partner-7",
+          "PAYOUT_LIMIT": 100000,
+          "RATE_LIMIT_RPS": 200,
+          "REDIS": {
+            "DB": 2,
+            "HOST": "pay-redis.demo.example.internal",
+            "PORT": 6379
+          },
+          "REFUND_WINDOW_DAYS": 30,
+          "REGION": "demo-1",
+          "RETRY_BACKOFF_MS": 800,
+          "RISK_SCORE_MIN": 40,
+          "SENTRY_DSN": "https://sentry.demo.example.internal/12",
+          "SESSION_TTL_SECONDS": 1800,
+          "SETTLE_BATCH_SIZE": 500,
+          "SIGN_ALGO": "HMAC-SHA256",
+          "SMS_PROVIDER": "demo-sms",
+          "STATEMENT_DAY": 1,
+          "SUPPORT_EMAIL": "support@demo.example.internal",
+          "TIMEZONE": "UTC",
+          "TRACE_SAMPLE_RATE": "0.1",
+          "UPLOAD_MAX_MB": 10,
+          "WALLET_URL": "https://wallet.demo.example.internal",
+          "WEBHOOK_RETRY": 5,
+          "WEBHOOK_SECRET_NAME": "payment-webhook",
+          "WEBHOOK_TIMEOUT_MS": 3000,
+          "WITHDRAW_MAX": 50000,
+          "WITHDRAW_MIN": 10,
+          "WORKER_COUNT": 4,
+          "ZONE": "demo-1a"
+        },
+        "notes": []
+      },
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "payment/uat-lane-risk-guard-phase1",
+        "base": 1,
+        "writes": true,
+        "before": {
+          "APP_ENV": "uat",
+          "APP_NAME": "risk-guard",
+          "APP_PORT": 8080,
+          "BATCH_SIZE": 100,
+          "CACHE_TTL_SECONDS": 120,
+          "DB_POOL_MAX": 10,
+          "FEATURE_FLAGS": {
+            "SHADOW_MODE": true
+          },
+          "GRPC_PORT": 9090,
+          "HEALTH_PATH": "/healthz",
+          "HTTP_TIMEOUT_MS": 3000,
+          "KAFKA": {
+            "MAIN": {
+              "TOPIC": "demo_main_uat"
+            }
+          },
+          "LANE": "uat-lane-risk-guard-phase1",
+          "LOG_LEVEL": "debug",
+          "MAX_RETRY": 2,
+          "METRICS_PORT": 9100,
+          "OTEL_ENDPOINT": "http://otel.demo.example.internal:4317",
+          "RATE_LIMIT_RPS": 50,
+          "REDIS_HOST": "risk-redis.demo.example.internal",
+          "REDIS_PORT": 6379,
+          "REGION": "demo-1",
+          "RULES_VERSION": "v7",
+          "SCORE_THRESHOLD": 70,
+          "SENTRY_DSN": "https://sentry.demo.example.internal/31",
+          "TIMEZONE": "UTC",
+          "TRACE_SAMPLE_RATE": "1.0",
+          "WORKER_COUNT": 2,
+          "ZONE": "demo-1a"
+        },
+        "after": {
+          "APP_ENV": "uat",
+          "APP_NAME": "risk-guard",
+          "APP_PORT": 8080,
+          "BATCH_SIZE": 100,
+          "CACHE_TTL_SECONDS": 120,
+          "DB_POOL_MAX": 10,
+          "FEATURE_FLAGS": {
+            "SHADOW_MODE": true
+          },
+          "GRPC_PORT": 9090,
+          "HEALTH_PATH": "/healthz",
+          "HTTP_TIMEOUT_MS": 3000,
+          "KAFKA": {
+            "MAIN": {
+              "TOPIC": "demo_main_uat"
+            },
+            "RISK": {
+              "BROKERS": "kafka-broker-1-vpc.mq-demo.example.internal:9092,kafka-broker-2-vpc.mq-demo.example.internal:9092,kafka-broker-3-vpc.mq-demo.example.internal:9092",
+              "TOPIC": "risk_guard_events_uat"
+            }
+          },
+          "LANE": "uat-lane-risk-guard-phase1",
+          "LOG_LEVEL": "debug",
+          "MAX_RETRY": 2,
+          "METRICS_PORT": 9100,
+          "OTEL_ENDPOINT": "http://otel.demo.example.internal:4317",
+          "RATE_LIMIT_RPS": 50,
+          "REDIS_HOST": "risk-redis.demo.example.internal",
+          "REDIS_PORT": 6379,
+          "REGION": "demo-1",
+          "RULES_VERSION": "v7",
+          "SCORE_THRESHOLD": 70,
+          "SENTRY_DSN": "https://sentry.demo.example.internal/31",
+          "TIMEZONE": "UTC",
+          "TRACE_SAMPLE_RATE": "1.0",
+          "WORKER_COUNT": 2,
+          "ZONE": "demo-1a"
+        },
+        "notes": []
+      }
+    ],
+    "note": {
+      "zh": "这 4 个值都是 AI 给的，请核对。键的顺序就是写入后 Vault 里的顺序（Vault 按字母排，大写在前）",
+      "en": "All 4 values come from the AI: check them. Keys are in the order Vault keeps them after the write (sorted A to Z, capitals first)"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "改 2 个 Vault secret：新增 4 个值，不删除任何内容",
+      "en": "Change 2 Vault secrets: add 4 values, remove nothing"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "哪些 secret",
+        "en": "Secrets"
+      },
+      "value": {
+        "zh": "FPMS-NT-V2 下 2 个",
+        "en": "2 in FPMS-NT-V2"
+      },
+      "sub": {
+        "zh": "路径在下面",
+        "en": "Paths below"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改 Vault 的值",
+        "en": "Change Vault values"
+      },
+      "sub": {
+        "zh": "只增改，不删除",
+        "en": "Adds and changes only"
+      },
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

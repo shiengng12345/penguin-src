@@ -57,7 +57,7 @@ function ShownAgentCliSheet(): ReactElement {
   const fallback = cli?.agents.find((s) => s.canRun)?.agent
   return (
     <Sheet label={a('cli.title')} testId="ai-agents">
-      <SheetHead icon={<Bot />} tone="violet" title={a('cli.title')} sub={cli ? a('cli.summary', { n: runnable }) : a('cli.checking')}>
+      <SheetHead icon={<Bot />} tone="neutral" title={a('cli.title')} sub={cli ? a('cli.summary', { n: runnable }) : a('cli.checking')}>
         <button type="button" className={cn(ROW_BUTTON, 'gap-1')} disabled={checking} onClick={recheck}><RefreshCw className={cn('h-3 w-3', checking && 'animate-spin motion-reduce:animate-none')} aria-hidden="true" />{a('cli.recheck')}</button>
       </SheetHead>
       <div className="grid grid-cols-3 gap-2.5 px-4 pb-3 max-md:grid-cols-1">

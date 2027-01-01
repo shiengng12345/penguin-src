@@ -8,12 +8,14 @@
 
 pub mod commands;
 pub mod grafana_labels;
+pub mod recheck;
 pub mod tools;
 #[cfg(test)]
 mod grafana_labels_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::ops::platform::{Link, Route, Way};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -21,6 +23,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const JENKINS_URL_KEY: &str = "sites.jenkins_url";
 const GRAFANA_URL_KEY: &str = "sites.grafana_url";
+const PLATFORM_URL_KEY: &str = "sites.platform_url";
 const JENKINS_TAG_OFFSET_KEY: &str = "sites.jenkins_tag_offset_minutes";
 const GRAFANA_CA_KEY: &str = "sites.grafana_ca_pem";
 const GRAFANA_ARGO_LINK_KEY: &str = "sites.grafana_argo_link";
@@ -85,24 +88,37 @@ pub(crate) const SCHEMA: &str = r#"
     );
 "#;
 
+/// Columns `site_envs` gained after it was first made, each added to every table once: the Vault page's default mount
+/// (`set_vault_mount`), then the link to a 平台环境 and the way Vault and Argo CD go (`set_platform_route`).
+const ADDED_COLUMNS: [(&str, &str); 6] = [
+    ("vault_mount", "TEXT"),
+    ("platform_site", "TEXT"),
+    ("platform_project", "TEXT"),
+    ("platform_env", "TEXT"),
+    ("vault_route", "TEXT NOT NULL DEFAULT 'direct'"),
+    ("argo_route", "TEXT NOT NULL DEFAULT 'direct'"),
+];
+
 /// Creates the sites tables (idempotent); `db::apply_schema` runs it on every open.
 pub fn apply_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
-    // `site_envs.vault_mount` (the Vault page's default mount, `set_vault_mount`) came later: added to every table once.
-    let has: bool = conn
-        .query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('site_envs') WHERE name = 'vault_mount')", [], |r| r.get(0))
-        .map_err(sql)?;
-    if has {
-        return Ok(());
+    for (column, kind) in ADDED_COLUMNS {
+        let has: bool = conn
+            .query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('site_envs') WHERE name = ?1)", [column], |r| r.get(0))
+            .map_err(sql)?;
+        if has {
+            continue;
+        }
+        match conn.execute(&format!("ALTER TABLE site_envs ADD COLUMN {column} {kind}"), []) {
+            // Two openers racing: the loser's duplicate column is the migration done.
+            Err(e) if !e.to_string().contains("duplicate column name") => return Err(sql(e)),
+            _ => {}
+        }
     }
-    match conn.execute("ALTER TABLE site_envs ADD COLUMN vault_mount TEXT", []) {
-        // Two openers racing: the loser's duplicate column is the migration done.
-        Err(e) if !e.to_string().contains("duplicate column name") => Err(sql(e)),
-        _ => Ok(()),
-    }
+    Ok(())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Endpoint {
     Vault,
@@ -124,7 +140,8 @@ impl Endpoint {
     }
 }
 
-/// What the last check of an address found. Only these words are stored.
+/// What the last check of an address found. Only these words are stored. ("sase_off": rows saved by older builds
+/// still load; nothing writes it any more.)
 pub const STATUSES: [&str; 5] = ["ok", "credentials_rejected", "unreachable", "sase_off", "error"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +173,14 @@ pub struct SiteEnv {
     /// Grafana: the labels that mean this place in Grafana's data (`grafana_labels::set_grafana_labels`).
     #[serde(default)]
     pub grafana_labels: Vec<grafana_labels::GrafanaLabel>,
+    /// The 平台环境 this place is linked to (none: not linked), and the way its Vault and Argo CD go. Only the owner's
+    /// `platform_route_set` (and an import) changes them: never read from a list given in (`sites_merge`).
+    #[serde(default, skip_deserializing)]
+    pub platform: Option<Link>,
+    #[serde(default, skip_deserializing)]
+    pub vault_route: Way,
+    #[serde(default, skip_deserializing)]
+    pub argo_route: Way,
 }
 
 /// One logstore of a site × environment: its project, its name, and the project's region (None: not known).
@@ -645,7 +670,10 @@ pub fn try_list_sites(conn: &Connection) -> Result<Vec<Site>, String> {
         .collect::<rusqlite::Result<_>>()
         .map_err(sql)?;
     let mut env_stmt = conn
-        .prepare("SELECT env, vault_url, argo_url, vault_mount FROM site_envs WHERE site_key = ?1 ORDER BY position, env")
+        .prepare(
+            "SELECT env, vault_url, argo_url, vault_mount, platform_site, platform_project, platform_env, vault_route, argo_route \
+             FROM site_envs WHERE site_key = ?1 ORDER BY position, env",
+        )
         .map_err(sql)?;
     // Bindings of connections that were deleted since are not shown.
     let mut pulsar_stmt = conn
@@ -657,17 +685,17 @@ pub fn try_list_sites(conn: &Connection) -> Result<Vec<Site>, String> {
     let mut sls_stmt = conn
         .prepare("SELECT project, logstore, region FROM site_env_sls WHERE site_key = ?1 AND env = ?2 ORDER BY position")
         .map_err(sql)?;
-    /// env, Vault address, Argo address, Vault default mount.
-    type EnvRow = (String, Option<String>, Option<String>, Option<String>);
+    /// env, Vault address, Argo address, Vault default mount, 平台环境, Vault way, Argo way.
+    type EnvRow = (String, Option<String>, Option<String>, Option<String>, Option<Link>, Way, Way);
     let mut sites = Vec::with_capacity(rows.len());
     for key in rows {
         let envs: Vec<EnvRow> = env_stmt
-            .query_map([&key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .query_map([&key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, link_at(r, 4)?, Way::of(&r.get::<_, String>(7)?), Way::of(&r.get::<_, String>(8)?))))
             .map_err(sql)?
             .collect::<rusqlite::Result<_>>()
             .map_err(sql)?;
         let mut environments = Vec::with_capacity(envs.len());
-        for (env, vault_url, argo_url, vault_mount) in envs {
+        for (env, vault_url, argo_url, vault_mount, platform, vault_route, argo_route) in envs {
             let pulsars = pulsar_stmt
                 .query_map(params![key, env], |r| r.get(0))
                 .map_err(sql)?
@@ -689,6 +717,9 @@ pub fn try_list_sites(conn: &Connection) -> Result<Vec<Site>, String> {
                 vault_mount,
                 sls_logstores,
                 grafana_labels,
+                platform,
+                vault_route,
+                argo_route,
             });
         }
         sites.push(Site { key, environments });
@@ -752,6 +783,74 @@ pub fn reorder_site_envs(conn: &mut Connection, site: &str, envs: &[String]) -> 
     tx.commit().map_err(sql)
 }
 
+/// The 平台环境 in the three columns from `at` on (any of them unset: not linked).
+fn link_at(row: &rusqlite::Row, at: usize) -> rusqlite::Result<Option<Link>> {
+    Ok(match (row.get(at)?, row.get(at + 1)?, row.get(at + 2)?) {
+        (Some(site), Some(project), Some(env)) => Some(Link { site, project, env }),
+        _ => None,
+    })
+}
+
+/// The 平台环境 a stored place is linked to.
+pub(crate) fn platform_link(conn: &Connection, site: &str, env: &str) -> Result<Option<Link>, String> {
+    conn.query_row("SELECT platform_site, platform_project, platform_env FROM site_envs WHERE site_key = ?1 AND env = ?2", [site, env], |r| link_at(r, 0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(sql)
+}
+
+/// Stores a place's link and both ways as given (`ops::platform::set_route` checks them first).
+pub(crate) fn set_platform_route(conn: &Connection, site: &str, env: &str, link: Option<&Link>, vault: Way, argo: Way) -> Result<(), String> {
+    conn.execute(
+        "UPDATE site_envs SET platform_site = ?1, platform_project = ?2, platform_env = ?3, vault_route = ?4, argo_route = ?5, updated_at = ?6 \
+         WHERE site_key = ?7 AND env = ?8",
+        params![link.map(|l| &l.site), link.map(|l| &l.project), link.map(|l| &l.env), vault.word(), argo.word(), now_ms(), site, env],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+
+/// Where a place's `kind` calls go: through the platform when that way is chosen (and the place is linked: a way stored
+/// without a link is an error, never direct).
+pub fn route(conn: &Connection, site: &str, env: &str, kind: Endpoint) -> Result<Route, crate::ai_bridge::BridgeError> {
+    let way = match kind {
+        Endpoint::Vault => "vault_route",
+        Endpoint::ArgoCd => "argo_route",
+    };
+    let query = format!("SELECT {way}, platform_site, platform_project, platform_env FROM site_envs WHERE site_key = ?1 AND env = ?2");
+    let found = conn
+        .query_row(&query, [site, env], |r| Ok((Way::of(&r.get::<_, String>(0)?), link_at(r, 1)?)))
+        .optional()
+        .map_err(|e| crate::ai_bridge::BridgeError::internal(sql(e)))?;
+    match found {
+        Some((Way::Platform, Some(link))) => Ok(Route::Platform(link)),
+        // Never silently direct: only a file written past `set_route` and the import can hold it.
+        Some((Way::Platform, None)) => Err(crate::ai_bridge::BridgeError::new(
+            "INTERNAL",
+            format!("{site} × {env} 设为经过平台，但没有关联平台环境：请关联一个平台环境，或改回直连"),
+            format!("{site} × {env} is set to go through the platform but is linked to no platform environment: link one, or set it back to direct"),
+            false,
+        )),
+        _ => Ok(Route::Direct),
+    }
+}
+
+/// Every place unlinked and back to 直连, in one statement (the platform connection was removed).
+pub(crate) fn unlink_platform(conn: &Connection) -> Result<(), String> {
+    conn.execute(
+        "UPDATE site_envs SET platform_site = NULL, platform_project = NULL, platform_env = NULL, vault_route = 'direct', argo_route = 'direct' \
+         WHERE platform_site IS NOT NULL OR platform_project IS NOT NULL OR platform_env IS NOT NULL OR vault_route <> 'direct' OR argo_route <> 'direct'",
+        [],
+    )
+    .map_err(sql)?;
+    Ok(())
+}
+
+/// Whether any place sends its Vault or its Argo CD through the platform.
+pub(crate) fn any_platform_route(conn: &Connection) -> Result<bool, String> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM site_envs WHERE vault_route = 'platform' OR argo_route = 'platform')", [], |r| r.get(0)).map_err(sql)
+}
+
 /// Whether `site` × `env` is a site environment now (in any case).
 pub fn has_place(conn: &Connection, site: &str, env: &str) -> Result<bool, String> {
     Ok(stored_env(conn, site.trim(), env.trim())?.is_some())
@@ -778,7 +877,7 @@ pub fn endpoint(conn: &Connection, site: &str, env: &str, kind: Endpoint) -> Opt
     conn.query_row(&query, [site, env], |r| r.get::<_, Option<String>>(0)).optional().ok().flatten().flatten()
 }
 
-fn kv_text(conn: &Connection, key: &str) -> Option<String> {
+pub(crate) fn kv_text(conn: &Connection, key: &str) -> Option<String> {
     conn.query_row("SELECT value FROM app_kv WHERE key = ?1", [key], |r| r.get::<_, String>(0))
         .optional()
         .ok()
@@ -787,7 +886,7 @@ fn kv_text(conn: &Connection, key: &str) -> Option<String> {
 }
 
 /// None deletes the key.
-fn set_kv_text(conn: &Connection, key: &str, value: Option<&str>) -> Result<(), String> {
+pub(crate) fn set_kv_text(conn: &Connection, key: &str, value: Option<&str>) -> Result<(), String> {
     match value {
         Some(value) => conn
             .execute(
@@ -842,6 +941,21 @@ pub fn grafana_url(conn: &Connection) -> Option<String> {
 pub fn set_grafana_url(conn: &Connection, url: Option<&str>) -> Result<Option<String>, String> {
     let url = validate_url("Grafana address", url)?;
     set_kv_text(conn, GRAFANA_URL_KEY, url.as_deref())?;
+    Ok(url)
+}
+
+/// The platform (平台): one address for every site, set by the owner only (`platform_url_set`; no AI tool moves it).
+pub fn platform_url(conn: &Connection) -> Option<String> {
+    kv_text(conn, PLATFORM_URL_KEY)
+}
+
+/// A pasted API address (`…/api/v1`) is saved as the platform's own: Penguin adds `/api/v1` to every call itself.
+/// Cut from the path only: in `https://api/v1` the host is `api`.
+pub fn set_platform_url(conn: &Connection, url: Option<&str>) -> Result<Option<String>, String> {
+    const API: &str = "/api/v1";
+    let on_path = |u: &str| url::Url::parse(u).is_ok_and(|p| p.path().ends_with(API));
+    let url = validate_url("Platform address", url)?.map(|u| u.strip_suffix(API).filter(|_| on_path(&u)).map_or(u.clone(), str::to_owned));
+    set_kv_text(conn, PLATFORM_URL_KEY, url.as_deref())?;
     Ok(url)
 }
 

@@ -1,0 +1,143 @@
+{
+  "title": "局部修改 Vault 的值",
+  "target": "CP × UAT · Vault · FPMS-NT-V2/gw/uat",
+  "operation": "patch v1: add REQUEST_SIGNING.receivers.beta [literal], add LIMITS.burst [literal], set DB_HOST [literal]",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"mount\": \"FPMS-NT-V2\",\n  \"site\": \"CP\",\n  \"targets\": [\n    {\n      \"ops\": [\n        {\n          \"op\": \"add\",\n          \"path\": \"REQUEST_SIGNING.receivers.beta\",\n          \"value\": {\n            \"keys\": [\n              \"k-beta-0001\"\n            ]\n          }\n        },\n        {\n          \"op\": \"add\",\n          \"path\": \"LIMITS.burst\",\n          \"value\": 20\n        },\n        {\n          \"op\": \"set\",\n          \"path\": \"DB_HOST\",\n          \"value\": \"pg-gw.example.net\"\n        }\n      ],\n      \"path\": \"gw/uat\"\n    }\n  ]\n}",
+  "diff": [
+    "# 1 FPMS-NT-V2/gw/uat (v1)\n{\n  \"DB_HOST\": \"pg-gw.example.net\",\n  \"LIMITS\": \"{\\\"max_id\\\":9007199254740993}\",\n  \"REQUEST_SIGNING\": \"{\\\"receivers\\\":{\\\"zeta\\\":{\\\"keys\\\":[\\\"k-zeta-0001\\\"]},\\\"alpha\\\":{\\\"keys\\\":[\\\"k-alpha-0001\\\"]}}}\",\n  \"TRACE\": \"off\",\n  \"TRACE<U+200B>\": \"on\"\n}\n",
+    "# 1 FPMS-NT-V2/gw/uat (v1)\n{\n  \"DB_HOST\": \"pg-gw.example.net\",\n  \"LIMITS\": \"{\\\"max_id\\\":9007199254740993,\\\"burst\\\":20}\",\n  \"REQUEST_SIGNING\": \"{\\\"receivers\\\":{\\\"zeta\\\":{\\\"keys\\\":[\\\"k-zeta-0001\\\"]},\\\"alpha\\\":{\\\"keys\\\":[\\\"k-alpha-0001\\\"]},\\\"beta\\\":{\\\"keys\\\":[\\\"k-beta-0001\\\"]}}}\",\n  \"TRACE\": \"off\",\n  \"TRACE<U+200B>\": \"on\"\n}\n"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 改 1 个 Vault secret：新增 2 个值、改 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret on CP UAT: add 2 values, change 1 value, remove nothing"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "只增改，不删除",
+      "en": "Adds and changes only"
+    },
+    "sections": [],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "有 1 个已有值会被改掉，旧值仍在上一版历史里",
+          "en": "1 existing value is changed; the old one stays in the previous version"
+        }
+      },
+      {
+        "level": "warn",
+        "text": {
+          "zh": "有看不见的字符（比如零宽空格），弹窗里写成 <U+200B> 这样；Vault 里存的是字符本身",
+          "en": "Some characters do not show (such as a zero-width space): the popup writes them as <U+200B>; Vault keeps the character itself"
+        }
+      }
+    ],
+    "cards": [
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "gw/uat",
+        "base": 1,
+        "writes": true,
+        "before": {
+          "DB_HOST": "pg-gw.example.net",
+          "LIMITS": "{\"max_id\":9007199254740993}",
+          "REQUEST_SIGNING": "{\"receivers\":{\"zeta\":{\"keys\":[\"k-zeta-0001\"]},\"alpha\":{\"keys\":[\"k-alpha-0001\"]}}}",
+          "TRACE": "off",
+          "TRACE<U+200B>": "on"
+        },
+        "after": {
+          "DB_HOST": "pg-gw.example.net",
+          "LIMITS": "{\"max_id\":9007199254740993,\"burst\":20}",
+          "REQUEST_SIGNING": "{\"receivers\":{\"zeta\":{\"keys\":[\"k-zeta-0001\"]},\"alpha\":{\"keys\":[\"k-alpha-0001\"]},\"beta\":{\"keys\":[\"k-beta-0001\"]}}}",
+          "TRACE": "off",
+          "TRACE<U+200B>": "on"
+        },
+        "notes": [
+          {
+            "zh": "DB_HOST 写入的值和现在一样，Vault 仍会多出一版",
+            "en": "DB_HOST: the value written is the same as now; Vault still makes a new version"
+          },
+          {
+            "zh": "REQUEST_SIGNING 存的是一段 JSON 文本，这里按它自己的顺序展开来看；Penguin 只在里面插入或修改，其余不变",
+            "en": "REQUEST_SIGNING holds JSON as text, opened here in its own order to read; Penguin only inserts or changes inside it and leaves the rest as it is"
+          },
+          {
+            "zh": "LIMITS 存的是一段 JSON 文本，展开后有的内容会看起来不一样，所以这里照原文显示",
+            "en": "LIMITS holds JSON as text; opened, some of it would read differently, so it is shown as the text itself"
+          }
+        ],
+        "opened": [
+          [
+            "REQUEST_SIGNING"
+          ]
+        ],
+        "sets": [
+          [
+            "DB_HOST"
+          ]
+        ]
+      }
+    ],
+    "note": {
+      "zh": "这 3 个值都是 AI 给的，请核对。键的顺序就是写入后 Vault 里的顺序（Vault 按字母排，大写在前；展开的 JSON 文本按它原来的顺序）",
+      "en": "All 3 values come from the AI: check them. Keys are in the order Vault keeps them after the write (sorted A to Z, capitals first; JSON text opened here keeps its own order)"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "改 1 个 Vault secret：新增 2 个值、改 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret: add 2 values, change 1 value, remove nothing"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "FPMS-NT-V2/gw/uat",
+        "en": "FPMS-NT-V2/gw/uat"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改 Vault 的值",
+        "en": "Change Vault values"
+      },
+      "sub": {
+        "zh": "只增改，不删除",
+        "en": "Adds and changes only"
+      },
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

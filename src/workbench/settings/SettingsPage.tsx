@@ -1,11 +1,11 @@
-// Settings: one full page for the whole app (the rail's foot, ⌘,). Three layers a glance tells apart: the menu, the
-// canvas, and each section's cards raised from it (components/page/layered). Every section is a route
+// Settings: one full page for the whole app (the rail's foot, ⌘,): its menu is the frame's second column (side surface,
+// grey sliding block), each section a flat page of 1 px-lined sheets (components/page/layered). Every section is a route
 // (`#settings/<section>`), so Back works and other modules link straight to the place they need
 // (`#settings/sites/CP/QAT`).
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Activity, Database, Globe, History, Keyboard, Layers, Package, Palette, PenLine, Plug, RadioTower, ShieldCheck, Sparkles, UserRoundCheck, type LucideIcon } from 'lucide-react'
 
-import { LAYERED, PageHead } from '../components/page'
+import { LAYERED, PageHead, SlideMark, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { useSiteLists } from '../client/siteLists'
 import { AiSection, AppearanceSection, ConnectionsSection, DataSection, RequestsSection, ShortcutsSection, SlotSection } from './sections/GeneralSections'
@@ -14,6 +14,7 @@ import { SitesSection } from './sections/SitesSection'
 import { LarkLoginSection } from '../login/LarkLoginSection'
 import { s, useSettingsLanguage, type SettingsKey } from './settings.strings'
 import { parseSettingsRoute, settingsRouteHash, type SettingsRoute, type SettingsSection } from './settingsRoute'
+import { motionWanted } from '../vault/motion'
 
 type Item = [SettingsSection, SettingsKey, LucideIcon]
 const MENU: Array<{ group: SettingsKey; items: Item[] }> = [
@@ -82,11 +83,11 @@ export function SettingsPage(): ReactElement {
   useSiteLists()
   const route = useRoute()
   const nav = useRef<HTMLElement>(null)
-  // The raised plate under the current item: it slides to the one clicked.
-  const [plate, setPlate] = useState<{ top: number; height: number } | null>(null)
+  // The grey block under the current item (RULES.md): it slides down the column to the one clicked.
+  const thumb = useThumb(nav, '[aria-current="page"]', route.section, 'y')
   useLayoutEffect(() => {
-    const current = nav.current?.querySelector<HTMLElement>('[aria-current="page"]')
-    setPlate(current && current.offsetHeight > 0 ? { top: current.offsetTop, height: current.offsetHeight } : null)
+    // Below md the menu is one scrolling row: bring the current item into it.
+    nav.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: motionWanted() ? 'smooth' : 'auto' })
   }, [route.section])
   // Nothing moves on first paint; after the first click a section arrives with a short rise.
   const first = useRef(route.section)
@@ -94,27 +95,28 @@ export function SettingsPage(): ReactElement {
   useEffect(() => { if (route.section !== first.current) setArrived(true) }, [route.section])
   return (
     <div className={cn(LAYERED, 'pg-ly-canvas flex min-h-0 min-w-0 flex-1 max-md:flex-col')} data-testid="settings-page" aria-labelledby="settings-title">
-      {/* Below md the menu is one scrolling row, so the section keeps the height of the window. */}
-      <nav ref={nav} className="pg-ly-nav relative flex w-[212px] shrink-0 flex-col overflow-y-auto border-r border-border px-2.5 py-4 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:py-1.5" aria-label={s('title')} data-testid="settings-nav">
-        {plate && <span aria-hidden="true" className="pg-ly-slide pointer-events-none absolute inset-x-2.5 top-0 rounded-control bg-card shadow-[0_1px_2px_rgb(0_0_0_/_14%),0_6px_14px_-8px_rgb(0_0_0_/_30%)] max-md:hidden" style={{ height: plate.height, transform: `translateY(${plate.top}px)` }} />}
-        <h2 id="settings-title" className="pg-ly-display mx-2 mb-2.5 mt-0.5 whitespace-nowrap text-[17px] font-bold max-md:mb-0">{s('title')}</h2>
-        {MENU.map((group) => (
+      {/* The frame's second column (Tako's sites column, its width in both layouts): side surface, 30 px rows. Below md
+          the menu is one scrolling row, so the section keeps the height of the window. */}
+      <nav ref={nav} className="pg-ly-nav relative flex w-[var(--pg-col2-w,208px)] shrink-0 flex-col overflow-y-auto border-r border-border px-[10px] pb-3 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:py-1.5" aria-label={s('title')} data-testid="settings-nav">
+        <SlideMark thumb={thumb} testId="settings-nav-mark" className="pointer-events-none absolute inset-x-[10px] top-0 rounded-control bg-[var(--pg-sel)] max-md:hidden" />
+        <h2 id="settings-title" className="flex h-[var(--pg-head-h,56px)] shrink-0 items-center whitespace-nowrap px-[10px] text-[19px] font-[650] max-md:h-auto">{s('title')}</h2>
+        {MENU.map((group, index) => (
           <div key={group.group} className="flex flex-col max-md:flex-row max-md:items-center max-md:gap-1">
-            <div className="mx-2.5 mb-1 mt-3.5 whitespace-nowrap text-[11.5px] text-muted-foreground max-md:hidden">{s(group.group)}</div>
+            <div className={cn('mb-1 whitespace-nowrap px-[10px] text-[12px] font-medium text-muted-foreground max-md:hidden', index > 0 && 'mt-3')}>{s(group.group)}</div>
             {group.items.map(([section, label, Icon]) => {
               const current = route.section === section
               return (
                 <a key={section} href={settingsRouteHash({ section })} aria-current={current ? 'page' : undefined} data-testid={`settings-nav-${section}`}
-                  className={cn('relative z-[1] flex h-[34px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-control px-2.5 text-sm text-foreground no-underline transition-colors',
-                    current ? cn('font-semibold', !plate && 'bg-card', 'max-md:bg-card') : 'hover:bg-card/45')}>
-                  <Icon aria-hidden="true" className={cn('h-4 w-4 shrink-0 transition-colors', current ? 'text-primary' : 'text-muted-foreground')} />
+                  className={cn('relative z-[1] flex h-[var(--pg-site-row-h,30px)] shrink-0 items-center gap-[9px] whitespace-nowrap rounded-control px-[10px] text-[13.5px] text-foreground no-underline transition-colors',
+                    current ? cn('font-medium', !thumb && 'bg-[var(--pg-sel)]', 'max-md:bg-[var(--pg-sel)]') : 'hover:bg-[var(--pg-hover-side)]')}>
+                  <Icon aria-hidden="true" className={cn('h-4 w-4 shrink-0 transition-colors', current ? 'text-foreground' : 'text-[var(--pg-ink-3)]')} />
                   {s(label)}
                 </a>
               )
             })}
           </div>
         ))}
-        <a href="#penguin" className="mx-2.5 mt-auto whitespace-nowrap pt-6 text-sm text-muted-foreground no-underline hover:text-foreground max-md:mt-0 max-md:pt-0">‹ {s('back')}</a>
+        <a href="#penguin" className="mt-auto whitespace-nowrap px-[10px] pt-6 text-[13px] text-muted-foreground no-underline hover:text-foreground max-md:mt-0 max-md:pt-0">‹ {s('back')}</a>
       </nav>
       <Section route={route} arrived={arrived} />
     </div>

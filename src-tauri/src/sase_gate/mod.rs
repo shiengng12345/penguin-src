@@ -1,70 +1,112 @@
-//! SASE gate: Penguin (the whole app and every MCP tool) is usable only while
-//! the company intranet is reachable through Aliyun SASE. See machine.rs for
-//! the rules and probe.rs for what "reachable" means. The decision is also
-//! written to `~/.penguin/gate-state.json` (0600) for the MCP server.
+//! Network check: every 5 s each configured intranet address is probed; an address is down after 3 failed rounds
+//! in a row. Nothing is blocked globally: the AI bridge refuses only a tool of a down service (`refusal`). Nothing
+//! preset: addresses come from 连接与凭据 and the owner's extras. See machine.rs for the rules and probe.rs for what
+//! "reachable" means.
 //!
-//! Nothing is preset: the owner adds the SASE ranges (Settings › SASE). Until one is saved the gate has nothing to
-//! check against and stays open (`is_set_up`).
-//!
-//! Penguin never controls SASE: it can only open the SASE app.
+//! `is_open` / `ensure_open` keep their names for their callers: they are the app gate (sign-in, terms) only.
 pub(crate) mod machine;
 pub(crate) mod probe;
 
 #[cfg(test)]
 mod tests;
 
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 
-use machine::{Machine, Phase};
-use probe::{Cidr, TargetResult};
+use machine::{Machine, Phase, FAILS_TO_BLOCK};
+use probe::TargetResult;
 
 pub(crate) const ROUND_EVERY: Duration = Duration::from_secs(5);
-/// How long a call waits for the gate's decision while it is still checking (start, wake), instead of refusing.
-const DECISION_WAIT: Duration = Duration::from_secs(15);
+/// A round older than this is no basis for refusing an AI call.
+pub(crate) const STALE_AFTER: Duration = Duration::from_secs(20);
+pub(crate) const EVENT: &str = "network-check";
 const CONFIG_KEY: &str = "sase-gate:config";
 const CONFIG_MAC_KEY: &str = "sase-gate:config:mac";
-pub(crate) const SASE_BUNDLE_ID: &str = "com.aliyun.security.sase";
+/// Five minutes of rounds: what Settings draws as the recent history (diagnostics print the last 20).
+const TIMELINE: usize = 60;
+const MAX_PROBES: usize = 48;
 
 /// The owner's config; the default is empty (nothing preset).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Config {
-    /// SASE address ranges (CIDR). A target counts only at an address inside them. None: the gate is not set up.
-    pub ranges: Vec<String>,
-    /// Extra hosts or URLs to probe besides the configured Vault / Argo CD / Jenkins servers.
+    /// Extra hosts or URLs to probe besides the configured Vault / Argo CD / Jenkins / Grafana addresses (≤ 32).
+    #[serde(default)]
     pub extra_targets: Vec<String>,
+    /// Read and ignored: configs and export files from builds with SASE ranges (≤ 2.0.x). Never written, never used.
+    #[serde(default, skip_serializing, rename = "ranges")]
+    pub legacy_ranges: Vec<String>,
 }
 
-/// The ranges and the extra (host, port) targets of a valid config.
-pub(crate) type Plan = (Vec<Cidr>, Vec<(String, u16)>);
-
 impl Config {
-    pub(crate) fn validate(&self) -> Result<Plan, String> {
-        if self.ranges.len() > 16 {
-            return Err("at most 16 SASE ranges".into());
-        }
+    pub(crate) fn validate(&self) -> Result<Vec<(String, u16)>, String> {
         if self.extra_targets.len() > 32 {
             return Err("at most 32 extra targets".into());
         }
-        let ranges = self.ranges.iter().map(|r| Cidr::parse(r)).collect::<Result<Vec<_>, _>>()?;
-        let targets = self.extra_targets.iter().map(|t| probe::parse_target(t)).collect::<Result<Vec<_>, _>>()?;
-        Ok((ranges, targets))
+        self.extra_targets.iter().map(|t| probe::parse_target(t)).collect()
     }
 }
 
-struct State {
+/// What another module reports to check (Sites: every Vault / Argo CD address per site × env, Jenkins, Grafana).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Planned {
+    pub module: &'static str,
+    pub site: Option<String>,
+    pub env: Option<String>,
+    pub url: String,
+}
+
+/// One row of the table: a module × place and the address it uses. Several rows may share one target (probed once).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Row {
+    pub module: &'static str,
+    pub site: Option<String>,
+    pub env: Option<String>,
+    pub extra: Option<String>,
+    pub target: String,
+}
+
+struct TargetState {
     machine: Machine,
-    last: Vec<TargetResult>,
+    last: Option<TargetResult>,
+    checked_at: Option<SystemTime>,
+}
+
+#[derive(Default)]
+pub(crate) struct State {
+    rows: Vec<Row>,
+    targets: HashMap<String, TargetState>,
+    timeline: VecDeque<RoundSeen>,
     last_round_at: Option<SystemTime>,
-    sase_running: Option<bool>,
+    /// 仍然打开 pressed on a row's card, for that outage (its down_since). In memory only: gone on restart.
+    opened: Vec<Opened>,
+}
+
+struct Opened {
+    module: &'static str,
+    site: Option<String>,
+    env: Option<String>,
+    down_since: Instant,
+}
+
+impl Opened {
+    fn is(&self, row: &Row) -> bool {
+        self.module == row.module && self.site == row.site && self.env == row.env
+    }
+}
+
+/// The outage the user opened anyway is still on: the row's target is down since the same moment.
+fn opened_now(opened: &[Opened], row: &Row, target: Option<&TargetState>) -> bool {
+    target.filter(|t| t.machine.phase == Phase::Down).and_then(|t| t.machine.down_since).is_some_and(|d| opened.iter().any(|o| o.is(row) && o.down_since == d))
 }
 
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(State { machine: Machine::new(Instant::now()), last: Vec::new(), last_round_at: None, sase_running: None }))
+    STATE.get_or_init(Default::default)
 }
 
 type Listener = Arc<dyn Fn(&Status) + Send + Sync>;
@@ -79,14 +121,8 @@ fn wakeup() -> &'static tokio::sync::Notify {
     N.get_or_init(tokio::sync::Notify::new)
 }
 
-/// Changed on every decision published (each round, an override): calls waiting for one look again.
-fn decisions() -> &'static tokio::sync::watch::Sender<()> {
-    static D: OnceLock<tokio::sync::watch::Sender<()>> = OnceLock::new();
-    D.get_or_init(|| tokio::sync::watch::channel(()).0)
-}
-
-/// Other modules (Sites) add the Vault / Argo CD / Jenkins addresses the owner configured.
-pub(crate) type TargetProvider = fn() -> Vec<String>;
+/// Other modules (Sites) add the Vault / Argo CD / Jenkins / Grafana addresses the owner configured.
+pub(crate) type TargetProvider = fn() -> Vec<Planned>;
 
 fn providers() -> &'static Mutex<Vec<TargetProvider>> {
     static P: OnceLock<Mutex<Vec<TargetProvider>>> = OnceLock::new();
@@ -100,72 +136,21 @@ pub(crate) fn add_target_provider(provider: TargetProvider) {
     }
 }
 
-#[cfg(test)]
-static FORCED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
-
-/// Tests decide the gate (1 = open, 2 = blocked, 0 = the real machine).
-#[cfg(test)]
-pub(crate) fn force_for_tests(open: Option<bool>) {
-    FORCED.store(match open { None => 0, Some(true) => 1, Some(false) => 2 }, std::sync::atomic::Ordering::SeqCst);
-}
-
-/// May the app and AI calls run now? The Lark sign-in is asked first (design §3.1: login, then SASE), so every caller
-/// of this gate (the AI bridge, Grafana push, the bots' @ commands and listeners) also stops while Penguin is locked.
+/// May the app and AI calls run now? The app gate only: the Lark sign-in, then 使用须知. The network never blocks
+/// the app (each AI tool of a down service is refused on its own, `refusal`).
 pub(crate) fn is_open() -> bool {
-    // 使用须知 comes right after the sign-in, before SASE.
-    if !crate::lark_login::lets_in() || !crate::terms::accepted() {
-        return false;
-    }
-    #[cfg(test)]
-    match FORCED.load(std::sync::atomic::Ordering::SeqCst) {
-        1 => return true,
-        2 => return false,
-        _ => {}
-    }
-    state().lock().unwrap_or_else(|e| e.into_inner()).machine.is_open(Instant::now())
+    crate::lark_login::lets_in() && crate::terms::accepted()
 }
 
-pub(crate) fn phase() -> Phase {
-    state().lock().unwrap_or_else(|e| e.into_inner()).machine.phase
-}
-
-/// Closed only because no round has decided since the start or a wake.
-fn undecided() -> bool {
-    #[cfg(test)]
-    if FORCED.load(std::sync::atomic::Ordering::SeqCst) != 0 {
-        return false;
-    }
-    let s = state().lock().unwrap_or_else(|e| e.into_inner());
-    s.machine.phase == Phase::Checking && !s.machine.is_open(Instant::now())
-}
-
-/// For other modules' commands: refuse while the gate is closed. While it is only still checking (start, wake),
-/// the call waits for the gate's decision (at most `DECISION_WAIT`) and the poller runs a round now. Code that must
-/// answer at once (a Lark card click is answered on its connection within 3 s) asks `is_open` instead.
+/// For other modules' commands: refuse while the app gate (sign-in, terms) is closed.
 pub(crate) async fn ensure_open() -> Result<(), String> {
-    ensure_open_within(DECISION_WAIT).await
-}
-
-async fn ensure_open_within(bound: Duration) -> Result<(), String> {
     if !crate::lark_login::ensure_in().await {
         return Err("请先在 Penguin 里用 Lark 登录 / Sign in with Lark in Penguin first".into());
     }
     if !crate::terms::accepted() {
         return Err("请先在 Penguin 里阅读并同意使用须知 / Read and accept the terms of use in Penguin first".into());
     }
-    let mut decided = decisions().subscribe();
-    if undecided() {
-        wakeup().notify_one();
-        let _ = tokio::time::timeout(bound, async {
-            while undecided() && decided.changed().await.is_ok() {}
-        })
-        .await;
-    }
-    if is_open() {
-        Ok(())
-    } else {
-        Err("请先连接 SASE / Connect SASE first".into())
-    }
+    Ok(())
 }
 
 fn ms(t: SystemTime) -> i64 {
@@ -180,46 +165,102 @@ fn wall(at: Instant) -> i64 {
     ms(t)
 }
 
-#[derive(Serialize, Debug, Clone)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Status {
-    pub phase: Phase,
-    pub open: bool,
-    pub failures: u32,
-    pub override_until: Option<i64>,
-    pub override_available_at: Option<i64>,
-    pub last_round_at: Option<i64>,
-    pub sase_running: Option<bool>,
-    pub targets: Vec<TargetResult>,
-    pub round_every_seconds: u64,
-    /// The recent rounds, oldest first: when (wall clock, ms) and whether the intranet answered.
-    pub timeline: Vec<RoundSeen>,
+pub(crate) struct Check {
+    /// "vault" | "argocd" | "jenkins" | "grafana" | "platform" | "extra"
+    pub module: &'static str,
+    /// None: one for every site (Jenkins, Grafana, extra).
+    pub site: Option<String>,
+    pub env: Option<String>,
+    /// module "extra": the config entry as typed.
+    pub extra: Option<String>,
+    /// "host:port"
+    pub target: String,
+    pub state: Phase,
+    /// The last round's own result; None before the first round.
+    pub ok: Option<bool>,
+    pub latency_ms: Option<u64>,
+    /// Why the last round failed.
+    pub reason: Option<probe::Reason>,
+    /// Failed rounds in a row.
+    pub fails: u32,
+    /// Wall ms it turned down (Some only while down).
+    pub down_since: Option<i64>,
+    /// Wall ms of its last round.
+    pub checked_at: Option<i64>,
+    /// The user pressed 仍然打开 for this outage: the AI is not refused for this row until it answers or a new outage starts.
+    pub opened_anyway: bool,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RoundSeen {
     pub at: i64,
+    /// up == total
     pub ok: bool,
+    /// Rows whose result was ok that round.
+    pub up: u32,
+    pub total: u32,
+}
+
+#[derive(Serialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Status {
+    pub last_round_at: Option<i64>,
+    pub round_every_seconds: u64,
+    pub fails_to_down: u32,
+    /// Rows with state == up.
+    pub up: u32,
+    /// Rows.
+    pub total: u32,
+    /// In `plan` order.
+    pub checks: Vec<Check>,
+    /// Oldest first.
+    pub timeline: Vec<RoundSeen>,
 }
 
 fn status_of(s: &State) -> Status {
-    let now = Instant::now();
+    let checks: Vec<Check> = s
+        .rows
+        .iter()
+        .map(|row| {
+            let t = s.targets.get(&row.target);
+            let last = t.and_then(|t| t.last.as_ref());
+            let state = t.map_or(Phase::Checking, |t| t.machine.phase);
+            Check {
+                module: row.module,
+                site: row.site.clone(),
+                env: row.env.clone(),
+                extra: row.extra.clone(),
+                target: row.target.clone(),
+                state,
+                ok: last.map(|l| l.ok),
+                latency_ms: last.and_then(|l| l.latency_ms),
+                reason: last.and_then(|l| l.reason.clone()),
+                fails: t.map_or(0, |t| t.machine.failures),
+                down_since: t.filter(|_| state == Phase::Down).and_then(|t| t.machine.down_since).map(wall),
+                checked_at: t.and_then(|t| t.checked_at).map(ms),
+                opened_anyway: opened_now(&s.opened, row, t),
+            }
+        })
+        .collect();
     Status {
-        phase: s.machine.phase,
-        open: s.machine.is_open(now),
-        failures: s.machine.failures,
-        override_until: s.machine.override_until.filter(|u| *u > now).map(wall),
-        override_available_at: s.machine.override_available_at().map(wall),
         last_round_at: s.last_round_at.map(ms),
-        sase_running: s.sase_running,
-        targets: s.last.clone(),
         round_every_seconds: ROUND_EVERY.as_secs(),
-        timeline: s.machine.timeline.iter().map(|round| RoundSeen { at: wall(round.at), ok: round.ok }).collect(),
+        fails_to_down: FAILS_TO_BLOCK,
+        up: checks.iter().filter(|c| c.state == Phase::Up).count() as u32,
+        total: checks.len() as u32,
+        checks,
+        timeline: s.timeline.iter().cloned().collect(),
     }
 }
 
 pub(crate) fn status() -> Status {
+    #[cfg(test)]
+    if let Some(forced) = FORCED.with(|f| f.borrow().clone()) {
+        return forced;
+    }
     status_of(&state().lock().unwrap_or_else(|e| e.into_inner()))
 }
 
@@ -245,11 +286,11 @@ pub(crate) fn stored_config() -> Option<Config> {
         .ok()
         .flatten()
         .filter(|raw| {
-            // A config written outside Penguin (no valid MAC) is ignored, and `is_set_up` fails closed on it.
+            // A config written outside Penguin (no valid MAC) is ignored: only the configured addresses are checked.
             let mac = crate::db::app_value_get_internal(CONFIG_MAC_KEY.into()).ok().flatten().unwrap_or_default();
             let ok = crate::ai_bridge::integrity::verify(CONFIG_KEY, &[raw], &mac);
             if !ok {
-                eprintln!("sase gate: the stored gate config was not written by Penguin; nothing opens the gate until it is saved again");
+                eprintln!("network check: the stored config was not written by Penguin; its extra addresses are ignored until it is saved again");
             }
             ok
         })
@@ -257,137 +298,249 @@ pub(crate) fn stored_config() -> Option<Config> {
         .filter(|c| c.validate().is_ok())
 }
 
-/// Whether the gate checks anything: the owner saved a SASE range. A stored config Penguin cannot use (unsigned,
-/// damaged) counts as set up, with no range nothing can satisfy (fail closed), until the owner saves it again.
-/// shortcut: a process that deletes both config rows turns the gate off, like deleting any signed row puts its
-/// default back (ai_bridge/integrity.rs: the boundary is the OS user); upgrade with a keychain marker if that matters.
-pub(crate) fn is_set_up(config: &Config) -> bool {
-    #[cfg(test)]
-    return !config.ranges.is_empty();
-    #[cfg(not(test))]
-    {
-        !config.ranges.is_empty() || (crate::db::app_value_get_internal(CONFIG_KEY.into()).ok().flatten().is_some() && stored_config().is_none())
-    }
-}
-
-/// 导入全部设置 with no gate config in the file: back to the empty default (not set up).
+/// 导入全部设置 with no network check config in the file: back to the empty default.
 pub(crate) fn clear_config() -> Result<(), String> {
     crate::db::app_value_delete_internal(CONFIG_MAC_KEY.into())?;
     crate::db::app_value_delete_internal(CONFIG_KEY.into())?;
-    owner_log("修改 SASE 检查目标", "SASE gate config reset to the default by the owner (settings import)");
+    owner_log("修改网络检查地址", "network check extra targets reset to the default by the owner (settings import)");
     wakeup().notify_one();
     Ok(())
 }
 
-/// The configured ranges and every target: extra, and the servers other modules report (all the owner's).
-pub(crate) fn plan(config: &Config) -> Plan {
-    let (ranges, mut all) = config.validate().unwrap_or_default();
-    let provided: Vec<String> = providers().lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|p| p()).collect();
-    all.extend(provided.iter().filter_map(|t| probe::parse_target(t).ok()));
-    let mut seen = std::collections::HashSet::new();
-    all.retain(|t| seen.insert(t.clone()));
-    all.truncate(48);
-    (ranges, all)
+/// Rows (providers first, in their order, then the extras) and the distinct (host, port) to probe, at most 48
+/// (rows of a cut target are dropped). Unparsable URLs are skipped.
+pub(crate) fn plan(config: &Config) -> (Vec<Row>, Vec<(String, u16)>) {
+    let provided: Vec<Planned> = providers().lock().unwrap_or_else(|e| e.into_inner()).iter().flat_map(|p| p()).collect();
+    plan_from(provided, config)
 }
 
-fn sase_process_running() -> Option<bool> {
-    #[cfg(target_os = "macos")]
-    {
-        std::process::Command::new("/usr/bin/pgrep")
-            .args(["-f", "/Applications/SASE.app/"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .ok()
-            .map(|s| s.success())
+pub(crate) fn plan_from(provided: Vec<Planned>, config: &Config) -> (Vec<Row>, Vec<(String, u16)>) {
+    let mut rows = Vec::new();
+    let mut parsed = Vec::new();
+    for p in provided {
+        if let Ok(hp) = probe::parse_target(&p.url) {
+            rows.push(Row { module: p.module, site: p.site, env: p.env, extra: None, target: format!("{}:{}", hp.0, hp.1) });
+            parsed.push(hp);
+        }
     }
-    #[cfg(not(target_os = "macos"))]
-    None
-}
-
-/// Writes `~/.penguin/gate-state.json` (0600, atomic) for the MCP server.
-#[cfg(unix)]
-pub(crate) fn write_state_file(dir: &std::path::Path, status: &Status, set_up: bool, ranges: &[Cidr], targets: &[(String, u16)]) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let body = serde_json::json!({
-        "version": 1,
-        "phase": status.phase,
-        "open": status.open,
-        "overrideUntil": status.override_until,
-        "setUp": set_up,
-        "updatedAt": ms(SystemTime::now()),
-        "ranges": ranges.iter().map(|r| r.to_string()).collect::<Vec<_>>(),
-        "targets": targets.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
-        "pid": std::process::id(),
-    });
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = dir.join("gate-state.json");
-    let tmp = dir.join(format!("gate-state.json.tmp-{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).map_err(|e| e.to_string())?;
-    file.write_all(body.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    drop(file);
-    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
-}
-
-/// One round for `config`: the probe results and whether it passed. Not set up: nothing is probed and it passes.
-pub(crate) async fn decide(config: &Config, set_up: bool) -> (Plan, Vec<TargetResult>, bool) {
-    let (ranges, targets) = plan(config);
-    if !set_up {
-        return ((ranges, targets), Vec::new(), true);
+    for text in &config.extra_targets {
+        if let Ok(hp) = probe::parse_target(text) {
+            rows.push(Row { module: "extra", site: None, env: None, extra: Some(text.clone()), target: format!("{}:{}", hp.0, hp.1) });
+            parsed.push(hp);
+        }
     }
-    let results = probe::round(&targets, &ranges).await;
-    let ok = results.iter().any(|r| r.ok);
-    ((ranges, targets), results, ok)
+    let mut kept = HashSet::new();
+    let mut probes = Vec::new();
+    for (row, hp) in rows.iter().zip(parsed) {
+        if !kept.contains(&row.target) && probes.len() < MAX_PROBES {
+            kept.insert(row.target.clone());
+            probes.push(hp);
+        }
+    }
+    rows.retain(|r| kept.contains(&r.target));
+    (rows, probes)
 }
 
-async fn run_round() -> Status {
-    let config = read_config();
-    let set_up = is_set_up(&config);
-    let ((ranges, targets), results, ok) = decide(&config, set_up).await;
-    let running = tokio::task::spawn_blocking(sase_process_running).await.ok().flatten();
-    let status = {
-        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
-        s.machine.on_round(Instant::now(), ok);
-        s.last = results;
-        s.last_round_at = Some(SystemTime::now());
-        s.sase_running = running;
-        status_of(&s)
-    };
-    publish(&status, set_up, &ranges, &targets);
+/// A round's results landing in the state, as `run_round` records them after probing.
+pub(crate) fn land(s: &mut State, rows: Vec<Row>, results: Vec<TargetResult>, now: Instant, at: SystemTime) -> Status {
+    let probed: HashSet<&str> = results.iter().map(|r| r.target.as_str()).collect();
+    s.targets.retain(|k, _| probed.contains(k.as_str()));
+    let up = rows.iter().filter(|row| results.iter().any(|r| r.target == row.target && r.ok)).count() as u32;
+    let total = rows.len() as u32;
+    for result in results {
+        let t = s.targets.entry(result.target.clone()).or_insert_with(|| TargetState { machine: Machine::new(now), last: None, checked_at: None });
+        t.machine.on_round(now, result.ok);
+        t.last = Some(result);
+        t.checked_at = Some(at);
+    }
+    s.rows = rows;
+    // An outage that ended (or a new one) ends its 仍然打开.
+    s.opened.retain(|o| s.rows.iter().any(|r| o.is(r) && opened_now(std::slice::from_ref(o), r, s.targets.get(&r.target))));
+    s.timeline.push_back(RoundSeen { at: ms(at), ok: up == total, up, total });
+    while s.timeline.len() > TIMELINE {
+        s.timeline.pop_front();
+    }
+    s.last_round_at = Some(at);
+    status_of(s)
+}
+
+/// One round now: probe every address, land the results, tell the window. One round at a time (the poller, 再查一次
+/// and the AI's recheck): a round asked while one runs waits for it, so results land and reach the window in order.
+pub(crate) async fn run_round() -> Status {
+    static ROUND: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ROUND.lock().await;
+    let (rows, probes) = plan(&read_config());
+    let results = probe::round(&probes).await;
+    let status = land(&mut state().lock().unwrap_or_else(|e| e.into_inner()), rows, results, Instant::now(), SystemTime::now());
+    publish(&status);
     status
 }
 
-fn publish(status: &Status, set_up: bool, ranges: &[Cidr], targets: &[(String, u16)]) {
-    #[cfg(unix)]
-    if let Some(dir) = crate::app_paths::home_dir().map(|h| h.join(".penguin")) {
-        if let Err(e) = write_state_file(&dir, status, set_up, ranges, targets) {
-            eprintln!("sase gate: cannot write gate-state.json: {e}");
-        }
-    }
+fn publish(status: &Status) {
     let l = listener().read().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(l) = l {
         l(status);
     }
-    decisions().send_replace(());
 }
+
+// --- the AI bridge's refusal -------------------------------------------------------------
+
+#[cfg(test)]
+thread_local! {
+    static FORCED: std::cell::RefCell<Option<Status>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests set the status `status` (and so `refusal` and network_status) reads instead of the live state (this thread only: a `#[tokio::test]` runs its
+/// calls on its own thread, so parallel tests never see it).
+#[cfg(test)]
+pub(crate) fn force_status_for_tests(status: Option<Status>) {
+    FORCED.with(|f| *f.borrow_mut() = status);
+}
+
+/// The MCP refusal: a Vault / Argo CD / Jenkins / Grafana tool (`tool`, when it is known) whose address for that
+/// place is down now.
+pub(crate) fn refusal(tool: Option<&str>, module: &str, site: Option<&str>, env: Option<&str>) -> Option<crate::ai_bridge::BridgeError> {
+    refusal_at(crate::ops::app_places().as_ref(), &status(), ms(SystemTime::now()), tool, module, site, env)
+}
+
+/// `refusal_in` at `places`: a call that goes through the platform is reached at the platform's address, so that row
+/// decides instead of the place's own (PLAN D13).
+pub(crate) fn refusal_at(
+    places: &dyn crate::ops::Places,
+    status: &Status,
+    now_ms: i64,
+    tool: Option<&str>,
+    module: &str,
+    site: Option<&str>,
+    env: Option<&str>,
+) -> Option<crate::ai_bridge::BridgeError> {
+    refusal_in(status, now_ms, crate::ops::platform::route::network_module(places, tool, module, site, env), site, env)
+}
+
+/// `platform`: asked only for a place that goes through it (`refusal`); no tool is of that module.
+const CHECKED: [&str; 5] = ["vault", "argocd", "jenkins", "grafana", "platform"];
+
+/// Rows of `module` whose site/env match (a row with site None matches any site; an asked site/env None matches any
+/// row; ASCII case-insensitive). Refuse only when that set is non-empty and every row is down and not opened anyway, and
+/// the last round is fresh: missing or stale data never refuses.
+pub(crate) fn refusal_in(status: &Status, now_ms: i64, module: &str, site: Option<&str>, env: Option<&str>) -> Option<crate::ai_bridge::BridgeError> {
+    if !CHECKED.contains(&module) {
+        return None;
+    }
+    let last = status.last_round_at?;
+    if now_ms - last > STALE_AFTER.as_millis() as i64 {
+        return None;
+    }
+    let same = |row: &Option<String>, asked: Option<&str>| match (row, asked) {
+        (Some(row), Some(asked)) => row.eq_ignore_ascii_case(asked),
+        _ => true,
+    };
+    let rows: Vec<&Check> = status.checks.iter().filter(|c| c.module == module && same(&c.site, site) && same(&c.env, env)).collect();
+    if rows.is_empty() || !rows.iter().all(|c| c.state == Phase::Down && !c.opened_anyway) {
+        return None;
+    }
+    Some(down_error(rows[0]))
+}
+
+fn label(module: &str) -> &'static str {
+    match module {
+        "vault" => "Vault",
+        "argocd" => "Argo CD",
+        "jenkins" => "Jenkins",
+        "grafana" => "Grafana",
+        "platform" => "平台",
+        _ => "其他地址",
+    }
+}
+
+fn label_en(module: &str) -> &'static str {
+    match module {
+        "extra" => "Other address",
+        "platform" => "Platform",
+        other => label(other),
+    }
+}
+
+fn place(check: &Check) -> Option<String> {
+    let site = check.site.as_deref()?;
+    Some(match check.env.as_deref() {
+        Some(env) => format!("{site} · {env}"),
+        None => site.to_string(),
+    })
+}
+
+/// NETWORK_DOWN for one check: which service, where, and why.
+pub(crate) fn down_error(check: &Check) -> crate::ai_bridge::BridgeError {
+    let (zh_place, en_place) = match place(check) {
+        Some(p) => (format!("（{p}）"), format!(" ({p})")),
+        None => (" ".to_string(), String::new()),
+    };
+    let (zh_reason, en_reason) = match &check.reason {
+        Some(r) => (r.zh(), r.en()),
+        None => ("没有回应".to_string(), "no answer".to_string()),
+    };
+    crate::ai_bridge::BridgeError::new(
+        "NETWORK_DOWN",
+        format!("{}{zh_place}现在连不上：{zh_reason}。其他工具照常可用；用 network_status（recheck: true）可以让 Penguin 马上再查一次。如果检查有误（服务其实连得上），请用户在 Penguin 里点「仍然打开（检查可能有误）」：这次断开期间页面打开，你的调用也不再被拦。", label(check.module)),
+        format!("{}{en_place} cannot be reached right now: {en_reason}. Other tools still work; network_status with recheck: true makes Penguin check again now. If the check is wrong (the service does answer), the user can press \"Open anyway (the check may be wrong)\" in Penguin: for this outage that opens the page and lets your calls through too.", label_en(check.module)),
+        true,
+    )
+}
+
+/// What network_status answers.
+pub(crate) fn tool_view(status: &Status, rechecked: bool) -> Value {
+    let checks: Vec<Value> = status
+        .checks
+        .iter()
+        .map(|c| {
+            json!({
+                "module": c.module,
+                "label": label(c.module),
+                "site": c.site,
+                "env": c.env,
+                "target": c.target,
+                "state": c.state,
+                "reason": c.reason.as_ref().map(probe::Reason::zh),
+                "reasonEn": c.reason.as_ref().map(probe::Reason::en),
+                "latencyMs": c.latency_ms,
+                "checkedAt": c.checked_at,
+                "openedAnyway": c.opened_anyway,
+            })
+        })
+        .collect();
+    json!({
+        "summary": format!("{}/{} 连得上", status.up, status.total),
+        "up": status.up,
+        "total": status.total,
+        "rechecked": rechecked,
+        "lastRoundAt": status.last_round_at,
+        "roundEverySeconds": status.round_every_seconds,
+        "failsToDown": status.fails_to_down,
+        "checks": checks,
+        "notChecked": "SLS 日志和 Pulsar 不在这里检查 / SLS logs and Pulsar are not checked here",
+    })
+}
+
+// --- the poller ----------------------------------------------------------------------------
 
 /// Starts the poller once.
 pub(crate) fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
+        // Older builds wrote the gate's state here for their MCP server; nothing reads it now.
+        if let Some(home) = crate::app_paths::home_dir() {
+            let _ = std::fs::remove_file(home.join(".penguin").join("gate-state.json"));
+        }
         let emitter = app.clone();
         *listener().write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(move |status: &Status| {
             use tauri::Emitter;
-            let _ = emitter.emit("sase-gate", status);
+            let _ = emitter.emit(EVENT, status);
         }));
         tauri::async_runtime::spawn(poll());
     });
 }
 
-/// Rounds every 5 s, and at once when asked (a config change, a call waiting for a decision); a sleep gap starts
-/// the wake grace.
+/// Rounds every 5 s, and at once when asked (a config change); a sleep gap starts the wake grace.
 async fn poll() {
     let mut last_mono = Instant::now();
     let mut last_wall = SystemTime::now();
@@ -396,7 +549,10 @@ async fn poll() {
         let mono = last_mono.elapsed();
         let wall_gap = SystemTime::now().duration_since(last_wall).unwrap_or_default();
         if wall_gap > mono + Duration::from_secs(3) {
-            state().lock().unwrap_or_else(|e| e.into_inner()).machine.on_wake(Instant::now());
+            let now = Instant::now();
+            for t in state().lock().unwrap_or_else(|e| e.into_inner()).targets.values_mut() {
+                t.machine.on_wake(now);
+            }
         }
         last_mono = Instant::now();
         last_wall = SystemTime::now();
@@ -413,12 +569,12 @@ fn owner_log(title: &str, operation: &str) {
     let row = crate::ai_bridge::audit::Row {
         at: crate::ai_bridge::store::now_ms(),
         client: "Penguin (owner)".into(),
-        tool: "sase_gate".into(),
-        capability: "gate.override".into(),
+        tool: "network_check".into(),
+        capability: "network.config".into(),
         site: None,
         env: None,
         title: title.into(),
-        target: "SASE gate".into(),
+        target: "网络检查".into(),
         operation: operation.into(),
         payload_shape: String::new(),
         args: String::new(),
@@ -429,13 +585,13 @@ fn owner_log(title: &str, operation: &str) {
         request_id: None,
     };
     if let Err(e) = crate::ai_bridge::store::open().and_then(|c| crate::ai_bridge::audit::insert(&c, &row)) {
-        eprintln!("sase gate: log write failed: {e}");
+        eprintln!("network check: log write failed: {e}");
     }
 }
 
 // --- commands ----------------------------------------------------------------------------
 
-/// The gate's state; the first call also starts the gate and the AI bridge.
+/// The network check's state; the first call also starts the check and the AI bridge.
 #[tauri::command]
 pub(crate) fn sase_gate_status<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Status {
     crate::ai_bridge::start(app);
@@ -448,39 +604,6 @@ pub(crate) async fn sase_gate_recheck() -> Status {
     run_round().await
 }
 
-/// "Use anyway (this time)": after 8 s blocked, up to 4 h, this launch only. Logged.
-#[tauri::command]
-pub(crate) fn sase_gate_override() -> Result<Status, String> {
-    let status = {
-        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
-        s.machine.try_override(Instant::now())?;
-        status_of(&s)
-    };
-    owner_log("仍要使用（本次）", "SASE gate overridden by the owner for up to 4 hours");
-    let config = read_config();
-    let (ranges, targets) = plan(&config);
-    publish(&status, is_set_up(&config), &ranges, &targets);
-    Ok(status)
-}
-
-/// "Open SASE": the app only, never its connect button.
-#[tauri::command]
-pub(crate) fn sase_gate_open_sase() -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    {
-        let status = std::process::Command::new("/usr/bin/open")
-            .args(["-b", SASE_BUNDLE_ID])
-            .status()
-            .map_err(|e| e.to_string())?;
-        if status.success() {
-            return Ok(());
-        }
-        Err("SASE is not installed (/Applications/SASE.app)".into())
-    }
-    #[cfg(not(target_os = "macos"))]
-    Err("SASE can be opened from Penguin on macOS only".into())
-}
-
 #[tauri::command]
 pub(crate) fn sase_gate_config_get() -> Config {
     read_config()
@@ -489,42 +612,83 @@ pub(crate) fn sase_gate_config_get() -> Config {
 #[tauri::command]
 pub(crate) fn sase_gate_config_set(config: Config) -> Result<Config, String> {
     config.validate()?;
+    // Old files' ranges are read and dropped: never stored again.
+    let config = Config { extra_targets: config.extra_targets, legacy_ranges: Vec::new() };
     let raw = serde_json::to_string(&config).map_err(|e| e.to_string())?;
     let mac = crate::ai_bridge::integrity::sign(CONFIG_KEY, &[&raw])?;
     crate::db::app_value_set_internal(CONFIG_MAC_KEY.into(), mac)?;
     crate::db::app_value_set_internal(CONFIG_KEY.into(), raw)?;
-    owner_log("修改 SASE 检查目标", "SASE gate ranges or targets changed by the owner");
+    owner_log("修改网络检查地址", "network check extra targets changed by the owner");
     wakeup().notify_one();
     Ok(config)
 }
 
-/// "Copy diagnostics": every target's DNS, TCP and HTTP result, the route to
-/// the first address, the SASE process, and the recent timeline. No secrets.
+fn used_by(rows: &[Row], target: &str) -> String {
+    rows.iter()
+        .filter(|r| r.target == target)
+        .map(|r| match (r.module, place_of_row(r)) {
+            ("extra", _) => format!("extra {}", r.extra.as_deref().unwrap_or("")),
+            (m, Some(p)) => format!("{} {p}", label(m)),
+            (m, None) => label(m).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn place_of_row(r: &Row) -> Option<String> {
+    let site = r.site.as_deref()?;
+    Some(match r.env.as_deref() {
+        Some(env) => format!("{site}·{env}"),
+        None => site.to_string(),
+    })
+}
+
+/// 仍然打开 on a row's 现在连不上 card: for this outage (`down_since`, the wall ms the window read) the AI is not
+/// refused for that row either; it ends by itself when the row answers or a new outage starts. The owner's, never a
+/// tool (aiForbiddenCommands). An outage that already ended changes nothing.
+#[tauri::command]
+pub(crate) fn sase_gate_open_anyway(module: String, site: Option<String>, env: Option<String>, down_since: i64) -> Status {
+    let status = {
+        let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
+        open_anyway(&mut s, &module, site, env, down_since);
+        status_of(&s)
+    };
+    publish(&status);
+    status
+}
+
+pub(crate) fn open_anyway(s: &mut State, module: &str, site: Option<String>, env: Option<String>, down_since: i64) -> bool {
+    let Some(row) = s.rows.iter().find(|r| r.module == module && r.site == site && r.env == env) else { return false };
+    let Some(at) = s.targets.get(&row.target).filter(|t| t.machine.phase == Phase::Down).and_then(|t| t.machine.down_since) else { return false };
+    // `wall` is worked out again on every read and may move by a millisecond; a new outage is at least a round apart.
+    if (wall(at) - down_since).abs() > 1000 {
+        return false;
+    }
+    let opened = Opened { module: row.module, site, env, down_since: at };
+    s.opened.retain(|o| !o.is(row));
+    s.opened.push(opened);
+    true
+}
+
+/// "Copy diagnostics": every target's DNS, TCP and HTTP result, the route to the first address, each target's
+/// state and the recent rounds. No secrets.
 #[tauri::command]
 pub(crate) async fn sase_gate_diagnostics() -> String {
-    let config = read_config();
-    let set_up = is_set_up(&config);
-    let (ranges, targets) = plan(&config);
-    // Probed even when the gate is not set up: what the owner wants to see.
-    let results = probe::round(&targets, &ranges).await;
+    let (rows, probes) = plan(&read_config());
+    let results = probe::round(&probes).await;
     let mut out = String::new();
-    let now = SystemTime::now();
-    out.push_str(&format!("Penguin {} SASE diagnostics, {} ms since epoch\n", env!("CARGO_PKG_VERSION"), ms(now)));
-    out.push_str("rule: connected = a TCP connection to any target at an address inside a SASE range (DNS through the system resolver)\n");
-    if !set_up {
-        out.push_str("not set up: no SASE range saved, so the gate checks nothing and stays open\n");
-    }
-    out.push_str(&format!("SASE ranges (a target counts only inside them): {}\n", ranges.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(", ")));
-    out.push_str(&format!("SASE process running: {:?}\n", tokio::task::spawn_blocking(sase_process_running).await.ok().flatten()));
+    let now = ms(SystemTime::now());
+    out.push_str(&format!("Penguin {} network check diagnostics, {now} ms since epoch\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("rule: reachable = DNS (system resolver) + a TCP connection by any route; down after {FAILS_TO_BLOCK} failed rounds in a row\n"));
     let client = reqwest::Client::builder().timeout(Duration::from_secs(3)).redirect(reqwest::redirect::Policy::none()).build().ok();
     for r in &results {
-        out.push_str(&format!("\n[{}] {}\n", if r.ok { "ok" } else { "fail" }, r.target));
+        out.push_str(&format!("\n[{}] {} — used by: {}\n", if r.ok { "ok" } else { "fail" }, r.target, used_by(&rows, &r.target)));
         match &r.dns {
             Ok(ips) => out.push_str(&format!("  dns: {}\n", ips.join(", "))),
             Err(e) => out.push_str(&format!("  dns: {e}\n")),
         }
         for a in &r.addrs {
-            out.push_str(&format!("  tcp {} ({}): {}\n", a.addr, if a.in_range { "inside SASE range" } else { "outside SASE range" }, a.tcp));
+            out.push_str(&format!("  tcp {}: {} ({} ms)\n", a.addr, a.tcp, a.ms));
         }
         if let Some(client) = &client {
             let http = match client.get(format!("http://{}/", r.target)).send().await {
@@ -543,11 +707,16 @@ pub(crate) async fn sase_gate_diagnostics() -> String {
         }
     }
     let s = state().lock().unwrap_or_else(|e| e.into_inner());
-    out.push_str(&format!("\nphase: {:?}, failures in a row: {}\n", s.machine.phase, s.machine.failures));
-    let now_i = Instant::now();
-    out.push_str("recent rounds (seconds ago: result):\n");
-    for round in s.machine.timeline.iter().rev().take(20) {
-        out.push_str(&format!("  {}s: {}\n", now_i.duration_since(round.at).as_secs(), if round.ok { "ok" } else { "fail" }));
+    out.push_str("\nstate (target: state, fails in a row):\n");
+    let mut keys: Vec<&String> = s.targets.keys().collect();
+    keys.sort();
+    for key in keys {
+        let m = &s.targets[key].machine;
+        out.push_str(&format!("  {key}: {:?}, {}\n", m.phase, m.failures));
+    }
+    out.push_str("recent rounds (seconds ago: up/total):\n");
+    for round in s.timeline.iter().rev().take(20) {
+        out.push_str(&format!("  {}s: {}/{}\n", (now - round.at).max(0) / 1000, round.up, round.total));
     }
     crate::ai_bridge::redact::scrub_all(&out)
 }

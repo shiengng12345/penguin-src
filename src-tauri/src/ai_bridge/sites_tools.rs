@@ -16,7 +16,7 @@ fn known_schema(name: &str) -> Option<Value> {
     let url = |d: &str| json!({ "type": ["string", "null"], "maxLength": 2048, "description": d });
     let object = |required: &[&str], props: Value| json!({ "type": "object", "required": required, "properties": props, "additionalProperties": false });
     Some(match name {
-        "sites_list" | "jenkins_url_get" => object(&[], json!({})),
+        "sites_list" | "jenkins_url_get" | "platform_status" => object(&[], json!({})),
         "sites_upsert" => object(
             &["key"],
             json!({
@@ -98,6 +98,22 @@ fn known_schema(name: &str) -> Option<Value> {
             json!({ "project": { "type": "string", "minLength": 1, "maxLength": 63, "description": "SLS project name, as sls_projects lists it" } }),
         ),
         "jenkins_url_set" => object(&["url"], json!({ "url": url("Shared Jenkins address (http/https URL), or null to clear it") })),
+        "platform_route_set" => {
+            let part = |d: &str| json!({ "type": "string", "minLength": 1, "maxLength": 64, "description": d });
+            let way = |d: &str| json!({ "type": "string", "enum": ["direct", "platform"], "description": d });
+            object(
+                &["site", "env", "platform_site", "platform_project", "platform_env", "vault_route", "argo_route"],
+                json!({
+                    "site": code("Site key from sites_list"),
+                    "env": code("Environment name of that site, as sites_list lists it"),
+                    "platform_site": part("site of a 平台环境 platform_status lists"),
+                    "platform_project": part("project of that 平台环境"),
+                    "platform_env": part("env of that 平台环境"),
+                    "vault_route": way("Vault: direct (直连) or platform (经过平台)"),
+                    "argo_route": way("Argo CD: direct (直连) or platform (经过平台)"),
+                }),
+            )
+        }
         "sites_merge" => object(
             &["sites"],
             json!({ "sites": {
@@ -152,14 +168,15 @@ fn schema(name: &str) -> Value {
 
 fn example(name: &str) -> Value {
     match name {
-        "sites_upsert" => json!({ "key": "CP" }),
-        "site_env_upsert" => json!({ "site": "CP", "env": "QAT", "vault_url": "http://vault.example.invalid" }),
-        "sites_pulsar_bind" => json!({ "connection_id": "c-1", "site": "CP", "env": "QAT" }),
-        "vault_default_mount_set" => json!({ "site": "CP", "env": "UAT", "mount": "secret" }),
-        "site_env_sls_add" => json!({ "site": "CP", "env": "QAT", "logstores": [{ "project": "demo-project", "logstore": "app-log", "region": "ap-southeast-1" }] }),
-        "site_env_grafana_add" => json!({ "site": "CP", "env": "QAT", "labels": [{ "name": "Env", "value": "QAT" }] }),
+        "sites_upsert" => json!({ "key": "SA" }),
+        "site_env_upsert" => json!({ "site": "SA", "env": "ENV1", "vault_url": "http://vault.example.invalid" }),
+        "sites_pulsar_bind" => json!({ "connection_id": "c-1", "site": "SA", "env": "ENV1" }),
+        "vault_default_mount_set" => json!({ "site": "SA", "env": "ENV1", "mount": "secret" }),
+        "site_env_sls_add" => json!({ "site": "SA", "env": "ENV1", "logstores": [{ "project": "demo-project", "logstore": "app-log", "region": "ap-southeast-1" }] }),
+        "site_env_grafana_add" => json!({ "site": "SA", "env": "ENV1", "labels": [{ "name": "Env", "value": "ENV1" }] }),
         "sls_default_project_set" => json!({ "project": "demo-project" }),
         "jenkins_url_set" => json!({ "url": "http://jenkins.example.invalid" }),
+        "platform_route_set" => json!({ "site": "SA", "env": "ENV1", "platform_site": "alpha", "platform_project": "alpha-shop", "platform_env": "qat", "vault_route": "platform", "argo_route": "direct" }),
         "sites_merge" => json!({ "sites": [] }),
         _ => json!({}),
     }
@@ -194,6 +211,26 @@ fn renamed_place(tool: &str, args: &Value) -> Option<Value> {
     }
 }
 
+/// What the confirm dialog and the audit name: the place, and for the platform link what it is set to (the audit keeps
+/// a write's argument names only: this is how AI 活动 says which 平台环境 and ways were set).
+fn target_of(name: &str, args: &Value, site: Option<&str>, env: Option<&str>) -> String {
+    let place = match (site, env) {
+        (Some(s), Some(e)) => format!("{s} × {e}"),
+        (Some(s), None) => s.to_owned(),
+        _ => "Settings › Sites".into(),
+    };
+    if name != "platform_route_set" {
+        return place;
+    }
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let way = |key: &str| match text(key) {
+        "platform" => "经过平台",
+        "direct" => "直连",
+        other => other,
+    };
+    format!("{place} · 平台环境 {} / {} / {} · Vault {} · Argo CD {}", text("platform_site"), text("platform_project"), text("platform_env"), way("vault_route"), way("argo_route"))
+}
+
 struct SitesTool(&'static ToolSpec);
 
 impl ToolHandler for SitesTool {
@@ -201,20 +238,19 @@ impl ToolHandler for SitesTool {
         let spec = self.0;
         Box::pin(async move {
             let (site, env) = crate::sites::tools::target(&args);
-            // Only the address tools show a before/after; a denied call of any other tool must not open the database.
-            let diff = if matches!(spec.name, "jenkins_url_set" | "site_env_upsert") {
-                crate::db::open_product_db_shared().ok().and_then(|conn| address_diff(&conn, spec.name, &args))
-            } else {
-                None
+            // Only the address tools and the platform link show a before/after; a denied call of any other tool must not
+            // open the database.
+            let diff = match spec.name {
+                "jenkins_url_set" | "site_env_upsert" => crate::db::open_product_db_shared().ok().and_then(|conn| address_diff(&conn, spec.name, &args)),
+                "platform_route_set" => crate::db::open_product_db_shared().ok().and_then(|conn| route_diff(&conn, &args)),
+                _ => None,
             };
+            let routed = spec.op == "platform_edit";
+            let readable = Some(super::readable::sites(spec.name, &args, diff.as_ref()));
             let summary = ConfirmSummary {
                 title: format!("站点设置：{}", spec.name),
-                target: match (&site, &env) {
-                    (Some(s), Some(e)) => format!("{s} × {e}"),
-                    (Some(s), None) => s.clone(),
-                    _ => "Settings › Sites".into(),
-                },
-                operation: if diff.as_ref().is_some_and(|(now, next)| now != next) {
+                target: target_of(spec.name, &args, site.as_deref(), env.as_deref()),
+                operation: if !routed && diff.as_ref().is_some_and(|(now, next)| now != next) {
                     format!("{} Credentials stay bound to the old address until the owner saves the new one in Settings.", spec.description)
                 } else {
                     spec.description.into()
@@ -222,7 +258,10 @@ impl ToolHandler for SitesTool {
                 payload_preview: args.to_string(),
                 diff,
                 ai_reason: None,
-                never_remember: false,
+                // Where Vault and Argo CD calls go: asked every time, never for an hour.
+                never_remember: routed,
+                readable,
+                facts: None,
             };
             // The real site × environment, so the owner's per-site rows apply (a shared operation has none).
             let (site, env) = if spec.per_site { (site, env) } else { (None, None) };
@@ -234,6 +273,14 @@ impl ToolHandler for SitesTool {
             }
             let args = with_regions(name, args).await?;
             let unfound = if name == "sites_list" { find_missing_regions().await } else { Vec::new() };
+            // An address whose last check failed is checked again first (as the window does; one the network check saw
+            // fail is not tried, so nothing slow is waited for while offline), for 4 s at most. What it changed, the
+            // open pages read at once. Not in tests: they never open the product database (`ops::conn`); the tests run
+            // `recheck_first` with fakes.
+            #[cfg(not(test))]
+            if name == "sites_list" {
+                recheck_first(crate::sites::recheck::recheck_stale(), RECHECK_CAP, || super::tools::settings::sites_changed(None)).await;
+            }
             let mut result = tokio::task::spawn_blocking(move || {
                 let mut conn = crate::db::open_product_db_shared()?;
                 crate::sites::tools::call(&mut conn, name, args)
@@ -262,6 +309,18 @@ impl ToolHandler for SitesTool {
     }
     fn timeout(&self) -> Duration {
         Duration::from_secs(20)
+    }
+}
+
+/// How long sites_list waits for the stale addresses to be checked again.
+const RECHECK_CAP: Duration = Duration::from_secs(4);
+
+/// `recheck` (it says how many addresses it changed) runs on its own task, waited for `cap` at most: one still going
+/// then goes on unwaited. When it changed any, `changed` tells the open pages.
+async fn recheck_first(recheck: impl std::future::Future<Output = Result<usize, String>> + Send + 'static, cap: Duration, changed: impl FnOnce()) {
+    let rechecked = tokio::time::timeout(cap, tauri::async_runtime::spawn(recheck)).await;
+    if matches!(rechecked, Ok(Ok(Ok(n))) if n > 0) {
+        changed();
     }
 }
 
@@ -337,7 +396,7 @@ async fn find_missing_regions() -> Vec<(String, String)> {
 
 /// The owner's own AI permission for SLS reads (sls.read) refuses: looking a region up is an SLS read, so none is made.
 fn sls_reads_off() -> bool {
-    super::refuses(&crate::ops::tools::SLS_READ, None, None)
+    super::refuses(None, &crate::ops::tools::SLS_READ, None, None)
 }
 
 /// Each listed logstore still without a region says why (`regionError`), so nothing is quietly left out.
@@ -371,29 +430,48 @@ fn address_diff(conn: &rusqlite::Connection, tool: &str, args: &Value) -> Option
     }
 }
 
+/// A place's 平台环境 and the way of its Vault and Argo CD, now and as the call would set them; none for a place that is
+/// not there (refused anyway).
+fn route_diff(conn: &rusqlite::Connection, args: &Value) -> Option<(String, String)> {
+    let text = |name: &str| args.get(name).and_then(Value::as_str).unwrap_or("");
+    let place = crate::sites::list_sites(conn).into_iter().find(|s| s.key.eq_ignore_ascii_case(text("site").trim()))?.environments.into_iter().find(|e| e.env.eq_ignore_ascii_case(text("env").trim()))?;
+    let show = |link: String, vault: &str, argo: &str| format!("Platform environment: {link}\nVault: {vault}\nArgo CD: {argo}");
+    let now = place.platform.map(|l| format!("{} / {} / {}", l.site, l.project, l.env)).unwrap_or_default();
+    let next = format!("{} / {} / {}", text("platform_site"), text("platform_project"), text("platform_env"));
+    Some((show(now, place.vault_route.word(), place.argo_route.word()), show(next, text("vault_route"), text("argo_route"))))
+}
+
 pub(crate) fn register() {
     for spec in TOOLS {
         super::register_tool(spec.name, capability(spec), SitesTool(spec));
     }
 }
 
-/// The addresses the owner configured, for the SASE gate's probe list.
-pub(crate) fn gate_targets() -> Vec<String> {
+/// The addresses the owner configured, for the network check: per site (list order) per env its Vault and Argo CD,
+/// then the one Jenkins, the one Grafana and the one platform.
+pub(crate) fn gate_targets() -> Vec<crate::sase_gate::Planned> {
     let Ok(conn) = crate::db::open_product_db_shared() else { return Vec::new() };
-    let mut out: Vec<String> = crate::sites::list_sites(&conn)
-        .into_iter()
-        .flat_map(|site| site.environments)
-        .flat_map(|env| [env.vault_url, env.argo_url])
-        .flatten()
-        .collect();
-    out.extend(crate::sites::jenkins_url(&conn));
-    out.extend(crate::sites::grafana_url(&conn));
+    gate_targets_in(&conn)
+}
+
+fn gate_targets_in(conn: &rusqlite::Connection) -> Vec<crate::sase_gate::Planned> {
+    let planned = |module, site: Option<&str>, env: Option<&str>, url| crate::sase_gate::Planned { module, site: site.map(str::to_owned), env: env.map(str::to_owned), url };
+    let mut out = Vec::new();
+    for site in crate::sites::list_sites(conn) {
+        for env in site.environments {
+            out.extend(env.vault_url.map(|url| planned("vault", Some(&site.key), Some(&env.env), url)));
+            out.extend(env.argo_url.map(|url| planned("argocd", Some(&site.key), Some(&env.env), url)));
+        }
+    }
+    out.extend(crate::sites::jenkins_url(conn).map(|url| planned("jenkins", None, None, url)));
+    out.extend(crate::sites::grafana_url(conn).map(|url| planned("grafana", None, None, url)));
+    out.extend(crate::sites::platform_url(conn).map(|url| planned("platform", None, None, url)));
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
     fn a_rename_names_the_old_and_new_place_for_the_client_tabs() {
@@ -423,11 +501,84 @@ mod tests {
     }
 
     #[test]
+    fn the_network_check_has_one_app_wide_platform_row() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        assert!(super::gate_targets_in(&conn).is_empty());
+        crate::sites::set_grafana_url(&conn, Some("https://grafana.example.net")).unwrap();
+        crate::sites::set_platform_url(&conn, Some("https://platform.example.net")).unwrap();
+        let rows: Vec<_> = super::gate_targets_in(&conn).into_iter().map(|p| (p.module, p.site, p.env, p.url)).collect();
+        assert_eq!(rows, [("grafana", None, None, "https://grafana.example.net".to_string()), ("platform", None, None, "https://platform.example.net".to_string())]);
+    }
+
+    #[test]
     fn renaming_tells_the_owner_the_credentials_go_with_it() {
         for name in ["sites_upsert", "site_env_upsert"] {
             let spec = crate::sites::tools::TOOLS.iter().find(|t| t.name == name).unwrap();
             assert!(spec.description.contains("credentials"), "{name}: its confirm text must say what happens to the credentials");
         }
+    }
+
+    #[tokio::test]
+    async fn sites_list_checks_stale_addresses_first_and_waits_4_s_at_most() {
+        use std::cell::Cell;
+        use std::time::{Duration, Instant};
+        assert_eq!(super::RECHECK_CAP, Duration::from_secs(4));
+        let told = Cell::new(0);
+        let tell = || told.set(told.get() + 1);
+        // It changed an address: the open pages are told, once.
+        super::recheck_first(async { Ok(2) }, super::RECHECK_CAP, tell).await;
+        assert_eq!(told.get(), 1);
+        // Nothing changed, or the re-check could not run: nothing to tell.
+        super::recheck_first(async { Ok(0) }, super::RECHECK_CAP, tell).await;
+        super::recheck_first(async { Err("closed".to_string()) }, super::RECHECK_CAP, tell).await;
+        assert_eq!(told.get(), 1);
+        // One still going at the cap is not waited for, and tells nothing (a short cap stands in for the 4 s).
+        let started = Instant::now();
+        super::recheck_first(std::future::pending(), Duration::from_millis(50), tell).await;
+        assert!(started.elapsed() < Duration::from_secs(2), "waited {:?}", started.elapsed());
+        assert_eq!(told.get(), 1);
+    }
+
+    #[test]
+    fn the_platform_link_shows_before_and_after_always_asks_and_is_never_remembered() {
+        use crate::ops::platform::{Link, Way};
+        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::apply_schema(&conn).unwrap();
+        crate::sites::upsert_site(&mut conn, "CP", None).unwrap();
+        crate::sites::upsert_site_env(&mut conn, &crate::sites::SiteEnvInput { site: "CP".into(), env: "QAT".into(), ..Default::default() }).unwrap();
+        let link = Link { site: "alpha".into(), project: "alpha-shop".into(), env: "qat".into() };
+        crate::sites::set_platform_route(&conn, "CP", "QAT", Some(&link), Way::Platform, Way::Direct).unwrap();
+        let args = json!({ "site": "cp", "env": "qat", "platform_site": "alpha", "platform_project": "alpha-shop", "platform_env": "uat", "vault_route": "platform", "argo_route": "platform" });
+        let diff = super::route_diff(&conn, &args).unwrap();
+        assert_eq!(
+            diff,
+            ("Platform environment: alpha / alpha-shop / qat\nVault: platform\nArgo CD: direct".to_string(), "Platform environment: alpha / alpha-shop / uat\nVault: platform\nArgo CD: platform".to_string())
+        );
+        assert!(super::route_diff(&conn, &json!({ "site": "NP", "env": "QAT" })).is_none(), "no such place: refused anyway");
+        // The dialog and the audit name what it is set to; other tools only the place.
+        assert_eq!(super::target_of("platform_route_set", &args, Some("CP"), Some("QAT")), "CP × QAT · 平台环境 alpha / alpha-shop / uat · Vault 经过平台 · Argo CD 经过平台");
+        let back = json!({ "platform_site": "alpha", "platform_project": "alpha-shop", "platform_env": "qat", "vault_route": "direct", "argo_route": "platform" });
+        assert_eq!(super::target_of("platform_route_set", &back, Some("CP"), Some("QAT")), "CP × QAT · 平台环境 alpha / alpha-shop / qat · Vault 直连 · Argo CD 经过平台");
+        assert_eq!(super::target_of("site_env_upsert", &args, Some("CP"), Some("QAT")), "CP × QAT");
+        // In words: the 平台环境 before and after, each system's way (only Argo CD changes), never the credential warning.
+        let readable = serde_json::to_value(crate::ai_bridge::readable::sites("platform_route_set", &args, Some(&diff))).unwrap();
+        let text = readable.to_string();
+        assert!(text.contains("经过平台") && text.contains("Through the platform") && !text.contains("凭据还绑在旧地址上"), "{text}");
+        let rows: Vec<&Value> = readable["sections"].as_array().unwrap().iter().flat_map(|s| s["rows"].as_array().unwrap()).collect();
+        let row = |key: &str| rows.iter().find(|r| r["rawKey"] == key).copied().unwrap_or_else(|| panic!("{key}: {text}"));
+        assert_eq!(row("platform_env")["value"], json!({ "kind": "change", "before": "alpha / alpha-shop / qat", "after": "alpha / alpha-shop / uat" }), "{text}");
+        assert_eq!((row("vault_route")["value"]["value"].clone(), row("vault_route")["change"].clone()), (json!(true), Value::Null));
+        assert_eq!((row("argo_route")["value"]["value"].clone(), row("argo_route")["change"].clone()), (json!(true), json!("change")));
+        assert!(!rows.iter().any(|r| r["rawKey"] == "platform_site"), "the 平台环境 is one row");
+        // Its own permission row, asked every time whatever the table says, and never for an hour.
+        let spec = crate::sites::tools::TOOLS.iter().find(|t| t.name == "platform_route_set").unwrap();
+        let cap = super::capability(spec);
+        assert_eq!((cap.id().as_str(), cap.needs_site), ("sites.platform_edit", true));
+        assert!(crate::ai_bridge::confirm::always_asks(&cap) && !crate::ai_bridge::confirm::can_remember(&cap));
+        assert!(spec.description.split(". ").next().unwrap().chars().count() <= 100, "the first sentence is the short one");
+        assert!(!spec.description.to_lowercase().contains("production"));
+        assert!(super::known_schema("platform_route_set").unwrap()["required"].as_array().unwrap().len() == 7, "every value named: the AI never unlinks");
     }
 
     #[test]

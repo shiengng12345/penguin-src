@@ -1,4 +1,4 @@
-// The AI bridge's words (confirm dialog, AI permissions, AI activity, SASE gate): the `aiBridge.*` entries of the
+// The AI bridge's words (confirm dialog, AI permissions, AI activity, network check): the `aiBridge.*` entries of the
 // workbench catalogs (lib/i18n/en.ts, zh.ts), one language at a time. A permission row's label is
 // `aiBridge.cap.<capability id>`, its hint `aiBridge.capHint.<id>`, a module's name `aiBridge.module.<module>`.
 import { tOr, useLanguage, type KeysUnder } from '../lib/i18n'

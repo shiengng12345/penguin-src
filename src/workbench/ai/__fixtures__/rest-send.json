@@ -1,0 +1,203 @@
+{
+  "title": "REST 发送到 api.uat.example.invalid",
+  "target": "POST https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund",
+  "operation": "send a REST request with headers.Authorization",
+  "payloadPreview": "{\"body\":{\"content\":\"{\\\"amount\\\":\\\"137.00\\\",\\\"reason\\\":\\\"QA refund test\\\"}\",\"mode\":\"json\"},\"headers\":[{\"enabled\":true,\"key\":\"Content-Type\",\"value\":\"application/json\"},{\"enabled\":false,\"key\":\"X-Off\",\"value\":\"1\"}],\"method\":\"post\",\"url\":\"https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund\"}",
+  "diff": null,
+  "aiReason": "test",
+  "readable": {
+    "headline": {
+      "zh": "发 POST 请求到 api.uat.example.invalid",
+      "en": "Send a POST request to api.uat.example.invalid"
+    },
+    "place": null,
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "请求",
+          "en": "Request"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "方法",
+              "en": "Method"
+            },
+            "rawKey": "method",
+            "value": {
+              "kind": "text",
+              "text": "POST"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "地址",
+              "en": "URL"
+            },
+            "rawKey": "url",
+            "value": {
+              "kind": "link",
+              "url": "https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund",
+              "text": null
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "请求头",
+          "en": "Headers"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "Content-Type",
+              "en": "Content-Type"
+            },
+            "rawKey": "headers",
+            "value": {
+              "kind": "text",
+              "text": "application/json"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "请求体",
+          "en": "Body"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "JSON",
+              "en": "JSON"
+            },
+            "rawKey": "body",
+            "value": {
+              "kind": "code",
+              "text": "{\n  \"amount\": \"137.00\",\n  \"reason\": \"QA refund test\"\n}"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "保存的凭据（只列名字）",
+          "en": "Stored credentials (names only)"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "Penguin 会带上",
+              "en": "Penguin adds"
+            },
+            "rawKey": "secretRefs",
+            "value": {
+              "kind": "list",
+              "items": [
+                "headers.Authorization"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "POST 请求可能会改数据",
+          "en": "A POST request may change data"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "发 POST 请求到 api.uat.example.invalid",
+      "en": "Send a POST request to api.uat.example.invalid"
+    },
+    "chips": [],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "看不出",
+        "en": "Not known"
+      },
+      "sub": {
+        "zh": "Penguin 没认出站点和环境",
+        "en": "Penguin found no site or environment"
+      },
+      "source": "nobody"
+    },
+    "object": {
+      "label": {
+        "zh": "地址",
+        "en": "Address"
+      },
+      "value": {
+        "zh": "POST https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund",
+        "en": "POST https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "带保存的凭据发请求",
+        "en": "Send with stored credentials"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "JSON",
+          "en": "JSON"
+        },
+        "rawKey": "body",
+        "value": {
+          "kind": "code",
+          "text": "{\n  \"amount\": \"137.00\",\n  \"reason\": \"QA refund test\"\n}"
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "Penguin 会带上",
+          "en": "Penguin adds"
+        },
+        "rawKey": "secretRefs",
+        "value": {
+          "kind": "list",
+          "items": [
+            "headers.Authorization"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "apps": [
+    {
+      "auto_sync": true,
+      "health": "Healthy",
+      "name": "alpha-shop-api",
+      "namespace": "alpha-qat",
+      "operation_phase": "Succeeded",
+      "sync": "Synced",
+      "sync_revision": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+    },
+    {
+      "auto_sync": true,
+      "health": "Degraded",
+      "name": "alpha-shop-web",
+      "namespace": "alpha-qat",
+      "operation_phase": "Running",
+      "sync": "OutOfSync",
+      "sync_revision": "89abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "auto_sync": false,
+      "health": "Progressing",
+      "name": "alpha-shop-jobs",
+      "namespace": "alpha-qat",
+      "operation_phase": "Failed",
+      "sync": "Unknown",
+      "sync_revision": "89abcdef0123456789abcdef0123456789abcdef"
+    },
+    {
+      "auto_sync": true,
+      "health": "Healthy",
+      "name": "alpha-shop-routes",
+      "namespace": "alpha-qat",
+      "operation_phase": null,
+      "sync": "OutOfSync",
+      "sync_revision": null
+    }
+  ],
+  "ok": true
+}

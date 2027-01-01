@@ -57,7 +57,7 @@ async function shot(page, errors, name, facts = {}) {
   await page.close()
 }
 
-// Vault with SASE off: one sentence and the way out.
+// Vault whose address the network check finds down: one sentence and the way out.
 {
   const { page, errors } = await open('system=vault&site=CP&env=UAT&fail=sase')
   await page.getByTestId('ops-problem').first().waitFor()
@@ -65,13 +65,13 @@ async function shot(page, errors, name, facts = {}) {
   await page.close()
 }
 
-// Argo CD: problem apps first, the verdict, problem resources; then the diff.
+// Argo CD: problem apps first, the bar, problem resources; then the diff.
 {
   const { page, errors } = await open('system=argocd&site=CP&env=QAT')
-  await page.getByTestId('argo-verdict').waitFor()
-  await shot(page, errors, 'argo', { verdict: await page.getByTestId('argo-verdict').innerText() })
+  await page.getByTestId('argo-app-bar').waitFor()
+  await shot(page, errors, 'argo')
   await page.getByTestId('argo-app-row').nth(1).click()
-  await page.getByTestId('argo-verdict').waitFor()
+  await page.getByTestId('argo-app-bar').waitFor()
   await page.getByRole('tab', { name: 'Diff' }).click()
   await page.getByTestId('argo-diff').waitFor()
   await shot(page, errors, 'argo-diff')
@@ -85,7 +85,8 @@ async function shot(page, errors, name, facts = {}) {
   await page.getByTestId('jenkins-build-row').first().click()
   await page.getByTestId('jenkins-console').waitFor()
   await page.getByTestId('jenkins-first-error').click()
-  await shot(page, errors, 'jenkins', { picker: await page.getByTestId('ops-place').count() })
+  // The sites list stays on Jenkins too (D5): 1 = drawn, 0 = gone.
+  await shot(page, errors, 'jenkins', { sitesList: await page.getByTestId('ops-place').count() })
   await page.getByTestId('jenkins-trigger').click()
   await page.getByTestId('jenkins-params').waitFor()
   await shot(page, errors, 'jenkins-trigger')

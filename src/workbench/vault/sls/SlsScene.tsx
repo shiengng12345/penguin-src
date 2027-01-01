@@ -67,7 +67,8 @@ export function SlsScene(props: { viaIdaas: boolean; connected: boolean; small: 
             <g className="pg-slsc-pkt" style={{ '--d': '250px', animationDelay: '1.2s' } as CSSProperties}><rect x="430" y="84" width="22" height="14" rx="4" className="ok" /><text x="441" y="94" fontSize="8" className="white" textAnchor="middle" fontWeight="700">LOG</text></g>{/* i18n-ignore: chip label */}
           </>
         )}
-        <g className="pg-slsc-bob"><image href={mascotSrc(connected ? 'cheer' : 'backpack')} x="30" y="30" width="110" height="110" /></g>
+        {/* The penguin only while setting up (an empty page); a working connection is a page with data: none. */}
+        {!connected && <g className="pg-slsc-bob"><image href={mascotSrc('backpack')} x="30" y="30" width="110" height="110" /></g>}
         <text x="85" y="166" fontSize="13" textAnchor="middle" className="ink" fontWeight="700">Penguin</text>
         <g transform="translate(405 92)">
           <rect x="-42" y="-42" width="84" height="84" rx="22" className="card" />

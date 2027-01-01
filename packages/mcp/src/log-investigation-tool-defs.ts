@@ -34,12 +34,12 @@ export const LOG_INVESTIGATION_TOOL_DEFS = [
   },
   {
     name: "capture_log_investigation",
-    description: "Continue a planned sibling-MCP SLS investigation with phase-aware results. Final capture correlates Knowledge/Wiki/SLS and writes one sensitive-allowed target-scoped Markdown evidence note per target. No RPC replay.",
+    description: "Continue a planned sibling-MCP SLS investigation with phase-aware results. Final capture correlates the SLS results and writes one sensitive-allowed target-scoped Markdown evidence note per target. No RPC replay.",
     inputSchema: { type: "object", required: ["continuation", "results"], properties: { continuation: { type: "object", description: "The continuation object returned by plan_log_investigation or the previous capture, passed back unchanged" }, results: { type: "array", description: "One envelope per executed pendingCalls entry: the sibling SLS MCP execute result with its phase and page" } } },
   },
   {
     name: "list_evidence_notes",
-    description: "List file-backed SLS evidence notes with target, lifecycle, hashes, observation count, and index status. Read-only.",
+    description: "List file-backed SLS evidence notes with target, lifecycle, hashes and observation count. Read-only.",
     inputSchema: { type: "object", properties: { target_id: { type: "string", description: "Only notes of this target id (from list_sls_targets)" }, status: { type: "string", enum: ["draft", "reviewed", "verified", "resolved", "archived"], description: "Only notes in this lifecycle state" }, limit: { type: "integer", description: "Maximum notes returned; default 100" } } },
   },
   {
@@ -49,12 +49,12 @@ export const LOG_INVESTIGATION_TOOL_DEFS = [
   },
   {
     name: "evidence_doctor",
-    description: "Report evidence Markdown/index integrity, orphan rows, malformed notes, and stale locks. Read-only.",
+    description: "Report evidence Markdown integrity: malformed notes and stale locks. Read-only.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "repair_evidence",
-    description: "Reindex valid evidence Markdown and remove only dead stale locks. Does not modify evidence facts.",
+    description: "Remove only dead stale locks left by an interrupted evidence write. Does not modify evidence facts.",
     inputSchema: { type: "object", properties: {} },
   },
 ] as const;

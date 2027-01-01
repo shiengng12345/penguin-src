@@ -23,7 +23,9 @@ vi.mock('@tauri-apps/api/app', () => ({ getVersion: vi.fn(async () => '9.9.9') }
 
 import { useAppStore } from '@/lib/store'
 import { hydrateRestStore } from '@/components/rest/rest-store'
-import { resetSitesForTests, type Site, type SiteEnv } from '../sites/sitesApi'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
+import { pinnedIn } from '../components/page'
+import { resetSitesForTests, useStaleRecheck, type Site, type SiteEnv } from '../sites/sitesApi'
 import { listedEnvironments } from '../client/penguinEnvironments'
 import { environmentLists } from '../client/penguinClientApi'
 import { SettingsPage } from './SettingsPage'
@@ -150,28 +152,60 @@ describe('Settings › 连接与凭据', () => {
     expect(page).not.toMatch(/keychain|neither the UI nor the AI can read them/i)
   })
 
-  it('the scene says in a few words how each system stands, and whether SASE is connected', async () => {
+  it('the scene says in a few words how each system stands, and whether the network check reaches them', async () => {
+    const row = (module: string, site: string | null, state: string) => ({ module, site, env: site ? 'QAT' : null, extra: null, target: `${module}.example:443`, state, ok: state === 'up', latencyMs: 10, reason: null, fails: 0, downSince: null, checkedAt: 1, openedAnyway: false })
+    const status = (states: string[]) => {
+      const checks = [row('vault', 'CP', states[0]!), row('jenkins', null, states[1]!)]
+      return { lastRoundAt: 1, roundEverySeconds: 5, failsToDown: 3, up: checks.filter((one) => one.state === 'up').length, total: checks.length, checks, timeline: [] }
+    }
     ipc.handlers.set('jenkins_url_get', () => 'https://jenkins.example')
-    ipc.handlers.set('sase_gate_status', () => ({ phase: 'open' }))
+    ipc.handlers.set('sase_gate_status', () => status(['up', 'up']))
     const view = render(<SettingsPage />)
     await openConnections()
     await panelOf('vault-CP-QAT')
     await waitFor(() => expect(screen.getByTestId('creds-scene').getAttribute('data-link')).toBe('open'))
-    expect(screen.getByTestId('creds-scene-sase').textContent).toBe('Connected')
+    expect(screen.getByTestId('creds-scene-sase').textContent).toBe('All reachable')
+    expect(screen.getByTestId('creds-scene').textContent).toContain('Network')
     expect(screen.getByTestId('creds-scene-jenkins').textContent).toBe('Jenkins1 saved, not tested')
-    expect(screen.getByTestId('creds-scene-vault').textContent).toBe('Vault1 connected')
-    expect(screen.getByTestId('creds-scene-argocd').textContent).toBe('Argo CD1 with a problem')
+    // Vault and Argo CD are the ones of the environment looked at: the first until another is pointed at.
+    expect(screen.getByTestId('creds-scene-place').textContent).toContain('HOME / QAT')
+    expect(screen.getByTestId('creds-scene-vault').textContent).toBe('VaultNot set up')
+    fireEvent.click(screen.getByTestId('creds-row-CP-QAT'))
+    expect(screen.getByTestId('creds-scene-place').textContent).toContain('CP / QAT')
+    expect(screen.getByTestId('creds-scene-vault').textContent).toBe('VaultConnected')
+    expect(screen.getByTestId('creds-scene-argocd').textContent).toBe('Argo CDCredential rejected')
     expect(screen.getByTestId('creds-connected').textContent).toBe('1 of 2 connected')
+    // The lines flow, each in the colour of how its system stands.
+    const line = (name: string): Element => screen.getByTestId('creds-scene').querySelector(`[data-line="${name}"]`)!
     expect(screen.getByTestId('creds-scene').querySelectorAll('.pg-ly-wire[data-state="off"]')).toHaveLength(0)
+    expect([line('trunk').getAttribute('data-tone'), line('trunk').hasAttribute('data-live')]).toEqual(['ok', true])
+    expect([line('vault').getAttribute('data-tone'), line('vault').hasAttribute('data-live')]).toEqual(['ok', true])
+    expect([line('argocd').getAttribute('data-tone'), line('argocd').hasAttribute('data-live')]).toEqual(['bad', false])
     view.unmount()
-    // SASE off: nothing is reachable, whatever the last check said, and the wires stop.
+    // Some answer, some do not: the count, and the wires still flow.
     resetSitesForTests()
-    ipc.handlers.set('sase_gate_status', () => ({ phase: 'blocked' }))
+    ipc.handlers.set('sase_gate_status', () => status(['up', 'down']))
+    const partial = render(<SettingsPage />)
+    await panelOf('vault-CP-QAT')
+    await waitFor(() => expect(screen.getByTestId('creds-scene-sase').textContent).toBe('1/2 up'))
+    expect(screen.getByTestId('creds-scene').querySelectorAll('.pg-ly-wire[data-state="off"]')).toHaveLength(0)
+    expect(line('trunk').hasAttribute('data-live')).toBe(true)
+    partial.unmount()
+    // Nothing answers: nothing is reachable, whatever the last check said, and the wires stop.
+    resetSitesForTests()
+    ipc.handlers.set('sase_gate_status', () => status(['down', 'down']))
+    ipc.handlers.set('sls_settings_get', () => ({ endpoint: 'ap-southeast-1.log.aliyuncs.com', region: 'ap-southeast-1', defaultProject: null }))
     render(<SettingsPage />)
     await panelOf('vault-CP-QAT')
-    await waitFor(() => expect(screen.getByTestId('creds-scene-sase').textContent).toBe('Disconnected'))
+    await waitFor(() => expect(screen.getByTestId('creds-scene-sase').textContent).toBe('Nothing reachable'))
+    fireEvent.click(screen.getByTestId('creds-row-CP-QAT'))
     for (const system of ['jenkins', 'vault', 'argocd']) expect(screen.getByTestId(`creds-scene-${system}`).textContent).toContain('Unreachable')
-    expect(screen.getByTestId('creds-scene').querySelectorAll('.pg-ly-wire[data-state="off"]')).toHaveLength(2)
+    // SLS is not checked by the network check: it never reads as unreachable because of it.
+    await waitFor(() => expect(screen.getByTestId('creds-scene-sls').textContent).not.toContain('Not set up'))
+    expect(screen.getByTestId('creds-scene-sls').textContent).not.toContain('Unreachable')
+    expect(screen.getByTestId('creds-scene').querySelectorAll('.pg-ly-wire[data-state="off"]')).toHaveLength(1)
+    expect(screen.getByTestId('creds-scene').querySelectorAll('[data-live]')).toHaveLength(0)
+    expect(line('trunk').hasAttribute('data-tone')).toBe(false)
   })
 
   it('a system with nothing set up says so in the scene', async () => {
@@ -183,6 +217,36 @@ describe('Settings › 连接与凭据', () => {
     for (const system of ['jenkins', 'vault', 'argocd']) await waitFor(() => expect(screen.getByTestId(`creds-scene-${system}`).textContent).toContain('Not set up'))
     expect(screen.queryByTestId('creds-connected')).toBeNull()
     expect(screen.queryByTestId('creds-filter')).toBeNull()
+    // With no filter in it, the card's head scrolls away with the page.
+    expect(pinnedIn(screen.getByTestId('creds-places').querySelector('header')!)).toBeNull()
+  })
+
+  it('the new look: no penguin on the page, the computer as a plain icon, each site a plain heading and each environment its colour dot, grey system marks', async () => {
+    sites = [{ key: 'NP', environments: [env('QAT'), env('UAT')] }]
+    render(<SettingsPage />)
+    await openConnections()
+    await screen.findByTestId('creds-grid')
+    const page = screen.getByTestId('ops-credentials')
+    // Mascot only twice in the app (the app icon, one empty state): none on this page, which has data.
+    expect(page.querySelectorAll('img')).toHaveLength(0)
+    expect(screen.getByTestId('creds-scene-computer').querySelector('svg')).not.toBeNull()
+    // Pinned or not, the scene casts no shadow; nothing on the page glows.
+    expect(page.innerHTML).not.toMatch(/shadow-lg|shadow-\[0_6px|shadow-\[0_0_0_4px/)
+    const row = screen.getByTestId('creds-row-NP-QAT')
+    const dot = row.querySelector('span[aria-hidden="true"][style]') as HTMLElement
+    expect(dot.style.backgroundColor).toBe('var(--pg-env-qat)')
+    expect((screen.getByTestId('creds-row-NP-UAT').querySelector('span[aria-hidden="true"][style]') as HTMLElement).style.backgroundColor).toBe('var(--pg-env-uat)')
+    // The site's heading: its code on the side surface, no coloured badge.
+    const head = row.previousElementSibling as HTMLElement
+    expect(head.textContent).toContain('NP')
+    expect(head.className).toContain('bg-[var(--pg-side)]')
+    expect(head.querySelector('[style*="background"]')).toBeNull()
+    // 正在看 is a grey word, not a colour.
+    fireEvent.click(row)
+    await waitFor(() => expect(row.textContent).toContain('Looking at'))
+    expect(row.innerHTML).not.toContain('accent-soft')
+    // Every system's mark is grey: its icon tells them apart.
+    for (const mark of page.querySelectorAll('header > span[aria-hidden="true"]')) expect(mark.className).not.toMatch(/accent-soft|violet-soft|info-soft|warn-soft/)
   })
 
   it('with no site yet, the page says where environments come from instead of an empty list', async () => {
@@ -196,9 +260,14 @@ describe('Settings › 连接与凭据', () => {
   })
 
   it('the filter keeps only the environments that need a look', async () => {
+    // The head pins under the scene, by a rule of the page's own stylesheet.
+    pinLook({ css: ['workbench/vault/platform.css'] })
     render(<SettingsPage />)
     await openConnections()
     await panelOf('argocd-CP-QAT')
+    // The head that holds it stays at the page's top while the places scroll (owner 2026-12-06).
+    const head = screen.getByTestId('creds-places').querySelector('header')!
+    await waitFor(() => expectPinnedIn(head, head.closest('main')))
     const rows = (): string[] => [...screen.getByTestId('creds-grid').querySelectorAll('[data-testid^="creds-row-"]')].map((row) => row.getAttribute('data-testid')!)
     expect(rows()).toHaveLength(5)
     const filter = within(screen.getByTestId('creds-filter'))
@@ -518,6 +587,46 @@ describe('Settings › 站点与环境', () => {
     expect(screen.queryByText('Vault')).toBeNull()
   })
 
+  describe('a stale 连不上 (the address was checked while the network was off)', () => {
+    /** As the app mounts it, above every page. */
+    function StaleRecheck(): null { useStaleRecheck(); return null }
+    const stale = (): Site[] => [
+      { key: 'HOME', environments: [env('DEV', { vaultUrl: 'https://vault.home.example', vaultStatus: { status: 'ok', checkedAt: 1 } })] },
+      { key: 'AP', environments: [env('DEV'), env('QAT', { vaultUrl: 'https://vault.ap.example', vaultStatus: { status: 'unreachable', checkedAt: 1 } })] },
+    ]
+    let checked: (list: Site[]) => void = () => undefined
+    beforeEach(() => {
+      sites = stale()
+      ipc.handlers.set('sites_recheck', () => new Promise<Site[]>((resolve) => { checked = (list) => { sites = list; resolve(answer()) } }))
+    })
+
+    it('goes by itself once the address answers again, and the page stays on that place', async () => {
+      render(<><StaleRecheck /><SettingsPage /></>)
+      expect((await screen.findByTestId('site-env-alert')).textContent).toContain('Vault for AP / QAT cannot be reached.')
+      expect(screen.getByTestId('env-AP-QAT').getAttribute('aria-current')).toBe('true')
+      const heading = screen.getByRole('heading', { level: 1 })
+      // Rust checked it again (the network is back) and answers the list.
+      const back = stale()
+      back[1]!.environments[1]!.vaultStatus = { status: 'ok', checkedAt: 2 }
+      await act(async () => { checked(back) })
+      await waitFor(() => expect(screen.queryByTestId('site-env-alert')).toBeNull())
+      expect(sent('sites_recheck')).toHaveLength(1)
+      // No problem is left anywhere, and the page did not move to the first site: the same place, the same page.
+      expect(screen.getByTestId('env-AP-QAT').getAttribute('aria-current')).toBe('true')
+      expect(screen.queryByTestId('env-problem-dot')).toBeNull()
+      expect(document.contains(heading)).toBe(true)
+      expect(heading.textContent).toBe('QAT')
+    })
+
+    it('stays while the address is still down', async () => {
+      render(<><StaleRecheck /><SettingsPage /></>)
+      await screen.findByTestId('site-env-alert')
+      await act(async () => { checked(stale()) })
+      expect(screen.getByTestId('site-env-alert').textContent).toContain('Vault for AP / QAT cannot be reached.')
+      expect(screen.getByTestId('env-AP-QAT').getAttribute('aria-current')).toBe('true')
+    })
+  })
+
   it('adds a site from the bottom of the list; a key that is not one plain word cannot be sent', async () => {
     render(<SettingsPage />)
     fireEvent.click(await screen.findByTestId('site-add'))
@@ -589,8 +698,11 @@ describe('Settings › 站点与环境', () => {
 
   it('a site with more than 8 environments brings a search field that narrows the list', async () => {
     sites = [{ key: 'CP', environments: ['dev', 'QAT', 'UAT', 'staging', 'staging-eu', 'perf', 'demo', 'PROD', 'NEXT'].map((name) => env(name)) }, { key: 'NP', environments: [env('UAT')] }]
+    // A window under 768 wide: the tree scrolls with the page, and the search stays at its top (owner 2026-12-06).
+    pinLook({ narrow: true })
     render(<SettingsPage />)
     const search = await screen.findByTestId('env-search') as HTMLInputElement
+    expectPinnedIn(screen.getByTestId('env-search-bar'), screen.getByTestId('settings-sites'))
     // Named for a screen reader, with no hint text inside the field.
     expect([search.getAttribute('aria-label'), search.placeholder]).toEqual(['Search environments', ''])
     fireEvent.change(search, { target: { value: 'stag' } })
@@ -675,6 +787,43 @@ describe('Settings › 站点与环境', () => {
     }
     await act(async () => { window.location.hash = '#settings/ai-permissions'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
     expect(screen.getByTestId('settings-panel-pending')).toBeTruthy()
+  })
+  it('the menu is the frame\'s second column: its width, 30 px rows, a 19/650 title, and a grey block (never blue) under the current item that follows a click', async () => {
+    // jsdom has no layout: give the menu's items a height and a place, so the block can be put under one.
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('data-testid')?.startsWith('settings-nav-') ? 30 : 0 })
+    const top = vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('data-testid') === 'settings-nav-sites' ? 60 : this.getAttribute('data-testid') === 'settings-nav-connections' ? 90 : 0 })
+    try {
+      render(<SettingsPage />)
+      await screen.findByTestId('settings-sites')
+      const nav = screen.getByTestId('settings-nav')
+      expect(nav.className).toContain('w-[var(--pg-col2-w,208px)]')
+      expect(nav.className).toContain('pg-ly-nav')
+      expect(within(nav).getByRole('heading', { name: 'Settings' }).className).toContain('text-[19px]')
+      // One grey block under the current item: the item itself draws none while the block is there.
+      const mark = screen.getByTestId('settings-nav-mark')
+      expect(mark.className).toContain('bg-[var(--pg-sel)]')
+      expect(mark.style.transform).toBe('translateY(60px)')
+      expect(screen.getByTestId('settings-nav-sites').className.split(' ')).not.toContain('bg-[var(--pg-sel)]')
+      for (const icon of nav.querySelectorAll('svg')) expect(icon.getAttribute('class')).not.toContain('text-primary')
+      expect(nav.innerHTML).not.toMatch(/shadow-\[|bg-card/)
+      await openConnections()
+      await screen.findByTestId('ops-credentials')
+      const current = screen.getByTestId('settings-nav-connections')
+      expect(current.getAttribute('aria-current')).toBe('page')
+      expect(current.className).toContain('h-[var(--pg-site-row-h,30px)]')
+      expect(screen.getByTestId('settings-nav-mark').style.transform).toBe('translateY(90px)')
+    } finally {
+      height.mockRestore()
+      top.mockRestore()
+    }
+  })
+
+  it('with no layout to measure, the current item draws its own grey block', async () => {
+    window.location.hash = '#settings/sites'
+    render(<SettingsPage />)
+    expect(screen.queryByTestId('settings-nav-mark')).toBeNull()
+    expect(screen.getByTestId('settings-nav-sites').className.split(' ')).toContain('bg-[var(--pg-sel)]')
+    await screen.findByTestId('settings-sites')
   })
 })
 
@@ -820,6 +969,24 @@ describe('Settings › 站点与环境 editing', () => {
     const nav = screen.getByTestId('settings-nav')
     for (const rule of ['max-md:flex-row', 'max-md:overflow-x-auto', 'max-md:overflow-y-hidden']) expect(nav.className).toContain(rule)
     for (const link of nav.querySelectorAll('a')) expect(link.className).toContain('whitespace-nowrap')
+  })
+
+  it('the current item is scrolled into the menu row on open and on every change, without smooth motion when motion is reduced', async () => {
+    const scrolled = vi.fn()
+    const before = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element, options?: boolean | ScrollIntoViewOptions) { scrolled(this.getAttribute('data-testid'), options) }
+    // Reduced motion asked for.
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+    try {
+      window.location.hash = '#settings/sase'
+      render(<SettingsPage />)
+      expect(scrolled).toHaveBeenCalledWith('settings-nav-sase', { block: 'nearest', inline: 'nearest', behavior: 'auto' })
+      await act(async () => { window.location.hash = '#settings/broker-defaults'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
+      expect(scrolled).toHaveBeenLastCalledWith('settings-nav-broker-defaults', { block: 'nearest', inline: 'nearest', behavior: 'auto' })
+    } finally {
+      Element.prototype.scrollIntoView = before
+      vi.unstubAllGlobals()
+    }
   })
 
   it('at phone width the list and the detail are one scrolling column, so both can be reached', async () => {
@@ -1374,7 +1541,7 @@ describe('Settings › 站点与环境 editing', () => {
     expect(screen.queryByTestId('creds-vault-CP-QAT-form')).toBeNull()
   })
 
-  it('the alert link says what fixes that problem: the address when unreachable, SASE when it is off', async () => {
+  it('the alert link says what fixes that problem: the address when unreachable, the network check when it did not answer', async () => {
     sites[2]!.environments[0]!.argoStatus = { status: 'unreachable', checkedAt: 1 }
     const view = render(<SettingsPage />)
     const link = await within(await screen.findByTestId('site-env-alert')).findByRole('link')
@@ -1385,7 +1552,7 @@ describe('Settings › 站点与环境 editing', () => {
     sites[2]!.environments[0]!.argoStatus = { status: 'sase_off', checkedAt: 1 }
     render(<SettingsPage />)
     const sase = await within(await screen.findByTestId('site-env-alert')).findByRole('link')
-    expect(sase.textContent).toBe('Connect SASE')
+    expect(sase.textContent).toBe('See the network check')
     expect(sase.getAttribute('href')).toBe('#settings/sase')
   })
 

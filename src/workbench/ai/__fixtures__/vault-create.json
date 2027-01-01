@@ -1,0 +1,206 @@
+{
+  "title": "修改 Vault 的值",
+  "target": "CP × UAT · Vault · secret/auth/uat-new",
+  "operation": "write a new version (based on version 0)",
+  "payloadPreview": "",
+  "diff": [
+    "",
+    "{\n  \"DB_HOST\": \"pg-cp-uat.internal:5432\",\n  \"DB_USER\": \"auth_svc\",\n  \"SECRET_TOKEN\": \"new-secret-value\"\n}"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 新建 Vault 密钥 secret/auth/uat-new，3 个键",
+      "en": "Create Vault secret secret/auth/uat-new on CP UAT with 3 keys"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "新的密钥，只新增",
+      "en": "A new secret: adds only"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "路径",
+              "en": "Path"
+            },
+            "rawKey": "path",
+            "value": {
+              "kind": "text",
+              "text": "secret/auth/uat-new"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "基于第几版",
+              "en": "Based on version"
+            },
+            "rawKey": "cas",
+            "value": {
+              "kind": "text",
+              "text": "0"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "要写入的键和值",
+          "en": "Keys and values to write"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "DB_HOST",
+              "en": "DB_HOST"
+            },
+            "rawKey": "DB_HOST",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "pg-cp-uat.internal:5432"
+            },
+            "change": "add",
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "DB_USER",
+              "en": "DB_USER"
+            },
+            "rawKey": "DB_USER",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "auth_svc"
+            },
+            "change": "add",
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "SECRET_TOKEN",
+              "en": "SECRET_TOKEN"
+            },
+            "rawKey": "SECRET_TOKEN",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "new-secret-value"
+            },
+            "change": "add",
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": []
+  },
+  "facts": {
+    "sentence": {
+      "zh": "新建 Vault 密钥 secret/auth/uat-new，3 个键",
+      "en": "Create Vault secret secret/auth/uat-new with 3 keys"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "secret/auth/uat-new",
+        "en": "secret/auth/uat-new"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "新建 Vault 密钥",
+        "en": "Create a Vault secret"
+      },
+      "sub": {
+        "zh": "新的密钥，只新增",
+        "en": "A new secret: adds only"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "DB_HOST",
+          "en": "DB_HOST"
+        },
+        "rawKey": "DB_HOST",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "pg-cp-uat.internal:5432"
+        },
+        "change": "add",
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "DB_USER",
+          "en": "DB_USER"
+        },
+        "rawKey": "DB_USER",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "auth_svc"
+        },
+        "change": "add",
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "SECRET_TOKEN",
+          "en": "SECRET_TOKEN"
+        },
+        "rawKey": "SECRET_TOKEN",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "new-secret-value"
+        },
+        "change": "add",
+        "source": "ai"
+      }
+    ]
+  }
+}

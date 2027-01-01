@@ -6,17 +6,18 @@
 // answers; what takes another's place (a job picked, a console opened, a problem) arrives once; the build form and a
 // console fade out as they close, and a read's problem once a read goes through.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ChevronRight, Play, Search, Star } from 'lucide-react'
+import { ChevronRight, Play, RotateCcw, Search, Star } from 'lucide-react'
 
-import { ConfirmDialog, EmptyScene, PRIMARY_BUTTON, Tag, TEXT_BUTTON, notify, type LayerTone } from '../components/page'
+import { BELOW_PINS, ConfirmDialog, EmptyScene, PRIMARY_BUTTON, Tag, TEXT_BUTTON, notify, type LayerTone } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import {
-  errorText, jenkinsAbort, jenkinsBuilds, jenkinsConsole, jenkinsJobs,
+  errorText, jenkinsAbort, jenkinsBuilds, jenkinsConsole, jenkinsJobs, onJenkinsChanged,
   type JenkinsBuild, type JenkinsDeploy, type JenkinsJob, type JenkinsJobDetail, type JenkinsParam, type JobStatus,
 } from './opsApi'
+import { tn } from '../lib/i18n'
 import { o } from './ops.strings'
 import { JenkinsSteps } from './JenkinsSteps'
-import { TriggerDialog, choiceValues, isActiveChoice, needsChoices, readChoices, startingParams, useArrival } from './JenkinsTrigger'
+import { RerunDialog, TriggerDialog, choiceValues, isActiveChoice, needsChoices, readChoices, startingParams, useArrival } from './JenkinsTrigger'
 import { isErrorLine, isPipelineNoise, matchLines, openByDefault, rowsOf, shortCause, shownLines, stageOfLine, stagesOf, type Stage } from './jenkinsConsole'
 import { appendConsole, readLocal, type ConsoleLog, rememberParams, toggleFavourite, touchRecent, type OpsLocal } from './opsLocal'
 import { motionWanted, useClosing, useEntrance, useLeave, useListMotion, useSettle } from './motion'
@@ -114,6 +115,13 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
   const load = useCallback((): Promise<boolean> => jenkinsJobs('', 3).then((value) => { setJobs({ state: 'ok', value }); keep(cacheKey, value); return true })
     .catch((error: unknown) => { setJobs({ state: 'error', error }); return false }).finally(() => setFresh(true)), [cacheKey])
   useEffect(() => { void load() }, [load])
+  // The jobs' status words (运行中…) follow Jenkins while the page is in sight: read again every minute, never hidden.
+  const listShown = usePaneShown()
+  useEffect(() => {
+    if (!listShown) return
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, JOBS_EVERY)
+    return () => window.clearInterval(timer)
+  }, [listShown, load])
   const all = jobs.state === 'ok' ? jobs.value : NO_JOBS
   const byName = useMemo(() => new Map(all.map((job) => [job.fullName, job])), [all])
   // Each folder's own rows in the tree's order, the top under ''.
@@ -160,7 +168,7 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
   return (
     // Narrow, the list sits over the detail and the two scroll as one page: the detail is not a thin strip under the list.
     <div className="flex min-h-0 min-w-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-      <ListColumn testId="jenkins-list" title={o('jenkins.list_title')} detail={host} find={{ value: find, label: o('jenkins.find'), onChange: setFind }}
+      <ListColumn pinFind testId="jenkins-list" title={o('jenkins.list_title')} detail={host} find={{ value: find, label: o('jenkins.find'), onChange: setFind }}
         action={<RefreshButton onClick={load} busy={jobs.state === 'loading'} />}>
         {jobs.state === 'error' ? <div className="px-3 pt-2"><Problem error={jobs.error} onRetry={load} /></div>
           : query !== '' ? (matches.length === 0 ? <div className={noMatchIn.on ? 'pg-swap-in' : undefined} onAnimationEnd={noMatchIn.end}><Quiet>{o('jenkins.no_match')}</Quiet></div> : matches.map((job) => row(job.fullName, 'm')))
@@ -171,14 +179,14 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
                 : <><GroupLabel>{o('jenkins.favourites')}</GroupLabel>{favourites.map((job) => row(job, 'f'))}</>}
               {recent.length > 0 && <><GroupLabel>{o('jenkins.recent')}</GroupLabel>{recent.map((job) => row(job, 'r'))}</>}
               {/* Every top folder, always: a first look has something to open (no favourites yet). */}
-              <div ref={folders} data-testid="jenkins-folders">
+              <div ref={folders} className={BELOW_PINS} data-testid="jenkins-folders">
                 <GroupLabel>{o('jenkins.all_folders')}</GroupLabel>
                 {jobs.state === 'loading' ? <Skeleton kind="rows" />
                   : <Folder parent="" childrenOf={childrenOf} open={open} selected={selected} onToggle={(folder) => setOpen((now) => ({ ...now, [folder]: !now[folder] }))} onPick={pick} />}
               </div>
             </>}
       </ListColumn>
-      <main className="pg-ly-canvas min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 max-md:min-h-full max-md:flex-none max-md:overflow-visible max-md:px-4">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 max-md:min-h-full max-md:flex-none max-md:overflow-visible max-md:px-4">
         {selected === null ? <EmptyScene testId="jenkins-pick" title={o('jenkins.pick_title')} lead={o(favourites.length === 0 ? 'jenkins.pick' : 'jenkins.pick_favs')}
             steps={[{ title: o('jenkins.step_find'), text: o('jenkins.step_find_text') },
               ...(favourites.length === 0 ? [{ title: o('jenkins.step_star'), text: o('jenkins.step_star_text') }] : []),
@@ -194,7 +202,7 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
               }}>{o('jenkins.browse_all')}</button>
             </div>
           </EmptyScene>
-          : <JobDetail key={selected} job={selected} picked={picked} build={selected === props.open?.job ? props.open.build : undefined} jenkinsUrl={props.jenkinsUrl} favourite={favourites.includes(selected)} remembered={local.params?.[selected]}
+          : <JobDetail key={selected} job={selected} picked={picked} build={selected === props.open?.job ? props.open.build : undefined} jenkinsUrl={props.jenkinsUrl} favourite={favourites.includes(selected)} remembered={local.params?.[selected]} onRefreshJobs={load}
               onFavourite={() => setLocal(toggleFavourite(selected))} onRemember={(params, passwords) => setLocal(rememberParams(selected, params, passwords))} />}
       </main>
     </div>
@@ -233,6 +241,11 @@ const BUILDS_MAX = 200
  *  build back a few seconds before it starts), and it is waited for no longer than FOLLOW_END. */
 const FOLLOW_AT = [1_500, 4_000, 7_000, 11_000, 16_000, 22_000]
 const FOLLOW_END = 30_000
+/** While the page is in sight the builds are read again this often (a build someone else started shows), the job
+ *  tree's status words every JOBS_EVERY; while a build runs, every RUNNING_EVERY. */
+const IDLE_EVERY = 30_000
+const JOBS_EVERY = 60_000
+const RUNNING_EVERY = 5_000
 
 type Tone = 'ok' | 'bad' | 'warn' | 'run' | 'stop' | 'skip'
 
@@ -265,6 +278,13 @@ function causeText(by: string | null): string {
   return c.upstream ? o('jenkins.by_upstream', { job: c.upstream, n: c.build ?? '' }) : c.who ?? ''
 }
 
+/** Who started a build; a rerun also says which build it ran again (as text: #N is no link). */
+function whoOf(build: JenkinsBuild): string {
+  const who = causeText(build.by)
+  if (!build.rerunOf) return who
+  return who ? o('jenkins.by_rerun', { who, n: build.rerunOf.build }) : o('jenkins.rerun_of', { n: build.rerunOf.build })
+}
+
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 function dayOf(ms: number, now: number): string {
@@ -277,7 +297,7 @@ function dayOf(ms: number, now: number): string {
 }
 
 function JobDetail(props: { job: string; /** Picked by the person (not the job the page opened on): it arrives in place of the one before. */ picked: boolean
-  build?: number; jenkinsUrl: string | null; favourite: boolean; remembered?: Record<string, string>; onFavourite(): void; onRemember(params: Record<string, string>, passwords: string[]): void }): ReactElement {
+  build?: number; jenkinsUrl: string | null; favourite: boolean; remembered?: Record<string, string>; onFavourite(): void; onRemember(params: Record<string, string>, passwords: string[]): void; /** Reads the job tree again (刷新 here refreshes the list's status words too). */ onRefreshJobs(): Promise<boolean> }): ReactElement {
   // The job as last read, at once (parameters and recent builds; never a password's value); read again behind it.
   const jobKey = `jenkins:job:${props.jenkinsUrl ?? ''}:${props.job}`
   // `problem`: a read again failed. What was read stays, the problem said on the builds' top edge, until a read goes through.
@@ -305,16 +325,20 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
   const listBox = useRef<HTMLDivElement>(null)
   const [triggering, setTriggering] = useState(false)
   const [aborting, setAborting] = useState<number | null>(null)
-  // A trigger that went through: the build it queued is waited for (one newer than `after`), the Build button
-  // carrying a moving light until it has `landed`.
-  const [queued, setQueued] = useState<{ after: number; landed: boolean } | null>(null)
+  // 用同样参数再跑 asked for this build (`follow`: from its console, which then moves to the build it starts).
+  const [rerun, setRerun] = useState<{ build: JenkinsBuild; follow: boolean } | null>(null)
+  // A trigger that went through: the build it queued is waited for (the one that left queue item `queueId`, else one
+  // newer than `after`), the Build button carrying a moving light until it has `landed`.
+  const [queued, setQueued] = useState<{ after: number; queueId: number | null; landed: boolean; follow: boolean } | null>(null)
   // An abort asked for: that build's state carries the light until Jenkins says it stopped, then settles ('stopped': the
   // settle is all its changed result shows), or shakes if Jenkins refused.
   const [stop, setStop] = useState<{ build: number; phase: 'asking' | 'stopped' | 'refused' } | null>(null)
   const now = useNow()
+  // When the builds shown were last read from Jenkins (not from what was kept): said beside the first day.
+  const [readAt, setReadAt] = useState<number | null>(null)
   // Gives whether it was read (a 重试 settles or shakes on it). Only a job never read is replaced by its problem.
   const load = useCallback((): Promise<boolean> => jenkinsBuilds(props.job, { limit })
-    .then((value) => { setDetail({ state: 'ok', value }); setReadTo((was) => Math.max(was, limit)); if (limit === BUILDS_STEP) keep(jobKey, value); return true })
+    .then((value) => { setDetail({ state: 'ok', value }); setReadAt(Date.now()); setReadTo((was) => Math.max(was, limit)); if (limit === BUILDS_STEP) keep(jobKey, value); return true })
     .catch((error: unknown) => { setDetail((now) => (now.state === 'ok' ? { ...now, problem: error } : { state: 'error', error })); return false }), [props.job, limit, jobKey])
   useEffect(() => { void load() }, [load])
   // The build form's Active Choices lists are read as soon as the job is open (once per job shown), so 构建 usually
@@ -334,12 +358,19 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
   useEffect(() => {
     if (!paneShown) { wasHidden.current = true; return }
     if (wasHidden.current) { wasHidden.current = false; load() }
-    if (!running) return
-    const timer = window.setInterval(load, 5000)
+    // Nothing runs: still read now and then, for a build someone else (or a PR) started. Not while the window is hidden.
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, running ? RUNNING_EVERY : IDLE_EVERY)
     return () => window.clearInterval(timer)
   }, [running, load, paneShown])
   const newest = builds.reduce((most, b) => Math.max(most, b.number), 0)
-  if (queued && !queued.landed && newest > queued.after) setQueued({ ...queued, landed: true })
+  // Told by its queue item when Jenkins gives builds theirs; else the newest, as before.
+  const arrived = !queued || queued.landed ? undefined
+    : queued.queueId !== null && builds.some((b) => b.queueId !== undefined) ? builds.find((b) => b.queueId === queued.queueId)
+      : newest > queued.after ? builds.find((b) => b.number === newest) : undefined
+  if (queued && arrived) {
+    setQueued({ ...queued, landed: true })
+    if (queued.follow) { setBuild(arrived.number); setOpened(true) }
+  }
   const waiting = queued !== null && !queued.landed
   // The wait, bounded. `queued` itself is watched: a second trigger while the first is waited for starts it again.
   useEffect(() => {
@@ -347,6 +378,22 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
     const timers = [...FOLLOW_AT.map((ms) => window.setTimeout(load, ms)), window.setTimeout(() => setQueued(null), FOLLOW_END)]
     return () => timers.forEach((id) => window.clearTimeout(id))
   }, [queued, load, paneShown])
+  // A build of this job started elsewhere (an AI tool; this page's own trigger is told too, and is the one followed):
+  // waited for the same way, by its queue item, and popped in when it lands; the console stays where it is.
+  // Subscribed once per job (as the Argo page does): the handler reads the wait as it is now.
+  const waitRef = useRef({ queued, newest })
+  waitRef.current = { queued, newest }
+  useEffect(() => {
+    let off: (() => void) | null = null
+    let gone = false
+    void onJenkinsChanged((started) => {
+      const { queued, newest } = waitRef.current
+      if (started.job !== props.job || (queued !== null && queued.queueId === started.queueId)) return
+      if (queued !== null && !queued.landed) void load()
+      else setQueued({ after: newest, queueId: started.queueId, landed: false, follow: false })
+    }).then((stop) => { if (gone) stop(); else off = stop })
+    return () => { gone = true; off?.() }
+  }, [props.job, load])
   if (stop?.phase === 'asking' && detail.state === 'ok' && !builds.some((b) => b.number === stop.build && b.building)) setStop({ ...stop, phase: 'stopped' })
   const buildLook = useSettle(waiting)
   // The star is a mark like a build's: pressed, it pulses (never on first sight).
@@ -380,7 +427,7 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
     <>
       {/* The detail arrives in place of the one before it. The dialogs stay outside: a thing in motion would hold them. */}
       <section className={cn(detailIn.on && 'pg-swap-in', 'flex min-h-0 flex-col gap-4')} onAnimationEnd={detailIn.end} data-testid="jenkins-job">
-        <DetailHeader system="jenkins"
+        <DetailHeader
           title={<span className="inline-flex items-center gap-2">{props.job.split('/').pop()}
             <button type="button" aria-pressed={props.favourite} aria-label={o('jenkins.favourite')} title={o('jenkins.favourite')} onClick={props.onFavourite}>
               {/* The key starts the pulse again on a second press soon after: a small mark with nothing of its own to lose. */}
@@ -388,6 +435,7 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
             </button></span>}
           where={folder ? o('jenkins.in_folder', { folder }) : undefined}
           actions={<>
+            <RefreshButton label testId="jenkins-refresh" onClick={() => Promise.all([load(), props.onRefreshJobs()]).then(([read]) => read)} />
             <OpenInBrowser href={href} />
             {/* Without motion the wait for the queued build is a ring. */}
             <button type="button" className={cn(PRIMARY_BUTTON, 'px-4 font-semibold', queued !== null && buildLook, waiting && 'motion-reduce:ring-2 motion-reduce:ring-primary/50')} disabled={!job.buildable} aria-busy={waiting || undefined}
@@ -402,23 +450,34 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
                 {/* What fades into the list's other shape is inside it: never the box that scrolls. The two names take
                     turns, so a shape changed back at once fades again. */}
                 <div className={relaid ? (beside ? 'pg-route-a' : 'pg-route-b') : undefined} data-testid="jenkins-builds-rows">
-                  {days.map(({ day, rows }) => (
+                  {days.map(({ day, rows }, i) => (
                     <div key={day}>
-                      <p className="px-2.5 pb-1 pt-3 text-xs text-muted-foreground">{day}</p>
+                      <p className="flex items-baseline justify-between gap-2 px-2.5 pb-1 pt-3 text-xs text-muted-foreground"><span>{day}</span>
+                        {i === 0 && readAt !== null && <span data-testid="jenkins-read-at">{o('jenkins.read_at', { t: clock(readAt) })}</span>}</p>
                       {rows.map((b) => {
                         const key = String(b.number)
                         const look = motion.row(key)
+                        // 再跑 beside the row (a button holds no button): it takes the time's place while the row is
+                        // pointed at or has the focus, and only opens the popup.
                         return (
-                          <button key={b.number} type="button" onClick={() => { setBuild(b.number); setOpened(true) }} aria-current={build === b.number ? 'true' : undefined} data-testid="jenkins-build-row" data-tone={toneOf(b)}
-                            aria-label={`#${b.number} ${resultLabel(b).text}`} style={look.style}
-                            className={cn(look.className, b.building && WORKING, 'grid w-full items-center gap-x-2.5 rounded-control px-2.5 text-left text-sm transition-colors',
-                              open ? 'grid-cols-[16px_1fr_auto] py-1.5' : 'grid-cols-[16px_72px_1fr_auto] py-2',
-                              build === b.number ? 'bg-card shadow-[inset_0_0_0_1px_var(--pg-ly-line)]' : 'hover:bg-[var(--pg-ly-well)]')}>
-                            <StateMark tone={toneOf(b)} className={cn(open && 'row-span-2', motion.dot(key))} />
-                            <strong className="tabular-nums">#{b.number}</strong>
-                            <span className={cn('min-w-0 truncate text-muted-foreground', open && 'col-start-2 col-end-4 row-start-2 text-xs')}>{causeText(b.by)}</span>
-                            <span className={cn('text-xs tabular-nums text-muted-foreground', open && 'col-start-3 row-start-1')}>{clock(b.timestamp)}</span>
-                          </button>
+                          <div key={b.number} className="group relative">
+                            <button type="button" onClick={() => { setBuild(b.number); setOpened(true) }} aria-current={build === b.number ? 'true' : undefined} data-testid="jenkins-build-row" data-tone={toneOf(b)}
+                              aria-label={`#${b.number} ${resultLabel(b).text}`} style={look.style}
+                              className={cn(look.className, b.building && WORKING, 'grid w-full items-center gap-x-2.5 rounded-control px-2.5 text-left text-sm transition-colors',
+                                open ? 'grid-cols-[16px_1fr_auto] py-1.5' : 'grid-cols-[16px_72px_1fr_auto] py-2',
+                                build === b.number ? 'bg-[var(--pg-sel)]' : 'group-hover:bg-[var(--pg-hover)]')}>
+                              <StateMark tone={toneOf(b)} className={cn(open && 'row-span-2', motion.dot(key))} />
+                              <strong className="tabular-nums">#{b.number}</strong>
+                              <span className={cn('min-w-0 truncate text-muted-foreground', open && 'col-start-2 col-end-4 row-start-2 text-xs')}>{whoOf(b)}</span>
+                              <span className={cn('text-xs tabular-nums text-muted-foreground', open && 'col-start-3 row-start-1', job.buildable && 'transition-opacity group-focus-within:opacity-0 group-hover:opacity-0')}>{clock(b.timestamp)}</span>
+                            </button>
+                            {job.buildable && (
+                              <button type="button" onClick={() => setRerun({ build: b, follow: false })} aria-label={o('jenkins.rerun_row', { n: b.number })} data-testid="jenkins-rerun-row"
+                                className={cn('absolute right-2 inline-flex h-[26px] items-center gap-1 rounded-control border border-border bg-card px-2 text-xs opacity-0 transition-opacity hover:bg-accent focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100', open ? 'top-[3px]' : 'top-1/2 -translate-y-1/2')}>
+                                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{o('jenkins.rerun_short')}
+                              </button>
+                            )}
+                          </div>
                         )
                       })}
                     </div>
@@ -431,7 +490,7 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
                   )}
                 </div>
               </div>
-              {open && <Console key={open.number} job={props.job} build={open} params={job.parameters} now={now} arrive={opened} leaving={build === null}
+              {open && <Console key={open.number} job={props.job} build={open} params={job.parameters} now={now} arrive={opened} leaving={build === null} buildable={job.buildable} onRerun={() => setRerun({ build: open, follow: true })}
                 changed={stopOf(open.number) === 'stopped' ? '' : motion.dot(String(open.number))}
                 stopping={stopOf(open.number) === 'asking'} stopFailed={stopOf(open.number) === 'refused'}
                 onAbort={() => setAborting(open.number)} onClose={() => { setFading(motionWanted() ? open.number : null); setBuild(null) }} onEnded={load} />}
@@ -440,7 +499,9 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
         </div>
       </section>
       {triggering && <TriggerDialog job={props.job} detail={job} start={startingParams(job)} onClose={() => setTriggering(false)}
-        onDone={(used) => { props.onRemember(used, passwords); setQueued({ after: newest, landed: false }) }} />}
+        onDone={(used, queueId) => { props.onRemember(used, passwords); setQueued({ after: newest, queueId, landed: false, follow: false }) }} />}
+      {rerun && <RerunDialog job={props.job} build={rerun.build} detail={job} href={href && `${href}${rerun.build.number}/`} onClose={() => setRerun(null)}
+        onDone={(queueId) => setQueued({ after: newest, queueId, landed: false, follow: rerun.follow })} />}
       {aborting !== null && <AbortDialog job={props.job} build={aborting} onClose={() => setAborting(null)} onConfirm={() => abort(aborting)} />}
     </>
   )
@@ -495,7 +556,8 @@ function marked(text: string, query: string): ReactNode {
 function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam[]; now: number; /** Opened by the person (not with the page): it arrives. */ arrive: boolean
   /** Closed: fading out, out of reach. */ leaving: boolean
   /** The class this build's mark pulses with when its result changed by itself (the list's). */ changed: string;
-  /** An abort of this build is on its way, or Jenkins refused it. */ stopping: boolean; stopFailed: boolean; onAbort(): void; onClose(): void; onEnded(): void }): ReactElement {
+  /** An abort of this build is on its way, or Jenkins refused it. */ stopping: boolean; stopFailed: boolean; onAbort(): void; onClose(): void; onEnded(): void
+  /** 用同样参数再跑 (greyed, saying why, when the job cannot be built now). */ buildable: boolean; onRerun(): void }): ReactElement {
   const { build } = props
   const [log, setLog] = useState<ConsoleLog>({ lines: [''], dropped: 0 })
   const [error, setError] = useState<unknown>(null)
@@ -615,7 +677,7 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
       .catch(() => undefined)
     return () => { stopped = true }
   }, [ended, props.job, build.number])
-  const meta = [causeText(build.by), clock(build.timestamp), build.building ? o('jenkins.running') : o('jenkins.took', { t: duration(build.durationMs) })].filter(Boolean).join('，')
+  const meta = [whoOf(build), clock(build.timestamp), build.building ? o('jenkins.running') : o('jenkins.took', { t: duration(build.durationMs) })].filter(Boolean).join('，')
   const currentHit = hits[hit]
   return (
     <div ref={root} inert={props.leaving} className={cn(consoleIn.on && 'pg-swap-in', props.leaving && 'pg-leave', 'flex min-w-0 flex-col overflow-hidden rounded-card bg-[#121317] text-[#d7dae0] shadow-[inset_0_0_0_1px_rgb(255_255_255_/_6%)]')} onAnimationEnd={consoleIn.end} data-testid="jenkins-console">
@@ -631,6 +693,11 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
         </div>
         {tab === 'console' && firstError >= 0 && <button type="button" className={cn(firstErrorIn.on ? 'pg-item-new' : tabIn.on && 'pg-swap-in', 'rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5')}
           onAnimationEnd={(event) => { firstErrorIn.end(event); tabIn.end(event) }} onClick={() => reveal(firstError)} data-testid="jenkins-first-error">{o('jenkins.first_error')}</button>}
+        {/* Not `disabled`: greyed, it still shows why on hover. Narrow, it says 再跑. */}
+        <button type="button" className="inline-flex items-center gap-1.5 rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
+          aria-disabled={!props.buildable || undefined} title={props.buildable ? undefined : o('jenkins.rerun_off')} aria-label={o('jenkins.rerun')} onClick={() => { if (props.buildable) props.onRerun() }} data-testid="jenkins-rerun">
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /><span className="max-md:hidden">{o('jenkins.rerun')}</span><span className="md:hidden">{o('jenkins.rerun_short')}</span>
+        </button>
         {build.building && <button type="button" className="rounded-tip border border-white/15 px-2.5 py-1 text-xs text-[#ff8f80] hover:bg-white/5" onClick={props.onAbort} data-testid="jenkins-abort">{o('jenkins.abort')}</button>}
         <button type="button" className="px-1 text-lg leading-none text-[#9aa0aa] hover:text-white" aria-label={o('jenkins.close_console')} onClick={props.onClose} data-testid="jenkins-console-close">×</button>
         <div role="tablist" className="flex basis-full gap-1">
@@ -655,7 +722,7 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
       {tab === 'params' && <div className={paramsIn.on ? 'pg-swap-in' : undefined} onAnimationEnd={paramsIn.end}><BuildParams params={props.params} values={build.parameters} /></div>}
       {error !== null && <div className={cn(errorIn.on && 'pg-swap-in', 'p-3')} onAnimationEnd={errorIn.end}><ProblemNote error={error} /></div>}
       {tab === 'console' && outcome && <JenkinsSteps deploy={outcome} />}
-      {log.dropped > 0 && <p className={cn(droppedIn.on && 'pg-swap-in', 'px-4 pt-2 text-xs text-[#9aa0aa]')} onAnimationEnd={droppedIn.end} data-testid="jenkins-dropped">{o('jenkins.dropped_lines', { n: log.dropped })}</p>}
+      {log.dropped > 0 && <p className={cn(droppedIn.on && 'pg-swap-in', 'px-4 pt-2 text-xs text-[#9aa0aa]')} onAnimationEnd={droppedIn.end} data-testid="jenkins-dropped">{tn('ops.jenkins.dropped_lines', log.dropped)}</p>}
       <div ref={box} data-testid="jenkins-log" hidden={tab !== 'console'}
         onScroll={(event) => { const el = event.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; setView({ top: el.scrollTop, height: el.clientHeight }) }}
         className="max-h-[calc(100vh-300px)] min-h-[280px] overflow-auto py-1.5 font-mono text-[12px] [scrollbar-width:thin]">
@@ -675,7 +742,7 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
                   <StateMark tone={stage.state === 'skip' ? 'skip' : stage.state} className={cn('h-3.5 w-3.5', stageMotion.dot(key))} />
                   {/* The name, not the row: a row as wide as the log would reach past it as it settles. */}
                   <span className={cn('min-w-0 flex-1 truncate', stageMotion.row(key).className === 'pg-item-new' && 'pg-item-new')}>{stage.name || o('jenkins.start')}</span>
-                  <span className="text-[11.5px] font-normal text-[#8a909a]">{stage.state === 'skip' ? o('jenkins.skipped') : o('jenkins.lines_n', { n: shownLines(lines, stage).length })}</span>
+                  <span className="text-[11.5px] font-normal text-[#8a909a]">{stage.state === 'skip' ? o('jenkins.skipped') : tn('ops.jenkins.lines_n', shownLines(lines, stage).length)}</span>
                   <ChevronRight className={cn('h-3.5 w-3.5 text-[#8a909a] transition-transform', isOpen && 'rotate-90')} aria-hidden="true" />
                 </button>
               )

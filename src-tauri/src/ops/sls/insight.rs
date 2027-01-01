@@ -1,16 +1,16 @@
 //! The SLS tools an AI investigates with, on top of the plain reads in `mod.rs`: how to write a query for a logstore
 //! (`query_guide`), whether a query may run (`validate`), errors counted per pod with their main patterns
-//! (`error_summary`), the message patterns of a sample (`patterns`), and two windows compared (`compare`). Every
-//! request is still one of `mod.rs`' signed GETs; analytic SQL is built here, bounded (`limit`), and checked
-//! read-only like any query. Answers are bounded: 100 rows, 64 KiB, samples of 2 KiB.
-use std::collections::{BTreeMap, HashMap, VecDeque};
+//! (`error_summary`), the message patterns of a sample (`patterns`), two windows compared (`compare`), and the page
+//! that holds one log (`locate`). Every request is still one of `mod.rs`' signed GETs; analytic SQL is built here,
+//! bounded (`limit`), and checked read-only like any query. Answers are bounded: 100 rows, 64 KiB, samples of 2 KiB.
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::{json, Value};
 
-use super::{applog, check_name, check_range, histogram, index, is_analytic, logs, query_problems, sql_rows, strip_ansi, Field, Index, Log, Search, Target};
+use super::{applog, check_name, check_pack, check_range, context, histogram, index, is_analytic, logs, query_problems, sql_rows, strip_ansi, Field, Index, Log, Logs, Search, Target, MAX_LINES, OFFER_ROLES};
 use crate::ai_bridge::redact::scrub_text;
 use crate::ai_bridge::BridgeError;
 
@@ -739,4 +739,213 @@ async fn id_logs(t: &Target, w: &Where<'_>, query: &str, limit: u32) -> Result<(
     }
     page.logs.truncate(limit as usize);
     Ok((page, more))
+}
+
+// --- one log in its place -----------------------------------------------------------------------------------
+
+/// SLS lists every log of a later minute before every log of an earlier one (newest first; oldest first the other way
+/// round), so `locate` counts whole minutes (plan sls-open-in-place §2.2; Phase 0 P2a, P2a′).
+pub const GRAIN: i64 = 60;
+/// Most reads one look of `locate` makes (Phase 0 P10); past them, `too_many`.
+pub const LOCATE_READS: u32 = 20;
+/// Most logs listed before the log's minute that `locate` reads past (Phase 0 P5: SLS reads whole at 1M); `too_deep`.
+pub const LOCATE_DEPTH: u64 = 1_000_000;
+/// How long `locate` looks (Phase 0 P9: a count and a read take p95 681 ms); past it, `timeout`. 3 s in tests.
+pub const LOCATE_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 20 });
+/// Most SLS calls one `locate` makes, re-asks included (plan §2.2 'Worst case': 26, so 32 for an open): its looks share
+/// all but two, kept for the one context call and page 1; past them, a look answers as when its reads are used up.
+pub const LOCATE_CALLS: u32 = 26;
+
+/// What one look of `locate` found.
+enum Look {
+    /// The page holding the log, cut from the read that found it, and `located`.
+    Found(Logs, Value),
+    /// `located` for a log not placed.
+    Not(Value),
+    /// The reads covered the log's minute from start to end and the log is not in them.
+    Missed,
+}
+
+fn not_placed(why: &str) -> Value {
+    json!({ "found": false, "why": why })
+}
+
+fn is_log(l: &Log, (_, pack_id, pack_meta): (i64, &str, &str)) -> bool {
+    l.pack_id.as_deref() == Some(pack_id) && l.pack_meta.as_deref() == Some(pack_meta)
+}
+
+/// One log in its place in a search, for the logs page and an AI's `sls_logs` with `at`: the page of `size` logs (1-100,
+/// default 100), listed `reverse` (newest first), that holds the log `(time, packId, packMeta)`, and `located`
+/// {found: true, offset, page, row}; or page 1 and {found: false, why}, plus `read` (too_many), `before` (too_deep) or
+/// `seconds` (timeout). The log is matched by its pair only; its time only picks its minute.
+pub async fn locate(t: &Target, s: &Search<'_>, log: (i64, &str, &str), size: Option<u32>, reverse: bool) -> Result<(Logs, Value), BridgeError> {
+    let query = s.checked()?;
+    check_pack("packId", log.1)?;
+    check_pack("packMeta", log.2)?;
+    let size = size.unwrap_or(MAX_LINES);
+    if size == 0 || size > MAX_LINES {
+        return Err(BridgeError::invalid(format!("line is 1-{MAX_LINES}")));
+    }
+    let (mut first, mut left) = (None, LOCATE_CALLS - 2);
+    let (page, located) = if is_analytic(&query) {
+        (None, not_placed("analytic"))
+    } else if log.0 < s.from || log.0 >= s.to {
+        (None, not_placed("outside_window"))
+    } else {
+        match tokio::time::timeout(LOCATE_DEADLINE, walk(t, s, log, size, reverse, &mut first, &mut left)).await {
+            Ok(walked) => walked?,
+            Err(_) => (None, json!({ "found": false, "why": "timeout", "seconds": LOCATE_DEADLINE.as_secs() })),
+        }
+    };
+    let page = match (page, first) {
+        (Some(page), _) => page,
+        // Not placed: page 1, from a read at offset 0 when one was made.
+        (None, Some(read)) => cut(read, 0, size),
+        (None, None) => logs(t, s, Some(size), Some(0), reverse).await?,
+    };
+    Ok((page, located))
+}
+
+/// `locate`'s looks: at the log's own time, and once more at the time SLS gives it when that is another minute of the
+/// window (a hand-typed link). `first` keeps a read made at offset 0, for page 1; `left`: the looks' SLS calls.
+async fn walk(t: &Target, s: &Search<'_>, log: (i64, &str, &str), size: u32, reverse: bool, first: &mut Option<Logs>, left: &mut u32) -> Result<(Option<Logs>, Value), BridgeError> {
+    let (mut time, mut looked) = (log.0, false);
+    loop {
+        match look(t, s, log, time, size, reverse, first, left).await? {
+            Look::Found(page, located) => return Ok((Some(page), located)),
+            Look::Not(located) => return Ok((None, located)),
+            // SLS said where the log is, and it is not listed there either.
+            Look::Missed if looked => return Ok((None, not_placed("not_in_search"))),
+            Look::Missed => looked = true,
+        }
+        let chosen = match OFFER_ROLES.scope(false, context(t, s.project, s.logstore, log.1, log.2, 0, 1)).await {
+            // Phase 0 P11: a pair SLS does not have (expired, or made up) is a QUERY_ERROR.
+            Err(e) if e.code == "QUERY_ERROR" => return Ok((None, not_placed("gone"))),
+            Err(_) => return Ok((None, not_placed("not_found"))),
+            Ok(around) => around.logs.into_iter().find(|l| l.index == Some(0) && is_log(l, log)),
+        };
+        match chosen.map(|l| l.time) {
+            None => return Ok((None, not_placed("gone"))),
+            Some(Some(r)) if r - r.rem_euclid(GRAIN) != time - time.rem_euclid(GRAIN) && (s.from..s.to).contains(&r) => time = r,
+            Some(_) => return Ok((None, not_placed("not_in_search"))),
+        }
+    }
+}
+
+/// One look in the minute of `time`: count the logs listed before that minute, read from one row before the count (so
+/// with a right count the first row is in an earlier-listed minute), step back while the reads do not cover the
+/// minute's start (twice at most), read on while they do not cover its end. Each SLS call spends one of `left`.
+#[allow(clippy::too_many_arguments)]
+async fn look(t: &Target, s: &Search<'_>, log: (i64, &str, &str), time: i64, size: u32, reverse: bool, first: &mut Option<Logs>, left: &mut u32) -> Result<Look, BridgeError> {
+    let m = time - time.rem_euclid(GRAIN);
+    let (from, to) = if reverse { (m + GRAIN, s.to) } else { (s.from, m) };
+    let before = if from < to { count_before(t, &Search { from, to, ..*s }, left).await? } else { 0 };
+    if before > LOCATE_DEPTH {
+        return Ok(Look::Not(json!({ "found": false, "why": "too_deep", "before": before })));
+    }
+    let earlier = |l: &Log| l.time.is_some_and(|secs| if reverse { secs >= m + GRAIN } else { secs < m });
+    let past = |l: &Log| l.time.is_some_and(|secs| if reverse { secs < m } else { secs >= m + GRAIN });
+    // Offsets and reads are whole pages, so the page that holds the log lies inside the read that finds it.
+    let (page_size, r) = (u64::from(size), u64::from(size * (MAX_LINES / size)));
+    let mut o = if before > 0 { page_size * ((before - 1) / page_size) } else { 0 };
+    let (mut lo, mut hi, mut back, mut start, mut end) = (o, o, 0, false, false);
+    let (mut in_minute, mut all_earlier) = (HashSet::new(), true);
+    for _ in 0..LOCATE_READS {
+        if !spend(left) {
+            break;
+        }
+        let read = whole_read(t, s, r, o, reverse, left).await?;
+        // A read SLS did not finish may lack rows listed before the log: the pair in it gives no exact place.
+        if let Some(i) = read.logs.iter().position(|l| is_log(l, log)).filter(|_| read.complete) {
+            let n = o + i as u64;
+            let row = n % page_size;
+            return Ok(Look::Found(cut(read, (n - row - o) as usize, size), json!({ "found": true, "offset": n, "page": n / page_size + 1, "row": row })));
+        }
+        for l in read.logs.iter().filter(|l| !earlier(l)) {
+            all_earlier = false;
+            if !past(l) {
+                in_minute.insert((l.pack_id.clone(), l.pack_meta.clone()));
+            }
+        }
+        let len = read.logs.len() as u64;
+        if o <= lo {
+            lo = o;
+            start = o == 0 || read.logs.first().is_some_and(earlier);
+        }
+        if o >= hi {
+            hi = o + len;
+            end = len < r || read.logs.last().is_some_and(past);
+        }
+        let complete = read.complete;
+        if o == 0 {
+            *first = Some(read);
+        }
+        if !complete {
+            return Ok(Look::Not(not_placed("incomplete")));
+        }
+        if !start {
+            // The count was too high, or the read empty: the R logs before the reads.
+            if back == 2 {
+                return Ok(Look::Not(not_placed("incomplete")));
+            }
+            back += 1;
+            o = lo.saturating_sub(r);
+        } else if !end {
+            // The count was too low: the R logs after them.
+            o = hi;
+        } else {
+            return Ok(Look::Missed);
+        }
+    }
+    // The reads used up, or the calls.
+    Ok(Look::Not(if !start || all_earlier { not_placed("incomplete") } else { json!({ "found": false, "why": "too_many", "read": in_minute.len() }) }))
+}
+
+/// Takes one of the SLS calls `locate`'s looks have left; false when none is.
+fn spend(left: &mut u32) -> bool {
+    if *left == 0 {
+        return false;
+    }
+    *left -= 1;
+    true
+}
+
+/// The logs `s` matches over its range, for `locate`: the histogram's buckets inside the range, asked once more when SLS
+/// did not finish; a role refused the chart: count(*), and no count at all (none, or no call left) is 0. A refusal asks
+/// no other role.
+async fn count_before(t: &Target, s: &Search<'_>, left: &mut u32) -> Result<u64, BridgeError> {
+    OFFER_ROLES
+        .scope(false, async {
+            if !spend(left) {
+                return Ok(0);
+            }
+            let mut chart = histogram(t, s).await;
+            if chart.as_ref().is_ok_and(|h| !h.complete) && spend(left) {
+                chart = histogram(t, s).await;
+            }
+            match chart {
+                Ok(h) => Ok(h.buckets.iter().filter(|b| b.from >= s.from && b.to <= s.to).map(|b| b.count).sum()),
+                Err(e) if e.code == "ROLE_DENIED" => Ok(if spend(left) { super::count(t, s).await.map_or(0, |(n, _)| n) } else { 0 }),
+                Err(e) => Err(e),
+            }
+        })
+        .await
+}
+
+/// GetLogs (its call already spent), asked once more when SLS did not finish and a call is left.
+async fn whole_read(t: &Target, s: &Search<'_>, line: u64, offset: u64, reverse: bool, left: &mut u32) -> Result<Logs, BridgeError> {
+    let read = logs(t, s, Some(line as u32), Some(offset as u32), reverse).await?;
+    if read.complete || !spend(left) {
+        return Ok(read);
+    }
+    logs(t, s, Some(line as u32), Some(offset as u32), reverse).await
+}
+
+/// The `size` logs of `read` from its row `from`: their own count, and more when logs follow them.
+fn cut(mut read: Logs, from: usize, size: u32) -> Logs {
+    let end = (from + size as usize).min(read.logs.len());
+    let more = end < read.logs.len() || read.more;
+    read.logs.truncate(end);
+    read.logs.drain(..from.min(end));
+    Logs { count: read.logs.len() as u64, more, ..read }
 }

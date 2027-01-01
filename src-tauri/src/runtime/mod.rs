@@ -1,7 +1,7 @@
 pub mod commands;
 pub mod controller;
 pub mod error;
-pub mod knowledge_runtime;
+pub mod penguin_runtime;
 pub mod manager;
 
 pub use commands::{new_state, RuntimeState};

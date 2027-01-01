@@ -44,8 +44,8 @@ export function QuickFind(props: {
   useModalFocus(panel, props.onClose)
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh]">
-      <div className="fixed inset-0 z-50 bg-black/50" onClick={props.onClose} />
-      <div className="rounded-control relative z-50 flex max-h-[80vh] w-[min(1040px,calc(100vw-48px))] flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-md" role="dialog" aria-modal="true" aria-label={props.label} ref={panel} data-pg-popup={props.popup ? '' : undefined}>
+      <div className="pg-scrim-in fixed inset-0 z-50 bg-[var(--pg-scrim)]" onClick={props.onClose} />
+      <div className="pg-dialog-in rounded-popup relative z-50 flex max-h-[80vh] w-[min(1040px,calc(100vw-48px))] flex-col overflow-hidden border border-border bg-popover text-popover-foreground shadow-[var(--pg-shadow-popup)]" role="dialog" aria-modal="true" aria-label={props.label} ref={panel} data-pg-popup={props.popup ? '' : undefined}>
         <div className="flex items-center gap-2 border-b border-border px-3">
           <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input

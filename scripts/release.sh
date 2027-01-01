@@ -45,6 +45,8 @@ echo
 echo "▶ Step 2/4 — verify (JS tests + typecheck)"
 pnpm test
 pnpm typecheck
+# Release gate: no trace of the retired code-index feature in the source or the MCP tools/list.
+node scripts/check-no-kb-markers.mjs --source . --mcp packages/mcp/dist/index.js
 
 echo
 echo "✅ Verification passed. Next: commit the version bump."

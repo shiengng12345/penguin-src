@@ -9,7 +9,6 @@ import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
 import { cn } from "@/lib/utils";
 import { ICON_BUTTON, LanguagePill, PRIMARY_BUTTON, TEXT_BUTTON, useModalFocus } from "@/workbench/components/page";
 import { t, useLanguage } from "@/workbench/lib/i18n";
-import { useSaseReady } from "@/workbench/ai/SaseGate";
 import { motionWanted } from "@/workbench/vault/motion";
 import { MCP_MODULES, McpIntroBody, SaseIntroBody, ToolsIntroBody, type McpModuleId } from "./McpIntro";
 import "./onboarding.css";
@@ -20,8 +19,8 @@ import { settingsRouteHash } from "@/workbench/settings/settingsRoute";
 // time on a Mac (APP_VALUE_KEYS.mcpIntroSeen) it is the first of four pages that cannot be skipped: 新版本有什么 →
 // 要先连 SASE → MCP 能做什么 (its 「看完了，下一步」 opens after 8 s) → Penguin 只提供工具, whose 「开始使用 Penguin」
 // opens once 「我知道了」 is ticked and is the only way out (no ×, Esc or outside click on any page); pressing it is the
-// acceptance, kept only locally in the same markers. Later versions: page 1 only, closable. The sheet waits for the SASE gate (it never plays hidden
-// behind it). Settings › AI 接入 opens the MCP page alone (McpIntroDialog), closable.
+// acceptance, kept only locally in the same markers. Later versions: page 1 only, closable. Nothing sits in front of the app any more (the network
+// check is a rail pill), so the sheet opens at once. Settings › AI 接入 opens the MCP page alone (McpIntroDialog), closable.
 type McpRefreshState = "refreshing" | "ready" | "needs-attention";
 
 interface McpInstallResult {
@@ -39,12 +38,27 @@ export const WHATS_NEW: ReadonlyArray<{ id: WhatsNewId; hash: string; shots: rea
   { id: "vault", hash: MODULE_HASH.vault, shots: ["/whats-new/vault.png", "/whats-new/argocd.png", "/whats-new/jenkins.png"] },
   { id: "sites", hash: settingsRouteHash({ section: "sites" }), shots: ["/whats-new/sites.png"] },
   { id: "ai", hash: settingsRouteHash({ section: "ai-permissions" }), shots: ["/whats-new/ai.png"] },
-  { id: "sase", hash: settingsRouteHash({ section: "sase" }), shots: ["/whats-new/sase.png"] },
+  // Drawn below: the old screenshot showed the removed full-page gate (and a real host).
+  { id: "sase", hash: settingsRouteHash({ section: "sase" }), shots: [] },
   // The language card's picture is the 中文/English switch itself, drawn below.
   { id: "language", hash: settingsRouteHash({ section: "appearance" }), shots: [] },
 ];
 
 const FAN_LABELS = ["Vault", "Argo CD", "Jenkins"];
+
+/** The network card's thumbnail: one light per service, as the network check shows them, one of them down. */
+function NetworkThumb() {
+  return (
+    <div className="absolute inset-0 flex flex-col justify-center gap-2 px-10">
+      {[...FAN_LABELS, "Grafana"].map((name, index) => (
+        <div key={name} className="flex items-center gap-2.5 rounded-lg bg-card px-3 py-1 text-xs font-semibold text-foreground shadow-sm">
+          <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${index === 2 ? "bg-destructive" : "bg-success"}`} />
+          {name}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /** The language card's thumbnail: the Appearance page's 中文 / English switch, the current one on. */
 function LanguageThumb({ language }: { language: string }) {
@@ -72,7 +86,6 @@ const PAGES: readonly Page[] = ["new", "sase", "mcp", "tools"];
 
 export function ReleaseWelcomeDialog({ onOpenMcpSettings }: ReleaseWelcomeDialogProps) {
   const language = useLanguage();
-  const ready = useSaseReady();
   const [version, setVersion] = useState<string | null>(null);
   const [forced] = useState(() => getPersistedValue(APP_VALUE_KEYS.mcpIntroSeen) === null);
   const [mcpRefreshState, setMcpRefreshState] = useState<McpRefreshState>("refreshing");
@@ -120,7 +133,7 @@ export function ReleaseWelcomeDialog({ onOpenMcpSettings }: ReleaseWelcomeDialog
     setVersion(null);
   }, [version, forced]);
 
-  if (!version || !ready) return null;
+  if (!version) return null;
 
   return <FirstRunSheet version={version} language={language} forced={forced} mcpRefreshState={mcpRefreshState} justChanged={justChanged}
     onDone={acknowledge} onOpenMcp={() => { acknowledge(); onOpenMcpSettings(); }} />;
@@ -137,7 +150,7 @@ function Frame(props: { onClose: (() => void) | null; label: string; wide?: bool
     <div className="fixed inset-0 z-50 grid place-items-center overflow-auto p-4">
       <div className="pg-scrim-in absolute inset-0 bg-[rgba(20,24,30,0.42)]" onClick={props.onClose ?? undefined} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={props.label} data-state="open" data-testid={props.testId}
-        className={cn("pg-dialog-in relative w-full overflow-hidden rounded-2xl bg-card text-foreground shadow-[0_0_0_1px_rgba(255,255,255,0.08),0_24px_64px_rgba(0,0,0,0.22),0_2px_6px_rgba(0,0,0,0.08)]", props.wide ? "max-w-[960px]" : props.narrow ? "max-w-[820px]" : "max-w-[920px]")}>
+        className={cn("pg-dialog-in relative w-full overflow-hidden rounded-popup border border-border bg-card text-foreground shadow-[var(--pg-shadow-popup)]", props.wide ? "max-w-[960px]" : props.narrow ? "max-w-[820px]" : "max-w-[920px]")}>
         {props.onClose
           ? <button type="button" data-pg-close="" aria-label={t("common.closeNamed", { name: props.label })} onClick={props.onClose}
             className={`${ICON_BUTTON} absolute right-[18px] top-[18px] z-[2] rounded-lg`}><X className="h-4 w-4" /></button>
@@ -352,7 +365,7 @@ function WhatsNewContent({ version, language, onGo }: WhatsNewContentProps) {
                     </div>
                   )) : item.shots.length ? (
                     <img src={item.shots[0]} alt="" draggable={false} className="h-full w-full object-cover object-left-top" />
-                  ) : <LanguageThumb language={language} />}
+                  ) : item.id === "sase" ? <NetworkThumb /> : <LanguageThumb language={language} />}
                 </div>
                 <div className="px-4 pb-[15px] pt-[13px]">
                   <div className="mb-[5px] flex items-center justify-between text-[15px] font-semibold">

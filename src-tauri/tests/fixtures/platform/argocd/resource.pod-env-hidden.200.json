@@ -1,0 +1,113 @@
+{
+  "env_hidden": true,
+  "manifest": {
+    "apiVersion": "v1",
+    "kind": "Pod",
+    "metadata": {
+      "creationTimestamp": "2026-12-21T08:50:00Z",
+      "labels": {
+        "app": "shop-worker",
+        "pod-template-hash": "7f8c6d5b4c"
+      },
+      "name": "shop-worker-7f8c6d5b4c-m9n3p",
+      "namespace": "alpha-qat",
+      "ownerReferences": [
+        {
+          "apiVersion": "apps/v1",
+          "blockOwnerDeletion": true,
+          "controller": true,
+          "kind": "ReplicaSet",
+          "name": "shop-worker-7f8c6d5b4c",
+          "uid": "11111111-1111-4111-8111-000000000007"
+        }
+      ],
+      "uid": "11111111-1111-4111-8111-000000000006"
+    },
+    "spec": {
+      "containers": [
+        {
+          "image": "registry.example.net/alpha/shop-worker:2.0.7",
+          "name": "shop-worker",
+          "ports": [
+            {
+              "containerPort": 8080,
+              "protocol": "TCP"
+            }
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "500m",
+              "memory": "512Mi"
+            },
+            "requests": {
+              "cpu": "100m",
+              "memory": "256Mi"
+            }
+          }
+        }
+      ],
+      "nodeName": "node-b.example.net",
+      "restartPolicy": "Always"
+    },
+    "status": {
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-21T08:50:03Z",
+          "status": "True",
+          "type": "Initialized"
+        },
+        {
+          "lastTransitionTime": "2026-12-22T06:18:12Z",
+          "message": "containers with unready status: [shop-worker]",
+          "reason": "ContainersNotReady",
+          "status": "False",
+          "type": "Ready"
+        },
+        {
+          "lastTransitionTime": "2026-12-22T06:18:12Z",
+          "message": "containers with unready status: [shop-worker]",
+          "reason": "ContainersNotReady",
+          "status": "False",
+          "type": "ContainersReady"
+        },
+        {
+          "lastTransitionTime": "2026-12-21T08:50:01Z",
+          "status": "True",
+          "type": "PodScheduled"
+        }
+      ],
+      "containerStatuses": [
+        {
+          "containerID": "containerd://0000000000000000000000000000000000000000000000000000000000000000",
+          "image": "registry.example.net/alpha/shop-worker:2.0.7",
+          "imageID": "registry.example.net/alpha/shop-worker@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "lastState": {
+            "terminated": {
+              "containerID": "containerd://0000000000000000000000000000000000000000000000000000000000000000",
+              "exitCode": 1,
+              "finishedAt": "2026-12-22T06:18:12Z",
+              "reason": "Error",
+              "startedAt": "2026-12-22T06:18:10Z"
+            }
+          },
+          "name": "shop-worker",
+          "ready": false,
+          "restartCount": 254,
+          "started": false,
+          "state": {
+            "waiting": {
+              "message": "back-off 5m0s restarting failed container=shop-worker pod=shop-worker-7f8c6d5b4c-m9n3p_alpha-qat(11111111-1111-4111-8111-000000000006)",
+              "reason": "CrashLoopBackOff"
+            }
+          }
+        }
+      ],
+      "hostIP": "10.0.1.2",
+      "phase": "Running",
+      "podIP": "10.0.0.12",
+      "startTime": "2026-12-21T08:50:01Z"
+    }
+  },
+  "masked": true,
+  "ok": true
+}

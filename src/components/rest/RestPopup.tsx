@@ -10,10 +10,11 @@ export function RestPopup(props: { title: string; onClose(): void; children: Rea
   const panel = useRef<HTMLElement>(null);
   useModalFocus(panel, props.onClose);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center p-6 max-md:p-0">
-      <div className="pg-scrim-in absolute inset-0 bg-black/30" onClick={props.onClose} aria-hidden="true" />
+    // One row as tall as the window: the panel's `100%` is then the window's height, so a long body scrolls inside it.
+    <div className="fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center p-6 max-md:p-0">
+      <div className="pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]" onClick={props.onClose} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={props.title} data-testid={props.testId} style={{ width: `min(${props.width ?? 600}px, 100%)` }}
-        className="pg-dialog-in relative flex max-h-[min(820px,100%)] flex-col rounded-card border border-border bg-card text-foreground shadow-xl max-md:h-full max-md:max-h-none max-md:!w-full max-md:rounded-none max-md:border-0">
+        className="pg-dialog-in relative flex max-h-[min(820px,100%)] flex-col rounded-popup border border-border bg-card text-foreground shadow-[var(--pg-shadow-popup)] max-md:h-full max-md:max-h-none max-md:!w-full max-md:rounded-none max-md:border-0">
         <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-3.5 max-md:px-3">
           <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{props.title}</h3>
           {props.head}

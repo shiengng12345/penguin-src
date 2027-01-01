@@ -9,14 +9,19 @@ const tauri = vi.hoisted(() => ({
 }))
 const storageAtStart = vi.hoisted(() => (cmd: string): unknown => (cmd === 'db_list_app_values' ? {} : cmd.startsWith('db_list_') ? [] : cmd.startsWith('db_count_') ? 0 : undefined))
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? storageAtStart(cmd) }),
+  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? (cmd === 'ops_capabilities' ? PLACES.direct : storageAtStart(cmd)) }),
 }))
 
+// What Rust answers for a place reached directly (every operation direct), unless a test says otherwise.
+import { PLACES } from '@/test/capability-fixtures'
 import { deletePersistedValue } from '@/lib/app-persistence'
 import { SlideMark } from '../components/page'
 import { en as EN } from '../lib/i18n/en'
 import { listSites } from '../sites/sitesApi'
+import { SiteEnvironmentPicker } from '../client/SiteEnvironmentPicker'
+import { NO_ENVIRONMENT_LISTS, siteListsOf } from '../client/siteLists'
 import { ArgoPane } from './ArgoPane'
+import { Caps } from './capabilities'
 import { ArgoPodLogs } from './ArgoPodLogs'
 import { nextListMarks, OUTCOME_MS, STAGGER_CAP, useEntrance, useLeaving, useListMotion, useMoves, useNoReplay, useSettle, type ListMarks } from './motion'
 import type { ArgoApp, ArgoAppDetail, ArgoTreeNode, OpsError } from './opsApi'
@@ -304,7 +309,7 @@ describe('a row of choices\' marker', () => {
       expect(mark.style.width).toBe('80px')
       expect(mark.style.transform).toBe('translateX(60px)')
       // Scaled to half about its middle and shifted back by 20 px, the 80 px marker covers 0–40 px: the old one.
-      expect(slide).toHaveBeenCalledWith([{ transform: 'translateX(-20px) scaleX(0.5)' }, { transform: 'translateX(60px)' }], expect.objectContaining({ duration: 260 }))
+      expect(slide).toHaveBeenCalledWith([{ transform: 'translateX(-20px) scaleX(0.5)' }, { transform: 'translateX(60px)' }], expect.objectContaining({ duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }))
       expect((slide.mock.calls[0]![0] as Keyframe[]).flatMap((frame) => Object.keys(frame))).toEqual(['transform', 'transform'])
       // Someone who asked for less motion sees it there at once.
       wantMotion(true)
@@ -776,7 +781,7 @@ describe('Argo CD in motion', () => {
       fireEvent.click(screen.getByRole('tab', { name: EN['ops.argo.tab_overview'] }))
       await waitFor(() => expect(marker().style.transform).toBe('translateX(0px)'))
       // It slides from the tab it was under, by transform alone (no width is animated, so nothing stretches as it lands).
-      expect(slide).toHaveBeenCalledWith([{ transform: 'translateX(50px) scaleX(1)' }, { transform: 'translateX(0px)' }], expect.objectContaining({ duration: 260 }))
+      expect(slide).toHaveBeenCalledWith([{ transform: 'translateX(50px) scaleX(1)' }, { transform: 'translateX(0px)' }], expect.objectContaining({ duration: 140, easing: 'cubic-bezier(0.2, 0, 0, 1)' }))
       expect(marker().className).not.toContain('pg-ly-slide')
       expect(screen.getByTestId('argo-tab-body').className).toContain('pg-swap-fade')
       // Taken off once it has played: coming back to the module does not play it again.
@@ -795,7 +800,7 @@ describe('Argo CD in motion', () => {
       if (cmd === 'argocd_restart') return new Promise((resolve) => { release = resolve })
       return undefined
     }
-    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    render(<Caps.Provider value={PLACES.direct}><ArgoPane place={PLACE} argoUrl={null} /></Caps.Provider>)
     const card = (): HTMLElement => screen.getAllByTestId('argo-map-node').find((one) => one.dataset.key === 'dep')!
     await waitFor(() => expect(card()).toBeTruthy())
     fireEvent.click(within(card()).getByTestId('argo-map-restart'))
@@ -814,8 +819,8 @@ describe('Argo CD in motion', () => {
     await waitFor(() => expect(card().dataset.ended).toBe('pg-done'))
     expect(card().dataset.working).toBeUndefined()
     expect(card().className).toContain('pg-done')
-    // The app stands again, outside a sync it follows: the verdict's mark pulses once.
-    expect(screen.getByTestId('argo-verdict').querySelector('svg')!.getAttribute('class')).toContain('pg-dot-flash')
+    // The app stands again: the bar's word rolls in.
+    expect(within(screen.getByTestId('argo-bar-health')).getByText(EN['ops.argo.state_Healthy']).className).toBe('pg-tick')
     await waitFor(() => expect(card().dataset.ended).toBeUndefined(), { timeout: OUTCOME_MS + 1000 })
   })
 
@@ -829,7 +834,7 @@ describe('Argo CD in motion', () => {
         if (cmd === 'argocd_restart') return { done: true }
         return undefined
       }
-      render(<ArgoPane place={PLACE} argoUrl={null} />)
+      render(<Caps.Provider value={PLACES.direct}><ArgoPane place={PLACE} argoUrl={null} /></Caps.Provider>)
       const card = (): HTMLElement => screen.getAllByTestId('argo-map-node').find((one) => one.dataset.key === 'dep')!
       fireEvent.click(within(await waitFor(() => { expect(card()).toBeTruthy(); return card() })).getByTestId('argo-map-restart'))
       pod = 'Progressing'
@@ -907,18 +912,16 @@ describe('Argo CD in motion', () => {
       if (cmd === 'argocd_restart') throw opsError('FORBIDDEN', 'Not allowed here.')
       return undefined
     }
-    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    render(<Caps.Provider value={PLACES.direct}><ArgoPane place={PLACE} argoUrl={null} /></Caps.Provider>)
     fireEvent.click(await screen.findByTestId('argo-map-restart'))
     fireEvent.click(screen.getByTestId('argo-action-confirm'))
     await waitFor(() => expect(screen.getByTestId('argo-action-confirm').className).toContain('pg-fail'))
     expect(screen.getAllByTestId('argo-map-node').find((one) => one.dataset.key === 'dep')!.dataset.working).toBeUndefined()
   })
 
-  const verdict = (): HTMLElement => screen.getByTestId('argo-verdict')
-  /** The verdict's mark (its tile): where a follow's end shows. */
-  const verdictMark = (): HTMLElement => verdict().querySelector<HTMLElement>(':scope > span')!
+  const syncButton = (): HTMLButtonElement => screen.getByTestId('argo-sync')
 
-  it('a sync of the app carries a moving light on its verdict until Argo CD says it is no longer running, then its mark settles', async () => {
+  it('a sync started here carries a moving light on the 同步 button (which cannot be pressed meanwhile) until Argo CD says it is no longer running, then the button settles', async () => {
     let operation: string | null = null
     let pod: 'Degraded' | 'Healthy' = 'Degraded'
     tauri.answer = (cmd, args) => {
@@ -930,39 +933,51 @@ describe('Argo CD in motion', () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     fireEvent.click(await screen.findByTestId('argo-sync'))
     fireEvent.click(screen.getByTestId('argo-sync-confirm'))
-    await waitFor(() => expect(verdict().dataset.following).toBe('true'))
-    expect(verdict().className).toContain('pg-working')
+    await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
+    expect(syncButton().className).toContain('pg-working')
+    // Full colour while the light runs: at a disabled button's 50 % the light hardly shows.
+    expect(syncButton().className).toContain('motion-safe:disabled:opacity-100')
+    expect(syncButton().disabled).toBe(true)
     // The sync went through, and the app stands again.
     operation = 'Succeeded'
     pod = 'Healthy'
     fireEvent.click(screen.getByTestId('argo-map-refresh'))
-    await waitFor(() => expect(verdict().dataset.following).toBeUndefined())
-    // Its end is on the verdict's mark: a ring and a settle across the whole box would lurch.
-    expect(verdictMark().className).toContain('pg-done')
-    expect(verdict().className).not.toMatch(/pg-done|pg-working/)
+    await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+    expect(syncButton().className).toContain('pg-done')
+    expect(syncButton().disabled).toBe(false)
+    expect(screen.queryByTestId('argo-verdict')).toBeNull()
   })
 
-  it('a sync that fails shakes the verdict\'s mark, and the list is read again to learn how it ended', async () => {
+  it('a sync that fails shakes the 同步 button, says Failed and Argo CD\'s reason under 上次同步, and the list is read again to learn how it ended', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
+      const why = 'one or more objects failed to apply, reason: Deployment.apps "demo" is invalid: spec.template.spec.containers[0].image: Required value'
       let operation: string | null = null
       tauri.answer = (cmd, args) => {
         if (cmd === 'argocd_list_apps') return [app('demo', 'problem', 'Degraded')]
-        if (cmd === 'argocd_app') return detail(String((args.args as Record<string, unknown>).app), 'Degraded', operation)
+        // Argo CD writes the operation's end and its message once it has run it.
+        if (cmd === 'argocd_app') return { ...detail(String((args.args as Record<string, unknown>).app), 'Degraded', operation), ...(operation === 'Failed' ? { operationMessage: why, operationFinishedAt: '2026-11-27T02:00:00Z' } : {}) }
         if (cmd === 'argocd_sync') { operation = 'Running'; return app('demo', 'busy', 'Progressing') }
         return undefined
       }
       render(<ArgoPane place={PLACE} argoUrl={null} />)
       fireEvent.click(await screen.findByTestId('argo-sync'))
       fireEvent.click(screen.getByTestId('argo-sync-confirm'))
-      await waitFor(() => expect(verdict().dataset.following).toBe('true'))
+      await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
       await waitFor(() => expect(callsOf('argocd_app').length).toBeGreaterThan(1))
       operation = 'Failed'
       const lists = callsOf('argocd_list_apps').length
       // The follow's next read, 2 s on.
       await act(async () => { vi.advanceTimersByTime(2_000) })
-      await waitFor(() => expect(verdict().dataset.following).toBeUndefined())
-      expect(verdictMark().className).toContain('pg-fail')
+      await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+      expect(syncButton().className).toContain('pg-fail')
+      // 上次同步 says it failed, with Argo CD's own reason under it (all of it on hover).
+      expect(screen.getByTestId('argo-last-sync').textContent).toContain(EN['ops.argo.op_failed'])
+      const reason = screen.getByTestId('argo-last-sync-why')
+      expect(reason.textContent).toBe(why)
+      expect(reason.title).toBe(why)
+      // It slides in as the word rolls to Failed.
+      expect(reason.className).toContain('pg-swap-in')
       await waitFor(() => expect(callsOf('argocd_list_apps').length).toBeGreaterThan(lists))
     } finally {
       vi.useRealTimers()
@@ -982,22 +997,22 @@ describe('Argo CD in motion', () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     fireEvent.click(await screen.findByTestId('argo-sync'))
     fireEvent.click(screen.getByTestId('argo-sync-confirm'))
-    await waitFor(() => expect(verdict().dataset.following).toBe('true'))
+    await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
     const reads = callsOf('argocd_app').length
     fireEvent.click(screen.getByTestId('argo-map-refresh'))
     await waitFor(() => expect(callsOf('argocd_app').length).toBeGreaterThan(reads))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-    expect(verdict().dataset.following).toBe('true')
-    expect(verdictMark().className).not.toMatch(/pg-done|pg-fail/)
+    expect(syncButton().dataset.following).toBe('true')
+    expect(syncButton().className).not.toMatch(/pg-done|pg-fail/)
     // It ran: a new finish time, and the app stands.
     finishedAt = '2026-11-27T02:00:00Z'
     pod = 'Healthy'
     fireEvent.click(screen.getByTestId('argo-map-refresh'))
-    await waitFor(() => expect(verdict().dataset.following).toBeUndefined())
-    expect(verdictMark().className).toContain('pg-done')
+    await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+    expect(syncButton().className).toContain('pg-done')
   })
 
-  it('a sync that went through on an app Argo CD still judges broken is read on until the app stands, then its mark settles', async () => {
+  it('a sync that went through on an app Argo CD still judges broken is read on until the app stands, then the 同步 button settles', async () => {
     let operation: string | null = null
     let pod: 'Degraded' | 'Healthy' = 'Degraded'
     tauri.answer = (cmd, args) => {
@@ -1009,22 +1024,22 @@ describe('Argo CD in motion', () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     fireEvent.click(await screen.findByTestId('argo-sync'))
     fireEvent.click(screen.getByTestId('argo-sync-confirm'))
-    await waitFor(() => expect(verdict().dataset.following).toBe('true'))
+    await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
     // Argo CD wrote the sync's end before it judged the pods again: a Deployment past its deadline still reads Degraded.
     operation = 'Succeeded'
     fireEvent.click(screen.getByTestId('argo-map-refresh'))
     await waitFor(() => expect(screen.getByTestId('argo-app').textContent).toContain('Succeeded'))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
-    expect(verdict().dataset.following).toBe('true')
-    expect(verdictMark().className).not.toMatch(/pg-done|pg-fail/)
+    expect(syncButton().dataset.following).toBe('true')
+    expect(syncButton().className).not.toMatch(/pg-done|pg-fail/)
     // The rollout heals it.
     pod = 'Healthy'
     fireEvent.click(screen.getByTestId('argo-map-refresh'))
-    await waitFor(() => expect(verdict().dataset.following).toBeUndefined())
-    expect(verdictMark().className).toContain('pg-done')
+    await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+    expect(syncButton().className).toContain('pg-done')
   })
 
-  it('a sync that went through but leaves the app broken when the time is up shakes its mark', async () => {
+  it('a sync that went through but leaves the app broken when the time is up shakes the 同步 button', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       let operation: string | null = null
@@ -1037,17 +1052,70 @@ describe('Argo CD in motion', () => {
       render(<ArgoPane place={PLACE} argoUrl={null} />)
       fireEvent.click(await screen.findByTestId('argo-sync'))
       fireEvent.click(screen.getByTestId('argo-sync-confirm'))
-      await waitFor(() => expect(verdict().dataset.following).toBe('true'))
+      await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
       await waitFor(() => expect(callsOf('argocd_app').length).toBeGreaterThan(1))
       operation = 'Succeeded'
       // The follow's next read, 2 s on: gone through, and the app still broken. It is read on, with no answer yet.
       await act(async () => { vi.advanceTimersByTime(2_000) })
       await waitFor(() => expect(screen.getByTestId('argo-app').textContent).toContain('Succeeded'))
-      expect(verdict().dataset.following).toBe('true')
-      expect(verdictMark().className).not.toMatch(/pg-done|pg-fail/)
+      expect(syncButton().dataset.following).toBe('true')
+      expect(syncButton().className).not.toMatch(/pg-done|pg-fail/)
       await act(async () => { vi.advanceTimersByTime(44_000) })
-      await waitFor(() => expect(verdict().dataset.following).toBeUndefined())
-      expect(verdictMark().className).toContain('pg-fail')
+      await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+      expect(syncButton().className).toContain('pg-fail')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a sync still running when the time is up only stops its light: no ring on the 同步 button', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      tauri.answer = (cmd, args) => {
+        if (cmd === 'argocd_list_apps') return [app('demo', 'busy', 'Progressing')]
+        if (cmd === 'argocd_app') return detail(String((args.args as Record<string, unknown>).app), 'Degraded', 'Running')
+        if (cmd === 'argocd_sync') return app('demo', 'busy', 'Progressing')
+        return undefined
+      }
+      render(<ArgoPane place={PLACE} argoUrl={null} />)
+      fireEvent.click(await screen.findByTestId('argo-sync'))
+      fireEvent.click(screen.getByTestId('argo-sync-confirm'))
+      await waitFor(() => expect(syncButton().dataset.following).toBe('true'))
+      await act(async () => { vi.advanceTimersByTime(45_000) })
+      await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+      expect(syncButton().className).not.toMatch(/pg-done|pg-fail|pg-working/)
+      expect(syncButton().disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a sync being stopped gets no green ring and is read again until it has stopped', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      let operation: string | null = null
+      tauri.answer = (cmd, args) => {
+        if (cmd === 'argocd_list_apps') return [app('demo', 'busy', 'Progressing')]
+        if (cmd === 'argocd_app') return detail(String((args.args as Record<string, unknown>).app), 'Healthy', operation)
+        if (cmd === 'argocd_sync') { operation = 'Running'; return app('demo', 'busy', 'Progressing') }
+        return undefined
+      }
+      render(<ArgoPane place={PLACE} argoUrl={null} />)
+      fireEvent.click(await screen.findByTestId('argo-sync'))
+      fireEvent.click(screen.getByTestId('argo-sync-confirm'))
+      await waitFor(() => expect(screen.getByTestId('argo-last-sync').textContent).toBe(EN['ops.argo.syncing']))
+      // Someone stops it in Argo CD: still under way, so no ring yet.
+      operation = 'Terminating'
+      fireEvent.click(screen.getByTestId('argo-map-refresh'))
+      await waitFor(() => expect(screen.getByTestId('argo-last-sync').textContent).toBe(EN['ops.argo.op_stopping']))
+      expect(syncButton().className).not.toMatch(/pg-done/)
+      await act(async () => { vi.advanceTimersByTime(50_000) })
+      await waitFor(() => expect(syncButton().dataset.following).toBeUndefined())
+      expect(syncButton().className).not.toMatch(/pg-done|pg-fail/)
+      // Still stopping after the follow: read on (every 5 s) until Argo CD says it has stopped.
+      const reads = callsOf('argocd_app').length
+      await act(async () => { vi.advanceTimersByTime(30_000) })
+      expect(callsOf('argocd_app').length).toBeGreaterThan(reads)
     } finally {
       vi.useRealTimers()
     }
@@ -1577,7 +1645,7 @@ describe('Argo CD in motion', () => {
     restarting(2)
     layOut()
     wantMotion(false)
-    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    render(<Caps.Provider value={PLACES.direct}><ArgoPane place={PLACE} argoUrl={null} /></Caps.Provider>)
     fireEvent.click(await screen.findByTestId('argo-map-style-rows'))
     await settled()
     const squares = (): HTMLElement[] => within(card('dep')).getAllByTestId('argo-map-pod')
@@ -1592,7 +1660,7 @@ describe('Argo CD in motion', () => {
     // Lined up from the right, the square left moves 19 px right: it starts where it stood.
     expect(squares()[0]!.className).toMatch(/pg-move-[ab]/)
     expect(squares()[0]!.style.getPropertyValue('--pg-dx')).toBe('-19px')
-    expect(within(card('dep')).getByText('Version 27，1 pods').className).toBe('pg-tick')
+    expect(within(card('dep')).getByText('Version 27，1 pod').className).toBe('pg-tick')
   })
 
   it('the sheet\'s pod chips: a pod new while it is open pops in among them, and one gone fades out; the row stays with one pod', async () => {
@@ -1622,7 +1690,7 @@ describe('the Ops top bar in motion', () => {
   const SITES = [{ key: 'CP', environments: [env('QAT', 'http://cp-vault-qat.example.invalid', 'http://cp-argocd-qat.example.invalid')] }]
   const HELD = { set: true, username: null, kind: 'token', secret: 'kept-token' }
 
-  it('a page kept keeps its 连接 while its credential is read again, and the place picker fades out with the systems that have places', async () => {
+  it('a page kept keeps its 连接 while its credential is read again; the sites list stays on the tools with no place, and only the crumb goes', async () => {
     let slowCredential = false
     tauri.answer = (cmd) => {
       if (cmd === 'sites_list') return SITES
@@ -1631,36 +1699,33 @@ describe('the Ops top bar in motion', () => {
       if (cmd === 'vault_mounts' || cmd === 'vault_list' || cmd === 'argocd_list_apps' || cmd === 'jenkins_list_jobs') return []
       return undefined
     }
+    // jsdom lays nothing out: each tool is 60 px wide, side by side (the block under the chosen one needs a size).
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'tab' ? 60 : 0 })
     deletePersistedValue(OPS_LOCAL_KEY)
     await listSites() // the shared list may hold an earlier test's answer
     render(<OpsModule active />)
     await screen.findByTestId('vault-list')
     await screen.findByTestId('ops-connection')
+    expect(screen.getByTestId('page-crumb').textContent).toBe('CP/QAT')
     fireEvent.click(screen.getByTestId('ops-system-jenkins'))
     await screen.findByTestId('jenkins-list')
     slowCredential = true // from now on the credential check never answers
     fireEvent.click(screen.getByTestId('ops-system-vault'))
     expect(screen.getByTestId('vault-list')).toBeVisible()
     expect(screen.getByTestId('ops-connection')).toBeInTheDocument()
-    // Jenkins has no place: the picker fades out (and answers nothing meanwhile) rather than vanishing.
-    wantMotion(false)
+    // Jenkins has no place: the list does not move or fade (the layout never jumps), the crumb and the status bar's
+    // place go, and the tool's block slides (one marker, no shadow).
     fireEvent.click(screen.getByTestId('ops-system-jenkins'))
-    const leaving = screen.getByTestId('ops-place').closest<HTMLElement>('[inert]')!
-    expect(leaving.className).toContain('pg-leave')
-    await waitFor(() => expect(screen.queryByTestId('ops-place')).toBeNull())
+    expect(screen.getByTestId('ops-place')).toBeInTheDocument()
+    expect(screen.getByTestId('ops-place').closest('[inert]')).toBeNull()
+    expect(screen.queryByTestId('page-crumb')).toBeNull()
+    expect(screen.queryByTestId('ops-status-place')).toBeNull()
+    expect(screen.getByTestId('ops-system-thumb').className).not.toMatch(/shadow/)
   })
 
-  it('the place list fades out when it closes, and closes at once for a person who asked for less motion', async () => {
-    tauri.answer = (cmd) => {
-      if (cmd === 'sites_list') return SITES
-      if (cmd === 'ops_credential_status') return HELD
-      if (cmd === 'vault_mounts' || cmd === 'vault_list') return []
-      return undefined
-    }
-    deletePersistedValue(OPS_LOCAL_KEY)
-    await listSites() // the shared list may hold an earlier test's answer
-    render(<OpsModule active />)
-    await screen.findByTestId('vault-list')
+  it('the place picker the Client and the Broker keep fades its list out when it closes, and closes at once for a person who asked for less motion', async () => {
+    const onChange = vi.fn()
+    render(<SiteEnvironmentPicker lists={siteListsOf(NO_ENVIRONMENT_LISTS, SITES)} value={{ site: 'CP', environment: 'QAT' }} onChange={onChange} testId="ops-place" />)
     const trigger = within(screen.getByTestId('ops-place')).getByRole('button')
     wantMotion(false)
     fireEvent.click(trigger)

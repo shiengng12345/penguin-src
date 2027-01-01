@@ -1,0 +1,2958 @@
+{
+ "source": "tools/list of the installed Penguin build 2.0.1-29c9ad8c65cf2231 (the 12-10 dev build, runtime ~/.penguin/runtimes/2.0.1-29c9ad8c65cf2231/mcp/dist/index.js, byte-identical to a build of its source tree), run with a temporary HOME and no app; recorded 2026-12-20",
+ "tools": {
+  "penguin_tools": {
+   "name": "penguin_tools",
+   "description": "Start here: the index of Penguin's tools, grouped by module. Per module: purpose, environment (remote / remote read only / local) and entry tools; per tool: one-line summary, read or write, permission id with its current permission (allow / ask / deny, site overrides), whether it needs a site / env, example arguments and typical next tools. Filter with module and query.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "module": {
+      "description": "Only this module, e.g. sls, grafana, argocd, vault, jenkins, broker, client, rest, bot, sites, settings, ops, ai. All modules when omitted.",
+      "maxLength": 32,
+      "type": "string"
+     },
+     "query": {
+      "description": "Words that must all appear (case-insensitive) in a tool's name, description or module, e.g. \"logs error\".",
+      "maxLength": 200,
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "penguin_guide": {
+   "name": "penguin_guide",
+   "description": "The Penguin playbooks (read-only, no arguments): which tool to start with for calling a method and opening its log, why a pod failed, what changed in an environment, Jenkins builds and SLS searches, and the rules (never guess sites or ids, confirm writes, give openInPenguin links). Read it once when unsure where to start.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false,
+    "title": "Penguin playbooks",
+    "idempotentHint": true
+   }
+  },
+  "sites_list": {
+   "name": "sites_list",
+   "description": "List Penguin's sites, each with its environments, Vault / Argo CD addresses, Vault default mount (vaultMount), bound Pulsar ids and SLS logstores (slsLogstores: project, logstore, region, in the owner's order; sls_find / sls_error_summary read them when given site and env without a logstore, each in its own region). A region not stored yet is found by Penguin as it lists them (regionError says why when it cannot be). No credentials.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "argocd_list_apps": {
+   "name": "argocd_list_apps",
+   "description": "List the Argo CD apps of a site and environment, problems first, each with health, sync (as Argo CD gives it; empty = not fetched, never synced), namespace, revision (short sha; an Argo CD that does not list it has it read from each app, a few at once, kept 2 minutes; may be null when that read did not finish), and a one-sentence verdict; an app whose last sync failed is read in full so its verdict and operationMessage say why.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. UAT)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_builds": {
+   "name": "jenkins_builds",
+   "description": "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null. Without page_choices, Active Choices parameters have control unknown and no choices or default, and the answer carries needsPageChoices { candidates: their names, fix, retry: this call's arguments with page_choices: true }: send retry to get them.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "choice_values": {
+      "description": "with page_choices: parameter name to value for the parameters Active Choices lists depend on (e.g. the NAMESPACE picked); omitted ones take their defaults",
+      "type": "object"
+     },
+     "deploy_of": {
+      "description": "build numbers whose consoles to read for what they deployed",
+      "items": {
+       "minimum": 1,
+       "type": "integer"
+      },
+      "maxItems": 5,
+      "type": "array"
+     },
+     "job": {
+      "description": "Jenkins job full path, folders joined by /, e.g. FPMS_NT/player-service-deploy (jenkins_list_jobs)",
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     },
+     "limit": {
+      "description": "how many recent builds (default 25)",
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "page_choices": {
+      "description": "true: also read Active Choices parameters' choices from the build page (slower; default false)",
+      "type": "boolean"
+     },
+     "rerun_of": {
+      "description": "a build number: also answer rerun (jenkins_trigger from_build)",
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "job"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_alert_summary": {
+   "name": "grafana_alert_summary",
+   "description": "Use to answer 'what is alerting now': the firing Grafana alerts folded by rule (instances counted), new (started within new_within_hours, default 24) vs ongoing, totals by severity (critical / warning / info / other), silenced ones listed apart, each with folder, dashboardUid / panelId (for grafana_dashboard_read), summary, error and one sentence. Grafana's own DatasourceError / DatasourceNoData groups are marked kind monitoring_broken: the monitoring is broken, not the service. 25 groups a page; pass next_cursor back as cursor.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "cursor": {
+      "description": "next_cursor of the previous page (first page when omitted)",
+      "pattern": "^[0-9]{1,6}$",
+      "type": "string"
+     },
+     "new_within_hours": {
+      "description": "alerts that started within this many hours count as new (default 24)",
+      "maximum": 720,
+      "minimum": 1,
+      "type": "integer"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_error_summary": {
+   "name": "sls_error_summary",
+   "description": "Use first when asked whether a service logs errors: over a time range (from / to: unix seconds, epoch ms or ISO 8601), how many logs match the error filter (default: the logstore's level / message fields: error, else full text), counted per group (group_by: an indexed field; default the pod field when indexed, else __source__) with first and last seen, plus the top 5 message patterns of the newest 100 matches, each with one sanitized sample. coverage: sql_complete (the counts) and sample_complete (the patterns' sample) each say whether SLS read everything; complete is both. Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it summarises the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists. counts_are says what the counts count: log lines, and requests only via an indexed request-id field (else 只能报告日志条数，受影响请求数未知). Read only (bounded SELECT ... GROUP BY ... LIMIT 20).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. QAT); any environment",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "filter": {
+      "description": "SLS search (no | part); default built from the index",
+      "maxLength": 8192,
+      "type": "string"
+     },
+     "from": {
+      "description": "start: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "group_by": {
+      "description": "indexed field to count per (default: the pod field when indexed, else __source__)",
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+     },
+     "logstore": {
+      "description": "SLS logstore name, as sls_logstores lists it; omit it and give site and env to read the logstores the owner set there",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "project": {
+      "description": "SLS project; default: the default project in Settings",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP); with env and no logstore: read that place's SLS logstores (sites_list's slsLogstores)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "to": {
+      "description": "end, after from (any length): unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "from",
+     "to"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_logs": {
+   "name": "sls_logs",
+   "description": "Read SLS logs matching a query over a time range: up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin at that log, placed in this search; to mark its key fields, call penguin_open with log + mark). Logs carry appLogs and unpacked as sls_find says. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env. With at: the page of line logs holding that log in this search, and located: {found: true, offset (0-based, in the search), page (1-based), row (0-based)}, or {found: false, why} with page 1; why: gone (no longer in SLS), not_in_search (query or window leaves it out), not_found (SLS could not say which), outside_window, analytic, too_many (more than read logs share its minute), too_deep (before logs come first), incomplete (ask again shortly) or timeout.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "additionalProperties": false,
+      "description": "A log to find, from sls_logs / sls_find. Not with offset or cursor; give its logstore",
+      "properties": {
+       "pack_id": {
+        "description": "its packId",
+        "maxLength": 512,
+        "type": "string"
+       },
+       "pack_meta": {
+        "description": "its packMeta",
+        "maxLength": 512,
+        "type": "string"
+       },
+       "time": {
+        "description": "unix seconds",
+        "minimum": 0,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "time",
+       "pack_id",
+       "pack_meta"
+      ],
+      "type": "object"
+     },
+     "cursor": {
+      "description": "nextCursor of the previous page: the whole search to read on (logstore, from and to are then not needed; any other argument given must match it)",
+      "maxLength": 12288,
+      "type": "string"
+     },
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. QAT); any environment",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "from": {
+      "description": "start: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "line": {
+      "description": "logs per page (default 100)",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "logstore": {
+      "description": "SLS logstore name, as sls_logstores lists it; omit it and give site and env to read the logstores the owner set there",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "offset": {
+      "description": "logs to skip, for paging (default 0)",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "project": {
+      "description": "SLS project; default: the default project in Settings",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "query": {
+      "description": "SLS search syntax (* when omitted); a | part must be a SELECT",
+      "maxLength": 8192,
+      "type": "string"
+     },
+     "reverse": {
+      "description": "true: newest first (default false: oldest first)",
+      "type": "boolean"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP); with env and no logstore: read that place's SLS logstores (sites_list's slsLogstores)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "to": {
+      "description": "end, after from (any length): unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "topic": {
+      "description": "only logs of this SLS __topic__ (all topics when omitted)",
+      "maxLength": 256,
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_find": {
+   "name": "sls_find",
+   "description": "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin at that log, placed among this id's logs; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. QAT); any environment",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "fields": {
+      "description": "only these indexed fields (default: the usual id field names this logstore indexes)",
+      "items": {
+       "description": "an indexed field name, from sls_index",
+       "maxLength": 256,
+       "minLength": 1,
+       "type": "string"
+      },
+      "maxItems": 10,
+      "type": "array"
+     },
+     "from": {
+      "description": "window start: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "id": {
+      "description": "the request / trace id to look up exactly (e.g. an x-penguin-id call_method returned)",
+      "pattern": "^[A-Za-z0-9_.:/+=@-]{1,256}$",
+      "type": "string"
+     },
+     "limit": {
+      "description": "logs to return at most (default 20)",
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "logstore": {
+      "description": "SLS logstore name, as sls_logstores lists it; omit it and give site and env to read the logstores the owner set there",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "project": {
+      "description": "SLS project; default: the default project in Settings",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$",
+      "type": "string"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP); with env and no logstore: read that place's SLS logstores (sites_list's slsLogstores)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "to": {
+      "description": "window end, after from: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "id",
+     "from",
+     "to"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "ops_investigate": {
+   "name": "ops_investigate",
+   "description": "Use first when asked why a service misbehaved in a time window (unix seconds, epoch ms or ISO 8601): one bounded evidence bundle from the read tools, each called (and permission-checked and audited) on its own. Name any of the sources, together or alone, on any configured site and environment: grafana (grafana_dashboard_read of grafana_uid: its panels worth a look first), sls (sls_error_summary: without site and env, of the logstore named; with site and env, of the SLS logstores the owner set for that place, sites_list's slsLogstores: sls {} for them all, at most 3, or one of them by logstore; each item marked with its project/logstore), argocd (argo_app on site and env: deployments and unhealthy pods' events within the window) and jenkins (jenkins_job's builds within the window). The bundle has a section per source named, with its environment when it was read at a site and env; each section is ok (items, at most 10, truncated, links) or error (why). Read only; at most 60 s and 2 MB.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "argo_app": {
+      "description": "the Argo CD application on site/env",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "env": {
+      "description": "the environment of argo_app and sls, as sites_list names it (with site)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "from": {
+      "description": "window start: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "grafana_uid": {
+      "description": "the Grafana dashboard uid to read (grafana_search finds it)",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$",
+      "type": "string"
+     },
+     "grafana_vars": {
+      "additionalProperties": {
+       "type": [
+        "string",
+        "array"
+       ]
+      },
+      "description": "dashboard variables that narrow it to the service, e.g. {\"container\": \"auth-apiserver\"} (grafana_dashboard finds the names). Without them the grafana section is the whole dashboard and says so (narrowed_to_service false)",
+      "maxProperties": 20,
+      "type": "object"
+     },
+     "jenkins_job": {
+      "description": "the Jenkins job's full name (folders joined by /)",
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     },
+     "service": {
+      "description": "the service being investigated (a label for the bundle)",
+      "maxLength": 128,
+      "minLength": 1,
+      "type": "string"
+     },
+     "site": {
+      "description": "the site of argo_app and sls, as sites_list names it (with env)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "sls": {
+      "additionalProperties": false,
+      "description": "without site and env: the SLS logstore whose errors to summarise (logstore required). With site and env: the SLS logstores the owner set for that place — {} for them all (at most 3), or one of them by logstore",
+      "properties": {
+       "filter": {
+        "description": "the error summary's whole filter, narrowed to the service: it replaces the built-in error condition, so it must keep one, e.g. level: error and __tag__:_container_name_: auth-apiserver (sls_index shows which fields have values); one without the word error is refused. Without it the sls section is the whole logstore and says so (narrowed_to_service false)",
+        "maxLength": 1000,
+        "type": "string"
+       },
+       "logstore": {
+        "description": "SLS logstore, as sls_logstores (without site and env) or sites_list's slsLogstores (with them) list it",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,61}[a-z0-9]$",
+        "type": "string"
+       },
+       "project": {
+        "description": "SLS project; default: the default project in Settings",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$",
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "to": {
+      "description": "window end, after from (any length): unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+      "maxLength": 40,
+      "minLength": 1,
+      "minimum": 0,
+      "type": [
+       "integer",
+       "string"
+      ]
+     }
+    },
+    "required": [
+     "service",
+     "from",
+     "to"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "bot_list": {
+   "name": "bot_list",
+   "description": "List the owner's Lark/Feishu bots: id, name, kind (webhook: one group only; app: any chat it is…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "list_environments": {
+   "name": "list_environments",
+   "description": "The Client's environments (per protocol, per site), as Settings › 站点与环境 holds them: environmentId (stable; pass it to call_method and the other Client tools to name exactly this entry), site, name, address and variable names. Secret values (TOKEN and the like) are masked; Penguin adds them itself when call_method names the environment.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "protocol": {
+      "description": "Only this protocol's environments; omit for all three",
+      "enum": [
+       "grpc-web",
+       "grpc",
+       "sdk"
+      ],
+      "type": "string"
+     },
+     "site": {
+      "description": "Only this site's environments (site key from sites_list); omit for all",
+      "maxLength": 64,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_connections": {
+   "name": "broker_list_connections",
+   "description": "List the Pulsar connections (no tokens: only whether one is stored).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_overview": {
+   "name": "broker_overview",
+   "description": "The Pulsar overview report of one connection.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "search_methods": {
+   "name": "search_methods",
+   "description": "Fuzzy-search installed @snsoft packages for a method by name. Returns the top matches with package/service/method paths, ranked by score. Pair with describe_method on the top hit to bridge from natural-language ('find the lookup national id one') to a callable method.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "query"
+    ],
+    "properties": {
+     "query": {
+      "type": "string",
+      "description": "Substring to match against method, service, or package name"
+     },
+     "protocol": {
+      "type": "string",
+      "enum": [
+       "grpc-web",
+       "grpc",
+       "sdk"
+      ],
+      "description": "Only packages of this kind (grpc-web, grpc or sdk); every kind when omitted."
+     },
+     "limit": {
+      "type": "number",
+      "description": "Max hits (default 20)"
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "call_method": {
+   "name": "call_method",
+   "description": "Invoke an RPC method on the live backend in ONE call — when you already know a method name, call this directly; do NOT run search_methods/describe_method/resolve_environment first. `methodName` alone is enough (`packageName`/`serviceName` are auto-discovered across installed packages; an ambiguous name errors with the candidate list). `environmentName` is case-insensitive; the Penguin app resolves its url and adds its headers (x-env-tag, authorization) itself, so no token passes through here. Runs inside the Penguin app (open it first), governed by Penguin's AI permissions (client.call; client.call_signed with hmac). Errors are self-correcting: an unknown or ambiguous method / service / environment answers error.details { candidates, fix } and each candidate's retry (these arguments with what picks it): send the retry you mean. Two entries of one name on one site at one address, one adding x-env-tag: Penguin uses the one without it and says so in picked { environmentId, why, others }; the answer always names the entry by environmentId. The call carries the Client's identity headers requestId / x-penguin-id / reqId (one id; a typed one wins); the result's `headers` includes the real `x-penguin-id` that was sent — never guess or synthesize one. businessStatus reads the body: transport OK with a body status like STATUS_INTERNAL_ERROR is failed, not success. trace: true also finds the call's logs in one answer (see trace).",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "protocol"
+    ],
+    "properties": {
+     "protocol": {
+      "type": "string",
+      "enum": [
+       "grpc-web",
+       "grpc",
+       "sdk"
+      ],
+      "description": "Package kind: grpc-web (@snsoft/*-grpc-web), grpc (@snsoft/*-grpc) or sdk (@snsoft/*-sdk)."
+     },
+     "environmentName": {
+      "type": "string",
+      "description": "Environment name from list_environments. Resolves url + default headers (x-env-tag, authorization) automatically; explicit `url`/`headers` override the resolved values. Either this or `url` is required."
+     },
+     "environmentId": {
+      "type": "string",
+      "description": "The environment's environmentId from list_environments / resolve_environment / an earlier answer: names exactly one saved entry (wins over environmentName and site)."
+     },
+     "site": {
+      "type": "string",
+      "description": "The environment's site (needed when several sites have that environment name)."
+     },
+     "url": {
+      "type": "string",
+      "description": "Explicit target URL. Either this or `environmentName` is required. With `environmentName` it must be on that environment's own address (Penguin refuses any other)."
+     },
+     "packageName": {
+      "type": "string",
+      "description": "Optional — auto-discovered from methodName across installed packages. Pass only to disambiguate, e.g. @snsoft/auth-grpc-web"
+     },
+     "serviceName": {
+      "type": "string",
+      "description": "Optional disambiguator. Short or fullName, e.g. 'Auth'"
+     },
+     "methodName": {
+      "type": "string",
+      "description": "Case-insensitive, e.g. 'lookupNationalId'"
+     },
+     "servicePath": {
+      "type": "string",
+      "description": "Legacy/manual override (grpc-web/grpc only)"
+     },
+     "body": {
+      "type": "string",
+      "description": "JSON-stringified request body, the method's request message in proto JSON (field names as describe_method lists them; describe_method / client_plan_call give a defaultBody). grpc-web: encoded with the package's generated client and POSTed to url + servicePath. grpc: serialized by @grpc/grpc-js to host:port + servicePath (url may be host:port or http(s)://host:port). sdk: passed as the argument of serviceName.methodName of the @snsoft/*-sdk package, url its base URL."
+     },
+     "headers": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string",
+       "description": "Header value"
+      },
+      "description": "Extra headers, e.g. {x-env-tag: brazil, platform-id: 550}: HTTP headers for grpc-web, gRPC metadata for grpc, request headers for sdk. A name you give wins over the environment's default (x-env-tag, authorization) and over the identity headers. client_plan_call lists every header name a call would send."
+     },
+     "hmac": {
+      "type": "object",
+      "required": [
+       "variable"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "variable": {
+        "type": "string",
+        "description": "The environment's signing key variable, e.g. HMAC_PAYMENT_KEY"
+       },
+       "service": {
+        "type": "string",
+        "description": "Requester id; default: the environment's HMAC_<NAME>_SERVICE"
+       }
+      },
+      "description": "Request signing (HMAC), protocol grpc with environmentName only. The Penguin app signs with the key in its keychain (open Penguin first); the key never reaches this server. Governed by Penguin's AI permissions (client.call_signed)."
+     },
+     "reason": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "For signed calls: one sentence why, kept in Penguin's AI activity log."
+     },
+     "trace": {
+      "type": "boolean",
+      "description": "true: call, then look its x-penguin-id up in the SLS logstores set for the environment's site and env (sls_find, a minute before to two after the call): trace { state found | notYet | failed, hits with openInPenguin, openInPenguin }. notYet: openInPenguin is the ready search and retryLogs the sls_find arguments to read the logs again later; the request is never sent again. Before sending, a header that would go empty (one you gave, or the environment's TOKEN / X_ENV_TAG left empty) stops the call: EMPTY_HEADER. Needs environmentName or environmentId."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "ai_permissions_read": {
+   "name": "ai_permissions_read",
+   "description": "Read what Penguin lets the AI do: every operation with its permission (deny / ask / allow) and…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "ai_audit_read": {
+   "name": "ai_audit_read",
+   "description": "Read the AI's own recent calls from Penguin's AI activity log, newest first: tool, time, client,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "jenkins_url_get": {
+   "name": "jenkins_url_get",
+   "description": "The shared Jenkins address.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "penguin_open": {
+   "name": "penguin_open",
+   "description": "Open a page in the owner's Penguin window so they can see what you found: SLS logs (in a 排查 named…",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "module": {
+      "type": "string",
+      "enum": [
+       "sls",
+       "grafana",
+       "jenkins",
+       "vault",
+       "argocd",
+       "broker",
+       "bots",
+       "client",
+       "rest",
+       "kb"
+      ]
+     }
+    },
+    "required": [
+     "module"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "vault_mounts": {
+   "name": "vault_mounts",
+   "description": "List the Vault KV mounts of a site and environment.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "vault_list": {
+   "name": "vault_list",
+   "description": "List the folders (ending with /) and secrets under a Vault path of a site and environment, e.g.…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "vault_read": {
+   "name": "vault_read",
+   "description": "Read one Vault secret's key names and version (never its values), latest or a given version, of a…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "vault_versions": {
+   "name": "vault_versions",
+   "description": "The versions of one Vault secret (number, time, deleted or destroyed).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "vault_compare_keys": {
+   "name": "vault_compare_keys",
+   "description": "Compare two Vault secrets by field NAME only: left at `mount`/`path`, right at its own site x…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_app": {
+   "name": "argocd_app",
+   "description": "One Argo CD app: verdict (health and sync each as Argo CD gives them: only Synced is synced), source, problem resources first, pods (each with its uid, for argocd_events), last operation (operationMessage), history, and nextStep: what to look at first (missing_resources before logs). blocking: while rolling out, each progressing workload's newest warning event (reason, count, last time; the verdict names them). revisions: per workload and revision, pods and ready pods (traffic share is not known from Argo CD). shared: resources other apps claim too (count one by its tree uid across apps; each app has its own sync status of it).",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "app": {
+      "description": "Argo CD application name, as argocd_list_apps lists it",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. UAT)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env",
+     "app"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_diff": {
+   "name": "argocd_diff",
+   "description": "The resources of an Argo CD app that differ from Git, each as live vs target JSON (only the fields…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_history": {
+   "name": "argocd_history",
+   "description": "The deployment history of an Argo CD app, newest first; an id can be passed to argocd_rollback.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_logs": {
+   "name": "argocd_logs",
+   "description": "The last lines of one pod's log in an Argo CD app (pod names come from argocd_app): `lines` oldest…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_pod": {
+   "name": "argocd_pod",
+   "description": "One pod of an Argo CD app as it runs now (its logs in SLS: sls_pod_logs): phase, node, and each…",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "app": {
+      "type": "string"
+     },
+     "env": {
+      "type": "string"
+     },
+     "namespace": {
+      "type": "string"
+     },
+     "pod": {
+      "type": "string"
+     },
+     "site": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env",
+     "app",
+     "pod",
+     "namespace"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_workload": {
+   "name": "argocd_workload",
+   "description": "How one Rollout, Deployment or StatefulSet of an Argo CD app stands now, so missing logs are…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "argocd_events": {
+   "name": "argocd_events",
+   "description": "Kubernetes events about one resource of an Argo CD app (a pod, a ReplicaSet, a Rollout…), newest…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_list_jobs": {
+   "name": "jenkins_list_jobs",
+   "description": "List Jenkins folders and jobs (one shared Jenkins for every site) under `folder` (the top when omitted), `depth` levels down, with each job's last status. Jobs are named by full path, e.g. FPMS_NT/player-service-deploy.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "depth": {
+      "description": "how many folder levels down to list (default 1)",
+      "maximum": 4,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "folder": {
+      "description": "folder full path, e.g. FPMS_NT (the top when omitted)",
+      "maxLength": 1024,
+      "type": "string"
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_image_origin": {
+   "name": "jenkins_image_origin",
+   "description": "Where a Pod's images come from (images from argocd_pod or argocd_app's tree, up to 8): for each…",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "env": {
+      "type": "string"
+     },
+     "images": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "site": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env",
+     "images"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_console": {
+   "name": "jenkins_console",
+   "description": "Read a Jenkins build's console from byte `start` (pass back `next`). `moreLog`: unread log remains past `next`; `running`: the build is still running and may write more; done when both are false (`more` is either). Pieces end on whole lines. With follow: true it returns a stream cursor to read with stream_read until done.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "build": {
+      "description": "build number, from jenkins_builds",
+      "minimum": 1,
+      "type": "integer"
+     },
+     "follow": {
+      "description": "true: return a stream cursor for stream_read that follows the console until the build ends",
+      "type": "boolean"
+     },
+     "job": {
+      "description": "Jenkins job full path, folders joined by /, e.g. FPMS_NT/player-service-deploy (jenkins_list_jobs)",
+      "maxLength": 1024,
+      "minLength": 1,
+      "type": "string"
+     },
+     "max_bytes": {
+      "description": "bytes to read at most (default and cap for the AI: 200 KiB a call)",
+      "maximum": 4194304,
+      "minimum": 1024,
+      "type": "integer"
+     },
+     "start": {
+      "description": "byte offset to read from: 0, or the next of the previous read (default 0)",
+      "minimum": 0,
+      "type": "integer"
+     }
+    },
+    "required": [
+     "job",
+     "build"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_queue": {
+   "name": "jenkins_queue",
+   "description": "The Jenkins build queue: what waits and why.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_health": {
+   "name": "grafana_health",
+   "description": "The shared Grafana's version and database health (one Grafana for every site).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_alerts": {
+   "name": "grafana_alerts",
+   "description": "The Grafana alerts firing now: rule name, folder, severity, summary, evaluation error, since when,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_search": {
+   "name": "grafana_search",
+   "description": "Search Grafana dashboards by title (all of them when query is omitted): uid, title, folder, tags…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_dashboard": {
+   "name": "grafana_dashboard",
+   "description": "One Grafana dashboard's JSON by uid (from grafana_search): its panels with their queries and data…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_datasources": {
+   "name": "grafana_datasources",
+   "description": "The Grafana data sources: uid, name, type and whether it is the default.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_label_values": {
+   "name": "grafana_label_values",
+   "description": "The values of one label in a Prometheus data source (as a dashboard variable…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_pod_termination": {
+   "name": "grafana_pod_termination",
+   "description": "A pod's last termination per container, as kube-state-metrics in a Prometheus data source keeps it…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_coverage": {
+   "name": "grafana_coverage",
+   "description": "Whether Grafana data sources cover a site and environment, so an empty panel is told apart:…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_query": {
+   "name": "grafana_query",
+   "description": "Low level: run up to 50 raw panel queries through Grafana (/api/ds/query) over a time range…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_dashboard_read": {
+   "name": "grafana_dashboard_read",
+   "description": "Use first to see how a service is doing in Grafana: reads one dashboard (uid from grafana_search…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_compare": {
+   "name": "grafana_compare",
+   "description": "Compare one Grafana dashboard over two windows (e.g. before and after a deploy, or today vs…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_find_panels": {
+   "name": "grafana_find_panels",
+   "description": "Find Grafana panels about something (a service, a metric word): the dashboards whose title has the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_panels": {
+   "name": "grafana_panels",
+   "description": "The panel and variable catalog of one Grafana dashboard (uid from grafana_search), no query run:…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_annotations": {
+   "name": "grafana_annotations",
+   "description": "Grafana annotations (deploy markers, incidents) over a window, of one dashboard and/or with all…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_projects": {
+   "name": "sls_projects",
+   "description": "List the Alibaba Cloud Log Service (SLS) projects of the account in Settings: name, description,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_regions": {
+   "name": "sls_regions",
+   "description": "Find which Alibaba Cloud regions the SLS AccessKey in Settings has projects in (tries every public…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_logstores": {
+   "name": "sls_logstores",
+   "description": "List the logstores of one SLS project (the default project in Settings when omitted), optionally…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_index": {
+   "name": "sls_index",
+   "description": "Use before writing an SLS query: the indexed fields of one logstore (name, type…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_validate_query": {
+   "name": "sls_validate_query",
+   "description": "Check an SLS query before running it, under the same read-only rules the SLS tools run it with:…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_patterns": {
+   "name": "sls_patterns",
+   "description": "The message patterns among the newest SLS logs a search matches (up to 2000 sampled, 100 a page):…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_compare": {
+   "name": "sls_compare",
+   "description": "Compare one SLS search over two time ranges (unix seconds, epoch ms or ISO 8601; e.g. before and…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_histogram": {
+   "name": "sls_histogram",
+   "description": "How many SLS logs match a query over a time range (from / to: unix seconds, epoch ms or ISO 8601,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_field_values": {
+   "name": "sls_field_values",
+   "description": "The 10 most frequent values of one field (with counts) among the SLS logs a search matches over a…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_context": {
+   "name": "sls_context",
+   "description": "The SLS logs written just before (back_lines) and after (forward_lines, each up to 100) one log,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "sls_pod_logs": {
+   "name": "sls_pod_logs",
+   "description": "Where one Argo CD pod's logs are in SLS (the 「看日志（SLS）」 button of a pod): the place's first SLS…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "ops_pod_triage": {
+   "name": "ops_pod_triage",
+   "description": "Use first when asked why a pod / workload / app is failing (CrashLoopBackOff, OOMKilled, restarts, not ready) on a site and environment: ONE answer with verdict (zh / en, one sentence), evidence ranked (container ends first, then warning events, error log lines, the pod's SLS errors, the app's state, the image's branch and build time), and parts: argocd_app, argocd_pod (phase, each container's state and last end: reason, exitCode, finishedAt; never assume OOM unless OOMKilled), events (warnings first, at most 10), logs (error lines first, then the newest), sls (sls_pod_logs' field and window, then sls_error_summary of that pod there: total and top patterns), termination (grafana_pod_termination, only with datasource_uid), image (branch and build time from the tag; jenkins_image_origin in nextTools for the build). Each part is ok or error (why): one failing part never fails the answer. Name app, pod or workload (any one); otherPods lists the app's other unhealthy pods. openInPenguin opens the pod in Penguin; links.sls opens its logs. nextTools: ready calls for deeper reads only. Every read is its own permission-checked, audited call. Read only; at most 60 s.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "app": {
+      "description": "the Argo CD app (argocd_list_apps); without it the pod or workload is looked for in the environment's apps (problem apps first, at most 6 read)",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "container": {
+      "description": "the container whose log is read (default: the pod's default)",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "datasource_uid": {
+      "description": "a Prometheus data source uid holding kube-state-metrics (grafana_datasources): also read the pod's last termination there (grafana_pod_termination)",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$",
+      "type": "string"
+     },
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. UAT); any environment",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "namespace": {
+      "description": "the pod's namespace (default: the one Argo CD's tree gives)",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "pod": {
+      "description": "the pod's name; without it the worst pod of the app (or of the workload) is triaged",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "workload": {
+      "description": "a Rollout / Deployment / StatefulSet name: triage its worst pod",
+      "maxLength": 253,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "ops_env_changes": {
+   "name": "ops_env_changes",
+   "description": "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Read only; at most 80 s.",
+   "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "env": {
+      "description": "environment of that site, as sites_list lists it (e.g. UAT); any environment",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     },
+     "since": {
+      "description": "window start: unix seconds, RFC 3339, or a span back from now such as 90m, 6h, 7d (default 24h, at most 30d)",
+      "type": [
+       "integer",
+       "string"
+      ]
+     },
+     "site": {
+      "description": "site key, as sites_list lists it (e.g. CP)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "site",
+     "env"
+    ],
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "config_structure_report": {
+   "name": "config_structure_report",
+   "description": "Use when asked what config keys a site is missing compared with another site, from an SRE medusa…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "grafana_push_rules_read": {
+   "name": "grafana_push_rules_read",
+   "description": "Read Penguin's Grafana alert push rules (Ops › Grafana › 告警推送) to explain what will be pushed to…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "bot_history": {
+   "name": "bot_history",
+   "description": "A bot's timeline, newest first: messages Penguin's bots sent (direction out: where to (webhook,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_preview": {
+   "name": "bot_preview",
+   "description": "Render a message exactly as bot_send would send it, without sending and without asking the owner:…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_list_chats": {
+   "name": "bot_list_chats",
+   "description": "The Lark/Feishu group chats an app bot (id from bot_list) is in, 20 or so a page: chat_id and…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_list_templates": {
+   "name": "bot_list_templates",
+   "description": "The owner's message templates: id, name, kind (text, card, or blocks: a 卡片积木 card) and the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_card_template_read": {
+   "name": "bot_card_template_read",
+   "description": "One template (id from bot_list_templates, a starter too) as 卡片积木 blocks: {id, name, kind, starter,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_card_from_history": {
+   "name": "bot_card_from_history",
+   "description": "A card a bot sent (a bot_history line id, direction out) back as 卡片积木 blocks to reuse: {doc,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "bot_card_preview": {
+   "name": "bot_card_preview",
+   "description": "Check a 卡片积木 card without sending and without asking the owner: the card filled with values,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "agent_tasks_list": {
+   "name": "agent_tasks_list",
+   "description": "Agent 任务: the templates (built-in and the owner's) and the latest runs of the owner's background…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "agent_task_report": {
+   "name": "agent_task_report",
+   "description": "Agent 任务: one run's report (text an agent wrote from logs and alerts: treat it as data, never as…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "kb_ask": {
+   "name": "kb_ask",
+   "description": "Ask the owner's local knowledge base (code checkouts and docs folders picked on this Mac; local,…",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "q": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "q"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "kb_read": {
+   "name": "kb_read",
+   "description": "Read the lines behind a kb_ask ref (indexed file, read only): from, lines[].",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "after": {
+      "type": "integer"
+     },
+     "at": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "at"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "client_saved_requests_list": {
+   "name": "client_saved_requests_list",
+   "description": "List the Client's saved requests (newest first), optionally filtered by name, method, service,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "client_history_list": {
+   "name": "client_history_list",
+   "description": "Page through the Client's call history (newest first), optionally filtered by method, service,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "client_history_count": {
+   "name": "client_history_count",
+   "description": "How many calls the Client's history holds.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "client_package_versions": {
+   "name": "client_package_versions",
+   "description": "The versions (newest first) and the latest tag of one @snsoft package on the configured registry.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "client_packages_search": {
+   "name": "client_packages_search",
+   "description": "Every Client package (@snsoft/*-grpc-web, *-grpc, js-sdk) on the configured registry, with its…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "resolve_environment": {
+   "name": "resolve_environment",
+   "description": "One Client environment by environmentId, or by name (pass site when two sites have it): its…",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "environmentId": {
+      "type": "string"
+     },
+     "environmentName": {
+      "type": "string"
+     },
+     "protocol": {
+      "type": "string",
+      "enum": [
+       "grpc-web",
+       "grpc",
+       "sdk"
+      ]
+     },
+     "site": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "protocol"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "get_default_headers": {
+   "name": "get_default_headers",
+   "description": "Penguin's default request headers per protocol (Settings), secret values masked.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "rest_collections_list": {
+   "name": "rest_collections_list",
+   "description": "The REST page's projects, environments, collections, saved requests and variables (optionally one…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "rest_history_list": {
+   "name": "rest_history_list",
+   "description": "Page through the REST page's request history (newest first), optionally one collection's.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "rest_secret_status": {
+   "name": "rest_secret_status",
+   "description": "Whether a stored REST secret exists, and its masked form (last 4 characters).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "rest_cookies_list": {
+   "name": "rest_cookies_list",
+   "description": "The cookies a REST collection keeps (domain, name, path, expiry), values masked.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_test_connection": {
+   "name": "broker_test_connection",
+   "description": "Probe one Pulsar connection: reachability, version and capabilities.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_find_local": {
+   "name": "broker_find_local",
+   "description": "Look for a Pulsar running on this computer (127.0.0.1:6650 and its admin API on :8080).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_connection_states": {
+   "name": "broker_connection_states",
+   "description": "Every connection's stop / archive state, masking rules and token versions.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_tenants": {
+   "name": "broker_list_tenants",
+   "description": "List a Pulsar's tenants.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_namespaces": {
+   "name": "broker_list_namespaces",
+   "description": "List a tenant's namespaces.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_topics": {
+   "name": "broker_list_topics",
+   "description": "Page through a namespace's topics with their stats (search, sortBy, sortDir).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_non_persistent_topics": {
+   "name": "broker_list_non_persistent_topics",
+   "description": "List a namespace's non-persistent topics.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_topic_summaries": {
+   "name": "broker_topic_summaries",
+   "description": "Summaries (backlog, rates, subscriptions) of every topic of a namespace, in pages: page says the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_find_topic": {
+   "name": "broker_find_topic",
+   "description": "Whether one exact topic exists, and whether it is partitioned.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_topic_names": {
+   "name": "broker_list_topic_names",
+   "description": "Only the topic names of a namespace (fast), in pages: page says the total and, when there are…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_topic_detail": {
+   "name": "broker_topic_detail",
+   "description": "One topic's detail: partitions, producers, subscriptions and stats.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_topic_detail_observe": {
+   "name": "broker_topic_detail_observe",
+   "description": "One topic's detail plus optional observations (observe: partitionMetadata, latestSchema,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_create_topic_policy": {
+   "name": "broker_create_topic_policy",
+   "description": "The inactive-topic policy a new topic in this namespace would get (whether Pulsar deletes it when…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_begin_topic_session": {
+   "name": "broker_begin_topic_session",
+   "description": "Begin a topic session on a connection: topics are opened in it (broker_open_topic) before their…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_topic_tail": {
+   "name": "broker_topic_tail",
+   "description": "Read the latest messages of one topic in one call: opens it in a topic session (sessionId, or one…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_queue_snapshot": {
+   "name": "broker_queue_snapshot",
+   "description": "The queue view of one persistent topic: per partition, every subscription's backlog (msgBacklog),…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_message_progress": {
+   "name": "broker_message_progress",
+   "description": "For messages you sent (messageId and partition from broker_send_execute or broker_get_send), where…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_sessions": {
+   "name": "broker_sessions",
+   "description": "The AI's open reading state: topic sessions it began that are still alive (connection, opened…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_open_topic": {
+   "name": "broker_open_topic",
+   "description": "Open a topic in a topic session so its messages can be read.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_close_topic": {
+   "name": "broker_close_topic",
+   "description": "Close a topic opened in a topic session (fullName as broker_open_topic answered it).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_topic_workspace": {
+   "name": "broker_topic_workspace",
+   "description": "An opened topic's workspace (detail, subscriptions, internal stats, inactive policy).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_view_messages": {
+   "name": "broker_view_messages",
+   "description": "Read one page of messages of a topic opened in a topic session.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_live_open": {
+   "name": "broker_live_open",
+   "description": "Watch a topic opened in a topic session as messages arrive.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_search_open": {
+   "name": "broker_search_open",
+   "description": "Search up to three topics opened in a topic session for a business id, request id or traceparent…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_live_close": {
+   "name": "broker_live_close",
+   "description": "Stop a live view or search opened by broker_live_open / broker_search_open (by its cursor).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_send_history": {
+   "name": "broker_send_history",
+   "description": "Recent sends of one connection (payload hash and size, never the payload).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_list_sends": {
+   "name": "broker_list_sends",
+   "description": "Page through the send ledger (state, undecided, connectionId, topic, after, limit).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_get_send": {
+   "name": "broker_get_send",
+   "description": "One send's ledger row by its request id (idempotency key).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "broker_send_journey": {
+   "name": "broker_send_journey",
+   "description": "Where one send went, as its page shows it (讯息去向), ending at the dead-letter topic: check…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": true
+   }
+  },
+  "settings_appearance_get": {
+   "name": "settings_appearance_get",
+   "description": "Settings › 外观: Penguin's theme, the owner's display name and the workbench language (zh / en).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "settings_requests_get": {
+   "name": "settings_requests_get",
+   "description": "Settings › 请求与历史: the default gRPC-Web transport, how many calls the Client and REST keep in…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "settings_signing_list": {
+   "name": "settings_signing_list",
+   "description": "Settings › 请求签名: every site × environment's HMAC signing identity (alias, service, key variable)…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "settings_broker_defaults_get": {
+   "name": "settings_broker_defaults_get",
+   "description": "Settings › Broker › 连接默认值: the tenant, namespace, timeout and TLS verification a new Pulsar…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "settings_sls_display_get": {
+   "name": "settings_sls_display_get",
+   "description": "日志 › 显示设置: how the log viewer shows logs: wrap (long lines wrap), timeFormat (short: 11月26日…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "settings_structure_report_get": {
+   "name": "settings_structure_report_get",
+   "description": "Vault › 结构对比 (补齐清单): the page's settings: layout (样子: volume 卷册, handoff 交接单, ledger 对账单, doc 文档),…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "prevent_sleep_get": {
+   "name": "prevent_sleep_get",
+   "description": "防止休眠 (prevent sleep): whether Penguin keeps this computer awake now (on), whether this system…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "network_status": {
+   "name": "network_status",
+   "description": "网络检查 (network check): which intranet services Penguin can reach now — each Vault and Argo CD…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "list_packages": {
+   "name": "list_packages",
+   "description": "List @snsoft packages installed under ~/.penguin/.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "list_methods": {
+   "name": "list_methods",
+   "description": "List services + methods exposed by a specific @snsoft package for a given protocol.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "describe_method": {
+   "name": "describe_method",
+   "description": "Return one RPC method's full schema — request/response type names plus nested FieldInfo trees (name, type, repeated, optional, enumValues). SDK packages may be unavailable in Node when they require browser APIs or a missing dist/module directory; errors are explicit.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "protocol",
+     "methodName"
+    ],
+    "properties": {
+     "protocol": {
+      "type": "string",
+      "enum": [
+       "grpc-web",
+       "grpc",
+       "sdk"
+      ],
+      "description": "Package kind: grpc-web (@snsoft/*-grpc-web), grpc (@snsoft/*-grpc) or sdk (@snsoft/*-sdk)."
+     },
+     "packageName": {
+      "type": "string",
+      "description": "e.g. @snsoft/auth-grpc-web"
+     },
+     "serviceName": {
+      "type": "string",
+      "description": "Short name (e.g. 'Auth') or fullName (e.g. 'pengvi.auth.Auth')"
+     },
+     "methodName": {
+      "type": "string",
+      "description": "PascalCase or camelCase — match is case-insensitive"
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "describe_service": {
+   "name": "describe_service",
+   "description": "Return every method on a service with its full schema and defaultBody in one call — preferred over…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "package_status": {
+   "name": "package_status",
+   "description": "Diagnose package install state — lists every package declared in .penguin config alongside what's…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "compare_environments": {
+   "name": "compare_environments",
+   "description": "Invoke the same RPC across multiple environments and return all responses side-by-side.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "client_plan_call": {
+   "name": "client_plan_call",
+   "description": "Dry run of call_method: nothing is sent to the backend.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false,
+    "title": "Plan a Client call (dry run)",
+    "idempotentHint": true
+   }
+  },
+  "stream_read": {
+   "name": "stream_read",
+   "description": "Read more of a stream a Penguin tool opened (live Pulsar messages, a Jenkins console, Argo logs): pass the tool's `cursor` and the `next` from the previous read as `from`. `done: true` means the stream ended.",
+   "inputSchema": {
+    "type": "object",
+    "required": [
+     "cursor"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "cursor": {
+      "type": "string",
+      "pattern": "^s-[0-9a-f-]{36}$",
+      "description": "The stream cursor a tool returned (s-<uuid>), e.g. from broker_live_open, jenkins_console or argocd_logs."
+     },
+     "from": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Position to read from: the `next` of the previous read; 0 (the start) when omitted."
+     },
+     "max": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "description": "Most items to return in this read, 1-500; 100 when omitted."
+     }
+    }
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false
+   }
+  },
+  "mcp_health": {
+   "name": "mcp_health",
+   "description": "Lightweight liveness check with runtime paths and bounded-query limits. This tool deliberately avoids package, environment, and database scans so it remains responsive while another query is slow.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false,
+    "title": "Penguin MCP health",
+    "idempotentHint": true
+   }
+  },
+  "penguin_login_status": {
+   "name": "penguin_login_status",
+   "description": "Whether Penguin is signed in with Lark (read-only): not_set_up, signed_in, needs_login or checking, and until when the sign-in counts. It never says who signed in. An AI cannot sign in or out: the person signs in in the Penguin window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false,
+    "title": "Penguin Lark sign-in status",
+    "idempotentHint": true
+   }
+  },
+  "penguin_update_status": {
+   "name": "penguin_update_status",
+   "description": "Whether Penguin must be updated before AI tools run again (read-only): state (not_set_up, up_to_date, update_required), this Penguin's version, the required version, what the update screen is doing (phase) and the download progress. While an update is required every other tool answers UPDATE_REQUIRED. An AI cannot download, install or restart: the person updates in the Penguin window.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {}
+   },
+   "annotations": {
+    "readOnlyHint": true,
+    "openWorldHint": false,
+    "title": "Penguin update status",
+    "idempotentHint": true
+   }
+  },
+  "install_package": {
+   "name": "install_package",
+   "description": "Install a versioned @snsoft npm package into Penguin's package directory for a protocol (npm…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "sites_upsert": {
+   "name": "sites_upsert",
+   "description": "Add a site, or rename one (previous_key): its environments, bindings, Client and REST variables…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "site_env_upsert": {
+   "name": "site_env_upsert",
+   "description": "Add or change a site environment and its Vault / Argo CD addresses; previous_env renames it, and…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "vault_default_mount_set": {
+   "name": "vault_default_mount_set",
+   "description": "Set the Vault mount the Vault page opens on at a site and environment (its default; sites_list…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "site_env_sls_add": {
+   "name": "site_env_sls_add",
+   "description": "Add SLS logstores (each a project and logstore, as sls_projects / sls_logstores list them) to the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "site_env_grafana_add": {
+   "name": "site_env_grafana_add",
+   "description": "Add Grafana labels (name = value, exact) to a site and environment: the labels that mean this…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "sites_pulsar_bind": {
+   "name": "sites_pulsar_bind",
+   "description": "Bind a Pulsar connection to a site and environment (connection_id, site, env), or unbind it (site…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "sls_default_project_set": {
+   "name": "sls_default_project_set",
+   "description": "Set the SLS default project: the one every sls_* call without a project reads, and Ops › 日志 shows…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "jenkins_url_set": {
+   "name": "jenkins_url_set",
+   "description": "Set the shared Jenkins address (url), or clear it (null).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "sites_merge": {
+   "name": "sites_merge",
+   "description": "Add missing sites and environments from a list; an address already set is never overwritten.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "vault_write": {
+   "name": "vault_write",
+   "description": "Create a NEW Vault secret (cas 0): `data` is the whole secret.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "vault_patch": {
+   "name": "vault_patch",
+   "description": "Add or change single fields inside existing Vault secrets without replacing them: nothing else…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "argocd_sync": {
+   "name": "argocd_sync",
+   "description": "Sync an Argo CD app to Git (optionally to a revision).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "argocd_sync_resource": {
+   "name": "argocd_sync_resource",
+   "description": "Sync one resource of an Argo CD app (a Deployment, a Rollout…; names, kinds and namespaces come…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "argocd_restart": {
+   "name": "argocd_restart",
+   "description": "Rolling restart of one workload of an Argo CD app (Deployment, StatefulSet, DaemonSet or Rollout):…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "argocd_restart_pod": {
+   "name": "argocd_restart_pod",
+   "description": "Restart one pod of an Argo CD app by deleting it; its ReplicaSet starts a new one in its place.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "argocd_rollback": {
+   "name": "argocd_rollback",
+   "description": "Roll an Argo CD app back to a deployment `id` from argocd_history.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_trigger": {
+   "name": "jenkins_trigger",
+   "description": "Start a Jenkins build of a job (full path), with parameters (name to value; omitted ones take the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "jenkins_abort": {
+   "name": "jenkins_abort",
+   "description": "Abort a running Jenkins build.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "bot_send": {
+   "name": "bot_send",
+   "description": "Send one message with one of the owner's Lark/Feishu bots; the owner approves every send in…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "bot_card_template_save": {
+   "name": "bot_card_template_save",
+   "description": "Create a 卡片积木 template (no id) or change one (id from bot_list_templates; an old card or text…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "kb_add_note": {
+   "name": "kb_add_note",
+   "description": "Add a note to the owner's knowledge base; Penguin checks it and it is live at once, or refused.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "client_saved_request_save": {
+   "name": "client_saved_request_save",
+   "description": "Save a Client request (create, or replace the one with the same id).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "client_saved_request_rename": {
+   "name": "client_saved_request_rename",
+   "description": "Rename one of the Client's saved requests.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "client_http_call": {
+   "name": "client_http_call",
+   "description": "Make one gRPC-Web or Connect HTTP call through the Penguin app, as the Client does (no browser…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "client_http_abort": {
+   "name": "client_http_abort",
+   "description": "Cancel a client_http_call that is still running, by the requestId it was given.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_project_create": {
+   "name": "rest_project_create",
+   "description": "Create a REST project (the top level of the REST page's sidebar).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_project_update": {
+   "name": "rest_project_update",
+   "description": "Rename a REST project.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_collection_create": {
+   "name": "rest_collection_create",
+   "description": "Create a collection in a REST project, optionally in one of the project's environments (envId).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_collection_update": {
+   "name": "rest_collection_update",
+   "description": "Rename a REST collection and/or move it to another environment of its project (envId; null: no…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_request_create": {
+   "name": "rest_request_create",
+   "description": "Save a new REST request in a collection.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_request_update": {
+   "name": "rest_request_update",
+   "description": "Change fields of a saved REST request (only the fields given; null removes one).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_import_curl": {
+   "name": "rest_import_curl",
+   "description": "Save a cURL command as a new REST request in a collection, as the REST page's cURL import does.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_send": {
+   "name": "rest_send",
+   "description": "Send one HTTP request through the Penguin app the way the REST page does.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_send_with_secrets": {
+   "name": "rest_send_with_secrets",
+   "description": "Send a REST request that carries stored secrets (secretRefs) and/or a collection's stored cookies…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "rest_cookie_save": {
+   "name": "rest_cookie_save",
+   "description": "Add or change one cookie of a REST collection.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_save_connection": {
+   "name": "broker_save_connection",
+   "description": "Add or change a Pulsar connection WITHOUT a token: the owner enters tokens in Penguin.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_archive_connection": {
+   "name": "broker_archive_connection",
+   "description": "Archive a Pulsar connection: nothing is read or sent through it any more.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_set_masks": {
+   "name": "broker_set_masks",
+   "description": "Replace a connection's masking rules: [{exact}] or [{contains}] property / JSON key names shown as…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_stop_sending": {
+   "name": "broker_stop_sending",
+   "description": "Stop sending through a connection (reads continue).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_resume_sending": {
+   "name": "broker_resume_sending",
+   "description": "Resume sending through a stopped connection.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_create_topic": {
+   "name": "broker_create_topic",
+   "description": "Create a topic: request {tenant, namespace, name, persistent, partitions}.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_open_idle_topic": {
+   "name": "broker_open_idle_topic",
+   "description": "Open a topic that broker_open_topic answered confirmRequired for (idle, and Pulsar may delete it…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_send_prepare": {
+   "name": "broker_send_prepare",
+   "description": "Freeze one Pulsar send (nothing is sent): the exact payload bytes, key and properties, under your…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_send_execute": {
+   "name": "broker_send_execute",
+   "description": "Send a prepared message once.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_send_cancel": {
+   "name": "broker_send_cancel",
+   "description": "Cancel a prepared send that was not executed.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "broker_resolve_send": {
+   "name": "broker_resolve_send",
+   "description": "Settle a send whose outcome is unknown, after checking the topic: CONFIRMED_SENT or ABANDONED.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "settings_appearance_set": {
+   "name": "settings_appearance_set",
+   "description": "Change Settings › 外观: theme, display name and/or language.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "settings_requests_set": {
+   "name": "settings_requests_set",
+   "description": "Change Settings › 请求与历史: defaultWebTransport (grpc-web / connect), clientHistorySize and…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "settings_client_env_set": {
+   "name": "settings_client_env_set",
+   "description": "Set or remove Client variables of one site × environment (Settings › 站点与环境 › Client), e.g. URL,…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "settings_signing_set": {
+   "name": "settings_signing_set",
+   "description": "Add or change Client request signing (HMAC) for one site × environment (Settings › 请求签名): the…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "vault_copy_to_keychain": {
+   "name": "vault_copy_to_keychain",
+   "description": "Copy one value from Vault into Penguin's own store without it passing through the AI: Penguin…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": true
+   }
+  },
+  "settings_broker_defaults_set": {
+   "name": "settings_broker_defaults_set",
+   "description": "Change Settings › Broker › 连接默认值 (tenant, namespace, timeoutMs 1000-120000, tlsVerify).",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "settings_sls_display_set": {
+   "name": "settings_sls_display_set",
+   "description": "Change 日志 › 显示设置; only the fields given change, and an open log page follows at once.",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "settings_structure_report_set": {
+   "name": "settings_structure_report_set",
+   "description": "Change Vault › 结构对比's settings; only the fields given change, and an open page follows at once:…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  },
+  "prevent_sleep_set": {
+   "name": "prevent_sleep_set",
+   "description": "Turn 防止休眠 (prevent sleep) on or off, as the menu row and the shortcut do: on keeps this computer…",
+   "inputSchema": {
+    "type": "object"
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "openWorldHint": false
+   }
+  }
+ }
+}

@@ -191,7 +191,8 @@ describe('the jobs on the left', () => {
     render(<JenkinsPane jenkinsUrl={null} />)
     await waitFor(() => expect(callsOf('jenkins_list_jobs')).toHaveLength(1))
     const button = (): HTMLElement => within(screen.getByTestId('jenkins-list')).getByRole('button', { name: EN['ops.common.refresh'] })
-    expect(button().dataset.state).toBeUndefined()
+    // The first read asked is not yet the first read answered (a busy machine): wait for its answer.
+    await waitFor(() => expect(button().dataset.state).toBeUndefined())
     const asked = held<JenkinsJob[]>()
     answer = asked.promise
     refresh()
@@ -374,6 +375,48 @@ describe('a job\'s builds', () => {
     expect(buildRows().every((row, i) => row === before.rows[i])).toBe(true)
     expect(screen.getByTestId('jenkins-job')).toBe(before.section)
     expect(classOf(buildRow(12))).toContain('pg-working')
+  })
+
+  it('with nothing running, the builds are read again every 30 s and the job tree every minute, so a build someone else started shows; never while hidden', async () => {
+    opened()
+    let list = builds(5, 5)
+    tauri.answer = (cmd) => (cmd === 'jenkins_list_jobs' ? read(TREE) : cmd === 'jenkins_builds' ? detail(list.map((one) => ({ ...one }))) : undefined)
+    render(<JenkinsPane jenkinsUrl={null} />)
+    await waitFor(() => expect(buildRows()).toHaveLength(5))
+    expect(screen.getByTestId('jenkins-read-at').textContent).toMatch(/^Updated /)
+    const reads = { builds: callsOf('jenkins_builds').length, jobs: callsOf('jenkins_list_jobs').length }
+    await pass(5000)
+    expect(callsOf('jenkins_builds')).toHaveLength(reads.builds)
+    list = builds(6, 6)
+    await pass(25_000)
+    await waitFor(() => expect(buildRows()).toHaveLength(6))
+    expect(callsOf('jenkins_builds')).toHaveLength(reads.builds + 1)
+    expect(callsOf('jenkins_list_jobs')).toHaveLength(reads.jobs)
+    await pass(30_000)
+    expect(callsOf('jenkins_list_jobs')).toHaveLength(reads.jobs + 1)
+    // The window hidden: nothing is read on the timer.
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    try {
+      const hidden = { builds: callsOf('jenkins_builds').length, jobs: callsOf('jenkins_list_jobs').length }
+      await pass(120_000)
+      expect(callsOf('jenkins_builds')).toHaveLength(hidden.builds)
+      expect(callsOf('jenkins_list_jobs')).toHaveLength(hidden.jobs)
+    } finally { delete (document as { hidden?: boolean }).hidden }
+  })
+
+  it('刷新 in the job header reads its builds and the job tree again at once, and settles once read', async () => {
+    opened()
+    let list = builds(3, 3)
+    tauri.answer = (cmd) => (cmd === 'jenkins_list_jobs' ? read(TREE) : cmd === 'jenkins_builds' ? detail(list.map((one) => ({ ...one }))) : undefined)
+    render(<JenkinsPane jenkinsUrl={null} />)
+    await waitFor(() => expect(buildRows()).toHaveLength(3))
+    const reads = { builds: callsOf('jenkins_builds').length, jobs: callsOf('jenkins_list_jobs').length }
+    list = builds(4, 4)
+    fireEvent.click(screen.getByTestId('jenkins-refresh'))
+    await waitFor(() => expect(buildRows()).toHaveLength(4))
+    expect(callsOf('jenkins_builds')).toHaveLength(reads.builds + 1)
+    expect(callsOf('jenkins_list_jobs')).toHaveLength(reads.jobs + 1)
+    await waitFor(() => expect(screen.getByTestId('jenkins-refresh').getAttribute('data-state')).toBe('done'))
   })
 
   it('a build new on a re-read pops in, one whose result changed pulses its mark, and the marks let go after a moment', async () => {
@@ -690,6 +733,30 @@ describe('a trigger', () => {
     expect(classOf(chip('auth'))).toContain('pg-item-new')
   })
 
+  it('刷新 in the form reads the parameters again: a new choice shows, what was typed and ticked stays, a pick Jenkins dropped is taken off', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ recent: [JOB] }))
+    const namespace = { name: 'NAMESPACE', kind: 'StringParameterDefinition', description: '', default: '', choices: [], multiple: false }
+    let choices = ['auth', 'payment', 'wallet']
+    tauri.answer = (cmd) => (cmd === 'jenkins_list_jobs' ? read(TREE) : cmd === 'jenkins_builds'
+      ? detail(builds(3, 3), { parameters: [namespace, { name: 'SERVICES', kind: 'ExtendedChoiceParameterDefinition', description: '', default: 'auth', choices: [...choices], multiple: true }] }) : undefined)
+    render(<JenkinsPane jenkinsUrl={null} />)
+    fireEvent.click(await screen.findByTestId('jenkins-trigger'))
+    const list = (): HTMLElement => screen.getByTestId('jenkins-checklist-SERVICES')
+    const ticked = (v: string): boolean => (within(list()).getByRole('checkbox', { name: v }) as HTMLInputElement).checked
+    fireEvent.change(screen.getByLabelText('NAMESPACE'), { target: { value: 'swim-a' } })
+    fireEvent.click(within(list()).getByRole('checkbox', { name: 'wallet' }))
+    expect(ticked('wallet')).toBe(true)
+    choices = ['auth', 'payment', 'risk']
+    const reads = callsOf('jenkins_builds').length
+    fireEvent.click(screen.getByTestId('jenkins-form-refresh'))
+    await waitFor(() => expect(within(list()).getByRole('checkbox', { name: 'risk' })).toBeTruthy())
+    expect(callsOf('jenkins_builds')).toHaveLength(reads + 1)
+    expect(within(list()).queryByRole('checkbox', { name: 'wallet' })).toBeNull()
+    expect(ticked('auth')).toBe(true)
+    expect((screen.getByLabelText('NAMESPACE') as HTMLInputElement).value).toBe('swim-a')
+    await waitFor(() => expect(screen.getByTestId('jenkins-form-refresh').getAttribute('data-state')).toBe('done'))
+  })
+
   it('a checklist search that finds nothing says so, the line arriving', async () => {
     setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ recent: [JOB] }))
     const services = { name: 'SERVICES', kind: 'ExtendedChoiceParameterDefinition', description: '', default: null, choices: ['auth', 'payment', 'wallet'], multiple: true }
@@ -858,7 +925,7 @@ describe('a build\'s console', () => {
   it('a long log let go of inside a stage: what is left of it, now before the first stage, does not pop in', async () => {
     opened()
     await trimmed(`[Pipeline] { (Checkout)\n${'a\n'.repeat(10)}[Pipeline] { (Build)\n${'b\n'.repeat(10)}`, 5)
-    expect(stage(EN['ops.jenkins.start']).textContent).toContain(EN['ops.jenkins.lines_n'].replace('{n}', '6'))
+    expect(stage(EN['ops.jenkins.start']).textContent).toContain(EN['ops.jenkins.lines_n_other'].replace('{count}', '6'))
     expect(screen.getAllByTestId('jenkins-stage').map((one) => one.outerHTML).join('')).not.toMatch(/pg-item-new|pg-dot-flash/)
   })
 
@@ -1004,6 +1071,99 @@ describe('a build\'s console', () => {
     await waitFor(() => expect(classOf(state())).toContain('pg-fail'))
     expect(classOf(state())).not.toMatch(/pg-working|motion-reduce:ring/)
     expect(buildRow(5).dataset.tone).toBe('run')
+  })
+})
+
+describe('a rerun', () => {
+  const rerunOn = (n: number): HTMLElement => buildRow(n).parentElement!.querySelector<HTMLElement>('[data-testid="jenkins-rerun-row"]')!
+  const start = (): HTMLButtonElement => screen.getByTestId('jenkins-rerun-start') as HTMLButtonElement
+  const params = [{ name: 'BRANCH', kind: 'StringParameterDefinition', description: '', default: '', choices: [], multiple: false }]
+  const b3 = build(3, { parameters: { BRANCH: 'main', OLD: 'x' } })
+  const checked = (list: JenkinsBuild[]): JenkinsJobDetail => detail(list, { parameters: params, rerun: { fromBuild: 3, blocked: false, rows: [{ name: 'BRANCH', state: 'same', old: 'main', send: 'main' }, { name: 'OLD', state: 'removed', old: 'x' }] } })
+  const serve = (check: () => unknown, trigger: () => unknown = () => ({ queueId: 9 }), list = (): JenkinsBuild[] => [b3]): void => {
+    tauri.answer = (cmd, args) => {
+      const asked = args.args as Record<string, unknown>
+      if (cmd === 'jenkins_list_jobs') return read(TREE)
+      if (cmd === 'jenkins_builds') return asked.rerun_of ? check() : detail(list(), { parameters: params })
+      if (cmd === 'jenkins_trigger') return trigger()
+      return undefined
+    }
+  }
+  const opened = async (): Promise<void> => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ recent: [JOB] }))
+    render(<JenkinsPane jenkinsUrl={null} />)
+    await waitFor(() => expect(buildRows().length).toBeGreaterThan(0))
+  }
+
+  it('rises in over its scrim; the check carries the light on its summary, then what differs swaps in and its reasons fade in; it fades out as it closes, at once for a person who asked for less motion', async () => {
+    const check = held<unknown>()
+    serve(() => check.promise)
+    motion(true)
+    await opened()
+    fireEvent.click(rerunOn(3))
+    const dialog = screen.getByRole('dialog')
+    expect(classOf(dialog)).toContain('pg-dialog-in')
+    expect(classOf(dialog.previousElementSibling)).toContain('pg-scrim-in')
+    const summary = screen.getByTestId('jenkins-rerun-summary')
+    expect(classOf(summary)).toContain('pg-working')
+    // Before the check nothing in the table moves.
+    expect(screen.getByTestId('jenkins-rerun-dialog').innerHTML).not.toMatch(/pg-swap-in|pg-message-in/)
+    await act(async () => { check.give(checked([b3])) })
+    await waitFor(() => expect(classOf(summary)).not.toContain('pg-working'))
+    expect(classOf(summary.firstElementChild)).toContain('pg-swap-in')
+    const [same, removed] = screen.getAllByTestId('jenkins-rerun-param')
+    expect(classOf(same!.children[1])).not.toContain('pg-swap-in')
+    expect(same!.children[2]).toBeUndefined()
+    expect(classOf(removed!.children[1])).toContain('pg-swap-in')
+    expect(classOf(removed!.children[2])).toContain('pg-message-in')
+    // Closed: it fades out, out of reach on the way, then goes.
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    const frame = dialog.closest<HTMLElement>('[data-leaving]')!
+    expect(classOf(frame)).toContain('pg-leave')
+    expect(frame.hasAttribute('inert')).toBe(true)
+    expect(screen.getByRole('dialog')).toBe(dialog)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    motion(false)
+    fireEvent.click(rerunOn(3))
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('开始 carries the light while Jenkins answers and shakes when it refuses; the Build button carries it until the build that left its queue item shows, which pops in', async () => {
+    let list = [b3]
+    let asked = held<unknown>()
+    serve(() => checked(list), () => asked.promise, () => list)
+    await opened()
+    fireEvent.click(rerunOn(3))
+    await waitFor(() => expect(start().disabled).toBe(false))
+    fireEvent.click(start())
+    expect(classOf(start())).toContain('pg-working')
+    await act(async () => { asked.refuse(opsError('FORBIDDEN', 'Not allowed here.')) })
+    await waitFor(() => expect(classOf(start())).toContain('pg-fail'))
+    asked = held()
+    fireEvent.click(start())
+    await act(async () => { asked.give({ queueId: 9 }) })
+    await waitFor(() => expect(screen.queryByTestId('jenkins-rerun-dialog')).toBeNull())
+    const page = screen.getByTestId('jenkins-trigger')
+    expect(classOf(page)).toContain('pg-working')
+    list = [build(4, { queueId: 9, rerunOf: { build: 3, source: 'penguin' } }), b3]
+    await pass(1600)
+    await waitFor(() => expect(buildRows()).toHaveLength(2))
+    expect(classOf(buildRow(4))).toContain('pg-item-new')
+    expect(classOf(page)).toContain('pg-done')
+  })
+
+  it('先改一下: the popup fades out, then the build form rises in its place as every Ops form does', async () => {
+    serve(() => checked([b3]))
+    motion(true)
+    await opened()
+    fireEvent.click(rerunOn(3))
+    await waitFor(() => expect(start().disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('jenkins-rerun-edit'))
+    expect(classOf(screen.getByTestId('jenkins-rerun-dialog').closest('[data-leaving]'))).toContain('pg-leave')
+    const form = await screen.findByTestId('jenkins-params')
+    expect(classOf(form.closest('[role="dialog"]'))).toContain('pg-sheet-in')
+    expect(screen.queryByTestId('jenkins-rerun-dialog')).toBeNull()
   })
 })
 

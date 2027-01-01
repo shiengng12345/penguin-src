@@ -6,7 +6,7 @@ import { Plus, RadioTower, Search } from 'lucide-react'
 import { brokerApi, type BrokerConnection } from './brokerApi'
 import {
   CopyId, EmptyScene, Monogram, PRIMARY_BUTTON, PageHead, ROW_BUTTON, ROW_PRIMARY_BUTTON, Segmented, Sheet, SheetHead,
-  StatusPill, Tag, Tile, notify, untrustedNodes, type LayerTone,
+  StatusPill, Tag, Tile, notify, untrustedNodes, usePinned, type LayerTone,
 } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { t } from '../lib/i18n'
@@ -20,7 +20,6 @@ import { SiteEnvironmentPicker } from '../client/SiteEnvironmentPicker'
 import { bindPulsar, useSites, type Site } from '../sites/sitesApi'
 import { statusWord } from '../sites/statusWord'
 import { RouteScene, useSaseLink, type SceneRow } from '../vault/RouteScene'
-import type { SaseLink } from '../vault/opsApi'
 
 export interface PulsarGroup { site: string | null; rows: Array<{ connection: BrokerConnection; place: PulsarPlace | null }> }
 
@@ -107,11 +106,12 @@ function checkState(check: PulsarCheck): { tone: LayerTone; word: string; live: 
 }
 
 /** The far end of the scene: how many Pulsars answered their last test, how many did not, how many were never tested. */
-export function sceneRows(connections: readonly BrokerConnection[], link: SaseLink): SceneRow[] {
+/** Pulsar is not probed by the network check: each count follows the Pulsars' own tests, never the check. */
+export function sceneRows(connections: readonly BrokerConnection[]): SceneRow[] {
   const count = (health: PulsarHealth): number => connections.filter((one) => pulsarHealth(one) === health).length
   const row = (key: PulsarHealth, name: string, tone: LayerTone): SceneRow => {
     const total = count(key)
-    return { key, icon: <RadioTower />, tone: total > 0 ? tone : 'neutral', name, state: { tone: total > 0 ? tone : 'neutral', word: t('broker.pulsar.sceneCount', { count: total }), live: key === 'ok' && total > 0 && link === 'open' } }
+    return { key, icon: <RadioTower />, tone: total > 0 ? tone : 'neutral', name, state: { tone: total > 0 ? tone : 'neutral', word: t('broker.pulsar.sceneCount', { count: total }), live: key === 'ok' && total > 0 } }
   }
   return [row('ok', statusWord('ok'), 'ok'), row('bad', t('broker.pulsar.sceneProblem'), 'bad'), row('unchecked', statusWord(null), 'neutral')]
 }
@@ -125,6 +125,7 @@ export function BrokerPulsars(): ReactElement {
   const [read, setRead] = useState<Read>(null)
   const [text, setText] = useState('')
   const [show, setShow] = useState<'current' | 'archived'>('current')
+  const listHead = usePinned<HTMLElement>(text, show)
   useEffect(() => {
     const abort = new AbortController()
     void brokerApi.listConnections({ signal: abort.signal }).then((result) => {
@@ -154,7 +155,7 @@ export function BrokerPulsars(): ReactElement {
       </BrokerCanvas>
     )
   }
-  const head = <PageHead src="/nav/broker.png" title={t('broker.pulsar.title')} lead={t('broker.pulsar.lead')}>{add}</PageHead>
+  const head = <PageHead title={t('broker.pulsar.title')} lead={t('broker.pulsar.lead')}>{add}</PageHead>
   if (read === null || 'error' in read) {
     return (
       <BrokerCanvas testId="broker-pulsars">
@@ -178,9 +179,11 @@ export function BrokerPulsars(): ReactElement {
   return (
     <BrokerCanvas testId="broker-pulsars">
       {head}
-      <RouteScene testId="broker-scene" link={link} rows={sceneRows(current, link)} />
-      <Sheet label={t('broker.pulsar.title')} testId="broker-pulsar-list">
-        <SheetHead icon={<RadioTower />} tone="ok" title={`${current.length} ${t(current.length === 1 ? 'broker.pulsar.item_one' : 'broker.pulsar.item_other')}`}
+      <RouteScene testId="broker-scene" link={link} rows={sceneRows(current)} />
+      {/* Its head (the search, the show switch) stays at the top while the list scrolls (owner 2026-12-06): clipped, not
+          hidden, so the card is no scroll box of its own and the head can stick to the page's. */}
+      <Sheet label={t('broker.pulsar.title')} testId="broker-pulsar-list" className="overflow-clip">
+        <SheetHead ref={listHead} className="sticky top-0 z-10 bg-[var(--pg-ly-sheet)]" icon={<RadioTower />} tone="neutral" title={`${current.length} ${t(current.length === 1 ? 'broker.pulsar.item_one' : 'broker.pulsar.item_other')}`}
           sub={<span className="flex flex-wrap gap-1.5 pt-1" data-testid="broker-pulsar-counts">{counts.filter(([, , count]) => count > 0).map(([tone, word, count]) => <Tag key={word} tone={tone}>{word} {count}</Tag>)}</span>}>
           {all.length > 6 && (
             <label className="relative block w-52 max-md:w-full">

@@ -1,0 +1,14 @@
+{"at":1796198554172,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198554469,"t":"list","tools":186,"bytes":81687}
+{"at":1796198562605,"t":"call","id":2,"name":"penguin_guide","args":{}}
+{"at":1796198562628,"t":"result","id":2,"name":"penguin_guide","isError":false,"bytes":5385}
+{"at":1796198565704,"t":"call","id":3,"name":"call_method","args":{"protocol":"grpc","site":"BX","environmentName":"QAT","serviceName":"demo.player.PlayerService","methodName":"GetBalance","body":"{}","trace":true}}
+{"at":1796198565937,"t":"result","id":3,"name":"call_method","isError":false,"bytes":3442}
+{"at":1796198569338,"t":"call","id":4,"name":"penguin_tools","args":{"query":"penguin_open"}}
+{"at":1796198569350,"t":"result","id":4,"name":"penguin_tools","isError":false,"bytes":15522}
+{"at":1796198571935,"t":"call","id":5,"name":"penguin_open","args":{"module":"sls","project":"demo-bx-qat","logstore":"app-log","site":"BX","env":"QAT","find":"penguin-01a235c7-07c4-7ed7-af4d-b1c71f180000","from":1796198505,"to":1796198686}}
+{"at":1796198571941,"t":"result","id":5,"name":"penguin_open","isError":false,"bytes":256}
+{"at":1796198605907,"t":"call","id":6,"name":"sls_find","args":{"site":"BX","env":"QAT","id":"penguin-01a235c7-07c4-7ed7-af4d-b1c71f180000","from":1796198505,"to":1796198686}}
+{"at":1796198605915,"t":"result","id":6,"name":"sls_find","isError":false,"bytes":3033}
+{"at":1796198608990,"t":"call","id":7,"name":"penguin_open","args":{"module":"sls","site":"BX","env":"QAT","project":"demo-bx-qat","logstore":"app-log","query":"requestId: \"penguin-01a235c7-07c4-7ed7-af4d-b1c71f180000\"","from":1796198505,"to":1796198686,"log":{"time":1796198565,"pack_id":"pk-1","pack_meta":"0|pm-1|1|0"}}}
+{"at":1796198608997,"t":"result","id":7,"name":"penguin_open","isError":false,"bytes":257}

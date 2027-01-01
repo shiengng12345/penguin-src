@@ -66,37 +66,16 @@ export function businessStatus(body: string | undefined): BusinessStatus {
   return { state: "unknown" };
 }
 
-/** The environment as the app describes it (redacted: names, never a secret value). */
-export interface TraceEnvironment {
-  site: string;
-  name: string;
-  variables?: { key: string; value?: unknown }[];
-  defaultHeaderNames?: string[];
-}
-
-// The headers an environment adds and the variable each comes from (client_env.rs default_headers).
-const ENV_HEADERS: [variable: string, header: string][] = [["TOKEN", "authorization"], ["X_ENV_TAG", "x-env-tag"]];
-
 /**
- * The headers a traced call would send empty, said before anything is sent: a header you gave with an empty value,
- * and a header the environment declares (its variable exists) but adds nothing for (the variable is empty). Penguin's
- * method contracts (proto / SDK) declare no request headers, so these two are what it can know.
+ * The headers a traced call would send empty, said before anything is sent: a header you gave with an empty value.
+ * A header the environment declares (its variable exists) but adds nothing for is refused by the app itself
+ * (client_call's refuseEmptyHeaders, client_env.rs refuse_empty_headers), with this same error. Penguin's method
+ * contracts (proto / SDK) declare no request headers, so these two are what it can know.
  */
-export function emptyHeaders(environment: TraceEnvironment | undefined, headers: Record<string, unknown> | undefined): { header: string; why: string }[] {
-  const out: { header: string; why: string }[] = [];
-  const given = Object.entries(headers ?? {});
-  for (const [name, value] of given) {
-    if (typeof value !== "string" || !value.trim()) out.push({ header: name, why: "you gave it with an empty value" });
-  }
-  const overridden = (header: string) => given.some(([name, value]) => name.toLowerCase() === header && typeof value === "string" && value.trim());
-  for (const [variable, header] of ENV_HEADERS) {
-    const declared = environment?.variables?.some((v) => typeof v.key === "string" && v.key.trim().toUpperCase() === variable);
-    const added = environment?.defaultHeaderNames?.some((h) => h.toLowerCase() === header);
-    if (declared && !added && !overridden(header)) {
-      out.push({ header, why: `the environment ${environment!.site}/${environment!.name} has ${variable} but it is empty` });
-    }
-  }
-  return out;
+export function emptyHeaders(headers: Record<string, unknown> | undefined): { header: string; why: string }[] {
+  return Object.entries(headers ?? {})
+    .filter(([, value]) => typeof value !== "string" || !value.trim())
+    .map(([header]) => ({ header, why: "you gave it with an empty value" }));
 }
 
 export function emptyHeadersError(problems: { header: string; why: string }[]): BridgeCallError {

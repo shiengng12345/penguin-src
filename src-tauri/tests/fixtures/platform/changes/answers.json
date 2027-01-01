@@ -1,0 +1,144 @@
+{
+  "createUnknown": {
+    "error": {
+      "code": "UNKNOWN_RESULT",
+      "details": {
+        "reason": "restart after config change",
+        "resendsFirst": true,
+        "targets": [
+          {
+            "code": null,
+            "en": "the platform did not say whether it happened",
+            "kind": null,
+            "name": "team/app-config-new",
+            "outcome": "unknown",
+            "zh": "平台没有说它做成了没有"
+          }
+        ]
+      },
+      "message_en": "The platform cannot tell whether the change happened: look at the current state first. If it did not happen, press again: within 10 minutes Penguin sends it exactly as the first time (the same key and reason), so the platform does not make it twice",
+      "message_zh": "平台说不清这次修改做成了没有：请先看一下现在的状态。确实没有做成再按一次：10 分钟内 Penguin 会照第一次的样子再发（同一个编号、同一个原因），平台不会做两遍",
+      "retryable": true
+    }
+  },
+  "done": {
+    "ok": {
+      "done": true
+    }
+  },
+  "held": {
+    "error": {
+      "code": "FIRST_REASON_HELD",
+      "details": {
+        "reason": "restart after config change",
+        "resendsFirst": true
+      },
+      "message_en": "The answer to this change last time is not known yet: within 10 minutes it is sent again only as it was first sent, with its first reason, \"restart after config change\", so the platform does not make it twice. Nothing was sent this time; send it again with that reason to have it sent as the first time",
+      "message_zh": "这项修改上一次的结果还不知道：10 分钟内只能照第一次的样子再发，原因也是第一次写的「restart after config change」，这样平台不会做两遍。这次什么都没有发出，再按一次就照第一次的样子发出",
+      "retryable": true
+    }
+  },
+  "partial": {
+    "error": {
+      "code": "PARTIAL",
+      "details": {
+        "targets": [
+          {
+            "code": null,
+            "en": "done",
+            "kind": "Deployment",
+            "name": "shop-worker",
+            "outcome": "done",
+            "zh": "做成了"
+          },
+          {
+            "code": "not_in_app",
+            "en": "Argo CD has no such resource in this app; check the app, kind, name and namespace",
+            "kind": "Deployment",
+            "name": "does-not-exist",
+            "outcome": "refused",
+            "zh": "Argo CD 的这个应用里没有它，请核对应用、类型、名字和命名空间"
+          }
+        ]
+      },
+      "message_en": "The platform made only part of the change: 1 done, 1 not done",
+      "message_zh": "平台只做成了一部分：1 个做成了，1 个没有做成",
+      "retryable": false
+    }
+  },
+  "reasonShort": {
+    "error": {
+      "code": "REASON_REQUIRED",
+      "details": {
+        "length": 2,
+        "max": 500,
+        "min": 5
+      },
+      "message_en": "A change through the platform needs a reason of 5 to 500 characters; this one has 2. Nothing was sent",
+      "message_zh": "经过平台的修改要写明原因：5 到 500 个字，现在是 2 个。什么都没有发出",
+      "retryable": false
+    }
+  },
+  "refused": {
+    "error": {
+      "code": "FAILED",
+      "details": {
+        "targets": [
+          {
+            "code": "not_in_app",
+            "en": "Argo CD has no such resource in this app; check the app, kind, name and namespace",
+            "kind": "Deployment",
+            "name": "does-not-exist",
+            "outcome": "refused",
+            "zh": "Argo CD 的这个应用里没有它，请核对应用、类型、名字和命名空间"
+          }
+        ]
+      },
+      "message_en": "The platform did not make the change",
+      "message_zh": "平台没有做成这项修改",
+      "retryable": false
+    }
+  },
+  "unavailable": {
+    "error": {
+      "code": "FAILED",
+      "details": {
+        "targets": [
+          {
+            "code": "unavailable",
+            "en": "the platform could not reach Argo CD, or its agent is offline or did not run it; nothing was done",
+            "kind": "Deployment",
+            "name": "shop-api-svc",
+            "outcome": "refused",
+            "zh": "平台连不上 Argo CD，或者它的代理不在线、没有执行，什么都没做"
+          }
+        ]
+      },
+      "message_en": "The platform did not make the change",
+      "message_zh": "平台没有做成这项修改",
+      "retryable": true
+    }
+  },
+  "unknown": {
+    "error": {
+      "code": "UNKNOWN_RESULT",
+      "details": {
+        "reason": "restart after config change",
+        "resendsFirst": true,
+        "targets": [
+          {
+            "code": null,
+            "en": "the platform did not say whether it happened",
+            "kind": "Deployment",
+            "name": "shop-api",
+            "outcome": "unknown",
+            "zh": "平台没有说它做成了没有"
+          }
+        ]
+      },
+      "message_en": "The platform cannot tell whether the change happened: look at the current state first. If it did not happen, press again: within 10 minutes Penguin sends it exactly as the first time (the same key and reason), so the platform does not make it twice",
+      "message_zh": "平台说不清这次修改做成了没有：请先看一下现在的状态。确实没有做成再按一次：10 分钟内 Penguin 会照第一次的样子再发（同一个编号、同一个原因），平台不会做两遍",
+      "retryable": true
+    }
+  }
+}

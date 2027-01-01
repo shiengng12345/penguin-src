@@ -315,7 +315,7 @@ async fn a_timeout_or_dead_endpoint_says_so() {
     let url = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
     let error = check(&Target::at(&url, None, None)).await.unwrap_err();
-    assert!(matches!(error.code.as_str(), "UNREACHABLE" | "SASE_REQUIRED" | "SASE_CHECKING"), "{}", error.code);
+    assert_eq!(error.code, "UNREACHABLE");
     assert!(!error.message_en.contains("test-key"));
 }
 
@@ -344,11 +344,15 @@ async fn a_raw_log_search_asks_sls_for_the_pack_meta() {
 }
 
 mod insight_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+    use std::sync::Arc;
+    use std::time::Duration;
+
     use serde_json::{json, Value};
 
     use super::super::insight::*;
     use super::super::*;
-    use crate::ops::http::mock::{serve, Req, Resp};
+    use crate::ops::http::mock::{serve, serve_slow, Mock, Req, Resp};
 
     fn q(req: &Req, key: &str) -> String {
         url::form_urlencoded::parse(req.path.split_once('?').map_or("", |(_, q)| q).as_bytes()).find(|(k, _)| k == key).map(|(_, v)| v.into_owned()).unwrap_or_default()
@@ -849,6 +853,486 @@ mod insight_tests {
         assert_eq!(family("sls_find"), Some("sls_search"));
         assert_eq!(family("sls_validate_query"), None);
     }
+
+    // --- locate: one log in its place (plan sls-open-in-place §2.2, §6.4) ------------------------------------------
+
+    /// A whole minute: the fake logstore's hour is [T0, T0 + 3600).
+    const T0: i64 = 1_700_000_040;
+    /// Newest first: 100 logs in the hour's last minute (one second), 37 and 25 in the two minutes before, 200 at
+    /// T0 + 3000.
+    const BUSY_HOUR: [(i64, usize); 4] = [(T0 + 3590, 100), (T0 + 3500, 37), (T0 + 3430, 25), (T0 + 3000, 200)];
+
+    /// A logstore as SLS answers `locate`. `groups`: its logs as listed newest first, (second, how many), `P-<i>` the
+    /// i-th; oldest first lists them the other way round. Counts are by window, plus `extra` (a count that is off);
+    /// the query `level: ERROR` leaves out the `hidden` logs; the first `unfinished_reads` reads (no rows, or with
+    /// `partial` the rows SLS got to: all but the first 10) and `unfinished_counts` counts are incomplete; `context`
+    /// answers GetContextLogs instead; `throttled` names the request type refused as too frequent.
+    #[derive(Default)]
+    struct Fake {
+        groups: Vec<(i64, usize)>,
+        extra: i64,
+        hidden: Vec<usize>,
+        unfinished_reads: usize,
+        partial: bool,
+        unfinished_counts: usize,
+        context: Option<(u16, Value)>,
+        throttled: Option<&'static str>,
+        reads: AtomicUsize,
+        counts: AtomicUsize,
+    }
+
+    fn num(req: &Req, key: &str) -> i64 {
+        q(req, key).parse().unwrap_or(0)
+    }
+
+    fn meta(i: usize) -> String {
+        format!("0|TQ==|{i}|0")
+    }
+
+    fn row(i: usize, time: i64) -> Value {
+        json!({ "__time__": time.to_string(), "__tag__:__pack_id__": format!("P-{i}"), "__pack_meta__": meta(i), "level": "ERROR" })
+    }
+
+    impl Fake {
+        fn of(groups: &[(i64, usize)]) -> Fake {
+            Fake { groups: groups.to_vec(), ..Fake::default() }
+        }
+
+        fn time(&self, i: usize) -> Option<i64> {
+            let mut end = 0;
+            self.groups
+                .iter()
+                .find(|&&(_, n)| {
+                    end += n;
+                    i < end
+                })
+                .map(|&(time, _)| time)
+        }
+
+        /// The logs the request's search lists, in its order: (number, second).
+        fn listed(&self, req: &Req) -> impl Iterator<Item = (usize, i64)> + '_ {
+            let (from, to) = (num(req, "from"), num(req, "to"));
+            let leaves_out = q(req, "query").starts_with("level: ERROR");
+            let mut end = 0;
+            let groups: Vec<(i64, std::ops::Range<usize>)> = self
+                .groups
+                .iter()
+                .map(|&(time, n)| {
+                    end += n;
+                    (time, end - n..end)
+                })
+                .collect();
+            let all: Box<dyn Iterator<Item = (usize, i64)>> = if q(req, "reverse") == "true" {
+                Box::new(groups.into_iter().flat_map(|(time, ids)| ids.map(move |i| (i, time))))
+            } else {
+                Box::new(groups.into_iter().rev().flat_map(|(time, ids)| ids.rev().map(move |i| (i, time))))
+            };
+            all.filter(move |&(i, time)| (from..to).contains(&time) && !(leaves_out && self.hidden.contains(&i)))
+        }
+
+        fn answer(&self, req: &Req) -> Resp {
+            let kind = q(req, "type");
+            if self.throttled == Some(kind.as_str()) {
+                return Resp::json(403, json!({ "errorCode": "ReadQuotaExceed", "errorMessage": "Read quota exceed" }));
+            }
+            match kind.as_str() {
+                "context_log" => {
+                    if let Some((status, body)) = &self.context {
+                        return Resp::json(*status, body.clone());
+                    }
+                    let asked = q(req, "pack_id").strip_prefix("P-").and_then(|n| n.parse::<usize>().ok()).filter(|&i| q(req, "pack_meta") == meta(i));
+                    match asked.and_then(|i| self.time(i).map(|time| (i, time))) {
+                        // Phase 0 P11: a pair SLS does not have is ParameterInvalid.
+                        None => Resp::json(400, json!({ "errorCode": "ParameterInvalid", "errorMessage": "pack_meta is invalid" })),
+                        Some((i, time)) => {
+                            let mut log = row(i, time);
+                            log["__index_number__"] = json!("0");
+                            Resp::json(200, json!({ "logs": [log], "back_lines": 0, "forward_lines": 0, "progress": "Complete", "total_lines": 1 }))
+                        }
+                    }
+                }
+                "histogram" => {
+                    let progress = if self.counts.fetch_add(1, SeqCst) < self.unfinished_counts { "Incomplete" } else { "Complete" };
+                    let count = (self.listed(req).count() as i64 + self.extra).max(0);
+                    Resp::json(200, json!([{ "from": num(req, "from"), "to": num(req, "to"), "count": count, "progress": progress }])).with("x-log-progress", progress)
+                }
+                _ if q(req, "query").contains("| select") => Resp::json(200, json!([{ "n": "1" }])).with("x-log-progress", "Complete"),
+                _ if self.reads.fetch_add(1, SeqCst) < self.unfinished_reads => {
+                    Resp::json(200, json!(if self.partial { self.rows(req, 10) } else { vec![] })).with("x-log-progress", "Incomplete")
+                }
+                _ => Resp::json(200, json!(self.rows(req, 0))).with("x-log-progress", "Complete"),
+            }
+        }
+
+        /// The rows a GetLogs asks for, all but the first `missing`.
+        fn rows(&self, req: &Req, missing: usize) -> Vec<Value> {
+            self.listed(req).skip(num(req, "offset") as usize).take(num(req, "line") as usize).skip(missing).map(|(i, time)| row(i, time)).collect()
+        }
+    }
+
+    async fn store(fake: Fake) -> (Mock, Target) {
+        let fake = Arc::new(fake);
+        let mock = serve(move |req| fake.answer(req)).await;
+        let t = Target::at(&mock.url, None, None);
+        (mock, t)
+    }
+
+    /// The fake logstore's hour.
+    fn hour(query: Option<&str>) -> Search<'_> {
+        Search { project: "demo-project", logstore: "app-log", from: T0, to: T0 + 3600, query, topic: None }
+    }
+
+    /// `locate` for the log `P-<i>` at `time`, in pages of `size`.
+    async fn place(t: &Target, s: &Search<'_>, i: usize, time: i64, size: u32, reverse: bool) -> Result<(Logs, Value), BridgeError> {
+        locate(t, s, (time, &format!("P-{i}"), &meta(i)), Some(size), reverse).await
+    }
+
+    /// What SLS was asked, in order: `count <from>-<to>` (seconds after T0), `read <line>@<offset>`, `sql`, `context`.
+    fn calls(mock: &Mock) -> Vec<String> {
+        mock.requests()
+            .iter()
+            .map(|r| match q(r, "type").as_str() {
+                "histogram" => format!("count {}-{}", num(r, "from") - T0, num(r, "to") - T0),
+                "context_log" => "context".to_owned(),
+                _ if q(r, "query").contains("| select") => "sql".to_owned(),
+                _ => format!("read {}@{}", q(r, "line"), q(r, "offset")),
+            })
+            .collect()
+    }
+
+    fn ids(page: &Logs) -> Vec<String> {
+        page.logs.iter().map(|l| l.pack_id.clone().unwrap_or_default()).collect()
+    }
+
+    fn named(logs: impl IntoIterator<Item = usize>) -> Vec<String> {
+        logs.into_iter().map(|i| format!("P-{i}")).collect()
+    }
+
+    fn found(offset: u64, page: u64, row: u64) -> Value {
+        json!({ "found": true, "offset": offset, "page": page, "row": row })
+    }
+
+    fn missed(why: &str) -> Value {
+        json!({ "found": false, "why": why })
+    }
+
+    /// The log in the window's first-listed minute has nothing listed before it: no count, one read (plan §2.2). Ties:
+    /// 100 logs share its second, and a minute SLS lists out of second order is no matter (the pair finds the log).
+    #[tokio::test]
+    async fn locate_reads_one_page_when_the_log_is_in_the_first_listed_minute() {
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &hour(None), 45, T0 + 3590, 20, true).await.unwrap();
+        assert_eq!(located, found(45, 3, 5));
+        assert_eq!((ids(&page), page.count, page.more, page.complete), (named(40..60), 20, true, true));
+        assert_eq!(calls(&mock), ["read 100@0"]);
+        // Oldest first, over a window that starts at the oldest logs' minute.
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &Search { from: T0 + 3000, ..hour(None) }, 300, T0 + 3000, 20, false).await.unwrap();
+        assert_eq!(located, found(61, 4, 1));
+        assert_eq!(ids(&page), named((282..=301).rev()));
+        assert_eq!(calls(&mock), ["read 100@0"]);
+        // One minute listed out of second order: 10 logs at :05, 30 at :50, then 5 at :01.
+        let (mock, t) = store(Fake::of(&[(T0 + 3545, 10), (T0 + 3590, 30), (T0 + 3541, 5)])).await;
+        let (page, located) = place(&t, &hour(None), 42, T0 + 3541, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (found(42, 3, 2), named(40..45)));
+        assert_eq!(calls(&mock), ["read 100@0"]);
+    }
+
+    /// An sls_find or call_method trace link: its window ends minutes after the newest hit, so the count runs and is 0,
+    /// then one read from offset 0 (plan §2.2: 2 calls).
+    #[tokio::test]
+    async fn an_sls_find_hit_counts_zero_then_reads_from_offset_0() {
+        let (mock, t) = store(Fake::of(&[(T0 + 1000, 3), (T0 + 400, 5)])).await;
+        let s = Search { from: T0 + 100, to: T0 + 1600, ..hour(Some("traceId: 5f2c")) };
+        let (page, located) = place(&t, &s, 0, T0 + 1000, 20, true).await.unwrap();
+        assert_eq!(located, found(0, 1, 0));
+        assert_eq!((ids(&page), page.more), (named(0..8), false));
+        assert_eq!(calls(&mock), ["count 1020-1600", "read 100@0"]);
+    }
+
+    /// Newest first: the later minutes are counted, the read starts one row before them on a page boundary, and the
+    /// page that holds the log is cut from it (plan §2.2: 2 calls).
+    #[tokio::test]
+    async fn locate_counts_the_later_minutes_then_reads_the_page_that_holds_the_log() {
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap();
+        assert_eq!(located, found(150, 8, 10));
+        assert_eq!((ids(&page), page.count, page.more, page.complete), (named(140..160), 20, true, true));
+        assert_eq!(calls(&mock), ["count 3480-3600", "read 100@120"]);
+    }
+
+    /// Oldest first: the earlier minutes are counted, and the log's own minute is listed from its other end.
+    #[tokio::test]
+    async fn locate_counts_the_earlier_minutes_when_oldest_first() {
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &hour(None), 150, T0 + 3430, 20, false).await.unwrap();
+        // The 200 logs at T0 + 3000 first, then P-161 down to P-137.
+        assert_eq!(located, found(211, 11, 11));
+        assert_eq!(ids(&page), named((142..=161).rev()));
+        assert_eq!(calls(&mock), ["count 0-3420", "read 100@180"]);
+    }
+
+    /// Offsets and reads are whole pages (R = s·⌊100/s⌋), so the page that holds the log lies inside the read that finds
+    /// it, at every page size and in both orders; one more read per R logs between the count and the log.
+    #[tokio::test]
+    async fn every_page_size_keeps_its_page_inside_one_read() {
+        // 1,000 logs, one every 3 s: 20 a minute, P-999 at T0 + 602.
+        let (mock, t) = store(Fake { groups: (0..1000).map(|i| (T0 + 3599 - 3 * i, 1)).collect(), ..Fake::default() }).await;
+        for size in [1u64, 7, 20, 30, 50, 100] {
+            let r = size * (100 / size);
+            for reverse in [true, false] {
+                for i in [0u64, 19, 20, 95, 115, 137, 499, 980, 999] {
+                    let asked = mock.requests().len();
+                    let second = 3599 - 3 * i as i64;
+                    let (page, located) = place(&t, &hour(None), i as usize, T0 + second, size as u32, reverse).await.unwrap();
+                    let n = if reverse { i } else { 999 - i };
+                    assert_eq!(located, found(n, n / size + 1, n % size), "size {size}, reverse {reverse}, P-{i}");
+                    let first = n - n % size;
+                    let listed = |k: u64| format!("P-{}", if reverse { k } else { 999 - k });
+                    assert_eq!(ids(&page), (first..(first + size).min(1000)).map(listed).collect::<Vec<_>>(), "size {size}, P-{i}");
+                    // Counted: newest first the later minutes (none for the last one), oldest first the earlier ones.
+                    let minute = second - second % 60;
+                    let mut sent = match (reverse, minute + 60 < 3600) {
+                        (true, true) => vec![format!("count {}-3600", minute + 60)],
+                        (true, false) => vec![],
+                        (false, _) => vec![format!("count 0-{minute}")],
+                    };
+                    let before = 20 * (n / 20);
+                    let o = if before > 0 { size * ((before - 1) / size) } else { 0 };
+                    sent.extend((0..=(n - o) / r).map(|k| format!("read {r}@{}", o + k * r)));
+                    assert_eq!(calls(&mock)[asked..], sent[..], "size {size}, reverse {reverse}, P-{i}");
+                }
+            }
+        }
+    }
+
+    /// A count too low reads on; too high, the first read starts inside or past the log's minute and the walk steps
+    /// back (+1 read each, plan §2.2); far too high, back twice and still past it: incomplete.
+    #[tokio::test]
+    async fn a_low_count_reads_on_and_a_high_count_steps_back() {
+        // 300 logs, one every 3 s: P-250 has 240 before its minute.
+        let every = |extra| Fake { groups: (0..300).map(|i| (T0 + 3599 - 3 * i, 1)).collect(), extra, ..Fake::default() };
+        for (extra, reads) in [(0, vec!["read 100@220"]), (-150, vec!["read 100@80", "read 100@180"]), (60, vec!["read 100@280", "read 100@180"])] {
+            let (mock, t) = store(every(extra)).await;
+            let (page, located) = place(&t, &hour(None), 250, T0 + 2849, 20, true).await.unwrap();
+            assert_eq!((located, ids(&page)), (found(250, 13, 10), named(240..260)), "extra {extra}");
+            assert_eq!(calls(&mock), [vec!["count 2880-3600"], reads].concat(), "extra {extra}");
+        }
+        let (mock, t) = store(every(500)).await;
+        let (page, located) = place(&t, &hour(None), 250, T0 + 2849, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("incomplete"), named(0..20)));
+        assert_eq!(calls(&mock), ["count 2880-3600", "read 100@720", "read 100@620", "read 100@520", "read 20@0"]);
+    }
+
+    /// The plan's own example (§2.2): newest first, s = 20, the log 6th of 50 in its minute at place 105, a count of
+    /// 140: the read from 120 starts inside the minute, so the walk steps back to 20 and finds it in 3 calls.
+    #[tokio::test]
+    async fn a_count_too_high_inside_the_minute_steps_back() {
+        let (mock, t) = store(Fake { extra: 40, ..Fake::of(&[(T0 + 3590, 100), (T0 + 3500, 50), (T0 + 3000, 200)]) }).await;
+        let (page, located) = place(&t, &hour(None), 105, T0 + 3500, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (found(105, 6, 5), named(100..120)));
+        assert_eq!(calls(&mock), ["count 3540-3600", "read 100@120", "read 100@20"]);
+    }
+
+    /// An incomplete read or count is asked once more (+1 call). A read still incomplete answers incomplete, never a
+    /// miss (no context call); page 1 is then the read at offset 0 as SLS gave it, or a read of its own.
+    #[tokio::test]
+    async fn an_incomplete_read_is_asked_again_and_never_called_missing() {
+        let (mock, t) = store(Fake { unfinished_reads: 1, ..Fake::of(&BUSY_HOUR) }).await;
+        assert_eq!(place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap().1, found(150, 8, 10));
+        assert_eq!(calls(&mock), ["count 3480-3600", "read 100@120", "read 100@120"]);
+        let (mock, t) = store(Fake { unfinished_counts: 1, ..Fake::of(&BUSY_HOUR) }).await;
+        assert_eq!(place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap().1, found(150, 8, 10));
+        assert_eq!(calls(&mock), ["count 3480-3600", "count 3480-3600", "read 100@120"]);
+        let (mock, t) = store(Fake { unfinished_reads: 2, ..Fake::of(&BUSY_HOUR) }).await;
+        let (page, located) = place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("incomplete"), named(0..20)));
+        assert_eq!(calls(&mock), ["count 3480-3600", "read 100@120", "read 100@120", "read 20@0"]);
+        let (mock, t) = store(Fake { unfinished_reads: 2, ..Fake::of(&BUSY_HOUR) }).await;
+        let (page, located) = place(&t, &hour(None), 45, T0 + 3590, 20, true).await.unwrap();
+        assert_eq!((located, page.logs.len(), page.complete), (missed("incomplete"), 0, false));
+        assert_eq!(calls(&mock), ["read 100@0", "read 100@0"]);
+    }
+
+    /// A read still incomplete when asked again places nothing, even with the log's pair in it: SLS may have left out
+    /// rows listed before the log, so its place would be counted short. Here SLS got to all but a read's first 10 rows:
+    /// trusted, P-150 would be no. 141 (offset 140).
+    #[tokio::test]
+    async fn a_read_still_incomplete_that_holds_the_log_places_nothing() {
+        let partial = || Fake { unfinished_reads: 2, partial: true, ..Fake::of(&BUSY_HOUR) };
+        let (mock, t) = store(partial()).await;
+        let (page, located) = place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("incomplete"), named(0..20)));
+        assert_eq!(calls(&mock), ["count 3480-3600", "read 100@120", "read 100@120", "read 20@0"]);
+        // At offset 0: page 1 is that read as SLS gave it.
+        let (mock, t) = store(partial()).await;
+        let (page, located) = place(&t, &hour(None), 45, T0 + 3590, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page), page.complete), (missed("incomplete"), named(10..30), false));
+        assert_eq!(calls(&mock), ["read 100@0", "read 100@0"]);
+    }
+
+    /// One locate makes at most LOCATE_CALLS SLS calls (plan §2.2 'Worst case': 26): the looks share all but two, every
+    /// re-ask included, and the context call and page 1 keep one each. Past them a look answers as when its reads are
+    /// used up. Here a link's time is a busy minute off: the first look reads through that minute (20 reads, the first
+    /// asked again), and the look at the log's real time gets the 3 calls left: its count, asked again, and one read.
+    #[tokio::test]
+    async fn one_locate_makes_at_most_locate_calls_sls_calls() {
+        let (mock, t) = store(Fake { unfinished_reads: 1, unfinished_counts: 1, ..Fake::of(&[(T0 + 3590, 1950), (T0 + 3000, 1000)]) }).await;
+        let (page, located) = place(&t, &hour(None), 2900, T0 + 3590, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (json!({ "found": false, "why": "too_many", "read": 90 }), named(0..20)));
+        let first_look = std::iter::once(0).chain(0..20).map(|k| format!("read 100@{}", k * 100));
+        let sent: Vec<String> = first_look.chain(["context", "count 3060-3600", "count 3060-3600", "read 100@1940"].map(String::from)).collect();
+        assert_eq!(calls(&mock), sent);
+        assert_eq!(sent.len(), LOCATE_CALLS as usize - 1);
+    }
+
+    /// A minute busier than the reads reach: too_many with `read`, the distinct logs read in the log's minute (R × 20:
+    /// 2,000, or 1,800 at 30 a page), page 1 from the first read. A count far too low spends every read in
+    /// earlier-listed minutes: incomplete, after 21 calls.
+    #[tokio::test]
+    async fn a_busy_minute_is_too_many_and_a_short_count_is_incomplete() {
+        for (size, r) in [(20u32, 100u64), (30, 90)] {
+            let (mock, t) = store(Fake::of(&[(T0 + 3590, 2500)])).await;
+            let (page, located) = place(&t, &hour(None), 2100, T0 + 3590, size, true).await.unwrap();
+            assert_eq!(located, json!({ "found": false, "why": "too_many", "read": r * u64::from(LOCATE_READS) }));
+            assert_eq!(ids(&page), named(0..size as usize));
+            assert_eq!(calls(&mock), (0..u64::from(LOCATE_READS)).map(|k| format!("read {r}@{}", k * r)).collect::<Vec<_>>());
+        }
+        let (mock, t) = store(Fake { extra: -2500, ..Fake::of(&[(T0 + 3590, 2500), (T0 + 3500, 10)]) }).await;
+        let (page, located) = place(&t, &hour(None), 2505, T0 + 3500, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("incomplete"), named(0..20)));
+        let sent = calls(&mock);
+        assert_eq!((sent.len(), sent[0].as_str(), sent[20].as_str()), (21, "count 3540-3600", "read 100@1900"));
+    }
+
+    /// More than LOCATE_DEPTH logs listed before the log's minute: too_deep with `before`, and no read but page 1's.
+    /// Exactly LOCATE_DEPTH is read, at its deep offset.
+    #[tokio::test]
+    async fn a_deep_log_is_too_deep_without_reading() {
+        let depth = LOCATE_DEPTH as usize;
+        let (mock, t) = store(Fake::of(&[(T0 + 3590, depth + 1), (T0 + 3500, 10)])).await;
+        let (page, located) = place(&t, &hour(None), depth + 4, T0 + 3500, 20, true).await.unwrap();
+        assert_eq!(located, json!({ "found": false, "why": "too_deep", "before": LOCATE_DEPTH + 1 }));
+        assert_eq!(ids(&page), named(0..20));
+        assert_eq!(calls(&mock), ["count 3540-3600", "read 20@0"]);
+        let (mock, t) = store(Fake::of(&[(T0 + 3590, depth), (T0 + 3500, 10)])).await;
+        let (page, located) = place(&t, &hour(None), depth + 3, T0 + 3500, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (found(1_000_003, 50_001, 3), named(1_000_000..1_000_010)));
+        assert_eq!(calls(&mock), ["count 3540-3600", "read 100@999980"]);
+    }
+
+    /// The reads covered the log's minute and it is not there: one GetContextLogs. gone (SLS has no such log, or answers
+    /// another one), not_in_search (the query leaves it out, or SLS puts it outside the window), or one more look at
+    /// the time SLS gives (a link a few minutes off), with no second context call.
+    #[tokio::test]
+    async fn a_miss_asks_context_once_gone_not_in_search_or_its_real_time() {
+        let miss = ["count 3480-3600", "read 100@120", "context", "read 20@0"];
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &hour(None), 999, T0 + 3430, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("gone"), named(0..20)));
+        assert_eq!(calls(&mock), miss);
+        let mut other = row(7, T0 + 3590);
+        other["__index_number__"] = json!("0");
+        let (mock, t) = store(Fake { context: Some((200, json!({ "logs": [other], "progress": "Complete" }))), ..Fake::of(&BUSY_HOUR) }).await;
+        assert_eq!(place(&t, &hour(None), 999, T0 + 3430, 20, true).await.unwrap().1, missed("gone"));
+        assert_eq!(calls(&mock), miss);
+        // The query leaves it out.
+        let hidden = || Fake { hidden: vec![150], ..Fake::of(&BUSY_HOUR) };
+        let (mock, t) = store(hidden()).await;
+        assert_eq!(place(&t, &hour(Some("level: ERROR")), 150, T0 + 3430, 20, true).await.unwrap().1, missed("not_in_search"));
+        assert_eq!(calls(&mock), miss);
+        // A time a few minutes off: SLS gives the real one, and the second look finds it (5 calls).
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        assert_eq!(place(&t, &hour(None), 150, T0 + 3100, 20, true).await.unwrap().1, found(150, 8, 10));
+        assert_eq!(calls(&mock), ["count 3120-3600", "read 100@160", "context", "count 3480-3600", "read 100@120"]);
+        // Not in the second look either.
+        let (mock, t) = store(hidden()).await;
+        assert_eq!(place(&t, &hour(Some("level: ERROR")), 150, T0 + 3100, 20, true).await.unwrap().1, missed("not_in_search"));
+        assert_eq!(calls(&mock), ["count 3120-3600", "read 100@160", "context", "count 3480-3600", "read 100@120", "read 20@0"]);
+        // Its real time outside the window; page 1 from the read at offset 0.
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let (page, located) = place(&t, &Search { from: T0 + 3000, to: T0 + 3420, ..hour(None) }, 150, T0 + 3100, 20, true).await.unwrap();
+        assert_eq!((located, ids(&page)), (missed("not_in_search"), named(162..182)));
+        assert_eq!(calls(&mock), ["count 3120-3420", "read 100@0", "context"]);
+    }
+
+    /// A refused or failed context call cannot tell gone from not_in_search: not_found (plan case 24).
+    #[tokio::test]
+    async fn a_refused_context_is_not_found() {
+        for (status, code) in [(401, "Unauthorized"), (403, "Forbidden"), (500, "InternalServerError")] {
+            let (mock, t) = store(Fake { context: Some((status, json!({ "errorCode": code, "errorMessage": "refused" }))), ..Fake::of(&BUSY_HOUR) }).await;
+            let (page, located) = place(&t, &hour(None), 999, T0 + 3430, 20, true).await.unwrap();
+            assert_eq!((located, ids(&page)), (missed("not_found"), named(0..20)), "{status}");
+            assert_eq!(calls(&mock), ["count 3480-3600", "read 100@120", "context", "read 20@0"]);
+        }
+    }
+
+    /// A query with a | part, or a log outside [from, to), answers page 1 with its one read; `to` itself is outside,
+    /// `from` inside.
+    #[tokio::test]
+    async fn analytic_and_outside_window_answer_the_first_page_with_one_read() {
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        assert_eq!(place(&t, &hour(Some("* | select count(*) as n")), 45, T0 + 3590, 20, true).await.unwrap().1, missed("analytic"));
+        assert_eq!(calls(&mock), ["sql"]);
+        for time in [T0 + 3600, T0 - 1, 0] {
+            let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+            let (page, located) = place(&t, &hour(None), 45, time, 20, true).await.unwrap();
+            assert_eq!((located, ids(&page)), (missed("outside_window"), named(0..20)), "{time}");
+            assert_eq!(calls(&mock), ["read 20@0"]);
+        }
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        assert_eq!(place(&t, &Search { from: T0 + 3000, ..hour(None) }, 162, T0 + 3000, 20, true).await.unwrap().1, found(162, 9, 2));
+        assert_eq!(calls(&mock), ["count 3060-3600", "read 100@160"]);
+    }
+
+    /// The walk stops at LOCATE_DEADLINE (3 s in tests): timeout with `seconds`, page 1 from the read at offset 0.
+    #[tokio::test]
+    async fn the_deadline_answers_timeout_with_the_first_page() {
+        // 10,000 logs in one second, each answer 400 ms late: time runs out before the reads reach P-9000.
+        let fake = Arc::new(Fake::of(&[(T0 + 3590, 10_000)]));
+        let mock = serve_slow(Duration::from_millis(400), move |req| fake.answer(req)).await;
+        let t = Target::at(&mock.url, None, None);
+        let started = std::time::Instant::now();
+        let (page, located) = place(&t, &hour(None), 9_000, T0 + 3590, 20, true).await.unwrap();
+        let took = started.elapsed();
+        assert_eq!(LOCATE_DEADLINE, Duration::from_secs(3));
+        assert_eq!((located, ids(&page)), (json!({ "found": false, "why": "timeout", "seconds": 3 }), named(0..20)));
+        let sent = calls(&mock);
+        assert!((3..=9).contains(&sent.len()), "{sent:?}");
+        assert_eq!(sent, (0..sent.len()).map(|k| format!("read 100@{}", k * 100)).collect::<Vec<_>>());
+        assert!(took >= LOCATE_DEADLINE && took < LOCATE_DEADLINE + Duration::from_secs(2), "{took:?}");
+    }
+
+    /// SLS throttling a read or the count is the answer's error, retryable, never a reason.
+    #[tokio::test]
+    async fn a_throttled_read_is_the_error_not_a_reason() {
+        for (kind, sent) in [("log", vec!["count 3480-3600", "read 100@120"]), ("histogram", vec!["count 3480-3600"])] {
+            let (mock, t) = store(Fake { throttled: Some(kind), ..Fake::of(&BUSY_HOUR) }).await;
+            let e = place(&t, &hour(None), 150, T0 + 3430, 20, true).await.unwrap_err();
+            assert_eq!((e.code.as_str(), e.retryable), ("TOO_FREQUENT", true), "{kind}");
+            assert_eq!(calls(&mock), sent);
+        }
+    }
+
+    /// The log's pair, the page size and the search are checked before any SLS call.
+    #[tokio::test]
+    async fn locate_checks_the_log_and_page_size_before_any_call() {
+        let (mock, t) = store(Fake::of(&BUSY_HOUR)).await;
+        let long = "P".repeat(513);
+        for (log, size, says) in [
+            ((T0 + 3590, "P 1", "M"), 20, "packId"),
+            ((T0 + 3590, "P-1", ""), 20, "packMeta"),
+            ((T0 + 3590, long.as_str(), "M"), 20, "packId"),
+            ((T0 + 3590, "P-1", "M"), 0, "line is 1-100"),
+            ((T0 + 3590, "P-1", "M"), 101, "line is 1-100"),
+        ] {
+            let e = locate(&t, &hour(None), log, Some(size), true).await.unwrap_err();
+            assert_eq!(e.code, "INVALID_ARGS", "{log:?} {size}");
+            assert!(e.message_en.contains(says), "{}", e.message_en);
+        }
+        assert_eq!(locate(&t, &Search { to: T0, ..hour(None) }, (T0, "P-1", "M"), Some(20), true).await.unwrap_err().code, "INVALID_ARGS");
+        assert!(mock.requests().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -1062,4 +1546,30 @@ async fn levels_split_each_bucket_into_errors_and_warnings() {
     let before = mock.requests().len();
     assert!(levels(&t, &s("words", Some("* | select count(*)"))).await.is_none(), "an analytic query is not split");
     assert_eq!(mock.requests().len(), before, "and nothing is asked for it");
+}
+
+/// SLS refusing an IDaaS role's temporary credentials is said as that, with SLS's code: never "sign in to IDaaS again"
+/// (IDaaS gave them just now; owner report 2026-12-09).
+#[tokio::test]
+async fn sls_refusing_a_roles_temporary_credentials_is_not_an_expired_idaas_sign_in() {
+    const ROLE: &str = "acs:ram::1:role/monitoring-1209";
+    let t = Target::at("http://127.0.0.1:1", None, None).with_role(ROLE);
+    for code in ["SignatureNotMatch", "InvalidAccessKeyId", "InvalidAccessKeyId.NotFound", "SecurityTokenExpired", "InvalidSecurityToken"] {
+        let body = json!({"errorCode": code, "errorMessage": "fixture"}).to_string();
+        let e = role_refused(&t, ROLE, None, "/", &[], (401, &body, Some("5F1D-REQ-1209")), false).await.unwrap();
+        assert_eq!(e.code, "IDAAS_STS_REJECTED", "{code}");
+        // 复制给管理员 and the AI's fix hint, as for every other refusal that is not a sign-in.
+        let details = e.details.as_deref().unwrap();
+        assert_eq!(details["requestId"], "5F1D-REQ-1209");
+        assert!(details["fix"].as_str().unwrap().contains("forAdmin"), "{}", details["fix"]);
+        let zh = details["forAdmin"]["zh"].as_str().unwrap();
+        let en = details["forAdmin"]["en"].as_str().unwrap();
+        for part in ["SLS「接受临时凭据」失败", "monitoring-1209", "UID 1", code, "HTTP 401", "5F1D-REQ-1209", "UTC+8"] {
+            assert!(zh.contains(part), "{part} missing: {zh}");
+        }
+        assert!(en.contains("SLS accepting the temporary credentials failed") && en.contains(code) && en.contains("5F1D-REQ-1209"), "{en}");
+        assert!(e.message_zh.contains(code) && e.message_en.contains(code) && e.message_en.contains("monitoring-1209"), "{}", e.message_en);
+        assert!(!e.message_en.contains("Sign in to IDaaS again") && !e.message_en.contains("rejected the AccessKey"), "{}", e.message_en);
+        assert!(refused(&e), "a region that refused the role's credentials holds no project");
+    }
 }

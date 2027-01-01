@@ -469,7 +469,7 @@ export function BrokerQueue(props: BrokerQueueProps): ReactElement {
       settle({ ...pending, phase: 'refused', ms, reason, again: true, here: true })
       shown?.refused(id, null, clause(reason), false, true)
     } else {
-      // No answer it can use, or none at all: not knowledge, so not sure; the send history will say.
+      // No answer it can use, or none at all: we do not know, so not sure; the send history will say.
       settle({ ...pending, phase: 'unsure', ms, reason: flow.failure })
       if (flow.failure === null) shown?.dropped(id)
       else shown?.refused(id, null, clause(flow.failure), true)

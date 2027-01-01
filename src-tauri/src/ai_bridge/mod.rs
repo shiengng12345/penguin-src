@@ -4,7 +4,8 @@
 //! - Every capability is a `(module, op)` pair with a default permission
 //!   (`capability!`). A module exposes an MCP tool with `register_tool`; the
 //!   tool's handler calls the same Rust function as the module's UI command.
-//! - `authorize` is the single check point: SASE gate, the `ai_permissions`
+//! - `authorize` is the single check point: the sign-in and terms gates, the
+//!   network check of the service's own address (`sase_gate::refusal`), the `ai_permissions`
 //!   table (site x env override, then site, then the global row, then the
 //!   capability's default), the confirm dialog for "Ask", and one
 //!   `ai_audit_log` row without secret values. Anything unclear is a refusal.
@@ -15,9 +16,9 @@
 //! Threat model: the boundary is the OS user. Other users are kept out (socket mode, peer uid, private
 //! directory). A process of the same user can read the bridge token and call tools under any client name,
 //! exactly as an MCP client does: it gets what the permission table allows, through the same checks and audit.
-//! It cannot raise its own permissions by writing the SQLite file: permission rows and the SASE gate config carry
+//! It cannot raise its own permissions by writing the SQLite file: permission rows and the network check config carry
 //! an HMAC keyed from the keychain (`integrity`), and an unsigned row refuses. Accepted risks: Vault, Argo CD and
-//! Jenkins credentials go over plain http inside the company SASE (the owner's decision; Settings marks such an
+//! Jenkins credentials go over plain http inside the company network (the owner's decision; Settings marks such an
 //! address "not encrypted"); a same-user process that the keychain lets read Penguin's items can forge rows.
 
 pub(crate) mod ai_calls;
@@ -31,6 +32,7 @@ pub(crate) mod envelope;
 pub(crate) mod integrity;
 pub(crate) mod open_link;
 pub(crate) mod permissions;
+pub mod readable;
 pub(crate) mod redact;
 pub(crate) mod registry;
 pub(crate) mod schema;
@@ -139,6 +141,14 @@ pub struct ConfirmSummary {
     /// the target (a signing key replacing a saved one), so an earlier approval of the same target is not one for it.
     #[serde(skip)]
     pub never_remember: bool,
+    /// The same call in plain words for the dialog (`readable`); absent for a summary built without one, and for
+    /// older builds. Never in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub readable: Option<readable::Readable>,
+    /// The dialog's first screen (环境 / 服务·对象 / 动作 and what the call is), worked out by `readable::facts` from the
+    /// cleaned summary in `authorize`. Never in the audit log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<readable::Facts>,
 }
 
 impl ConfirmSummary {
@@ -151,8 +161,11 @@ impl ConfirmSummary {
             operation: clean_text(&self.operation, 200, false),
             payload_preview: clean_text(&self.payload_preview, 64 * 1024, true),
             diff: self.diff.as_ref().map(|(a, b)| (clean_text(a, 1024 * 1024, true), clean_text(b, 1024 * 1024, true))),
-            ai_reason: self.ai_reason.as_ref().map(|r| clean_text(r, 500, true)),
+            ai_reason: self.ai_reason.as_ref().map(|r| clean_prose(r, 500)),
             never_remember: self.never_remember,
+            readable: self.readable.as_ref().map(readable::Readable::cleaned),
+            // Worked out again from the cleaned fields (`authorize`), never carried over.
+            facts: None,
         }
     }
 }
@@ -160,8 +173,19 @@ impl ConfirmSummary {
 /// Drops control characters (keeping newlines and tabs where `multiline`), bidi overrides and isolates, and
 /// zero-width characters; then at most `max` characters, a cut marked with "…".
 pub(crate) fn clean_text(text: &str, max: usize, multiline: bool) -> String {
+    clean(text, max, multiline, false)
+}
+
+/// `clean_text` of prose a person or the AI wrote (a reason), lines kept, and the zero-width joiners too (U+200C,
+/// U+200D): they are part of how an emoji sequence or a script such as Persian is written, and reorder nothing.
+pub(crate) fn clean_prose(text: &str, max: usize) -> String {
+    clean(text, max, true, true)
+}
+
+fn clean(text: &str, max: usize, multiline: bool, joiners: bool) -> String {
     let hidden = |c: char| {
         matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}' | '\u{00AD}')
+            && !(joiners && matches!(c, '\u{200C}' | '\u{200D}'))
     };
     let mut out = String::with_capacity(text.len().min(max));
     let mut count = 0;
@@ -248,24 +272,22 @@ impl BridgeError {
         )
     }
     pub fn gate_blocked() -> Self {
-        // The Lark sign-in comes first: a closed login gate is said before anything about SASE.
+        // The app gate: the Lark sign-in first, then 使用须知.
         if !crate::lark_login::lets_in() {
-            return Self::login_required();
+            Self::login_required()
+        } else if !crate::terms::accepted() {
+            Self::terms_required()
+        } else {
+            // Only when the gate opened between the check and this answer.
+            Self::login_required()
         }
-        if !crate::terms::accepted() {
-            return Self::terms_required();
-        }
-        if crate::sase_gate::phase() == crate::sase_gate::machine::Phase::Checking {
-            return Self::new("SASE_CHECKING", "正在检查 SASE 连接，请几秒后重试", "Checking the SASE connection; retry in a few seconds", true);
-        }
-        Self::new("SASE_REQUIRED", "请先连接 SASE", "Connect SASE first", true)
     }
     /// A newer Penguin is out and this one must be updated first, in its window (an AI cannot update it).
     pub fn update_required() -> Self {
         Self::new(
             "UPDATE_REQUIRED",
-            "Penguin 有新版本，需要先在 Penguin 窗口里更新；更新后 AI 工具自动恢复（AI 不能代你更新）",
-            "A newer Penguin is out and must be installed first, in the Penguin window; AI tools resume after the update (an AI cannot update it)",
+            "Penguin 有新版本，需要先在 Penguin 窗口里更新（点菜单栏的 Penguin 图标 › 打开 Penguin 窗口）；更新后 AI 工具自动恢复（AI 不能代你更新）",
+            "A newer Penguin is out and must be installed first, in the Penguin window (menu bar Penguin icon › 打开 Penguin 窗口); AI tools resume after the update (an AI cannot update it)",
             true,
         )
     }
@@ -273,8 +295,8 @@ impl BridgeError {
     pub fn terms_required() -> Self {
         Self::new(
             "TERMS_REQUIRED",
-            "请先在 Penguin 里阅读并同意使用须知",
-            "Read and accept Penguin's terms of use in the Penguin window first (an AI cannot accept them for you)",
+            "请先在 Penguin 窗口里阅读并同意使用须知（点菜单栏的 Penguin 图标 › 打开 Penguin 窗口）",
+            "Read and accept Penguin's terms of use in the Penguin window first (menu bar Penguin icon › 打开 Penguin 窗口; an AI cannot accept them for you)",
             true,
         )
     }
@@ -285,8 +307,8 @@ impl BridgeError {
         }
         Self::new(
             "LOGIN_REQUIRED",
-            "Penguin 需要先用 Lark 登录：请在 Penguin 窗口里登录（AI 不能代你登录）",
-            "Penguin needs a Lark sign-in first: sign in in the Penguin window (an AI cannot sign in for you)",
+            "Penguin 需要先用 Lark 登录：点菜单栏的 Penguin 图标 › 打开 Penguin 窗口，在窗口里登录（AI 不能代你登录）",
+            "Penguin needs a Lark sign-in first: click the Penguin icon in the menu bar › 打开 Penguin 窗口 (Open Penguin window) and sign in there (an AI cannot sign in for you)",
             true,
         )
     }
@@ -326,6 +348,10 @@ impl BridgeError {
     }
     pub fn timeout(seconds: u64) -> Self {
         Self::new("TIMEOUT", format!("{seconds} 秒内没有完成"), format!("Did not finish within {seconds} s"), true)
+    }
+    /// A time-out of a call whose reads a pace held back: why, too (`mark_paced`).
+    pub fn timeout_paced(seconds: u64, zh: &str, en: &str) -> Self {
+        Self::new("TIMEOUT", format!("{seconds} 秒内没有完成。{zh}"), format!("Did not finish within {seconds} s. {en}"), true)
     }
     pub fn internal(detail: impl AsRef<str>) -> Self {
         let detail = detail.as_ref();
@@ -412,14 +438,20 @@ pub(crate) struct Trace {
     pub waiting: Option<Waiting>,
     /// The answer's "open in Penguin" link when the handler made one itself (a recorded call: `ai_calls::record`).
     pub open: Mutex<Option<String>>,
+    /// "platform" when the call's last Vault or Argo CD operation went through the platform (`ops::platform::route`).
+    pub via: Mutex<Option<&'static str>>,
+    /// Why the call's reads were held back on purpose (zh, en): said with its time-out (`mark_paced`). A child call
+    /// (`dispatch_child`) shares its parent's, so a composite's time-out says why too.
+    pub paced: Arc<Mutex<Option<(&'static str, &'static str)>>>,
 }
 
-/// What an answer's `meta` carries besides the data's own shape: whether its read came from the cache, and the
-/// link that opens what the call looked at in Penguin (`open_link`).
+/// What an answer's `meta` carries besides the data's own shape: whether its read came from the cache, the link
+/// that opens what the call looked at in Penguin (`open_link`), and the way it took when that is not the direct one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Extra {
     pub cache: Option<&'static str>,
     pub open: Option<String>,
+    pub via: Option<&'static str>,
 }
 
 /// Sets the running call's "open in Penguin" link (no call running: nothing to set).
@@ -430,6 +462,23 @@ pub(crate) fn mark_open(link: &str) {
 /// Records whether the running call's read came from `cache` (no call running: nothing to record).
 pub(crate) fn mark_cache(word: &'static str) {
     let _ = TRACE.try_with(|t| *t.cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(word));
+}
+
+/// Records the way the running call's last Vault or Argo CD operation took when it is not the direct one (none: it
+/// was). No call running: nothing to record.
+pub(crate) fn mark_via(word: Option<&'static str>) {
+    let _ = TRACE.try_with(|t| *t.via.lock().unwrap_or_else(|e| e.into_inner()) = word);
+}
+
+/// Notes that a pace held the running call's reads back, and why (zh, en): a time-out then says so, so the AI asks
+/// again later instead of at once (no call running: nothing to note).
+pub(crate) fn mark_paced(zh: &'static str, en: &'static str) {
+    let _ = TRACE.try_with(|t| *t.paced.lock().unwrap_or_else(|e| e.into_inner()) = Some((zh, en)));
+}
+
+/// Why a pace held the running call's reads back (`mark_paced`), if one did.
+pub(crate) fn paced() -> Option<(&'static str, &'static str)> {
+    TRACE.try_with(|t| *t.paced.lock().unwrap_or_else(|e| e.into_inner())).ok().flatten()
 }
 
 /// The single check point every AI-initiated operation passes before it acts.
@@ -444,7 +493,14 @@ pub async fn authorize(
     };
     let site = site.map(str::trim).filter(|s| !s.is_empty());
     let env = env.map(str::trim).filter(|s| !s.is_empty());
-    let summary = summary.cleaned();
+    let whole = audit::WHOLE_OPERATION
+        .contains(&cap.id().as_str())
+        .then(|| (clean_text(&summary.operation, audit::WHOLE_OPERATION_CHARS, false), clean_text(&summary.target, audit::WHOLE_OPERATION_CHARS, false)));
+    let mut summary = summary.cleaned();
+    if let Some((operation, target)) = whole {
+        (summary.operation, summary.target) = (operation, target);
+    }
+    summary.facts = Some(readable::facts(ctx.tool, site, env, &summary));
     let mut row = audit::Row::start(&ctx, cap, site, env, &summary);
     let mut decision = decide(cap, site, env, &summary, &ctx).await;
     if decision.is_ok() {
@@ -497,10 +553,13 @@ pub async fn authorize(
     }
 }
 
-/// Whether `authorize` would refuse without asking (gate closed, Deny, an unreadable table). A module asks this
-/// before it reads anything only for the confirm dialog; `authorize` still decides and records.
-pub(crate) fn refuses(cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool {
+/// Whether `authorize` would refuse without asking (gate closed, the service down, Deny, an unreadable table). A
+/// module asks this before it reads anything only for the confirm dialog; `authorize` still decides and records.
+/// `tool`: the call's name, so the network row is the one `decide` reads for it (`sase_gate::refusal`); `None` judges
+/// a place by its route.
+pub(crate) fn refuses(tool: Option<&str>, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool {
     !crate::sase_gate::is_open()
+        || crate::sase_gate::refusal(tool, cap.module, site, env).is_some()
         || !registry::is_known_capability(cap)
         || !matches!(store::open().and_then(|conn| permissions::resolve(&conn, cap, site, env)), Ok(Perm::Allow | Perm::Ask))
 }
@@ -534,12 +593,16 @@ async fn decide(
     summary: &ConfirmSummary,
     ctx: &CallContext,
 ) -> Result<Decision, (&'static str, BridgeError)> {
-    // 强制更新 comes before the sign-in and SASE: nothing runs on a Penguin that must be updated.
+    // 强制更新 comes before the sign-in and terms: nothing runs on a Penguin that must be updated.
     if crate::app_update::blocked() {
         return Err(("blocked_gate", BridgeError::update_required()));
     }
     if !crate::sase_gate::is_open() {
         return Err(("blocked_gate", BridgeError::gate_blocked()));
+    }
+    // A tool of a service that cannot be reached now: refused before any confirm dialog.
+    if let Some(error) = crate::sase_gate::refusal(Some(ctx.tool), cap.module, site, env) {
+        return Err(("blocked_gate", error));
     }
     if !registry::is_known_capability(cap) {
         return Err(("denied", BridgeError::denied(cap)));
@@ -569,7 +632,8 @@ async fn decide(
             let target = summary.target.clone();
             let mut summary = summary.clone();
             if summary.ai_reason.is_none() {
-                summary.ai_reason = ctx.reason.clone();
+                // Bounded as `ConfirmSummary::cleaned` bounds it: the call's reason is kept whole (`dispatch_run`).
+                summary.ai_reason = ctx.reason.as_deref().map(|r| clean_prose(r, 500));
             }
             ctx.dialogs.fetch_add(1, Ordering::SeqCst);
             let waiting = TRACE.try_with(|t| t.waiting.clone()).ok().flatten();
@@ -712,10 +776,37 @@ pub(crate) fn ai_bridge_status<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> B
     }
 }
 
-/// Starts the SASE gate poller and the bridge server once per app launch.
+/// When this launch's bridge started.
+static STARTED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+/// After a start in the background (the menu bar's login item, an AI client starting Penguin) the bridge listens
+/// before the page has mounted the confirm dialog and the settings listener: a call needing them waits for the page
+/// this long after the start, at most `WINDOW_WAIT` per call.
+const WINDOW_LOAD_GRACE: std::time::Duration = std::time::Duration::from_secs(60);
+const WINDOW_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Whether `ready` (the page's listener is there) holds, waiting for it shortly after a start.
+pub(crate) async fn wait_for_window(ready: impl Fn() -> bool) -> bool {
+    if ready() {
+        return true;
+    }
+    match STARTED_AT.get() {
+        Some(started) => wait_until(ready, (*started + WINDOW_LOAD_GRACE).min(std::time::Instant::now() + WINDOW_WAIT)).await,
+        None => false,
+    }
+}
+
+pub(crate) async fn wait_until(ready: impl Fn() -> bool, until: std::time::Instant) -> bool {
+    while std::time::Instant::now() < until && !ready() {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    ready()
+}
+
+/// Starts the network check poller and the bridge server once per app launch.
 pub(crate) fn start<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
+        let _ = STARTED_AT.set(std::time::Instant::now());
         registry::ensure_registered();
         crate::sase_gate::add_target_provider(sites_tools::gate_targets);
         crate::sase_gate::start(app.clone());
@@ -746,10 +837,11 @@ pub(crate) async fn dispatch_traced(
     let Some(tool) = registry::tool(tool_name) else {
         return (Err(BridgeError::new("UNKNOWN_TOOL", format!("没有这个工具：{tool_name}"), format!("unknown tool: {tool_name}"), false)), Extra::default());
     };
-    let trace = Arc::new(Trace { cache: Mutex::new(None), args: redact::audit_args(&args, catalog::access(&tool.cap) == "read"), waiting, open: Mutex::new(None) });
+    let trace = Arc::new(Trace { cache: Mutex::new(None), args: redact::audit_args(&args, catalog::access(&tool.cap) == "read"), waiting, open: Mutex::new(None), via: Mutex::new(None), paced: TRACE.try_with(|t| Arc::clone(&t.paced)).unwrap_or_default() });
     let link_args = args.clone();
     let mut result = dispatch_run(client, tool, args, reason, started, &trace).await;
     let cache = *trace.cache.lock().unwrap_or_else(|e| e.into_inner());
+    let via = *trace.via.lock().unwrap_or_else(|e| e.into_inner());
     let marked = trace.open.lock().unwrap_or_else(|e| e.into_inner()).take();
     let open = match &mut result {
         Ok(data) => marked.or_else(|| open_link::for_result(tool_name, &link_args, data)),
@@ -759,7 +851,7 @@ pub(crate) async fn dispatch_traced(
             None
         }
     };
-    (result, Extra { cache, open })
+    (result, Extra { cache, open, via })
 }
 
 async fn dispatch_run(
@@ -771,7 +863,9 @@ async fn dispatch_run(
     trace: &Arc<Trace>,
 ) -> Result<Value, BridgeError> {
     let tool_name = tool.name;
-    let reason = reason.map(|r| clean_text(&r, 500, true)).filter(|r| !r.trim().is_empty());
+    // Not cut here: a change through the platform counts and sends the reason itself (`write::reason`), and what the
+    // dialog and the audit show is bounded there (`ConfirmSummary::cleaned`, `redact::scrub_text`).
+    let reason = reason.map(|r| clean_prose(&r, usize::MAX)).filter(|r| !r.trim().is_empty());
     let ctx = Arc::new(CallContext {
         // Self-reported by the MCP client: shown as given, but never as hidden or reversed text.
         client: clean_text(client, 120, false),
@@ -802,6 +896,7 @@ async fn dispatch_run(
     if crate::app_update::blocked() {
         return early("blocked_gate", BridgeError::update_required());
     }
+    // The app gate (sign-in, terms); the network is checked per service in `authorize`.
     if crate::sase_gate::ensure_open().await.is_err() {
         return early("blocked_gate", BridgeError::gate_blocked());
     }
@@ -818,7 +913,10 @@ async fn dispatch_run(
             Ok(result) => break result,
             Err(_) if ctx.committing.load(Ordering::SeqCst) => break run.await,
             Err(_) if deadline() > started.elapsed() => continue,
-            Err(_) => break Err(BridgeError::timeout(deadline().as_secs())),
+            Err(_) => break Err(match *trace.paced.lock().unwrap_or_else(|e| e.into_inner()) {
+                Some((zh, en)) => BridgeError::timeout_paced(deadline().as_secs(), zh, en),
+                None => BridgeError::timeout(deadline().as_secs()),
+            }),
         }
     };
     let result = match result {

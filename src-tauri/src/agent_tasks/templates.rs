@@ -107,7 +107,7 @@ fn one_line(text: &str, max: usize) -> String {
 }
 
 pub const REPORT_FORMAT: &str = r#"最后只输出一段 ```json 代码块（不要别的文字），格式：
-{"summary":"一句话总结","findings":[{"key":"稳定的短标识，例如 argocd:<应用>:degraded","severity":"P0|P1|P2|P3","module":"argocd|grafana|sls|jenkins|broker|other","title":"问题","evidence":[{"text":"证据（写明 request id / 告警名 / Pod 名 / 构建号）","requestId":"可选","link":"可选，只抄工具结果里给的 penguin:// 链接"}],"certainty":"confirmed|likely|insufficient","suggestion":"建议怎么处理"}],"drafts":[{"action":"rollback|restart_pod|rerun_jenkins|send_lark","label":"按钮上的字","reason":"为什么","target":"rollback 写 Argo CD 应用名，rerun_jenkins 写 Jenkins job 全名（可选）"}],"startedAt":"异常开始时间（可选，写 MYT）"}
+{"summary":"一句话总结","findings":[{"key":"稳定的短标识，例如 argocd:<应用>:degraded","severity":"P0|P1|P2|P3","module":"argocd|grafana|sls|jenkins|broker|other","title":"问题","evidence":[{"text":"证据（写明 request id / 告警名 / Pod 名 / 构建号）","requestId":"可选","link":"可选，只抄工具结果里给的 penguin:// 链接"}],"certainty":"confirmed|likely|insufficient","suggestion":"建议怎么处理"}],"drafts":[{"action":"rollback|restart_pod|rerun_jenkins","label":"按钮上的字","reason":"为什么","target":"rollback 写 Argo CD 应用名，rerun_jenkins 写 Jenkins job 全名（可选）"}],"startedAt":"异常开始时间（可选，写 MYT）"}
 没有证据的结论 certainty 只能写 insufficient。没发现问题时 findings 为空数组。"#;
 
 /// The words handed to the agent. Site, environment and target are data of the run: one line each, bounded.

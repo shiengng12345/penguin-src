@@ -41,13 +41,13 @@ describe('JsonDiff', () => {
     const gaps = screen.getAllByTestId('diff-gap-R')
     expect(gaps.length).toBe(6 + 2)
     const chips = screen.getAllByRole('button', { name: /Copy to the right/ })
-    expect(chips.map((chip) => chip.textContent)).toEqual([`${EN['json.copy_right']}${EN['json.lines'].replace('{n}', '6')}`, `${EN['json.copy_right']}${EN['json.lines'].replace('{n}', '2')}`])
+    expect(chips.map((chip) => chip.textContent)).toEqual([`${EN['json.copy_right']}${EN['json.lines_other'].replace('{count}', '6')}`, `${EN['json.copy_right']}${EN['json.lines_other'].replace('{count}', '2')}`])
     fireEvent.click(chips[1]!)
     expect(across).toHaveBeenCalledWith('R', [{ at: ['SMS'], value: 'demo-sms' }, { at: ['MAIL'], value: 'no-reply@example.invalid' }])
     fireEvent.click(chips[0]!)
     expect(across).toHaveBeenLastCalledWith('R', [{ at: ['SIGNING', 'verify', 'requesters', 'fpms'], value: { enforce: false, keys: ['k1'] } }])
     expect(row('LEGACY', 'R').className).toContain('vc-add')
-    expect(screen.getByRole('button', { name: /Copy to the left/ }).textContent).toContain(EN['json.lines'].replace('{n}', '1'))
+    expect(screen.getByRole('button', { name: /Copy to the left/ }).textContent).toContain(EN['json.lines_one'].replace('{count}', '1'))
   })
 
   it('marks a changed value amber and lights only the characters that differ', () => {

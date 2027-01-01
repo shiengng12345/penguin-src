@@ -96,13 +96,13 @@ export function ShortcutCheatSheet({ open, onClose, activeModule }: ShortcutChea
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm"
+        className="pg-scrim-in fixed inset-0 bg-[var(--pg-scrim)]"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-labelledby="shortcut-cheatsheet-title"
-        className="relative z-50 w-full max-w-2xl rounded-lg border border-border bg-popover shadow-xl overflow-hidden"
+        className="relative z-50 w-full pg-dialog-in max-w-2xl rounded-popup border border-border bg-popover shadow-[var(--pg-shadow-popup)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">

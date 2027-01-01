@@ -5,7 +5,7 @@ import { linter } from '@codemirror/lint'
 import { EditorState, StateEffect, StateField, type Extension } from '@codemirror/state'
 import { Decoration, EditorView, hoverTooltip, MatchDecorator, ViewPlugin, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 
-import { editorBase, useEditorValue } from '../../components/page/codeEditorBase'
+import { editorBase, foundMarks, showFound, useEditorValue, type Found } from '../../components/page/codeEditorBase'
 import { bodyVariableCompletion, type BodyTag, type MenuBridge } from './bodyVariableCompletion'
 import { useComboList } from './useComboList'
 import { offersAdd, rankRows } from './variableCompletion'
@@ -160,6 +160,7 @@ export function bodyEditorExtensions(label: string, onChange: (value: string) =>
     variableMarks(isEmpty),
     checkMarks,
     checkMarkTheme,
+    foundMarks,
     ...(menu ? bodyVariableCompletion(menu) : []),
     EditorView.updateListener.of((update) => {
       if (update.docChanged) onChange(update.state.doc.toString())
@@ -206,6 +207,8 @@ export function BodyEditor(props: {
   marks?: readonly BodyMark[]
   /** Puts the caret inside this place and scrolls to it, once per `n`. */
   focus?: { from: number; to: number; n: number } | null
+  /** A search's matches lit; the current one is brought into view once per `n` (typing in the text never scrolls). */
+  find?: Found & { n: number }
 }): ReactElement {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -309,6 +312,15 @@ export function BodyEditor(props: {
     editor.dispatch({ selection: { anchor: Math.min(at.from + 1, at.to) }, effects: EditorView.scrollIntoView(at.from, { y: 'center' }) })
     editor.focus()
   }, [props.focus?.n])
+
+  const scrolledFor = useRef<number | null>(null)
+  useEffect(() => {
+    const editor = view.current
+    const find = props.find
+    if (!editor || !find) return
+    showFound(editor, find, scrolledFor.current !== find.n)
+    scrolledFor.current = find.n
+  }, [props.find])
 
   // The environment changed: the same text, coloured again.
   useEffect(() => { view.current?.dispatch({ effects: variablesChanged.of(null) }) }, [props.variablesKey])

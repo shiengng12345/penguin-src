@@ -461,7 +461,11 @@ fn list_in(conn: &rusqlite::Connection, protocol: Option<&str>, site: Option<&st
 
 async fn resolve(args: Value) -> Result<Value, BridgeError> {
     let protocol = protocol_arg(&args)?;
-    let want = Want::of(&args);
+    resolved(protocol, Want::of(&args)).await.map(|(_, shown)| shown)
+}
+
+/// resolve_environment's check and answer: `client.read`, then the entry (with `picked` when rule A chose it).
+async fn resolved(protocol: &str, want: Want<'_>) -> Result<(ClientEnv, Value), BridgeError> {
     if !want.named() {
         return Err(BridgeError::invalid("environmentName or environmentId is required"));
     }
@@ -471,7 +475,33 @@ async fn resolve(args: Value) -> Result<Value, BridgeError> {
     if let Some(picked) = picked {
         out["picked"] = picked;
     }
-    Ok(out)
+    Ok((env, out))
+}
+
+// The headers an environment adds and the variable each comes from (`default_headers`).
+const ENV_HEADERS: [(&str, &str); 2] = [("TOKEN", "authorization"), ("X_ENV_TAG", "x-env-tag")];
+
+/// call_method with trace: a header the environment declares (its variable exists) but adds nothing for (the
+/// variable is empty), and the caller did not give with a value, is refused before anything is sent.
+pub(crate) fn refuse_empty_headers(args: &Value, env: Option<&ClientEnv>, given: &[(String, String)]) -> Result<(), BridgeError> {
+    let Some(env) = env.filter(|_| args.get("refuseEmptyHeaders").and_then(Value::as_bool) == Some(true)) else { return Ok(()) };
+    let problems: Vec<Value> = ENV_HEADERS
+        .iter()
+        .filter(|(variable, header)| {
+            let declared = env.vars.iter().any(|(k, _)| k.trim().eq_ignore_ascii_case(variable));
+            let overridden = given.iter().any(|(k, v)| k.trim().eq_ignore_ascii_case(header) && !v.trim().is_empty());
+            declared && env.var(variable).is_none() && !overridden
+        })
+        .map(|(variable, header)| json!({ "header": header, "why": format!("the environment {}/{} has {variable} but it is empty", env.site, env.name) }))
+        .collect();
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let list = problems.iter().map(|p| format!("{} ({})", p["header"].as_str().unwrap_or(""), p["why"].as_str().unwrap_or(""))).collect::<Vec<_>>().join("; ");
+    Err(BridgeError::new("EMPTY_HEADER", format!("没有发送：这些请求头是空的：{list}"), format!("Nothing was sent: these request headers would be empty: {list}"), false).with_details(
+        problems,
+        "Fill the variable in Penguin › Client environments (the owner does it), or pass the header with a value in headers. call_method without trace sends as it is.",
+    ))
 }
 
 async fn default_headers(args: Value) -> Result<Value, BridgeError> {
@@ -486,18 +516,33 @@ async fn default_headers(args: Value) -> Result<Value, BridgeError> {
     Ok(json!({ "headers": parsed }))
 }
 
+/// What the owner reads first for a Client call: the sentence in both languages, the site and environment it names
+/// (the AI's words before anything is read; `found`: the entry Penguin found once resolved, its own word) and the body.
+/// The permission check itself stays without a place.
+pub(crate) fn call_card(headline: (String, String), site: Option<&str>, env: Option<&str>, found: bool, body: &str) -> crate::ai_bridge::readable::Readable {
+    use crate::ai_bridge::readable as rd;
+    let pretty = serde_json::from_str::<Value>(body).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| body.to_owned());
+    let rows = if body.trim().is_empty() { Vec::new() } else { vec![rd::row(rd::t("请求体", "Body"), Some("body"), rd::code(pretty))] };
+    let card = rd::Readable::new(rd::t(headline.0, headline.1)).at(site, env, None).section(rd::t("请求", "Request"), rows);
+    if found { card.found() } else { card }
+}
+
 /// One Client call through the app. `environmentName`: the app adds that environment's headers, and the target
 /// must be on its address. grpc / sdk run the Client's sidecar (`input`), grpc-web goes through the app's HTTP
 /// proxy (`request`), the same paths the Client UI uses.
 /// The check point of a call, before any app data is read: `client.call`; then the environment (if named), its
 /// address against the target.
-pub(crate) async fn check_call(protocol: &str, args: &Value, url: &str, title: String, preview: String) -> Result<Option<ClientEnv>, BridgeError> {
+pub(crate) async fn check_call(protocol: &str, args: &Value, url: &str, what: &str, preview: String) -> Result<Option<ClientEnv>, BridgeError> {
     let want = Want::of(args);
     if !want.named() && origin(url).is_none() {
         return Err(BridgeError::invalid("the url must be an http(s) or host:port address without user or password"));
     }
     let operation = if want.named() { "Client call with the environment's headers (TOKEN when it has one)" } else { "Client call" };
-    authorize(&super::client::CALL, None, None, summary(title.clone(), format!("{}{}", origin_text(url), want.label()), operation, preview.clone())).await?;
+    let mut ask = summary(format!("Client 调用 {what}"), format!("{}{}", origin_text(url), want.label()), operation, preview);
+    // A call that names no environment does not use `site` (RECHECK-KP K9): the cell says what the call goes by.
+    let site = if want.named() { want.site } else { None };
+    ask.readable = Some(call_card((ask.title.clone(), format!("Client call {what}")), site, want.name, false, &ask.payload_preview));
+    authorize(&super::client::CALL, None, None, ask).await?;
     if !want.named() {
         return Ok(None);
     }
@@ -515,7 +560,8 @@ async fn call(args: Value) -> Result<Value, BridgeError> {
         let request = args.get("request").cloned().ok_or_else(|| BridgeError::invalid("request is required for grpc-web"))?;
         let url = str_arg(&request, "url").ok_or_else(|| BridgeError::invalid("request.url is required"))?.to_string();
         let mut headers: Vec<(String, String)> = request["headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
-        let env = check_call(protocol, &args, &url, format!("Client 调用 {}", path_of(&url)), String::new()).await?;
+        let env = check_call(protocol, &args, &url, &path_of(&url), String::new()).await?;
+        refuse_empty_headers(&args, env.as_ref(), &headers)?;
         if let Some(env) = &env {
             add_headers(&mut headers, env);
         }
@@ -542,7 +588,6 @@ async fn call(args: Value) -> Result<Value, BridgeError> {
     if !parsed.is_object() {
         return Err(BridgeError::invalid("input is not a JSON object"));
     }
-    let url = parsed["url"].as_str().unwrap_or("").to_string();
     // Native gRPC input carries `{name: value}`, JS-SDK input `[{key, value, enabled}]`; each keeps its shape.
     let as_object = parsed["metadata"].is_object();
     let mut metadata: Vec<(String, String)> = match &parsed["metadata"] {
@@ -557,7 +602,27 @@ async fn call(args: Value) -> Result<Value, BridgeError> {
     };
     let what = parsed["servicePath"].as_str().or(parsed["methodName"].as_str()).unwrap_or("").to_string();
     let preview = parsed.get("body").map(|b| b.as_str().map(str::to_owned).unwrap_or_else(|| b.to_string())).unwrap_or_default();
-    let env = check_call(protocol, &args, &url, format!("Client 调用 {what}"), preview).await?;
+    let want = Want::of(&args);
+    let mut shown = None;
+    let env = if want.named() && parsed["url"].as_str().is_none_or(|u| u.trim().is_empty()) {
+        // call_method in one round trip: no address in the input, so the call goes to the named environment's own
+        // address, resolved here as resolve_environment does (client.read too); the answer says which entry. Resolved
+        // before client.call is asked, so the owner never approves a call that is then refused, and sees its address.
+        let (env, out) = resolved(protocol, want).await?;
+        let url = env.url().ok_or_else(|| BridgeError::new("NOT_FOUND", format!("环境 {} 没有 URL 变量", env.name), format!("Environment {} has no URL variable", env.name), false))?;
+        // As before: an address carrying a user or password is refused, never sent on.
+        same_origin(url, &env)?;
+        let mut ask = summary(format!("Client 调用 {what}"), format!("{}{}", origin_text(url), want.label()), "Client call with the environment's headers (TOKEN when it has one)", preview);
+        ask.readable = Some(call_card((ask.title.clone(), format!("Client call {what}")), Some(env.site.as_str()), Some(env.name.as_str()), true, &ask.payload_preview));
+        authorize(&super::client::CALL, None, None, ask).await?;
+        parsed["url"] = json!(url);
+        shown = Some(out);
+        Some(env)
+    } else {
+        let url = parsed["url"].as_str().unwrap_or("").to_string();
+        check_call(protocol, &args, &url, &what, preview).await?
+    };
+    refuse_empty_headers(&args, env.as_ref(), &metadata)?;
     if let Some(env) = &env {
         add_headers(&mut metadata, env);
     }
@@ -579,8 +644,21 @@ async fn call(args: Value) -> Result<Value, BridgeError> {
         Ok(o) => json!({ "code": o.code, "stdout": o.stdout, "stderr": o.stderr }),
         Err(error) => json!({ "error": error }),
     };
-    crate::ai_bridge::ai_calls::record("client", json!({ "protocol": protocol, "environment": place(env.as_ref()), "input": parsed, "output": got }));
-    sidecar_answer(output, &secrets)
+    let mut record = json!({ "protocol": protocol, "environment": place(env.as_ref()), "input": parsed, "output": got });
+    // call_method's view of the call comes with it (no second round trip to add it).
+    if let Some(mut view) = crate::ai_bridge::ai_calls::view_of(&args) {
+        if let Some(env) = &env {
+            view["environmentName"] = json!(env.name);
+            view["site"] = json!(env.site);
+        }
+        record["view"] = view;
+    }
+    crate::ai_bridge::ai_calls::record("client", record);
+    let mut answer = sidecar_answer(output, &secrets)?;
+    if let Some(shown) = shown {
+        answer["environment"] = shown;
+    }
+    Ok(answer)
 }
 
 /// The environment a call used, as the recorded call names it.
@@ -649,7 +727,7 @@ fn call_schema() -> Value {
                 "site": d(text(64), "Site key from sites_list; narrows environmentName when names repeat across sites"),
                 "environmentName": d(text(128), "Environment from list_environments; Penguin adds its headers and refuses other addresses"),
                 "environmentId": d(text(200), "The environment's environmentId from list_environments / resolve_environment (wins over environmentName and site)"),
-                "input": { "type": "string", "minLength": 2, "maxLength": MAX_SIDECAR_INPUT, "description": "grpc/sdk: the sidecar input as JSON text (url, servicePath or methodName, body, metadata); max 1 MiB" },
+                "input": { "type": "string", "minLength": 2, "maxLength": MAX_SIDECAR_INPUT, "description": "grpc/sdk: the sidecar input as JSON text (url, servicePath or methodName, body, metadata); max 1 MiB. An empty url with an environment named: the app uses that environment's address and the answer carries it as environment" },
                 "request": {
                     "type": "object",
                     "required": ["url"],
@@ -663,6 +741,8 @@ fn call_schema() -> Value {
                     }
                 },
                 "requestId": d(text(200), "Your id for this call, so it can be cancelled (client_http_abort for grpc-web)"),
+                "refuseEmptyHeaders": { "type": "boolean", "description": "Refuse, before sending, a header the environment declares but whose variable is empty (call_method with trace)" },
+                "view": crate::ai_bridge::ai_calls::view_schema(),
                 "timeoutMs": { "type": "integer", "minimum": 1, "maximum": 3_600_000, "description": "Call timeout in milliseconds (max 1 hour); default: the sidecar's own" }
             }),
         )
@@ -792,6 +872,19 @@ mod tests {
             assert_eq!(v["value"], crate::ai_bridge::redact::REDACTED, "{name}");
         }
         assert!(vars.to_string().contains("http://a:1"));
+    }
+
+    #[test]
+    fn a_declared_but_empty_header_is_refused_only_when_asked_and_not_given() {
+        let e = env("grpc", &[("TOKEN", " "), ("X_ENV_TAG", ""), ("URL", "http://a:1")]);
+        let on = json!({ "refuseEmptyHeaders": true });
+        let refused = refuse_empty_headers(&on, Some(&e), &[]).unwrap_err();
+        let headers: Vec<Value> = refused.details.unwrap()["candidates"].as_array().unwrap().iter().map(|c| c["header"].clone()).collect();
+        assert_eq!((refused.code.as_str(), headers), ("EMPTY_HEADER", vec![json!("authorization"), json!("x-env-tag")]));
+        let given = [("Authorization".to_string(), "Bearer mine".to_string()), ("x-env-tag".to_string(), "t".to_string())];
+        assert!(refuse_empty_headers(&on, Some(&e), &given).is_ok(), "a header given with a value wins");
+        assert!(refuse_empty_headers(&json!({}), Some(&e), &[]).is_ok(), "only with refuseEmptyHeaders");
+        assert!(refuse_empty_headers(&on, Some(&env("grpc", &[("URL", "http://a:1")])), &[]).is_ok(), "undeclared: nothing to refuse");
     }
 
     #[test]

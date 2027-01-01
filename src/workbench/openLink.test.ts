@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { noticesNow, dismissNotice } from './components/page/noticeStore'
+import { t } from './lib/i18n'
 import { openLink, openLinkFor, openTarget, parseOpenLink, resetOpenTargets, takeOpenTarget, type OpenTarget } from './openLink'
 
 describe('parseOpenLink', () => {
   const valid: Array<[string, OpenTarget]> = [
-    ['penguin://open/sls?logstore=app&query=level%3A+ERROR&from=1700000000&to=1700003600&case=%E9%80%80%E6%AC%BE', { module: 'sls', logstore: 'app', query: 'level: ERROR', from: 1700000000, to: 1700003600, case: '退款' }],
+    // An older link's case (the 排查 it named) still opens: checked, then left aside (one row of tabs since 2026-12-24).
+    ['penguin://open/sls?logstore=app&query=level%3A+ERROR&from=1700000000&to=1700003600&case=%E9%80%80%E6%AC%BE', { module: 'sls', logstore: 'app', query: 'level: ERROR', from: 1700000000, to: 1700003600 }],
     ['penguin://open/sls?project=p&logstore=app&preset=1h&find=4bf92f3577b34da6a3ce929d0e0e4736', { module: 'sls', project: 'p', logstore: 'app', preset: '1h', find: '4bf92f3577b34da6a3ce929d0e0e4736' }],
     ['penguin://open/grafana?uid=abc-1&var=env%3Dqat&var=env%3Duat&var=svc%3Dpay&from=now-6h&to=now&panel=12', { module: 'grafana', uid: 'abc-1', vars: { env: ['qat', 'uat'], svc: ['pay'] }, from: 'now-6h', to: 'now', panel: 12 }],
     ['penguin://open/jenkins?job=team%2Fdeploy&build=42', { module: 'jenkins', job: 'team/deploy', build: 42 }],
@@ -16,8 +18,6 @@ describe('parseOpenLink', () => {
     ['penguin://open/broker?connection=c1&topic=persistent%3A%2F%2Fpublic%2Fdefault%2Forders&message=12%3A3', { module: 'broker', connection: 'c1', topic: 'persistent://public/default/orders', message: '12:3' }],
     ['penguin://open/broker?connection=c1&topic=persistent%3A%2F%2Fpublic%2Fdefault%2Forders&position=5&from=latest', { module: 'broker', connection: 'c1', topic: 'persistent://public/default/orders', position: 5, from: 'latest' }],
     ['penguin://open/broker?connection=c1&topic=persistent%3A%2F%2Ft%2Fn%2Fo&view=queue', { module: 'broker', connection: 'c1', topic: 'persistent://t/n/o', view: 'queue' }],
-    ['penguin://open/bots?bot=b1&entry=7', { module: 'bots', bot: 'b1', entry: 7, params: {} }],
-    ['penguin://open/bots?bot=b1&compose=1&template=t1&p.name=Ann&p.when=today', { module: 'bots', bot: 'b1', compose: true, template: 't1', params: { name: 'Ann', when: 'today' } }],
     ['penguin://open/client?call=0b9f6c1e-7d2a-4c47-9d5e-3f1a2b3c4d5e', { module: 'client', call: '0b9f6c1e-7d2a-4c47-9d5e-3f1a2b3c4d5e' }],
     ['penguin://open/rest?call=c-1', { module: 'rest', call: 'c-1' }],
     // One exact log, its fields marked: the very text the Rust side builds (open_link.rs builds_a_log_link_with_marks).
@@ -69,13 +69,15 @@ describe('parseOpenLink', () => {
     ['penguin://open/broker?connection=c&topic=orders', 'a short topic name'],
     ['penguin://open/broker?connection=c&message=abc', 'a message id that is none'],
     ['penguin://open/broker?connection=c&view=split', 'a view other than the queue'],
-    ['penguin://open/bots?bot=b&template=t', 'a template without compose'],
-    ['penguin://open/bots?bot=b&compose=yes', 'compose other than 1'],
     ['penguin://open/client?call=a%20b', 'a call id with a space'],
     ['penguin://open/rest', 'call missing'],
   ]
   it.each(invalid)('refuses %s (%s)', (url) => {
     expect(parseOpenLink(url).ok).toBe(false)
+  })
+
+  it('refuses a link to the bots page, which is gone', () => {
+    expect(parseOpenLink('penguin://open/bots?bot=b1')).toEqual({ ok: false, error: t('openLink.why.unknownPage', { name: 'bots' }) })
   })
 
   it('refuses oversize links and values', () => {

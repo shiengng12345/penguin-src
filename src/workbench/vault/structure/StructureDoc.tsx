@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
 
 import { cn } from '../../features/workbench/cn'
 import { motionWanted, useEntrance } from '../motion'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { useSkip, type LayoutProps } from './structureParts'
 import type { ViewService } from './structureView'
@@ -110,7 +111,7 @@ export function StructureDoc(props: LayoutProps): ReactElement {
           <header className={cn('dc-head', rise && 'rise')}>
             <h1 className="dc-t">{o('structure.doc_title', { site: view.site, base: view.base })}</h1>
             <div className="dc-meta">
-              <span>{o('structure.doc_services', { n: view.services.length })}</span><span>{o('structure.doc_keys', { n: view.total })}</span>
+              <span>{tn('ops.structure.doc_services', view.services.length)}</span><span>{tn('ops.structure.doc_keys', view.total)}</span>
               {view.whole > 0 && <span>{o('structure.fact_whole', { n: view.whole })}</span>}
               <span>{o('structure.doc_values')}</span>
             </div>
@@ -122,7 +123,7 @@ export function StructureDoc(props: LayoutProps): ReactElement {
                 <h2 className="dc-h">
                   <span className="dc-name">{one.label}</span>
                   {one.whole && <span className="dc-whole">{o('structure.whole_service')}</span>}
-                  <span className="dc-n">{o('structure.doc_keys', { n: one.n })}</span>
+                  <span className="dc-n">{tn('ops.structure.doc_keys', one.n)}</span>
                   <button type="button" className="dc-skip" data-testid="structure-skip-service" onClick={() => skip(one.id, { site: view.site, service: one.service })}>{o('structure.skip_service')}</button>
                 </h2>
                 <Block service={one} q={q} out={out} onSkip={(path) => skip(`${one.id}|${path.join('.')}`, { site: view.site, service: one.service, path })} onCopy={() => props.onCopy(one.json, one.label)} />

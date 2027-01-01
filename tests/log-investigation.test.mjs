@@ -56,11 +56,10 @@ test("injected SLS execution isolates targets and paginates bounded rows", async
   assert.ok(calls.includes("fpms-uat") && calls.includes("fpms-prod"));
 });
 
-test("planning persists Knowledge preflight and continuation separates text-to-SQL from execution", async () => {
-  const calls = [];
-  const d = deps({ now: () => new Date("2026-12-01T00:00:00.000Z"), knowledgePreflight: { async collect(input) { calls.push(input.targets.map((target) => target.targetId)); return { collectedAt: "2026-12-01T00:00:00.000Z", facts: [{ factId: "f1", source: "knowledge", statement: "known route", targetIds: ["fpms-uat"], evidenceIds: ["e1"] }], gaps: [], targetHints: [], evidence: [{ evidenceId: "e1", source: "knowledge", locator: "node-1" }] }; } } });
+test("planning persists its state and continuation separates text-to-SQL from execution", async () => {
+  // The state store checks its deadline against the real clock, so planning must use it too (a fixed date expires).
+  const d = deps({ now: () => new Date() });
   const planned = await planLogInvestigation({ ...request, targetIds: ["fpms-uat"], clues: { keywords: ["turnstile"] } }, d);
-  assert.equal(calls.length, 1);
   assert.equal(planned.status, "awaiting_sls_execution");
   assert.equal(planned.pendingCalls[0].phase, "translate");
   const translated = await continueLogInvestigation(planned.continuation, [{ stepId: planned.pendingCalls[0].stepId, targetId: "fpms-uat", queryHash: planned.pendingCalls[0].queryHash, phase: "translate", ok: true, result: { sql: 'keyword:"turnstile" | SELECT "_time_", msg LIMIT 10' } }], d);
@@ -69,7 +68,7 @@ test("planning persists Knowledge preflight and continuation separates text-to-S
   assert.match(translated.pendingCalls[0].arguments.query, /LIMIT 10/);
   const done = await continueLogInvestigation(translated.continuation, [{ stepId: translated.pendingCalls[0].stepId, targetId: "fpms-uat", queryHash: translated.pendingCalls[0].queryHash, phase: "execute", ok: true, result: { page: { rows: [{ msg: "ok" }], done: true, truncated: false, transportStatus: { code: 200 }, warnings: [] } } }], d);
   assert.equal(done.status, "success");
-  assert.equal(done.knowledgeSeed.facts[0].factId, "f1");
+  assert.deepEqual(Object.keys(done).sort(), ["continuation", "request", "sessionId", "status", "targets", "warnings"]);
   assert.ok(done.continuation);
   assert.doesNotThrow(() => d.stateStore.load(done.continuation));
 });

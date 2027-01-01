@@ -18,10 +18,31 @@
 .pg-argo-bar-where { font-size: 13px; color: var(--color-muted-foreground); white-space: nowrap; }
 .pg-argo-bar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 
+/* Under the bar, pinned too (owner 2026-12-06: search and filter bars): a tab's own tools (the map's find and filter,
+   the log's pod and find), below the bar's measured height (ArgoPane sets the variable). The tabs scroll with the page.
+   Opaque and across the side padding like the bar, so what scrolls under them is hidden; the negative margins keep
+   where they sit before the page scrolls. */
+.pg-argo-tools {
+  position: sticky;
+  top: calc(var(--pg-argo-bar-h, 0px) - 24px);
+  z-index: 18;
+  margin: -8px -32px;
+  padding: 8px 32px;
+  background: var(--pg-ly-canvas);
+}
+/* The Logs tab's lines: as tall as what is in sight under the pinned rows (the page says how much: usePinned), less the
+   gap above them and the page's foot, so their top is never under those rows. */
+.pg-argo-lines {
+  --pg-argo-lines-h: calc(var(--pg-under, 100vh - 254px) - 26px);
+  max-height: var(--pg-argo-lines-h);
+  min-height: min(240px, var(--pg-argo-lines-h));
+}
+
 /* Narrow: the buttons take their own row, 同步 at its right end. */
 @media (max-width: 767px) {
   /* Here the whole column scrolls, and it has no top padding. */
   .pg-argo-bar { top: 0; margin: -24px -16px 0; padding: 10px 16px; }
   .pg-argo-bar-acts { width: 100%; margin-left: 0; }
   .pg-argo-bar-sync { margin-left: auto; }
+  .pg-argo-tools { top: var(--pg-argo-bar-h, 0px); margin-inline: -16px; padding-inline: 16px; }
 }

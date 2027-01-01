@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactElement } from "react";
 import { Search, X, Zap } from "lucide-react";
 
-import { ICON_BUTTON, TONE_TEXT } from "@/workbench/components/page";
+import { ICON_BUTTON, TONE_TEXT, usePinned } from "@/workbench/components/page";
 import { cn } from "@/lib/utils";
 import { rs } from "./rest.strings";
 import { METHOD_TONE, pastedKind, searchHistory, searchRequests, type RequestLabel } from "./rest-home";
@@ -30,6 +30,7 @@ export function RestFindDialog(props: RestFindDialogProps): ReactElement {
   const [query, setQuery] = useState("");
   const [method, setMethod] = useState<RestMethod | null>(null);
   const [cursor, setCursor] = useState(0);
+  const bar = usePinned<HTMLDivElement>(query, method);
   const paste = pastedKind(query);
   const found = useMemo(() => (paste ? [] : searchRequests(props.requests, query, method)), [props.requests, query, method, paste]);
   const sends = useMemo(() => (paste || !query.trim() ? [] : searchHistory(props.history, query, method).slice(0, 8)), [props.history, query, method, paste]);
@@ -47,6 +48,8 @@ export function RestFindDialog(props: RestFindDialogProps): ReactElement {
 
   return (
     <RestPopup title={rs("find.title")} width={640} testId="rest-find" onClose={props.onClose}>
+      {/* The box and the method chips stay at the top as the list scrolls under them (owner 2026-12-06). */}
+      <div ref={bar} className="sticky top-0 z-10 -mx-4 -mb-2 bg-card px-4 pb-2 max-md:-mx-3 max-md:px-3" data-testid="rest-find-bar">
       <label className="flex h-10 min-w-0 items-center gap-2 rounded-control border border-input bg-card px-2.5 focus-within:border-ring">
         <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
         <input autoFocus value={query} aria-label={rs("find.label")} spellCheck={false} autoCapitalize="off" autoCorrect="off" data-testid="rest-find-input"
@@ -68,6 +71,7 @@ export function RestFindDialog(props: RestFindDialogProps): ReactElement {
           </button>
         ))}
         <span className="ml-auto text-[11.5px] text-muted-foreground" data-testid="rest-find-count">{rs("find.count", { found: found.length, total: props.requests.length })}</span>
+      </div>
       </div>
       {paste ? (
         <button type="button" onClick={() => props.onPaste(query.trim(), paste)} data-testid="rest-find-paste"

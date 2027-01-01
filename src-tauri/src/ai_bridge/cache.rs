@@ -53,12 +53,21 @@ where
     kept(tool, args, identity, fetch, false)
 }
 
+/// What is kept of `tool` for these arguments on this target is dropped (it may not be that target's answer).
+pub(crate) fn forget(tool: &str, args: &Value, identity: &str) {
+    map().lock().unwrap_or_else(|e| e.into_inner()).remove(&key_of(tool, args, identity));
+}
+
+fn key_of(tool: &str, args: &Value, identity: &str) -> String {
+    // serde_json keeps object keys sorted: the arguments' text is their normal form.
+    format!("{tool}\u{1f}{args}\u{1f}{identity}")
+}
+
 async fn kept<F>(tool: &str, args: &Value, identity: &str, fetch: F, mark: bool) -> Result<Value, BridgeError>
 where
     F: Future<Output = Result<Value, BridgeError>>,
 {
-    // serde_json keeps object keys sorted: the arguments' text is their normal form.
-    let key = format!("{tool}\u{1f}{args}\u{1f}{identity}");
+    let key = key_of(tool, args, identity);
     let now = Instant::now();
     let cached = {
         let mut map = map().lock().unwrap_or_else(|e| e.into_inner());
@@ -119,6 +128,24 @@ mod tests {
         through("cache_test", &json!({ "a": 2, "b": 1 }), &rotated, fetch()).await.unwrap();
         assert_eq!(fetched.load(Ordering::SeqCst), 3, "a new credential: a miss");
         assert!(!id.contains("secret"), "the key keeps a digest, never the credential");
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_answer_is_read_again_and_only_it() {
+        let fetched = AtomicUsize::new(0);
+        let fetch = || async {
+            fetched.fetch_add(1, Ordering::SeqCst);
+            Ok(json!(1))
+        };
+        let (id, other) = (identity(&["https://cache-forget.example", "a"]), identity(&["https://cache-forget.example", "b"]));
+        for id in [&id, &other] {
+            through("cache_forget", &json!({}), id, fetch()).await.unwrap();
+        }
+        forget("cache_forget", &json!({}), &id);
+        for id in [&id, &other] {
+            through("cache_forget", &json!({}), id, fetch()).await.unwrap();
+        }
+        assert_eq!(fetched.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

@@ -23,8 +23,9 @@ async function loadHelpers() {
       "const APP_VALUE_KEYS = new Proxy({}, { get: (_t, p) => `penguin-${String(p)}` });",
     )
     .replace(
-      /import \{ isAppTheme, type AppTheme \} from "\.\/theme";/,
-      "const isAppTheme = () => true;",
+      // The theme module's checks (isAppTheme, and isAppLayout since the layout setting): stand-ins that accept.
+      /import \{[^}]*\} from "\.\/theme";/,
+      "const isAppTheme = () => true; const isAppLayout = () => true;",
     )
     .replace(/import type \{[\s\S]*?\} from "\.\/store-types";/, "");
   const { outputText } = ts.transpileModule(testSource, {

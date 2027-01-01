@@ -1,0 +1,161 @@
+{
+  "title": "重启 Argo CD 里的部署",
+  "target": "CP × QAT · 经过平台 · alpha / alpha-shop / qat · Argo CD · alpha-shop-api · Deployment shop-api",
+  "operation": "rolling restart",
+  "payloadPreview": "{\n  \"app\": \"alpha-shop-api\",\n  \"env\": \"QAT\",\n  \"kind\": \"Deployment\",\n  \"namespace\": \"alpha-qat\",\n  \"resource\": \"shop-api\",\n  \"site\": \"CP\"\n}",
+  "diff": null,
+  "aiReason": "restart after config change",
+  "readable": {
+    "headline": {
+      "zh": "在 CP QAT 滚动重启 Deployment shop-api",
+      "en": "Rolling restart of Deployment shop-api on CP QAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "QAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "应用",
+              "en": "Application"
+            },
+            "rawKey": "app",
+            "value": {
+              "kind": "text",
+              "text": "alpha-shop-api"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "类型",
+              "en": "Kind"
+            },
+            "rawKey": "kind",
+            "value": {
+              "kind": "text",
+              "text": "Deployment"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "名字",
+              "en": "Name"
+            },
+            "rawKey": "resource",
+            "value": {
+              "kind": "text",
+              "text": "shop-api"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "命名空间",
+              "en": "Namespace"
+            },
+            "rawKey": "namespace",
+            "value": {
+              "kind": "text",
+              "text": "alpha-qat"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "经过平台",
+              "en": "Through the platform"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "alpha / alpha-shop / qat"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "滚动重启：新的副本起来后旧的才停",
+          "en": "Rolling restart: old replicas stop once new ones are up"
+        }
+      }
+    ],
+    "reasonTitle": {
+      "zh": "原因",
+      "en": "Reason"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "滚动重启 Deployment shop-api",
+      "en": "Rolling restart of Deployment shop-api"
+    },
+    "chips": [
+      "CP",
+      "QAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP QAT",
+        "en": "CP QAT"
+      },
+      "sub": {
+        "zh": "经过平台 · alpha / alpha-shop / qat",
+        "en": "Through the platform · alpha / alpha-shop / qat"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "服务",
+        "en": "Service"
+      },
+      "value": {
+        "zh": "shop-api",
+        "en": "shop-api"
+      },
+      "sub": {
+        "zh": "Deployment · 应用 alpha-shop-api",
+        "en": "Deployment · application alpha-shop-api"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "滚动重启",
+        "en": "Rolling restart"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

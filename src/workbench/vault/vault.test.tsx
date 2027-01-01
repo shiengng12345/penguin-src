@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetOpsCache } from './opsCache'
 
@@ -9,15 +10,21 @@ const tauri = vi.hoisted(() => ({
 // Penguin's app storage and store read their values, saved requests and history at start: none here.
 const storageAtStart = vi.hoisted(() => (cmd: string): unknown => (cmd === 'db_list_app_values' ? {} : cmd.startsWith('db_list_') ? [] : cmd.startsWith('db_count_') ? 0 : undefined))
 vi.mock('@tauri-apps/api/core', () => ({
-  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? storageAtStart(cmd) }),
+  invoke: vi.fn(async (cmd: string, args: Record<string, unknown> = {}) => { tauri.calls.push({ cmd, args }); return (await tauri.answer(cmd, args)) ?? (cmd === 'ops_capabilities' ? PLACES.direct : storageAtStart(cmd)) }),
 }))
 
+// What Rust answers for a place reached directly (every operation direct), unless a test says otherwise.
+import { PLACES } from '@/test/capability-fixtures'
 import type { CapabilityRow } from '../ai/aiApi'
+import { noticesNow } from '../components/page'
 import { listSites, type Site } from '../sites/sitesApi'
 import { ArgoPane } from './ArgoPane'
+import { Caps } from './capabilities'
 import { JenkinsPane } from './JenkinsPane'
 import { startingParams } from './JenkinsTrigger'
 import { OpsModule, startPlace } from './OpsModule'
+import { setLanguage } from '../lib/i18n'
+import { ShellSlotsProvider } from '../shell/slots'
 import { en as EN } from '../lib/i18n/en'
 import { zh as ZH } from '../lib/i18n/zh'
 import type { ArgoApp, ArgoAppDetail, ArgoTreeNode, JenkinsJobDetail, OpsError } from './opsApi'
@@ -28,7 +35,7 @@ import { appendConsole, eachLimited, OPS_LOCAL_KEY, readLocal, rememberParams, t
 import { aiReach, VaultPane } from './VaultPane'
 import { VaultReview } from './VaultReview'
 import { openLink, openTarget, resetOpenTargets } from '../openLink'
-import { compareRows, diffMarks, fieldDiff, missingObject, parseSecret, pretty, withCopies } from './vaultJson'
+import { changedOnly, changes, compareRows, diffMarks, fieldDiff, missingObject, parseSecret, pretty, withCopies } from './vaultJson'
 
 const env = (name: string, vault: string | null, argo: string | null) => ({ env: name, vaultUrl: vault, argoUrl: argo, pulsars: [], vaultStatus: null, argoStatus: null })
 const SITES: Site[] = [
@@ -58,6 +65,166 @@ describe('a secret as JSON', () => {
     // pretty() puts A on line 2, B on 3, GONE / NEW on 4.
     expect([...marks.left]).toEqual([[3, 'changed'], [4, 'removed']])
     expect([...marks.right]).toEqual([[3, 'changed'], [4, 'added']])
+  })
+
+  // The owner's case (2026-12-24): one line changed inside a field holding a 26-key object.
+  const ENDPOINTS = Object.fromEntries(Array.from({ length: 26 }, (_, i) => [`SERVICE_${String.fromCharCode(65 + i)}`, `https://svc-${i}.example.net/api/v1/endpoint-with-a-long-name-${i}`]))
+  const OWNER_BEFORE = { APP_NAME: 'demo', SERVICE_ENDPOINTS: ENDPOINTS, TIMEOUT_MS: 3000 }
+  const OWNER_AFTER = { ...OWNER_BEFORE, SERVICE_ENDPOINTS: { ...ENDPOINTS, SERVICE_H: 'https://svc-7.example.net/api/v2/endpoint-with-a-long-name-7' } }
+  const lineOf = (data: Record<string, unknown>, text: string): number => pretty(data).split('\n').findIndex((line) => line.includes(text)) + 1
+
+  it('marks only the line that changed inside a block, counts it once, and lights the characters that differ', () => {
+    expect(fieldDiff(OWNER_BEFORE, OWNER_AFTER)).toEqual({ changed: ['SERVICE_ENDPOINTS.SERVICE_H'], added: [], removed: [] })
+    const marks = diffMarks(OWNER_BEFORE, OWNER_AFTER)
+    const at = lineOf(OWNER_BEFORE, '"SERVICE_H"')
+    expect(at).toBe(lineOf(OWNER_AFTER, '"SERVICE_H"'))
+    // Not the block's "SERVICE_ENDPOINTS": { and } lines, not its 25 other keys.
+    expect([...marks.left]).toEqual([[at, 'changed']])
+    expect([...marks.right]).toEqual([[at, 'changed']])
+    const cut = (data: Record<string, unknown>, span: [number, number]) => pretty(data).split('\n')[at - 1]!.slice(...span)
+    expect(cut(OWNER_BEFORE, marks.spans.left.get(at)!)).toBe('1')
+    expect(cut(OWNER_AFTER, marks.spans.right.get(at)!)).toBe('2')
+    // Changes only: that one key inside its block, on each side.
+    expect(changedOnly(OWNER_BEFORE, OWNER_AFTER)).toEqual({ before: { SERVICE_ENDPOINTS: { SERVICE_H: ENDPOINTS.SERVICE_H } }, after: { SERVICE_ENDPOINTS: { SERVICE_H: OWNER_AFTER.SERVICE_ENDPOINTS.SERVICE_H } } })
+  })
+
+  it('marks a key added or removed inside a block on its own side only, a block added whole on all its lines', () => {
+    const before = { S: { a: 1, b: 2 }, T: { x: 1 } }
+    const after = { S: { a: 1, c: 3 }, T: { x: 1, N: { p: 1, q: 2 } } }
+    expect(fieldDiff(before, after)).toEqual({ changed: [], added: ['S.c', 'T.N'], removed: ['S.b'] })
+    const marks = diffMarks(before, after)
+    expect([...marks.left]).toEqual([[lineOf(before, '"b"'), 'removed']])
+    const n = lineOf(after, '"N"')
+    expect([...marks.right].sort(([a], [b]) => a - b)).toEqual([[lineOf(after, '"c"'), 'added'], [n, 'added'], [n + 1, 'added'], [n + 2, 'added'], [n + 3, 'added']])
+    expect(marks.spans.left.size + marks.spans.right.size).toBe(0)
+    expect(changedOnly(before, after)).toEqual({ before: { S: { b: 2 }, T: {} }, after: { S: { c: 3 }, T: { N: { p: 1, q: 2 } } } })
+  })
+
+  it('marks in a list only the items put in, taken out or changed, never the whole list, and keeps their places in changes only', () => {
+    const before = { L: ['a', 'b', 'c'], M: [1, 2] }
+    const lineIn = (data: Record<string, unknown>, text: string, from = 0): number => pretty(data).split('\n').findIndex((line, i) => i >= from && line.includes(text)) + 1
+    // Same length, one item changed: that item, its differing characters lit.
+    const same = { L: ['a', 'x', 'c'], M: [1, 2] }
+    expect(fieldDiff(before, same)).toEqual({ changed: ['L[1]'], added: [], removed: [] })
+    const sameMarks = diffMarks(before, same)
+    expect([...sameMarks.left]).toEqual([[lineOf(before, '"b"'), 'changed']])
+    expect([...sameMarks.right]).toEqual([[lineOf(same, '"x"'), 'changed']])
+    expect(sameMarks.spans.right.get(lineOf(same, '"x"'))).toEqual([5, 6])
+    expect(changedOnly(before, same)).toEqual({ before: { L: { '[1]': 'b' } }, after: { L: { '[1]': 'x' } } })
+    // One put in at the end: that item only (the line before it only gains a comma).
+    const end = { L: ['a', 'b', 'c'], M: [1, 2, 3] }
+    expect(fieldDiff(before, end)).toEqual({ changed: [], added: ['M[2]'], removed: [] })
+    const endMarks = diffMarks(before, end)
+    expect([...endMarks.left]).toEqual([])
+    expect([...endMarks.right]).toEqual([[lineIn(end, '3', lineOf(end, '"M"')), 'added']])
+    expect(changedOnly(before, end)).toEqual({ before: { M: {} }, after: { M: { '[2]': 3 } } })
+    // One put in the middle: that item only, not the ones after it (they only moved down one place).
+    const middle = { L: ['a', 'new', 'b', 'c'], M: [1, 2] }
+    expect(fieldDiff(before, middle)).toEqual({ changed: [], added: ['L[1]'], removed: [] })
+    const midMarks = diffMarks(before, middle)
+    expect([...midMarks.left]).toEqual([])
+    expect([...midMarks.right]).toEqual([[lineOf(middle, '"new"'), 'added']])
+    expect(changedOnly(before, middle)).toEqual({ before: { L: {} }, after: { L: { '[1]': 'new' } } })
+    // One taken out of the middle: that item only, on the left.
+    const out = { L: ['a', 'c'], M: [1, 2] }
+    expect(fieldDiff(before, out)).toEqual({ changed: [], added: [], removed: ['L[1]'] })
+    const outMarks = diffMarks(before, out)
+    expect([...outMarks.left]).toEqual([[lineOf(before, '"b"'), 'removed']])
+    expect([...outMarks.right]).toEqual([])
+    expect(changedOnly(before, out)).toEqual({ before: { L: { '[1]': 'b' } }, after: { L: {} } })
+    // Put in and changed beside it: both, each once.
+    const both = { L: ['a', 'B', 'new', 'c'], M: [1, 2] }
+    expect(fieldDiff(before, both)).toEqual({ changed: ['L[1]'], added: ['L[2]'], removed: [] })
+    // A list of blocks: one put in the middle marks its own lines, not the blocks after it.
+    const blocks = { H: [{ n: 'a', p: 1 }, { n: 'c', p: 3 }] }
+    const blocksAfter = { H: [{ n: 'a', p: 1 }, { n: 'b', p: 2 }, { n: 'c', p: 3 }] }
+    expect(fieldDiff(blocks, blocksAfter)).toEqual({ changed: [], added: ['H[1]'], removed: [] })
+    const b = lineOf(blocksAfter, '"b"') - 1
+    expect([...diffMarks(blocks, blocksAfter).right.keys()]).toEqual([b, b + 1, b + 2, b + 3])
+  })
+
+  it('still marks a top-level value, and a value that changed kind, whole', () => {
+    const before = { A: { x: 1, y: 2 }, B: 'b' }
+    const after = { A: 'flat', B: 'b' }
+    expect(fieldDiff(before, after)).toEqual({ changed: ['A'], added: [], removed: [] })
+    const marks = diffMarks(before, after)
+    expect([...marks.left.keys()]).toEqual([2, 3, 4, 5])
+    expect([...marks.right.keys()]).toEqual([2])
+    // A key moved inside a block is no change: Vault keeps no order.
+    expect(fieldDiff({ A: { x: 1, y: 2 } }, { A: { y: 2, x: 1 } })).toEqual({ changed: [], added: [], removed: [] })
+  })
+
+  it('two edits in one list mark only those two items, the alike ones between them standing across from themselves (recheck M1)', () => {
+    const H = Array.from({ length: 14 }, (_, i) => `h${String(i + 1).padStart(2, '0')}`)
+    const before = { B: H }
+    // A broker swapped: one taken out of the middle, one put at the end.
+    const swapped = { B: [...H.slice(0, 5), ...H.slice(6), 'h15'] }
+    expect(fieldDiff(before, swapped)).toEqual({ changed: [], added: ['B[13]'], removed: ['B[5]'] })
+    const marks = diffMarks(before, swapped)
+    expect([...marks.left]).toEqual([[lineOf(before, '"h06"'), 'removed']])
+    expect([...marks.right]).toEqual([[lineOf(swapped, '"h15"'), 'added']])
+    expect(marks.spans.left.size + marks.spans.right.size).toBe(0)
+    expect(changedOnly(before, swapped)).toEqual({ before: { B: { '[5]': 'h06' } }, after: { B: { '[13]': 'h15' } } })
+    // One put in near the start and the last taken out; both ends taken out.
+    expect(fieldDiff({ B: ['a', 'b', 'c', 'd', 'e'] }, { B: ['a', 'X', 'b', 'c', 'd'] })).toEqual({ changed: [], added: ['B[1]'], removed: ['B[4]'] })
+    expect(fieldDiff({ B: ['a', 'b', 'c'] }, { B: ['b'] })).toEqual({ changed: [], added: [], removed: ['B[0]', 'B[2]'] })
+    // Taken out and put in at one place after an earlier edit moved the places: no value changed kind there.
+    expect(fieldDiff({ B: ['k', 'A', 'B', 'm'] }, { B: ['N', 'k', 'C', 'm'] })).toEqual({ changed: [], added: ['B[0]', 'B[2]'], removed: ['B[1]', 'B[2]'] })
+    // A list item that changed kind is one change.
+    expect(fieldDiff({ H: ['a', 's', 'c'] }, { H: ['a', { x: 1 }, 'c'] })).toEqual({ changed: ['H[1]'], added: [], removed: [] })
+  })
+
+  it('an entry changed after one put in or taken out before it is that change, on its own lines on each side (recheck K2)', () => {
+    const o = (host: string, port: number) => ({ host: `${host}.example.net`, port })
+    const before = { B: [o('a', 1), o('b', 1), o('c', 1), o('d', 1)] }
+    // The owner's complaint: a host put in first, another's port changed.
+    const after = { B: [o('n', 1), o('a', 1), o('b', 2), o('c', 1), o('d', 1)] }
+    expect(fieldDiff(before, after)).toEqual({ changed: ['B[2].port'], added: ['B[0]'], removed: [] })
+    expect(changes(before, after)).toEqual([{ mark: 'added', at: ['B', 0] }, { mark: 'changed', at: ['B', 1, 'port'], there: ['B', 2, 'port'] }])
+    // Each side tints its own line of b's port and nothing of a, c or d; the new host whole on the right.
+    const left = pretty(before).split('\n')
+    const right = pretty(after).split('\n')
+    const port = (lines: string[], host: string) => lines.findIndex((line) => line.includes(`"${host}.example.net"`)) + 2
+    const marks = diffMarks(before, after)
+    expect([...marks.left]).toEqual([[port(left, 'b'), 'changed']])
+    expect([...marks.right]).toEqual([...[3, 4, 5, 6].map((n) => [n, 'added']), [port(right, 'b'), 'changed']])
+    expect([left[port(left, 'b') - 1]!.trim(), right[port(right, 'b') - 1]!.trim()]).toEqual(['"port": 1', '"port": 2'])
+    // Changes only: the entry under one name on both sides, its places on each (first, the left's).
+    expect(changedOnly(before, after)).toEqual({ before: { B: { '[1→2]': { port: 1 } } }, after: { B: { '[0]': o('n', 1), '[1→2]': { port: 2 } } } })
+    // Taken out first, the last one changed.
+    expect(fieldDiff({ B: [o('a', 1), o('b', 1), o('c', 1)] }, { B: [o('b', 1), o('c', 2)] })).toEqual({ changed: ['B[1].port'], added: [], removed: ['B[0]'] })
+  })
+
+  it('lists the changes in the order the panes show them (the key path line names the first two)', () => {
+    expect(changes({ A: 1, B: 2, C: 3 }, { B: 2, C: 4, D: 5 })).toEqual([{ mark: 'removed', at: ['A'] }, { mark: 'changed', at: ['C'] }, { mark: 'added', at: ['D'] }])
+  })
+
+  it('aligns a large secret without looking each key up from the top (recheck S2: the editor runs it on every key typed)', () => {
+    const before = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`KEY_${i}`, `value-${i}`]))
+    const looks = vi.spyOn(Array.prototype, 'indexOf')
+    const diff = fieldDiff(before, { ...before, KEY_5: 'changed' })
+    const calls = looks.mock.calls.length
+    looks.mockRestore()
+    expect(diff).toEqual({ changed: ['KEY_5'], added: [], removed: [] })
+    expect(calls).toBeLessThan(100)
+  })
+
+  it('finds every change\'s lines in one pass, so a 3,000-key secret\'s review opens without a pause (final check F10)', () => {
+    const before = Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`KEY_${String(i).padStart(5, '0')}`, i % 7 === 0 ? { NESTED: i, MORE: [i] } : `value-${i}`]))
+    const after = { ...before, KEY_02800: { NESTED: 2800, MORE: [-1] }, KEY_02999: 'changed' }
+    const lines = pretty(before).split('\n').length
+    const looks = vi.spyOn(JSON, 'stringify')
+    const marks = diffMarks(before, after)
+    const shown = changedOnly(before, after)
+    const calls = looks.mock.calls.length
+    looks.mockRestore()
+    // A few strings per line (looked for from the top for every key, it was millions).
+    expect(calls).toBeLessThan(8 * lines)
+    const text = pretty(before).split('\n')
+    const more = text.findIndex((line) => line.startsWith('  "KEY_02800"')) + 4
+    expect(text[more - 1]!.trim()).toBe('2800')
+    expect([...marks.left]).toEqual([[more, 'changed'], [lines - 1, 'changed']])
+    expect(shown.after).toEqual({ KEY_02800: { MORE: { '[0]': -1 } }, KEY_02999: 'changed' })
   })
 
   it('accepts only a JSON object', () => {
@@ -135,11 +302,15 @@ describe('the AI note under a secret', () => {
   const row = (op: string, perm: CapabilityRow['perm'], overrides: CapabilityRow['overrides'] = []): CapabilityRow =>
     ({ module: 'vault', op, default: 'deny', needsSite: true, perm, invalid: false, overrides, tools: [] })
   it('takes the nearest override: site × env, then site, then the row', () => {
-    const rows = [row('read_value', 'deny', [{ site: 'CP', env: null, perm: 'ask' }, { site: 'cp', env: 'uat', perm: 'allow' }]), row('write_value', 'deny')]
+    const rows = [row('reveal_values', 'deny', [{ site: 'CP', env: null, perm: 'ask' }, { site: 'cp', env: 'uat', perm: 'allow' }]), row('write_value', 'deny')]
     expect(aiReach(rows, CP_UAT)).toEqual({ read: 'allow', write: 'deny' })
     expect(aiReach(rows, { site: 'CP', env: 'QAT' })).toEqual({ read: 'ask', write: 'deny' })
     expect(aiReach(rows, NP_UAT)).toEqual({ read: 'deny', write: 'deny' })
     expect(aiReach([], NP_UAT)).toEqual({ read: 'deny', write: 'deny' })
+  })
+  it('reads the values row: 允许 on key names alone lets the AI read no value', () => {
+    expect(aiReach([row('read_value', 'allow'), row('write_value', 'deny')], CP_UAT)).toEqual({ read: 'deny', write: 'deny' })
+    expect(aiReach([row('read_value', 'deny'), row('reveal_values', 'ask'), row('write_value', 'deny')], CP_UAT)).toEqual({ read: 'ask', write: 'deny' })
   })
 })
 
@@ -164,7 +335,11 @@ describe('Vault', () => {
     if (cmd === 'vault_mounts') return [{ path: 'FPMS-NT-V2', version: '2' }]
     if (cmd === 'vault_list') return a?.path === '' ? ['auth/', 'common/'] : a?.path === 'auth/' ? ['uat', 'uat-swim-kyc'] : ['uat']
     if (cmd === 'vault_read') return secret(String(a?.path), { DB_HOST: 'pg-cp-uat.internal:5432', DB_PASSWORD: 'hunter2-full-value' }, 12)
-    if (cmd === 'ai_permissions_list') return [{ module: 'vault', op: 'read_value', default: 'deny', needsSite: true, perm: 'deny', invalid: false, overrides: [], tools: [] }]
+    // Key names allowed, values not: the note under a secret follows the values row.
+    if (cmd === 'ai_permissions_list') return [
+      { module: 'vault', op: 'read_value', default: 'deny', needsSite: true, perm: 'allow', invalid: false, overrides: [], tools: [] },
+      { module: 'vault', op: 'reveal_values', default: 'ask', needsSite: true, perm: 'deny', invalid: false, overrides: [], tools: [] },
+    ]
     return undefined
   }
 
@@ -197,6 +372,24 @@ describe('Vault', () => {
     expect(screen.getAllByTestId('json-row').find((row) => row.dataset.path === 'DB_PASSWORD')!.getAttribute('aria-selected')).toBe('true')
     fireEvent.change(find, { target: { value: 'hunter2' } })
     expect(found()).toEqual([])
+  })
+
+  it.each([
+    ['deny', 'deny', 'ops.vault.ai_names_only'],
+    ['ask', 'deny', 'ops.vault.ai_reads_ask'],
+    ['allow', 'deny', 'ops.vault.ai_reads'],
+    ['deny', 'ask', 'ops.vault.ai_writes'],
+    ['ask', 'allow', 'ops.vault.ai_reads_ask_writes'],
+    ['allow', 'ask', 'ops.vault.ai_reads_writes'],
+  ] as const)('the note under a secret says both things: reading %s, changing %s', async (read, write, key) => {
+    const row = (op: string, perm: CapabilityRow['perm']): CapabilityRow => ({ module: 'vault', op, default: 'deny', needsSite: true, perm, invalid: false, overrides: [], tools: [] })
+    tauri.answer = (cmd, args) => (cmd === 'ai_permissions_list' ? [row('reveal_values', read), row('write_value', write)] : answerVault(cmd, args))
+    render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+    await waitFor(() => expect(screen.getAllByTestId('vault-lane-row')).toHaveLength(2))
+    fireEvent.click(screen.getAllByTestId('vault-lane-row')[0]!)
+    fireEvent.click(screen.getAllByTestId('vault-secret-row')[0]!)
+    // The whole sentence and no other: reading on 允许 says the AI is not asking, also when it may change values.
+    await waitFor(() => expect(screen.getByTestId('vault-ai-note').textContent).toBe(`${EN[key]}${EN['ops.vault.change_ai']}`))
   })
 
   it('changes one value in place and saves it through the review as a new version', async () => {
@@ -275,6 +468,51 @@ describe('Vault', () => {
     expect(screen.getByTestId('vault-review-open')).toBeDisabled()
   })
 
+  it('has a pinned search next to Format: every match lit, current/total, Enter and Shift+Enter, ⌘F', async () => {
+    tauri.answer = answerVault
+    render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+    fireEvent.click((await screen.findAllByTestId('vault-lane-row'))[0]!)
+    fireEvent.click(screen.getAllByTestId('vault-secret-row')[0]!)
+    await waitFor(() => screen.getByTestId('vault-edit'))
+    fireEvent.click(screen.getByTestId('vault-edit'))
+    const editor = screen.getByTestId('vault-editor')
+    const bar = within(screen.getByTestId('vault-editor-toolbar')).getByTestId('find-bar')
+    // In the toolbar row with Format, outside the editor's scrolling: scrolling the text never moves it.
+    expect(bar.closest('.cm-editor, .cm-scroller')).toBeNull()
+    const input = within(bar).getByTestId('find-input')
+    expect(input).not.toHaveAttribute('placeholder')
+    fireEvent.keyDown(editor.querySelector('.cm-content')!, { key: 'f', metaKey: true })
+    expect(document.activeElement).toBe(input)
+    fireEvent.change(input, { target: { value: '"' } })
+    const total = editor.querySelectorAll('[data-found]').length
+    expect(total).toBeGreaterThan(1)
+    expect(within(bar).getByTestId('find-count').textContent).toBe(`1/${total}`)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(within(bar).getByTestId('find-count').textContent).toBe(`2/${total}`)
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+    expect(within(bar).getByTestId('find-count').textContent).toBe(`${total}/${total}`)
+    expect(editor.querySelectorAll('[data-found="here"]')).toHaveLength(1)
+  })
+
+  it('takes ⌘F that App\'s own handler, registered first, already prevented (the browser\'s find, in every module)', async () => {
+    const app = (event: KeyboardEvent): void => { if (event.metaKey && event.key === 'f') event.preventDefault() }
+    document.addEventListener('keydown', app)
+    try {
+      tauri.answer = answerVault
+      render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+      fireEvent.click((await screen.findAllByTestId('vault-lane-row'))[0]!)
+      fireEvent.click(screen.getAllByTestId('vault-secret-row')[0]!)
+      await waitFor(() => screen.getByTestId('vault-edit'))
+      fireEvent.click(screen.getByTestId('vault-edit'))
+      const input = within(screen.getByTestId('vault-editor-toolbar')).getByTestId('find-input')
+      expect(fireEvent.keyDown(document.body, { key: 'f', metaKey: true })).toBe(false)
+      expect(document.activeElement).toBe(input)
+    } finally {
+      document.removeEventListener('keydown', app)
+    }
+  })
+
   it('saves through the side-by-side review with the base version, and never overwrites a newer one', async () => {
     let online = 12
     tauri.answer = (cmd, args) => {
@@ -289,7 +527,7 @@ describe('Vault', () => {
     }
     online = 13 // someone saved after the person opened version 12
     const saved = vi.fn()
-    render(<VaultReview place={CP_UAT} mount="FPMS-NT-V2" path="auth/uat" before={{ A: '1', B: '2' }} after={{ A: '1', B: '3' }} baseVersion={12} onSaved={saved} onBack={() => undefined} onDiscard={() => undefined} />)
+    render(<VaultReview place={CP_UAT} caps={null} mount="FPMS-NT-V2" path="auth/uat" before={{ A: '1', B: '2' }} after={{ A: '1', B: '3' }} baseVersion={12} onSaved={saved} onBack={() => undefined} onDiscard={() => undefined} />)
     expect(screen.getByTestId('vault-diff-counts').textContent).toMatch(/1.*changed/i)
     expect(screen.getByTestId('vault-review-left').querySelector('[data-mark="changed"]')?.textContent).toContain('"B": "2"')
     expect(screen.getByTestId('vault-review-right').querySelector('[data-mark="changed"]')?.textContent).toContain('"B": "3"')
@@ -303,6 +541,47 @@ describe('Vault', () => {
     fireEvent.click(screen.getByTestId('vault-save'))
     await waitFor(() => expect(saved).toHaveBeenCalledWith(14))
     expect(callsOf('vault_write')[1]!.cas).toBe(13)
+  })
+
+  it('a new secret whose path turned out to hold one the platform only lets be viewed: said, and nothing is saved over it', async () => {
+    tauri.answer = (cmd) => {
+      if (cmd === 'vault_write') throw opsError('CONFLICT', 'Someone saved a newer version.')
+      if (cmd === 'vault_read') return { ...secret('auth/new', { A: '*******' }, 4), masked: true }
+      return undefined
+    }
+    const saved = vi.fn()
+    render(<VaultReview place={CP_UAT} caps={null} mount="FPMS-NT-V2" path="auth/new" before={null} after={{ A: 'mine' }} baseVersion={0} onSaved={saved} onBack={() => undefined} onDiscard={() => undefined} />)
+    // Before: a new secret's save, counted against nothing and said as such.
+    expect(screen.getByTestId('vault-diff-counts').textContent).toMatch(/1.*added/)
+    expect(screen.getByTestId('fill-toggle')).toBeInTheDocument()
+    expect(screen.getByTestId('vault-cas-note').textContent).toBe(EN['ops.vault.cas_note_new'])
+    fireEvent.click(screen.getByTestId('vault-save'))
+    await waitFor(() => screen.getByTestId('vault-conflict'))
+    fireEvent.click(within(screen.getByTestId('vault-conflict')).getByRole('button'))
+    expect((await screen.findByTestId('vault-review-masked')).textContent).toBe(EN['ops.vault.review_masked'])
+    // The note does not say values show as ******* (none are shown here at all).
+    for (const words of [EN, ZH]) expect(words['ops.vault.review_masked']).not.toContain('*******')
+    // No save offered, and the masked version's side shows no values at all (no empty {} either): the note that says
+    // why stands where they would be.
+    expect(screen.queryByTestId('vault-save')).toBeNull()
+    expect(screen.queryByTestId('vault-review-left')).toBeNull()
+    expect(screen.getByTestId('vault-review-panes').contains(screen.getByTestId('vault-review-masked'))).toBe(true)
+    expect(screen.getByTestId('vault-review-panes').textContent!.replace(EN['ops.vault.review_masked'], '')).not.toContain('*******')
+    expect(screen.getByTestId('vault-review-right').textContent).toContain('"A": "mine"')
+    // Nothing is compared: no look for what one side lacks, no "changes only".
+    expect(screen.queryByTestId('fill-toggle')).toBeNull()
+    expect(screen.queryByRole('button', { name: EN['ops.vault.changes_only'] })).toBeNull()
+    // The left side does not say there is nothing above a note that says one is there: it names the version online.
+    expect(screen.getByTestId('vault-review-left-head').textContent).not.toContain(EN['ops.vault.nothing_yet'])
+    await waitFor(() => expect(screen.getByTestId('vault-review-left-head').textContent).toContain('Version 4'))
+    // What is offered is said, nothing else: no grey strip of counts against a side not shown (the search stands
+    // alone), no note on how a save is checked.
+    expect(screen.queryByTestId('vault-diff-counts')).toBeNull()
+    expect(screen.getByTestId('vault-review-find')).toBeInTheDocument()
+    expect(screen.queryByTestId('vault-cas-note')).toBeNull()
+    expect(screen.getByTestId('vault-review-panes').querySelector('[data-mark]')).toBeNull()
+    expect(callsOf('vault_write')).toHaveLength(1)
+    expect(saved).not.toHaveBeenCalled()
   })
 
   it('opens the first KV v2 mount Vault lists; nothing is preset', async () => {
@@ -341,16 +620,36 @@ describe('Vault', () => {
     expect(screen.getByTestId('vault-new').querySelector('input')!.getAttribute('placeholder')).toBeNull()
   })
 
-  it('says in one sentence what to do when SASE is off or the address is missing', async () => {
+  it('says in one sentence what to do when the address cannot be reached; no "Open SASE" any more', async () => {
     tauri.answer = (cmd) => {
-      if (cmd === 'vault_list') throw opsError('SASE_REQUIRED', 'Turn on SASE first.')
-      if (cmd === 'vault_mounts') throw opsError('SASE_REQUIRED', 'Turn on SASE first.')
+      if (cmd === 'vault_list') throw opsError('UNREACHABLE', 'Cannot reach Vault (vault.example.invalid).')
+      if (cmd === 'vault_mounts') throw opsError('UNREACHABLE', 'Cannot reach Vault (vault.example.invalid).')
       return undefined
     }
     render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
     const note = await screen.findByTestId('ops-problem')
-    expect(note.dataset.code).toBe('SASE_REQUIRED')
-    expect(within(note).getByRole('button', { name: 'Open SASE' })).toBeInTheDocument()
+    expect(note.dataset.code).toBe('UNREACHABLE')
+    expect(note.textContent).toContain('Cannot reach Vault (vault.example.invalid).')
+    expect(within(note).queryByRole('button', { name: 'Open SASE' })).toBeNull()
+    // Not the platform token's refusal: nothing to replace.
+    expect(within(note).queryByTestId('ops-renew-token')).toBeNull()
+  })
+
+  it('a read refused for the platform token says so and offers 换令牌, the 平台 form\'s address; any other refusal does not', async () => {
+    for (const [code, said] of [['PLATFORM_TOKEN_EXPIRED', 'The platform token has expired'], ['PLATFORM_TOKEN_REJECTED', 'The platform does not accept this platform token']] as const) {
+      tauri.answer = (cmd) => { if (cmd === 'vault_list' || cmd === 'vault_mounts') throw opsError(code, said); return undefined }
+      render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+      const note = await screen.findByTestId('ops-problem')
+      expect(note.dataset.code).toBe(code)
+      expect(note.textContent).toContain(said)
+      const renew = within(note).getByTestId('ops-renew-token')
+      expect(renew.textContent).toBe('Replace token')
+      expect(renew.getAttribute('href')).toBe('#settings/connections/platform')
+      cleanup()
+    }
+    tauri.answer = (cmd) => { if (cmd === 'vault_list' || cmd === 'vault_mounts') throw opsError('PLATFORM_OFF', 'The platform is not set up'); return undefined }
+    render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+    expect(within(await screen.findByTestId('ops-problem')).queryByTestId('ops-renew-token')).toBeNull()
   })
 
   it('in a narrow window the list and the secret scroll as one page, so the secret is not a thin strip under the list', async () => {
@@ -383,7 +682,7 @@ describe('Argo CD', () => {
     history: [{ id: 5, revision: 'abc1234', deployedAt: '2026-11-23T00:00:00Z', repo: '', path: 'qat' }, { id: 4, revision: 'def5678', deployedAt: '2026-11-22T00:00:00Z', repo: '', path: 'qat' }],
   })
 
-  it('puts problem apps first with a one-sentence verdict, and syncs only after asking', async () => {
+  it('puts problem apps first, shows how the app stands in its bar (no sentence), and syncs only after asking', async () => {
     tauri.answer = (cmd, args) => {
       const a = args.args as Record<string, unknown>
       if (cmd === 'argocd_list_apps') return [app('fpms-nt', 'problem', 'Degraded'), app('auth', 'ok', 'Healthy')]
@@ -396,7 +695,9 @@ describe('Argo CD', () => {
     // Each row shows the revision Argo CD deployed, short.
     expect(screen.getAllByTestId('argo-app-rev').map((rev) => rev.textContent)).toEqual(['abc1234', 'abc1234'])
     expect(screen.getAllByTestId('argo-app-row')[0]!.querySelector('svg')!.getAttribute('aria-label')).toBe('Has a problem')
-    await waitFor(() => expect(screen.getByTestId('argo-verdict').textContent).toContain('fpms-nt sentence'))
+    await waitFor(() => expect(screen.getByTestId('argo-bar-health').textContent).toBe('Has a problem'))
+    expect(screen.queryByTestId('argo-verdict')).toBeNull()
+    expect(screen.getByTestId('argo-app').textContent).not.toContain('fpms-nt sentence')
     // An app opens on its map; its overview lists what is wrong.
     expect(screen.getByRole('tab', { selected: true }).textContent).toBe(EN['ops.argo.tab_map'])
     fireEvent.click(screen.getByRole('tab', { name: EN['ops.argo.tab_overview'] }))
@@ -462,7 +763,7 @@ describe('Argo CD', () => {
       if (cmd === 'argocd_events') return []
       return undefined
     }
-    render(<ArgoPane place={{ site: 'CP', env: 'QAT' }} argoUrl={null} />)
+    render(<Caps.Provider value={PLACES.direct}><ArgoPane place={{ site: 'CP', env: 'QAT' }} argoUrl={null} /></Caps.Provider>)
     fireEvent.click(await screen.findByRole('tab', { name: 'Map' }))
     const loads = (): number => callsOf('argocd_app').length
     const before = loads()
@@ -629,7 +930,7 @@ describe('Argo CD', () => {
     fireEvent.click(within(drawer).getByTestId('argo-logs-errors'))
     expect(within(drawer).getAllByTestId('argo-log-line')).toHaveLength(1)
     fireEvent.change(within(drawer).getByTestId('argo-logs-find'), { target: { value: 'pull' } })
-    expect(within(drawer).getByTestId('argo-logs-count').textContent).toBe('1 lines')
+    expect(within(drawer).getByTestId('argo-logs-count').textContent).toBe('1 line')
     // The manifest is on 概要, under the summary rows.
     fireEvent.click(within(drawer).getByTestId('argo-node-tab-summary'))
     expect((await within(drawer).findByTestId('argo-node-manifest')).textContent).toContain('kind: Pod')
@@ -756,6 +1057,8 @@ describe('Jenkins', () => {
     render(<JenkinsPane jenkinsUrl={null} />)
     fireEvent.click(await screen.findByTestId('jenkins-trigger'))
     const list = await screen.findByTestId('jenkins-checklist-SERVICES')
+    // A centred popup in a narrow window too, never the whole screen.
+    expect(screen.getByTestId('jenkins-params').closest('[role="dialog"]')).toHaveAttribute('data-pg-popup')
     // Each default, as Jenkins shows them: not last time's values, not what was typed here before.
     expect(within(screen.getByTestId('jenkins-param-SITE')).getByRole('combobox')).toHaveValue('CP')
     expect(within(screen.getByTestId('jenkins-param-BRANCH')).getByRole('textbox')).toHaveValue('')
@@ -789,6 +1092,8 @@ describe('Jenkins', () => {
     fireEvent.click(within(screen.getByTestId('jenkins-checklist-SERVICES')).getByRole('checkbox', { name: 'wallet' }))
     fireEvent.click(screen.getByTestId('jenkins-trigger-confirm'))
     await waitFor(() => expect(callsOf('jenkins_trigger')).toEqual([{ job: JOB, parameters: { SITE: 'CP', ENV: 'UAT', SERVICES: 'wallet', BRANCH: 'bug-fix', UPDATE_ALL: 'false', MODE: 'without_cache', TRIGGERED_BY: 'dev', VERSION: '1.0' } }]))
+    // Said as the queue item it is, never as if it were a build number.
+    await waitFor(() => expect(noticesNow().map((notice) => notice.text)).toContain('Queued (queue item 77)'))
   })
 
   it('reads the build form\'s lists as soon as the job opens, so 构建 opens on them with no second read', async () => {
@@ -891,26 +1196,112 @@ describe('the module', () => {
   const NOTHING = { set: false, username: null, kind: null, secret: null }
   const sentOf = (cmd: string): Array<Record<string, unknown>> => tauri.calls.filter((call) => call.cmd === cmd).map((call) => call.args)
 
-  it('switches Vault / Argo CD / Jenkins, with the site picker only where sites matter', async () => {
-    tauri.answer = (cmd) => {
-      if (cmd === 'sites_list') return SITES
-      if (cmd === 'jenkins_url_get') return 'http://jenkins.example.invalid'
-      if (cmd === 'ops_credential_status') return HELD
-      if (cmd === 'vault_mounts' || cmd === 'vault_list' || cmd === 'argocd_list_apps' || cmd === 'jenkins_list_jobs') return []
-      return undefined
-    }
+  const ANSWER_ALL = (cmd: string): unknown => {
+    if (cmd === 'sites_list') return SITES
+    if (cmd === 'jenkins_url_get') return 'http://jenkins.example.invalid'
+    if (cmd === 'ops_credential_status') return HELD
+    if (cmd === 'vault_mounts' || cmd === 'vault_list' || cmd === 'argocd_list_apps' || cmd === 'jenkins_list_jobs') return []
+    return undefined
+  }
+  /** The sites list's row for a site × environment. */
+  const placeRow = (site: string, env: string): HTMLElement => within(screen.getByTestId('ops-place')).getAllByRole('option').find((one) => one.dataset.site === site && one.dataset.env === env)!
+
+  it('switches Vault / Argo CD / Jenkins; the place is picked in the sites list, which stays on every tool', async () => {
+    tauri.answer = ANSWER_ALL
     await listSites() // the shared list may hold an earlier test's answer
     render(<OpsModule active />)
     await waitFor(() => screen.getByTestId('ops-place'))
+    // A list of every place (no dropdown in the header), the place shown chosen; the header says it.
+    expect(screen.getByTestId('ops-place').getAttribute('role')).toBe('listbox')
+    expect(within(screen.getByTestId('ops-top-bar')).queryByRole('listbox')).toBeNull()
     expect(await screen.findByTestId('vault-list')).toBeInTheDocument()
+    expect(placeRow('CP', 'QAT').getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByTestId('page-crumb').textContent).toBe('CP/QAT')
     fireEvent.click(screen.getByTestId('ops-system-argocd'))
     await waitFor(() => screen.getByTestId('argo-list'))
+    expect(screen.getByTestId('page-title').textContent).toBe('Argo CD')
     expect(screen.getByTestId('ops-place')).toBeInTheDocument()
+    // One click on a row: that place, remembered.
+    fireEvent.click(placeRow('CP', 'UAT'))
+    await waitFor(() => expect(placeRow('CP', 'UAT').getAttribute('aria-selected')).toBe('true'))
+    expect(readLocal().place).toEqual(CP_UAT)
     fireEvent.click(screen.getByTestId('ops-system-jenkins'))
     await waitFor(() => screen.getByTestId('jenkins-list'))
-    expect(screen.queryByTestId('ops-place')).toBeNull()
+    // Jenkins is one for every site: the list stays (nothing jumps), quiet; the header names the tool, no place.
+    expect(screen.getByTestId('ops-place')).toBeInTheDocument()
+    expect(screen.queryAllByTestId('sites-env-state')).toEqual([])
+    expect(screen.getByTestId('page-title').textContent).toBe('Jenkins')
+    expect(screen.queryByTestId('page-crumb')).toBeNull()
+    expect(screen.queryByTestId('ops-status-place')).toBeNull()
     expect(readLocal().system).toBe('jenkins')
     expect(pretty({ a: 1 })).toBe('{\n  "a": 1\n}')
+  })
+
+  it('a place without its system says 未设置 on its row, and one the network check finds down says 连不上 — from what is on hand, no read per place', async () => {
+    const sites: Site[] = [{ key: 'CP', environments: [env('QAT', 'http://cp-vault-qat.example.invalid', null), env('UAT', null, null)] }]
+    const down = { module: 'vault', site: 'CP', env: 'QAT', extra: null, target: 'cp-vault-qat.example.invalid:80', state: 'down', ok: false, latencyMs: null, reason: 'timeout', fails: 3, downSince: 1, checkedAt: 2, openedAnyway: false }
+    tauri.answer = (cmd) => (cmd === 'sites_list' ? sites
+      : cmd === 'sase_gate_status' ? { lastRoundAt: 2, roundEverySeconds: 5, failsToDown: 3, up: 0, total: 1, checks: [down], timeline: [] }
+        : ANSWER_ALL(cmd))
+    await listSites()
+    setLanguage('zh', { remember: false })
+    try {
+      render(<OpsModule active />)
+      await waitFor(() => expect(within(placeRow('CP', 'UAT')).getByTestId('sites-env-state').textContent).toBe(ZH['ops.top.place_unset']))
+      expect(within(placeRow('CP', 'UAT')).getByTestId('sites-env-state').dataset.kind).toBe('off')
+      await waitFor(() => expect(within(placeRow('CP', 'QAT')).getByTestId('sites-env-state').textContent).toBe(ZH['ops.top.place_down']))
+      expect(within(placeRow('CP', 'QAT')).getByTestId('sites-env-state').dataset.kind).toBe('bad')
+      // Never a Vault read for a place not shown.
+      expect(tauri.calls.filter((call) => call.cmd.startsWith('vault_') && (call.args.args as { env?: string } | undefined)?.env === 'UAT')).toEqual([])
+    } finally { setLanguage('en', { remember: false }) }
+  })
+
+  it('a Vault read that does not reach Vault says 连不上 on its row and turns the Vault light red; a refusal does neither', async () => {
+    let code = 'TIMEOUT'
+    tauri.answer = (cmd, args) => {
+      const path = (args.args as Record<string, unknown> | undefined)?.path
+      if (cmd === 'vault_mounts') return [{ path: 'kv', version: '2' }]
+      if (cmd === 'vault_list') return path === '' ? ['api'] : []
+      if (cmd === 'vault_read') throw opsError(code, 'No answer from Vault.')
+      return ANSWER_ALL(cmd)
+    }
+    await listSites()
+    render(<OpsModule active />)
+    fireEvent.click(await screen.findByText('api'))
+    const note = await screen.findByTestId('ops-problem')
+    expect(note.dataset.code).toBe('TIMEOUT')
+    // Centred where the secret would be, under its title.
+    expect(screen.getByRole('heading', { name: EN['ops.vault.unreachable_title'] })).toBeInTheDocument()
+    await waitFor(() => expect(within(placeRow('CP', 'QAT')).getByTestId('sites-env-state').textContent).toBe(EN['ops.top.place_down']))
+    expect(screen.getByTestId('ops-system-vault-net').dataset.state).toBe('down')
+    // Read again and refused: Vault was reached, so the place is not 连不上.
+    code = 'FORBIDDEN'
+    fireEvent.click(within(note).getByRole('button', { name: EN['ops.common.retry'] }))
+    await waitFor(() => expect(screen.getByTestId('ops-problem').dataset.code).toBe('FORBIDDEN'))
+    await waitFor(() => expect(within(placeRow('CP', 'QAT')).queryByTestId('sites-env-state')).toBeNull())
+    expect(screen.getByRole('heading', { name: EN['ops.vault.read_failed_title'] })).toBeInTheDocument()
+    expect(screen.getByTestId('ops-system-vault-net').dataset.state).not.toBe('down')
+  })
+
+  it('a row picked while 结构对比 is open closes it and opens that place\'s Vault (the click is never lost)', async () => {
+    tauri.answer = ANSWER_ALL
+    await listSites()
+    render(<OpsModule active />)
+    await screen.findByTestId('vault-list')
+    fireEvent.click(screen.getByTestId('vault-structure-open'))
+    await screen.findByTestId('vault-structure')
+    // The list stays on 结构对比 (nothing jumps).
+    fireEvent.click(placeRow('NP', 'UAT'))
+    await waitFor(() => expect(screen.queryByTestId('vault-structure')).toBeNull())
+    // CP/QAT's page stays kept (hidden) beside it: the one shown is NP/UAT's.
+    const shown = await waitFor(() => {
+      const one = screen.getAllByTestId('ops-pane').find((pane) => pane.dataset.pane === 'vault:NP/UAT' && pane.dataset.shown === 'true')
+      expect(one).toBeDefined()
+      return one!
+    })
+    expect(within(shown).getByTestId('vault-list')).toBeInTheDocument()
+    expect(readLocal().place).toEqual(NP_UAT)
+    expect(screen.getByTestId('page-crumb').textContent).toBe('NP/UAT')
   })
 
   it('a page looked at before shows at once on the way back, while its credential is read again', async () => {
@@ -987,9 +1378,10 @@ describe('the module', () => {
     expect((within(await screen.findByTestId('ops-connect-panel-form')).getByLabelText('Address') as HTMLInputElement).value).toBe('http://cp-vault-qat.example.invalid')
     fireEvent.click(screen.getByTestId('ops-system-jenkins'))
     await waitFor(() => expect(screen.getByTestId('ops-connect-title').textContent).toBe('Jenkins has no credential yet'))
-    // One Jenkins for every site: no site is named, and no site picker is shown.
+    // One Jenkins for every site: no site is named; the sites list stays beside it (nothing jumps), with no place state.
     expect(screen.getByTestId('ops-connect').textContent).not.toContain('For CP')
-    expect(screen.queryByTestId('ops-place')).toBeNull()
+    expect(screen.getByTestId('ops-place')).toBeInTheDocument()
+    expect(screen.queryAllByTestId('sites-env-state')).toEqual([])
     expect(screen.queryByTestId('jenkins-list')).toBeNull()
   })
 
@@ -1071,6 +1463,37 @@ describe('the module', () => {
     expect(empty.textContent).toContain('No sites yet')
     expect(within(empty).getByTestId('empty-steps').querySelectorAll('li')).toHaveLength(3)
     expect(within(empty).getByRole('link', { name: 'Add a site' }).getAttribute('href')).toBe('#settings/sites')
+  })
+
+  it('in 3 · Avren the tools are rows in the sidebar\'s slot and the header has no switch (its title says the tool); hidden, Ops draws nothing in the frame', async () => {
+    tauri.answer = ANSWER_ALL
+    await listSites()
+    const targets = { sites: document.createElement('div'), tools: document.createElement('div'), statusStart: document.createElement('div'), statusEnd: document.createElement('div') }
+    for (const el of Object.values(targets)) document.body.appendChild(el)
+    try {
+      const frame = (layout: 'tako' | 'avren', active: boolean): ReactElement => <ShellSlotsProvider value={{ ...targets, layout }}><OpsModule active={active} /></ShellSlotsProvider>
+      const view = render(frame('avren', true))
+      await screen.findByTestId('vault-list')
+      const tools = within(targets.tools).getByRole('tablist')
+      expect(tools.getAttribute('aria-orientation')).toBe('vertical')
+      expect(within(screen.getByTestId('ops-top-bar')).queryByRole('tablist')).toBeNull()
+      expect(within(targets.sites).getByTestId('ops-place')).toBeInTheDocument()
+      expect(within(targets.statusStart).getByTestId('ops-status-place').textContent).toBe('CP · QAT')
+      fireEvent.click(within(tools).getByTestId('ops-system-jenkins'))
+      await screen.findByTestId('jenkins-list')
+      expect(within(tools).getByTestId('ops-system-jenkins').getAttribute('aria-selected')).toBe('true')
+      expect(screen.getByTestId('page-title').textContent).toBe('Jenkins')
+      // 2 · Tako: the same tools as the header's switch; the sidebar's slot stays empty. Same state: nothing remounts.
+      view.rerender(frame('tako', true))
+      expect(targets.tools.childElementCount).toBe(0)
+      expect(within(screen.getByTestId('ops-top-bar')).getByRole('tablist')).toBeInTheDocument()
+      expect(screen.getByTestId('ops-system-jenkins').getAttribute('aria-selected')).toBe('true')
+      // Hidden while another module shows: nothing of Ops in the frame (no sites column, no status facts).
+      view.rerender(frame('tako', false))
+      for (const el of Object.values(targets)) expect(el.childElementCount).toBe(0)
+    } finally {
+      for (const el of Object.values(targets)) el.remove()
+    }
   })
 })
 

@@ -62,14 +62,13 @@ async fn read_request(socket: &mut TcpStream) -> Option<(String, String)> {
     Some((method, path))
 }
 
-/// A JSON answer each system's read takes (SLS ListProject, Argo CD's session and apps, Lark's bot, Grafana's health;
+/// A JSON answer each system's read takes (SLS ListProject, Argo CD's session and apps, Grafana's health;
 /// Vault's and Jenkins' checks take any JSON).
 fn answer(method: &str, path: &str) -> &'static str {
     match (method, path) {
         ("POST", "/api/v1/session") => r#"{"token":"session-token"}"#,
         (_, "/") => r#"{"total":0,"count":0,"projects":[]}"#,
         (_, "/api/v1/applications") => r#"{"items":[]}"#,
-        (_, "/open-apis/bot/v3/info") => r#"{"code":0,"bot":{"app_name":"bot"}}"#,
         (_, "/api/health") => r#"{"version":"11.0.0","database":"ok"}"#,
         _ => r#"{"ok":true}"#,
     }
@@ -258,7 +257,7 @@ async fn a_connection_that_cannot_be_made_is_tried_once_more_then_said() {
     assert!(error.is_connect() && !error.is_timeout(), "{error:?}");
     let said = crate::ops::sls::check(&crate::ops::sls::Target::at(&format!("http://{refused}"), None, None)).await.unwrap_err();
     // UNREACHABLE (连不上 SLS) while the gate is open; the gate's own words before it has decided (tests run without it).
-    assert!(matches!(said.code.as_str(), "UNREACHABLE" | "SASE_REQUIRED" | "SASE_CHECKING"), "{}", said.code);
+    assert_eq!(said.code, "UNREACHABLE");
 }
 
 /// A connection not made in time is the network (SASE letting nothing through yet): UNREACHABLE, which the page reads
@@ -406,14 +405,4 @@ async fn grafana_reads_survive_a_dead_kept_alive_connection() {
     crate::ops::grafana::health(&t).await.expect("asked again on a new connection");
     assert_eq!(seen.requests(), ["GET /api/health", "GET /api/health", "GET /api/health"]);
     assert_eq!(seen.connections(), 2);
-}
-
-/// The Lark bots read through the same client (a bot's profile, its chats).
-#[tokio::test]
-async fn lark_reads_survive_a_dead_kept_alive_connection() {
-    let (url, seen) = server(1).await;
-    crate::bots::lark::bot_info(&url, "t-token").await.unwrap();
-    pause().await;
-    crate::bots::lark::bot_info(&url, "t-token").await.expect("asked again on a new connection");
-    assert_eq!(seen.requests(), ["GET /open-apis/bot/v3/info", "GET /open-apis/bot/v3/info", "GET /open-apis/bot/v3/info"]);
 }

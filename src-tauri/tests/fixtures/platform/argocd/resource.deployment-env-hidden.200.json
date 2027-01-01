@@ -1,0 +1,94 @@
+{
+  "env_hidden": true,
+  "manifest": {
+    "apiVersion": "apps/v1",
+    "kind": "Deployment",
+    "metadata": {
+      "creationTimestamp": "2026-12-01T03:10:00Z",
+      "generation": 12,
+      "labels": {
+        "app": "shop-api"
+      },
+      "name": "shop-api",
+      "namespace": "alpha-qat",
+      "uid": "11111111-1111-4111-8111-000000000001"
+    },
+    "spec": {
+      "replicas": 1,
+      "selector": {
+        "matchLabels": {
+          "app": "shop-api"
+        }
+      },
+      "strategy": {
+        "type": "RollingUpdate"
+      },
+      "template": {
+        "metadata": {
+          "labels": {
+            "app": "shop-api"
+          }
+        },
+        "spec": {
+          "containers": [
+            {
+              "image": "registry.example.net/alpha/shop-api:1.4.2",
+              "name": "shop-api",
+              "ports": [
+                {
+                  "containerPort": 8080,
+                  "protocol": "TCP"
+                }
+              ],
+              "resources": {
+                "limits": {
+                  "cpu": "500m",
+                  "memory": "512Mi"
+                },
+                "requests": {
+                  "cpu": "100m",
+                  "memory": "256Mi"
+                }
+              }
+            }
+          ],
+          "volumes": [
+            {
+              "configMap": {
+                "name": "shop-api-config"
+              },
+              "name": "config"
+            }
+          ]
+        }
+      }
+    },
+    "status": {
+      "availableReplicas": 1,
+      "conditions": [
+        {
+          "lastTransitionTime": "2026-12-22T06:17:12Z",
+          "lastUpdateTime": "2026-12-22T06:17:12Z",
+          "message": "Deployment has minimum availability.",
+          "reason": "MinimumReplicasAvailable",
+          "status": "True",
+          "type": "Available"
+        },
+        {
+          "lastTransitionTime": "2026-12-01T03:10:00Z",
+          "lastUpdateTime": "2026-12-22T06:17:12Z",
+          "message": "ReplicaSet \"shop-api-6d5f7c9b8d\" has successfully progressed.",
+          "reason": "NewReplicaSetAvailable",
+          "status": "True",
+          "type": "Progressing"
+        }
+      ],
+      "observedGeneration": 12,
+      "readyReplicas": 1,
+      "replicas": 1,
+      "updatedReplicas": 1
+    }
+  },
+  "masked": true,
+  "ok": true
+}

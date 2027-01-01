@@ -1,39 +1,31 @@
 // One open logstore, as the SLS console's 原始日志 page: the header (name, time, auto refresh, indexed fields, saved
 // queries, display settings, copy link), the query, the histogram (a bar or a dragged stretch narrows the time),
 // the fields column and the logs with their toolbar and pager. Read only: nothing here can change SLS.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react'
 import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Download, Gauge, ListTree, Search, Settings2, Share2, Star, Trash2, History } from 'lucide-react'
 
 import { Segmented, Switch, notify } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { copyTextToClipboard } from '../../lib/clipboard'
 import { OpenGrafana } from '../fixHere'
-import { STAGGER_CAP, useEntrance, useLeave, useListMotion, useSettle } from '../motion'
-import { errorCode, errorText, slsHistogram, slsIndex, slsLogs, type GrafanaArgoLink, type SlsHistogram, type SlsIndex, type SlsLog, type SlsLogs, type SlsSearch } from '../opsApi'
+import { STAGGER_CAP, motionWanted, useEntrance, useLeave, useListMotion, useSettle } from '../motion'
+import { errorCode, errorText, slsHistogram, slsIndex, slsLogs, type GrafanaArgoLink, type SlsHistogram, type SlsIndex, type SlsLocated, type SlsLog, type SlsLogs, type SlsSearch, type SlsWhy } from '../opsApi'
 import { SlsColour } from './slsColour'
 import { DEFAULT_SLS_DISPLAY, SLS_DISPLAY_EVENT, type AppLogLayout, slsDisplay, slsLocal, writeSlsDisplay, writeSlsLocal, type SlsDisplay, type SlsLocal, type SlsSaved, type SlsTab, type SlsTime } from '../opsLocal'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
-import { ProblemNote, Quiet } from '../parts'
+import { LINK, ProblemNote, Quiet } from '../parts'
+import { RoleSwitch } from '../../settings/IdaasLogin'
 import { SlsContextSheet } from './SlsContext'
 import { SlsFind } from './SlsFind'
 import { LogRow, ValueMenu, chipsOf, nameColumns, type ValueActions, type ValuePick } from './SlsLogs'
 import { APP_LOG_WORDS, AppLogView, FindTerms } from './SlsObject'
-import { BAR, CHOICE, GroupHead, Pop, SQUARE, TypeBadge, dialogOpen, useArrive } from './slsParts'
+import { BAR, CHOICE, GroupHead, Pop, SQUARE, SlsNote, TypeBadge, dialogOpen, narrow as isNarrow, useArrive } from './slsParts'
 import { DEFAULT_TIME, addTerm, findQuery, findTerms, flatFields, appOfPod, consoleUrl, logKeys, logsCsv, logsJson, namespaceOf, pagerPages, queryKey, rememberTime, resolveTime } from './slsState'
 import { SlsTimePicker, mytRange, stamp, timeLabel } from './SlsTimePicker'
-import { SlsTarget, pairOf } from './SlsTarget'
+import { SlsPlaced, markedValues, pairOf, relatedQuery } from './SlsTarget'
 import { usePaneShown } from '../paneState'
-
-/** 查不到 (info, blue) or 范围不完整 (warn, amber): one line over the list saying what the list below is. */
-function SlsNote(props: { tone: 'info' | 'warn'; title: string; children: ReactNode; action?: ReactNode; testId: string }): ReactElement {
-  return (
-    <div role="status" data-testid={props.testId} className={cn('flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--pg-ly-line-soft)] px-3 py-2 text-[12.5px] leading-[18px]', props.tone === 'warn' ? 'bg-[var(--pg-ly-warn-soft)]' : 'bg-[var(--pg-ly-info-soft)]')}>
-      <b className={props.tone === 'warn' ? 'text-[var(--pg-ly-warn-ink)]' : 'text-[var(--pg-ly-info)]'}>{props.title}</b>
-      <span className="min-w-0 flex-1 text-foreground">{props.children}</span>
-      {props.action}
-    </div>
-  )
-}
+import { retryRefused } from '../autoRetry'
 
 /** `failed`: the timer's read again went wrong; what is shown stays, and the problem is said above it. */
 type Loaded<T> = { state: 'loading' } | { state: 'ok'; value: T; failed?: unknown } | { state: 'error'; error: unknown }
@@ -42,17 +34,21 @@ const failure = (one: Loaded<unknown> | null): unknown => (one?.state === 'error
 export const DEFAULT_DISPLAY = DEFAULT_SLS_DISPLAY
 const PER_PAGE = [20, 50, 100] as const
 const AUTO = [0, 5, 15, 30, 60] as const
+/** Not placed because SLS could not page that far (or in time): 前后文 reaches it. */
+const FAR: readonly SlsWhy[] = ['too_many', 'too_deep', 'timeout']
 
 interface Ran { query: string; time: SlsTime; from: number; to: number }
-/** What started a read: the tab's first look, the owner's search, page, order or page size, or the timer of 自动刷新.
- *  Only the owner's own show, on what they pressed. */
-type By = 'first' | 'run' | 'page' | 'sort' | 'size' | 'auto'
+/** What a placed log's number and page depend on: the search's query and window, the page size and the order. */
+const placeOf = (r: Ran, size: number, newest: boolean): string => JSON.stringify([r.query, r.from, r.to, size, newest])
+/** What started a read: the tab's first look, the owner's search, page, order or page size, 回到这条 (`back`), or the
+ *  timer of 自动刷新. Only the owner's own show, on what they pressed. */
+type By = 'first' | 'run' | 'page' | 'sort' | 'size' | 'back' | 'auto'
 /** The counts shown, and the search they came from (`list`: a new search's bars grow, the same one read again does not). */
 type Counts = SlsHistogram & { list: string }
-/** The page of logs shown: the number its first log has; which list it is (`list`: another search, page, order or size
- *  is another, the timer reading it again is the same); the name its marks go by (`marks`: a new one rises); each log's
- *  name (slsState.logKeys); `quiet`: drawn without marks. */
-type Page = SlsLogs & { first: number; list: string; marks: string; keys: string[]; quiet: boolean }
+/** The page of logs shown: its number (`at`) and the number its first log has; which list it is (`list`: another
+ *  search, page, order or size is another, the timer reading it again is the same); the name its marks go by (`marks`:
+ *  a new one rises); each log's name (slsState.logKeys); `quiet`: drawn without marks. */
+type Page = SlsLogs & { at: number; first: number; list: string; marks: string; keys: string[]; quiet: boolean }
 /** The one row of a page with no log: the words saying so. */
 const NO_LOG = '\u0000none'
 /** How long typing in ⌘F pauses before the logs shown as objects open what holds its text. */
@@ -66,7 +62,8 @@ export function SlsView(props: {
   grafanaLink: GrafanaArgoLink | null
   /** Keeps what the tab was left with (query, time, page, find text, scroll), for when it is shown again. */
   onRemember(id: string, patch: Partial<SlsTab>): void
-  onNewTab(query: string, time: SlsTime): void
+  /** `log`: B's 只看同一次请求的日志, a 分页 of its own with the link's log placed in it. */
+  onNewTab(query: string, time: SlsTime, log?: string): void
   onOpenSaved(saved: SlsSaved): void
   /** Drawn after its page was: it took another's place, so it fades in (one drawn with the page does not). */
   arrive?: boolean
@@ -86,6 +83,8 @@ export function SlsView(props: {
   }, [])
   const shownFields = useMemo(() => local.shown?.[id] ?? [], [local.shown, id])
   const [index, setIndex] = useState<Loaded<SlsIndex>>({ state: 'loading' })
+  // The index panel's 重试: the same index read again.
+  const [indexTry, setIndexTry] = useState(0)
   const [draft, setDraft] = useState(tab.query ?? '')
   const [time, setTime] = useState<SlsTime>(tab.time ?? DEFAULT_TIME)
   const [ran, setRan] = useState<Ran | null>(null)
@@ -99,6 +98,8 @@ export function SlsView(props: {
   const [logs, setLogs] = useState<Loaded<Page> | null>(null)
   const [histBusy, setHistBusy] = useState<By | null>(null)
   const [logsBusy, setLogsBusy] = useState<By | null>(null)
+  // SLS refused a read and it is read again quietly (autoRetry's retryRefused): the logs, the chart.
+  const [retrying, setRetrying] = useState({ logs: false, hist: false })
   const [auto, setAuto] = useState(0)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [unfold, setUnfold] = useState(false)
@@ -121,31 +122,67 @@ export function SlsView(props: {
   const anchor = useRef<{ key: string; top: number } | null>(null)
   const menuNow = useRef(menu)
   menuNow.current = menu
+  // The log a link opened (plan sls-open-in-place): placed in the link's own search, on its page, its row marked.
+  const target = useMemo(() => (tab.log ? pairOf(tab.log) : null), [tab.log])
+  const targetKey = target ? `${target.packId}|${target.packMeta}` : null
+  // Being placed: each read of the link's search carries the log (`at`) until an answer says where it is or why not;
+  // another page ends it, another order or size places it again, the owner's own search forgets it (§2.4). A tab whose
+  // log was placed (`placed`) is not placed again when shown again (D10).
+  const placing = useRef(target !== null && tab.placed === undefined)
+  // Where it was last found, and in which search (`of`, placeOf): the line keeps saying so on another page. Not known
+  // after a remount, or after a page change while it was being placed (§3 B).
+  const [foundAt, setFoundAt] = useState<{ n: number; page: number; of: string } | null>(null)
+  // The placed row is centred once its page is drawn, the tab shown; the 前后文 that opened by itself (case 34).
+  const centring = useRef(false)
+  const autoContext = useRef<SlsLog | null>(null)
+  // The log as its pair names it, for 前后文 (看这条日志): its fields are read there.
+  const pairLog = useMemo((): SlsLog | null => (target ? { time: target.time, source: null, topic: null, packId: target.packId, packMeta: target.packMeta, tags: {}, fields: {} } : null), [target])
 
   useEffect(() => {
     let live = true
     slsIndex(tab.project, tab.logstore).then((value) => { if (live) setIndex({ state: 'ok', value }) }).catch((error: unknown) => { if (live) setIndex({ state: 'error', error }) })
     return () => { live = false }
-  }, [tab.project, tab.logstore])
+  }, [tab.project, tab.logstore, indexTry])
 
   const searchOf = (r: Ran): SlsSearch => ({ project: tab.project, logstore: tab.logstore, from: r.from, to: r.to, query: r.query })
-  const readLogs = (r: Ran, at: number, size: number, newest: boolean, number: number, by: By): void => {
-    const first = (at - 1) * size
-    const listed = `${runs.current}/${at}/${size}/${newest ? 'newest' : 'oldest'}`
-    // While it is read again, what is shown stays: the logs, or what went wrong (not taken away to be said again).
+  /** The answer to a read that placed the log: `placed` on the tab (D10; its page is kept where it is drawn). A log
+   *  link with no query whose log could not be reached opens 前后文 by itself, once (case 34). */
+  const placedAs = (located: SlsLocated, query: string): void => {
+    placing.current = false
+    if (located.found) centring.current = true
+    const n = located.found ? undefined : located.read ?? located.before ?? located.seconds
+    props.onRemember(tab.id, { placed: located.found ? true : { why: located.why, ...(n === undefined ? {} : { n }) } })
+    if (located.found || !FAR.includes(located.why) || (query !== '' && query !== '*') || autoContext.current || !pairLog) return
+    autoContext.current = pairLog
+    setContext((now) => now ?? pairLog)
+  }
+  /** `log`: the link's log to place: Rust reads the page that holds it (`at`), else page 1 and why not (`located`). */
+  const readLogs = (r: Ran, at: number, size: number, newest: boolean, number: number, by: By, log: typeof target = null): void => {
+    // While it is read again, what is shown stays: the logs, or what went wrong (not taken away to be said again). A
+    // centring still waiting (the tab hidden) is for a page about to be replaced.
     setLogs((now) => (now?.state === 'ok' || now?.state === 'error' ? now : { state: 'loading' }))
     setLogsBusy(by)
-    slsLogs(searchOf(r), size, first, newest)
+    setRetrying((now) => ({ ...now, logs: false }))
+    centring.current = false
+    retryRefused(() => slsLogs(searchOf(r), size, (at - 1) * size, newest, log ?? undefined),
+      { stale: () => seq.current !== number, waiting: (on) => setRetrying((now) => ({ ...now, logs: on })) })
       .then((value) => {
         if (seq.current !== number) return
         setLogsBusy(null)
+        // The log's page, drawn under its own number (a later click on page 1 is another list); `located` only while the
+        // log is still wanted (× may have forgotten it meanwhile).
+        const shown = value.located?.found ? value.located.page : at
+        const located = log && placing.current ? value.located : undefined
+        const first = (shown - 1) * size
+        const listed = `${runs.current}/${shown}/${size}/${newest ? 'newest' : 'oldest'}`
         const keys = logKeys(value.logs)
         const was = drawnPage.current?.list === listed ? drawnPage.current : null
         let page: Page
         if (!was) {
-          // A new list (another search, page, order or size): it rises; what was opened, closed or pointed at goes.
-          page = { ...value, first, list: listed, marks: listed, keys, quiet: false }
-          setCollapsed(new Set()); setUnfold(false); setMenu(null)
+          // A new list (another search, page, order or size): it rises; what was opened, closed or pointed at goes. The
+          // placed log's page opens only that log: the others are one line each, so the logs around it are in view.
+          page = { ...value, at: shown, first, list: listed, marks: listed, keys, quiet: false }
+          setCollapsed(located?.found ? new Set(keys.filter((key) => key !== targetKey)) : new Set()); setUnfold(false); setMenu(null)
         } else if (keys.join('\n') === was.keys.join('\n')) {
           // The same logs again: they stay as they are drawn (open or closed, their menu, their text).
           page = { ...was, ...value, logs: was.logs, keys: was.keys }
@@ -156,7 +193,7 @@ export function SlsView(props: {
           const before = new Map(was.keys.map((key, i) => [key, was.logs[i]!]))
           const quiet = keys.filter((key) => !before.has(key)).length > STAGGER_CAP
           const kept = value.logs.map((log, i) => before.get(keys[i]!) ?? log)
-          page = { ...value, logs: kept, first, list: listed, marks: quiet ? `${listed}#${++restarts.current}` : was.marks, keys, quiet }
+          page = { ...value, logs: kept, at: shown, first, list: listed, marks: quiet ? `${listed}#${++restarts.current}` : was.marks, keys, quiet }
           const box = scroller.current
           // The one whose value's menu is open is being read too, at the top as well (or its menu would point elsewhere).
           const picked = menuNow.current ? was.logs.indexOf(menuNow.current.log) : -1
@@ -168,6 +205,10 @@ export function SlsView(props: {
         }
         drawnPage.current = page
         setLogs({ state: 'ok', value: page })
+        // The page an answer that carries the log is drawn under is the tab's page, × or not: shown and kept agree.
+        if (value.located) { setPage(shown); props.onRemember(tab.id, { page: shown }) }
+        if (located) placedAs(located, r.query)
+        if (located?.found) setFoundAt({ n: located.offset + 1, page: shown, of: placeOf(r, size, newest) })
       })
       .catch((error: unknown) => {
         if (seq.current !== number) return
@@ -189,21 +230,29 @@ export function SlsView(props: {
     const chosen = next.time ?? time
     const range = resolveTime(chosen)
     const r: Ran = { query, time: chosen, ...range }
+    // The owner's search with the same query and time (重试, 再查一次, 再找一次) places the link's log again; another
+    // forgets it: the line and the marks belong to the AI's search (D15).
+    const forget = by === 'run' && target !== null && ran !== null && (query !== ran.query || JSON.stringify(chosen) !== JSON.stringify(ran.time))
+    if (by === 'run' && target !== null) placing.current = !forget
+    const log = placing.current ? target : null
     if (by === 'run') runs.current += 1
     const number = ++seq.current
     const histNumber = ++histSeq.current
     const listed = String(runs.current)
-    // The timer keeps the owner on the page they are reading (a read that fails leaves it drawn under its own number).
-    const start = by === 'auto' ? page : Math.max(1, next.page ?? 1)
+    // The timer keeps the owner on the page they are reading (a read that fails leaves it drawn under its own number);
+    // the log being placed answers its own page.
+    const start = log ? 1 : by === 'auto' ? page : Math.max(1, next.page ?? 1)
     setTime(chosen); setRan(r); setPage(start)
     setHist((now) => (now?.state === 'ok' || now?.state === 'error' ? now : { state: 'loading' }))
     setHistBusy(by)
-    slsHistogram(searchOf(r), colour)
+    setRetrying((now) => ({ ...now, hist: false }))
+    retryRefused(() => slsHistogram(searchOf(r), colour),
+      { stale: () => histSeq.current !== histNumber, waiting: (on) => setRetrying((now) => ({ ...now, hist: on })), refusal: (value) => value.chartDenied })
       .then((value) => { if (histSeq.current === histNumber) { setHistBusy(null); setHist({ state: 'ok', value: { ...value, list: listed } }) } })
       // The timer's read that failed leaves the bars as they are; what went wrong is said above them.
       .catch((error: unknown) => { if (histSeq.current === histNumber) { setHistBusy(null); setHist((now) => (by === 'auto' && now?.state === 'ok' ? { ...now, failed: error } : { state: 'error', error })) } })
-    readLogs(r, start, perPage, reverse, number, by)
-    props.onRemember(tab.id, { query, time: chosen, page: start })
+    readLogs(r, start, perPage, reverse, number, by, log)
+    props.onRemember(tab.id, { query, time: chosen, page: start, ...(forget ? { log: undefined, mark: undefined, placed: undefined } : {}) })
     if (by === 'auto') return
     setDraft(query)
     write((current) => ({ ...current, history: query ? [query, ...(current.history ?? []).filter((one) => one !== query)].slice(0, 20) : current.history, times: next.time ? rememberTime(current.times, chosen) : current.times }))
@@ -216,11 +265,11 @@ export function SlsView(props: {
     if (colour && !colourWas.current && ran) runRef.current({}, 'auto')
     colourWas.current = colour
   }, [colour]) // eslint-disable-line react-hooks/exhaustive-deps
-  const draftRef = useRef(draft)
-  draftRef.current = draft
   // The first look runs the query the tab was left with, on the page it was left on, scrolled where it was.
   useEffect(() => { runRef.current({ page: tab.page }, 'first') }, []) // eslint-disable-line react-hooks/exhaustive-deps
-  const scrollBack = useRef<number | null>(tab.scroll ?? null)
+  // Gone (the tab closed, another role reads the page anew): a refusal being read again quietly stops.
+  useEffect(() => () => { seq.current += 1; histSeq.current += 1 }, [])
+  const scrollBack = useRef<number | null>(placing.current ? null : tab.scroll ?? null)
   useEffect(() => {
     if (logs?.state !== 'ok' || scrollBack.current === null) return
     if (scroller.current) scroller.current.scrollTop = scrollBack.current
@@ -238,6 +287,40 @@ export function SlsView(props: {
     const frame = at && shownPage ? list.current?.children[shownPage.keys.indexOf(at.key)] : undefined
     if (at && box && frame) box.scrollTop += frame.getBoundingClientRect().top - box.getBoundingClientRect().top - at.top
   }, [shownPage])
+  // A tab shown in an Ops page that is itself shown: only then it refreshes and answers ⌘F.
+  const paneShown = usePaneShown()
+  const live = props.active && paneShown
+  /** Centres the placed row in what the list shows (below the ⌘F box), or puts a row taller than that 8 px under its
+   *  top (D9): offsetTop arithmetic, which the rows' rise does not move, never scrollIntoView (it scrolls the section
+   *  around the list too). `glide`: 回到这条, smooth unless the owner turned motion down. False: nothing to centre yet. */
+  const centreRow = (glide: boolean): boolean => {
+    const box = scroller.current
+    const frames = list.current?.children
+    const at = shownPage && targetKey ? shownPage.keys.indexOf(targetKey) : -1
+    const frame = at >= 0 ? (frames?.[at] as HTMLElement | undefined) : undefined
+    const first = frames?.[0] as HTMLElement | undefined
+    const last = frames?.[frames.length - 1] as HTMLElement | undefined
+    if (!box || !frame || !first || !last || box.clientHeight === 0) return false
+    // Counted from the first row, not the list's top: the room under the ⌘F box (the list's top padding) eases in for
+    // 150 ms after ⌘F opens. The end from the rows' layout: their rise (a transform) adds to what scrolls until it ends.
+    const room = finding ? (isNarrow() ? 64 : 48) : 0
+    const view = box.clientHeight - room
+    const y = frame.offsetTop - first.offsetTop
+    const most = last.offsetTop + last.offsetHeight - first.offsetTop + room - box.clientHeight
+    const top = Math.max(0, Math.min(most, frame.offsetHeight <= view ? y - (view - frame.offsetHeight) / 2 : y - 8))
+    if (glide && motionWanted()) box.scrollTo({ top, behavior: 'smooth' })
+    else box.scrollTop = top
+    return true
+  }
+  // Once per placing, after the effect above that puts a new list at its top, before paint: the first frame painted
+  // is already centred.
+  useLayoutEffect(() => {
+    if (!centring.current || !live || !centreRow(false)) return
+    centring.current = false
+    // shortcut: one re-measure on the next frame (a late layout: fonts, a JSON value laid out); more frames if the harness shows later shifts.
+    const again = requestAnimationFrame(() => { centreRow(false) })
+    return () => cancelAnimationFrame(again)
+  }, [shownPage, live]) // eslint-disable-line react-hooks/exhaustive-deps -- centreRow reads the page drawn now
   const rememberRef = useRef(props.onRemember)
   rememberRef.current = props.onRemember
   useEffect(() => {
@@ -245,9 +328,6 @@ export function SlsView(props: {
     const el = scroller.current
     return () => rememberRef.current(tab.id, { scroll: el?.scrollTop ?? 0 })
   }, [props.active, tab.id])
-  // A tab shown in an Ops page that is itself shown: only then it refreshes and answers ⌘F.
-  const paneShown = usePaneShown()
-  const live = props.active && paneShown
   useEffect(() => {
     if (auto === 0 || !live) return
     const timer = window.setInterval(() => runRef.current({}, 'auto'), auto * 1000)
@@ -256,12 +336,24 @@ export function SlsView(props: {
 
   const goPage = (next: number, size = perPage, newest = reverse, by: By = 'page'): void => {
     if (!ran) return
+    // Another order or page size places the link's log again in it (D14), as 回到这条 does; another page ends its
+    // placing (the line then says where it was found, or, not found yet, that it is not on this page). The order and
+    // size stay with the tab.
+    const log = target && (by === 'sort' || by === 'size' || by === 'back') ? target : null
+    const ends = placing.current && !log
+    placing.current = log !== null
     setPage(next)
-    readLogs(ran, next, size, newest, ++seq.current, by)
-    props.onRemember(tab.id, { page: next })
+    readLogs(ran, log ? 1 : next, size, newest, ++seq.current, by, log)
+    props.onRemember(tab.id, { page: next, ...(ends ? { placed: true } : {}), ...(by === 'sort' ? { order: newest ? 'newest' : 'oldest' } : {}), ...(by === 'size' ? { size } : {}) })
   }
-  const total = hist?.state === 'ok' ? hist.value.total : logs?.state === 'ok' ? logs.value.count : 0
-  const pages = Math.max(1, Math.ceil(total / perPage))
+  const histFailure = failure(hist)
+  const logsFailure = failure(logs)
+  // No count: the counts failed (whatever the reason), or were read without one. A count kept while the timer's read
+  // failed still stands.
+  const countUnavailable = hist?.state === 'error' || (hist?.state === 'ok' && hist.value.total === null)
+  const total = (hist?.state === 'ok' ? hist.value.total : null) ?? shownPage?.count ?? (countUnavailable ? null : 0)
+  // The log's page is drawn before the count is in: never fewer pages than the one shown.
+  const pages = countUnavailable ? page + (shownPage?.nextCursor ? 1 : 0) : Math.max(page, Math.ceil((total ?? 0) / perPage))
   const shownLogs = useMemo(() => (logs?.state === 'ok' ? logs.value.logs : []), [logs])
 
   // The find box opened by hand slides in; drawn again with its tab it is simply there. Closed, it fades out.
@@ -302,19 +394,24 @@ export function SlsView(props: {
   // One sheet at a time: a click that falls through one that is fading out opens nothing.
   const openContext = useCallback((log: SlsLog) => setContext((now) => now ?? log), [])
   const openMenu = useCallback((pick: ValuePick) => setMenu(pick), [])
-  // The log a link opened: its related id's search runs once per link (a query changed since stays), the query it
-  // replaces kept in 最近的查询; the log is marked in the list below. Closing the card forgets it.
-  const target = useMemo(() => (tab.log ? pairOf(tab.log) : null), [tab.log])
-  const relatedRan = useRef(tab.logRan ? tab.log : undefined)
-  const onRelated = useCallback((query: string) => {
-    if (relatedRan.current === tab.log) return
-    relatedRan.current = tab.log
-    const typed = draftRef.current.replace(/\s*\n\s*/g, ' ').trim()
-    if (typed && typed !== query) write((current) => ({ ...current, history: [typed, ...(current.history ?? []).filter((one) => one !== typed)].slice(0, 20) }))
-    props.onRemember(tab.id, { logRan: true })
-    runRef.current({ query })
-  }, [tab.id, tab.log]) // eslint-disable-line react-hooks/exhaustive-deps -- once per link
-  const closeTarget = (): void => props.onRemember(tab.id, { log: undefined, mark: undefined, logRan: undefined })
+  // The line above the list (B): where the link's log is (its number in the search, its page, the pages once counted),
+  // and its related id's 分页 when the log is on the page shown (its fields are known only there) and the search is not
+  // already that id's (an sls_find or trace link, or the 分页 this opens).
+  const targetRow = shownPage && targetKey ? shownPage.keys.indexOf(targetKey) : -1
+  const targetLog = targetRow >= 0 ? shownPage!.logs[targetRow]! : null
+  const counted = hist?.state === 'ok' && hist.value.total !== null
+  // Not on the page shown: where it was found, while the search shown is the one it was found in.
+  const known = foundAt && ran && foundAt.of === placeOf(ran, perPage, reverse) ? foundAt : null
+  const placedAt = targetRow >= 0 ? { n: shownPage!.first + targetRow + 1, page: shownPage!.at, pages: counted ? pages : null }
+    : known ? { n: known.n, page: known.page, pages: counted ? Math.max(known.page, pages) : null } : null
+  const related = useMemo(() => {
+    const one = targetLog && index.state === 'ok' && ran ? relatedQuery(targetLog, index.value) : null
+    const id = one ? markedValues(targetLog!, [one.name]).get(one.name)?.value ?? '' : ''
+    return one && ran && ran.query !== one.query && !ran.query.includes(id) ? one : null
+  }, [targetLog, index, ran])
+  const lineArrive = useArrive(target && tab.placed !== undefined ? (tab.placed === true ? 'placed' : tab.placed.why) : null, 'pg-swap-in')
+  /** ×: the log is forgotten for good (the line and its marks go, and stay gone when the tab is shown again). */
+  const forget = (): void => { placing.current = false; props.onRemember(tab.id, { log: undefined, mark: undefined, placed: undefined }) }
   const openGrafana = useContext(OpenGrafana)
   const link = props.grafanaLink
   const actions: ValueActions = {
@@ -348,8 +445,12 @@ export function SlsView(props: {
   const narrow = (from: number, to: number): void => run({ time: { from, to } })
   // The logs drawn, not their read: the timer reading the same ones again finds nothing anew (and scrolls nowhere).
   const version = useMemo(() => ({ shownLogs, collapsed, unfold, display, shownFields }), [shownLogs, collapsed, unfold, display, shownFields])
-  // One problem said once: the index (no index: nothing can be read), then the counts, then the logs.
-  const problem = (index.state === 'error' && errorCode(index.error) === 'NO_INDEX' ? index.error : undefined) ?? failure(hist) ?? failure(logs)
+  // If both reads are denied, offer a role for the logs. The chart is secondary.
+  const searchFailure = errorCode(histFailure) === 'ROLE_DENIED' && errorCode(logsFailure) === 'ROLE_DENIED' ? logsFailure : histFailure ?? logsFailure
+  const problem = (index.state === 'error' && errorCode(index.error) === 'NO_INDEX' ? index.error : undefined) ?? searchFailure
+  // 正在重试… stands in for the red box, except when only the timer (自动刷新) is reading again a problem already said:
+  // the refusal that outlasted its waits stays said (with its 换角色), not hidden again at every tick.
+  const quietRetry = (retrying.logs || retrying.hist) && (problem === undefined || (retrying.logs && logsBusy !== 'auto') || (retrying.hist && histBusy !== 'auto'))
   const shownFieldList = shownFields.length > 0 ? shownFields : null
   // The three outcomes, each said its own way (owner, 2026-11-28): 查询失败 under the query box (red, the problem);
   // 范围不完整 (amber) and 查不到 (blue: read in full, nothing matched) above the list, naming the place and the MYT range.
@@ -402,7 +503,7 @@ export function SlsView(props: {
         <Pop {...popOf('index')} testId="sls-index" label={o('sls.index.title')} align="right" className={cn(BAR, 'h-[26px] text-[12px]')} panelClassName="w-[300px]"
           trigger={<><ListTree aria-hidden="true" />{o('sls.index.title')}<ChevronDown aria-hidden="true" /></>}>
           {index.state === 'loading' && <Quiet>{o('common.loading')}</Quiet>}
-          {index.state === 'error' && <ProblemNote error={index.error} />}
+          {index.state === 'error' && <ProblemNote error={index.error} onRetry={() => { setIndex({ state: 'loading' }); setIndexTry((n) => n + 1) }} />}
           {index.state === 'ok' && (
             <>
               <p className="px-2 py-1 text-xs text-muted-foreground" data-testid="sls-index-fulltext">{index.value.fullText ? o('sls.index.full_text_on') : o('sls.index.full_text_off')}</p>
@@ -425,7 +526,9 @@ export function SlsView(props: {
       <QueryBar draft={draft} history={local.history ?? []} pop={popOf('history')} onDraft={setDraft} onRun={(query) => run(query === undefined ? {} : { query })} look={searchLook} />
 
       {/* 重试 is the owner's search (what the box holds); by itself the note reads as the timer does: what ran, on the page shown. */}
-      {problem !== undefined && <div className={problemArrive || undefined}><ProblemNote error={problem} lead={tab.place ? o('sls.note.failed', { where }) : undefined} onRetry={() => run({})} onAutoRetry={() => runRef.current({}, 'auto')} testId="sls-problem" /></div>}
+      {quietRetry
+        ? <p role="status" className="py-1 text-[13px] text-muted-foreground" data-testid="sls-retrying">{o('common.retrying')}</p>
+        : problem !== undefined && <div className={problemArrive || undefined}><ProblemNote error={problem} lead={tab.place ? o('sls.note.failed', { where }) : undefined} onRetry={() => run({})} onAutoRetry={() => runRef.current({}, 'auto')} testId="sls-problem" /></div>}
 
       <Histogram hist={hist} ran={ran} colour={colour} onNarrow={narrow} elapsed={logs?.state === 'ok' ? logs.value.elapsedMs : null} busy={histBusy === 'run'} />
 
@@ -445,9 +548,17 @@ export function SlsView(props: {
             </Pop>
             <DisplaySettings pop={popOf('display-bar')} testId="sls-display-bar" small display={display} tags={seenTags} onChange={setDisplay} />
             <span className="flex-1" />
-            <Pager page={page} pages={pages} total={total} perPage={perPage} onPage={goPage} look={pageLook} sizeLook={sizeLook}
+            <Pager page={page} pages={pages} total={total} currentPageOnly={countUnavailable} perPage={perPage} onPage={goPage} look={pageLook} sizeLook={sizeLook}
               onPerPage={(size) => { setPerPage(size); write((current) => ({ ...current, perPage: size })); goPage(1, size, reverse, 'size') }} />
           </div>
+          {/* The link's log: where it is, or why it was not placed. Outside the find box's wrapper, so ⌘F never covers it. */}
+          {target && tab.placed !== undefined && (
+            <div className={lineArrive || undefined}>
+              <SlsPlaced placed={tab.placed} where={placedAt} related={related?.name ?? null} time={target.time} context={context !== null && context === autoContext.current}
+                onBack={() => { if (!centreRow(true)) goPage(page, perPage, reverse, 'back') }} onRelated={() => { if (related && ran) props.onNewTab(related.query, ran.time, tab.log) }}
+                onShow={() => { if (pairLog) openContext(pairLog) }} onAgain={() => run({ query: ran?.query })} onClose={forget} />
+            </div>
+          )}
           <div className="relative flex min-h-0 flex-1 flex-col">
           {findLeave.shown && props.active && <SlsFind target={list} scroller={scroller} version={version} initial={tab.find} arrive={findArrives.current} leaving={findLeave.leaving} onQuery={(find) => props.onRemember(tab.id, { find })} onClose={() => { setFinding(false); props.onRemember(tab.id, { find: undefined }) }} onSearchAll={searchAll} />}
           <FindTerms.Provider value={findNow}>
@@ -458,14 +569,8 @@ export function SlsView(props: {
             </SlsNote>
           )}
           <div ref={scroller} className="relative min-h-0 flex-1 overflow-auto" data-testid="sls-log-scroller">
-            {/* The link's card leads the list; the find box's room is then above the card. */}
-            {tab.log && (
-              <div style={{ '--sls-names': `${nameWidth + 1}ch` } as CSSProperties} className={cn('transition-[padding] duration-150 motion-reduce:transition-none', finding && 'pt-12 max-[767px]:pt-16')}>
-                <SlsTarget tab={tab} display={display} index={index.state === 'ok' ? index.value : null} query={ran?.query ?? null} onRelated={onRelated} onClose={closeTarget} onPick={openMenu} onContext={openContext} onCopy={copyLog} />
-              </div>
-            )}
             {/* What is shown stays, paler, while the owner's next search or page is read: it is about to be replaced. */}
-            <div ref={list} aria-busy={logsBusy !== null || undefined} style={{ '--sls-names': `${nameWidth + 1}ch` } as CSSProperties} className={cn('transition-[opacity,padding] duration-150 motion-reduce:transition-none', shownPage && logsBusy !== null && logsBusy !== 'auto' && 'opacity-60', finding && !tab.log && 'pt-12 max-[767px]:pt-16')}>
+            <div ref={list} aria-busy={logsBusy !== null || undefined} style={{ '--sls-names': `${nameWidth + 1}ch` } as CSSProperties} className={cn('transition-[opacity,padding] duration-150 motion-reduce:transition-none', shownPage && logsBusy !== null && logsBusy !== 'auto' && 'opacity-60', finding && 'pt-12 max-[767px]:pt-16')}>
               {logs?.state === 'loading' && <Quiet>{o('common.loading')}</Quiet>}
               {shownPage && shownPage.logs.length === 0 && <div {...rowMotion.row(NO_LOG)}>{nothing
                 ? <div data-testid="sls-logs-empty"><SlsNote tone="info" title={o('sls.note.none_title')} testId="sls-note-none">{o('sls.note.none', { where, range })}</SlsNote>
@@ -484,10 +589,12 @@ export function SlsView(props: {
                 const name = shownPage.keys[i]!
                 // The marks sit on a frame around the row, so a row is not drawn again for them; a quiet page takes none.
                 const moves = shownPage.quiet ? null : rowMotion.row(name)
+                // The link's log: the accent and bar, its marked keys ringed, every field (one hidden in 显示字段 too).
+                const marked = name === targetKey
                 return (
                   <div key={name} className={moves?.className || undefined} style={moves?.style}>
-                    <LogRow log={log} n={shownPage.first + i + 1} name={name} display={display} open={!collapsed.has(name)} unfold={unfold} fields={shownFieldList}
-                      target={target !== null && log.packId === target.packId && log.packMeta === target.packMeta}
+                    <LogRow log={log} n={shownPage.first + i + 1} name={name} display={display} open={!collapsed.has(name)} unfold={unfold} fields={marked ? null : shownFieldList}
+                      target={marked} marks={marked ? tab.mark : undefined}
                       onToggle={toggle} onPick={openMenu} onContext={openContext} onCopy={copyLog} />
                   </div>
                 )
@@ -559,20 +666,24 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
   const short = (n: number): string => (n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}K` : String(n))
   const ticks = buckets.length > 0 ? Array.from({ length: Math.min(8, buckets.length) }, (_, k) => buckets[Math.floor((k * (buckets.length - 1)) / Math.max(1, Math.min(8, buckets.length) - 1))]!) : []
   const total = props.hist?.state === 'ok' ? props.hist.value.total : null
-  const complete = props.hist?.state === 'ok' ? props.hist.value.complete : null
+  const chartDenied = props.hist?.state === 'ok' ? props.hist.value.chartDenied : undefined
+  const complete = props.hist?.state === 'ok' && total !== null ? props.hist.value.complete : null
   // The count rolls in when it is first known and when it changes (the timer's same count moves nothing). Its words
   // are drawn anew for each count, so a second change right after the first rolls too.
   const totalArrive = useArrive(total, 'pg-tick')
   // 彩色 and a level told in the range: each bar in three, errors at the bottom (none told: one colour, as before).
   const levels = props.colour && props.hist?.state === 'ok' ? props.hist.value.levels : undefined
   const split = levels !== undefined && levels.buckets.length === buckets.length && levels.bad + levels.warn > 0 ? levels : null
+  // A chart read that failed (refused, or anything else) has nothing to draw: only the line saying the total is
+  // unavailable, with no axis, ticks or empty plot under it.
+  const drawn = props.hist?.state !== 'error'
   const key = (tone: string, word: string, n: number): ReactElement => (
     <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11.5px] text-muted-foreground"><span aria-hidden="true" className={cn('h-2.5 w-2.5 rounded-tiny', tone)} />{word}<b className="font-semibold tabular-nums text-foreground">{n.toLocaleString()}</b></span>
   )
   return (
-    <section className="pg-ly-sheet shrink-0 px-3 pb-1 pt-1.5" aria-label={o('sls.hist.title')} data-testid="sls-histogram">
+    <section className={drawn ? 'pg-ly-sheet shrink-0 px-3 pb-1 pt-1.5' : 'pg-ly-sheet shrink-0 px-3 py-1.5'} aria-label={o('sls.hist.title')} data-testid="sls-histogram">
       <div className="flex items-center gap-2 text-[12px]">
-        <b key={String(total)} data-testid="sls-total" className={totalArrive || undefined}>{o('sls.hist.total', { n: total === null ? '…' : total.toLocaleString() })}</b>
+        <b key={String(total)} data-testid="sls-total" className={totalArrive || undefined}>{total === null && (chartDenied || props.hist?.state === 'error') ? o('sls.hist.count_unavailable') : o('sls.hist.total', { n: total === null ? '…' : total.toLocaleString() })}</b>
         {split && total !== null && (
           <span className="ml-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5" aria-label={o('sls.hist.legend')} data-testid="sls-hist-legend">
             {key('bg-[var(--pg-ly-log-bar-bad)]', o('sls.hist.bad'), split.bad)}{key('bg-[var(--pg-ly-log-bar-warn)]', o('sls.hist.warn'), split.warn)}{key('bg-[var(--pg-ly-log-bar-rest)]', o('sls.hist.rest'), Math.max(0, total - split.bad - split.warn))}
@@ -583,12 +694,19 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
         {complete !== null && <span className={cn('text-xs font-semibold', complete ? 'text-[var(--pg-ly-ok-ink)]' : 'text-[var(--pg-ly-warn-ink)]')} data-testid="sls-complete">{complete ? o('sls.hist.complete') : o('sls.hist.incomplete')}</span>}
       </div>
       {/* Paler while the owner's search is read, as the logs are. */}
-      <div className={cn('relative ml-9 mt-1 flex h-[44px] select-none items-end gap-[3px] transition-opacity duration-150 motion-reduce:transition-none', props.busy && buckets.length > 0 && 'opacity-60')} role="group" aria-label={o('sls.hist.bars')} onMouseLeave={() => undefined}>
-        <div aria-hidden="true" className="absolute -left-9 bottom-0 top-[-4px] flex w-8 flex-col justify-between text-right text-[10px] text-muted-foreground"><span>{short(max)}</span><span>0</span></div>
+      {drawn && <div className={cn('relative mt-1 flex select-none items-end gap-[3px] transition-opacity duration-150 motion-reduce:transition-none', chartDenied ? 'min-h-[44px]' : 'ml-9 h-[44px]', props.busy && buckets.length > 0 && 'opacity-60')} role="group" aria-label={o('sls.hist.bars')} onMouseLeave={() => undefined}>
+        {!chartDenied && <div aria-hidden="true" className="absolute -left-9 bottom-0 top-[-4px] flex w-8 flex-col justify-between text-right text-[10px] text-muted-foreground"><span>{short(max)}</span><span>0</span></div>}
         {props.hist?.state === 'loading' && <span className="m-auto text-xs text-muted-foreground">{o('common.loading')}</span>}
+        {/* The role may read the logs but not their chart: the count stands, the chart says why it is not drawn. */}
+        {chartDenied && (
+          <span className="m-auto flex flex-wrap items-center justify-center gap-x-3 text-xs text-muted-foreground" role="status" data-testid="sls-chart-denied">
+            {o('sls.hist.chart_denied', { role: (chartDenied.details as { role?: string } | undefined)?.role ?? '' })}
+            <RoleSwitch error={chartDenied} className={LINK} chart />
+          </span>
+        )}
         {/* Bars of a chart, not touch targets: the narrow window's 44 px minimum width (page.css) would push 30 of them past the edge. */}
         {buckets.map((bucket, i) => (
-          <button key={i} type="button" data-testid="sls-bar" aria-label={split ? o('sls.hist.bar_levels', { from: stamp(bucket.from), to: stamp(bucket.to), n: bucket.count, bad: split.buckets[i]!.bad, warn: split.buckets[i]!.warn }) : o('sls.hist.bar', { from: stamp(bucket.from), to: stamp(bucket.to), n: bucket.count })}
+          <button key={i} type="button" data-testid="sls-bar" aria-label={split ? o('sls.hist.bar_levels', { from: stamp(bucket.from), to: stamp(bucket.to), n: bucket.count, bad: split.buckets[i]!.bad, warn: split.buckets[i]!.warn }) : tn('ops.sls.hist.bar', bucket.count, { from: stamp(bucket.from), to: stamp(bucket.to) })}
             onMouseDown={(event) => { event.preventDefault(); setDrag({ a: i, b: i }) }} onMouseEnter={() => drag && setDrag({ ...drag, b: i })}
             onClick={(event) => { if (event.detail === 0) props.onNarrow(bucket.from, bucket.to) }}
             className={cn('flex h-full min-w-[2px]! flex-1 flex-col p-0 outline-none focus-visible:ring-2 focus-visible:ring-ring/50', inDrag(i) && 'bg-[var(--pg-ly-accent-soft)]')}>
@@ -607,13 +725,13 @@ function Histogram(props: { hist: Loaded<Counts> | null; ran: Ran | null; /** �
             )}
           </button>
         ))}
-      </div>
-      <div aria-hidden="true" className="ml-9 mt-0.5 flex justify-between text-[10px] tabular-nums text-muted-foreground">{ticks.map((bucket, k) => <span key={k}>{stamp(bucket.from).slice(11)}</span>)}</div>
+      </div>}
+      {drawn && <div aria-hidden="true" className="ml-9 mt-0.5 flex justify-between text-[10px] tabular-nums text-muted-foreground">{ticks.map((bucket, k) => <span key={k}>{stamp(bucket.from).slice(11)}</span>)}</div>}
     </section>
   )
 }
 
-function Pager(props: { page: number; pages: number; total: number; perPage: number; onPage(page: number): void; onPerPage(size: number): void
+function Pager(props: { page: number; pages: number; total: number | null; currentPageOnly: boolean; perPage: number; onPage(page: number): void; onPerPage(size: number): void
   /** The read of a page on its number, and of a page size on its choice (useSettle). */ look: string; sizeLook: string }): ReactElement {
   const [jump, setJump] = useState('')
   // The same count as the histogram's, rolling in as that one does.
@@ -626,11 +744,12 @@ function Pager(props: { page: number; pages: number; total: number; perPage: num
         {/* The light is drawn on a frame: a select draws none of its own. */}
         <span className={cn('relative inline-flex rounded-control', props.sizeLook)} data-testid="sls-per-page-frame">
           <select value={props.perPage} onChange={(event) => props.onPerPage(Number(event.target.value))} data-testid="sls-per-page" className="h-[22px] rounded-control border border-[var(--pg-ly-line)] bg-card px-1.5 text-foreground">
-            {PER_PAGE.map((n) => <option key={n} value={n}>{n}</option>)}
+            {/* A link's size other than these shows as it is. */}
+            {[...new Set<number>([...PER_PAGE, props.perPage])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </span>
       </label>
-      <span key={props.total} data-testid="sls-count" className={countArrive || undefined}>{o('sls.page.total', { n: props.total.toLocaleString() })}</span>
+      <span key={props.total} data-testid="sls-count" className={countArrive || undefined}>{props.total === null ? o('sls.hist.count_unavailable') : o(props.currentPageOnly ? 'sls.page.received' : 'sls.page.total', { n: props.total.toLocaleString() })}</span>
       <nav className="flex items-center gap-0.5" aria-label={o('sls.page.pages')}>
         <button type="button" className={cell} disabled={props.page <= 1} aria-label={o('sls.page.prev')} onClick={() => props.onPage(props.page - 1)} data-testid="sls-page-prev">‹</button>
         {pagerPages(props.page, props.pages).map((n, i) => (n === null

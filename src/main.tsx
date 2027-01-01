@@ -49,7 +49,7 @@ async function bootstrap(): Promise<void> {
     // 用 Lark 登录: while nobody is signed in App is not mounted at all (no module, hook or poll runs); Rust refuses
     // every command but the sign-in page's meanwhile. The reads above are on that page's list (local storage only).
     const { LoginGate } = await import("./workbench/login/LoginGate");
-    // 使用须知: right after the sign-in, before SASE (App holds the SASE gate); App is not mounted until accepted.
+    // 使用须知: right after the sign-in, App is not mounted until accepted.
     const { TermsGate } = await import("./workbench/terms/TermsGate");
     return { default: () => <LoginGate><TermsGate><App /></TermsGate></LoginGate> };
   })();

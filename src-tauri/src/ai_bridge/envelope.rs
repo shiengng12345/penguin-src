@@ -122,6 +122,9 @@ pub(crate) fn finish(tool: &str, request_id: &str, data: &mut Value, extra: &sup
     if let Some(cache) = extra.cache {
         meta["cache"] = json!(cache);
     }
+    if let Some(via) = extra.via {
+        meta["via"] = json!(via);
+    }
     // Where the owner sees this in Penguin: a penguin://open/ link, built only from values that are no secret.
     if let Some(link) = &extra.open {
         meta["openInPenguin"] = json!(link);
@@ -181,17 +184,20 @@ mod tests {
     #[test]
     fn meta_says_what_happened() {
         let mut v = json!({ "logs": (0..20_000).map(|i| json!(i)).collect::<Vec<_>>(), "nextCursor": "c-1" });
-        let extra = super::super::Extra { cache: Some("miss"), open: Some("penguin://open/sls?logstore=a".into()) };
+        let extra = super::super::Extra { cache: Some("miss"), open: Some("penguin://open/sls?logstore=a".into()), via: Some("platform") };
         let meta = finish("sls_logs", "m1-1", &mut v, &extra);
         assert_eq!(meta["tool"], "sls_logs");
         assert_eq!(meta["requestId"], "m1-1");
         assert_eq!(meta["truncated"], false);
         assert_eq!(meta["nextCursor"], "c-1");
         assert_eq!(meta["cache"], "miss");
+        assert_eq!(meta["via"], "platform");
         assert_eq!(meta["openInPenguin"], "penguin://open/sls?logstore=a");
         assert!(meta["nextTools"].as_array().is_some_and(|n| !n.is_empty()));
         let mut big = Value::String("z".repeat(super::super::catalog::DEFAULT_RESULT_CAP + 10));
         let meta = finish("sls_logs", "m1-2", &mut big, &Default::default());
+        // The direct way is not said.
+        assert!(meta.get("via").is_none());
         assert_eq!(meta["truncated"], true);
         assert!(meta["bytes"].as_u64().unwrap() as usize <= super::super::catalog::DEFAULT_RESULT_CAP);
         assert!(meta["howToPage"].is_string());

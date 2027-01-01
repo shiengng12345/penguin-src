@@ -43,7 +43,7 @@ test("the shipped guide is exactly the extra field, and instructions stay a JSON
   assert.equal(contract.guide, GUIDE);
   const { guide, ...rest } = contract;
   assert.deepEqual(Object.keys(rest), Object.keys(before), "the existing keys, in their order");
-  for (const key of ["contractVersion", "schemaVersion", "capabilityHash", "modelHash"]) assert.equal(rest[key], before[key], key);
+  assert.equal(rest.capabilityHash, before.capabilityHash, "capabilityHash");
   for (const key of ["sessionId", "clientConnectedAt"]) assert.equal(typeof rest[key], typeof before[key], key);
   assert.ok(guided.result.instructions.length - plain.result.instructions.length === `,"guide":${JSON.stringify(guide)}`.length);
 });
@@ -53,24 +53,9 @@ test("Claude Code shows the model the first 4,096 characters: the whole instruct
   assert.ok(GUIDE.length > 100, "the guide is real text");
 });
 
-test("scripts/knowledge-release-bundle-gate.mjs:150-168 and knowledge-mcp-parity-test.mjs:338-343 accept it", () => {
-  const raw = guided.result.instructions;
-  assert.equal(typeof raw, "string", "MCP initialize must expose contract instructions");
-  const parsed = JSON.parse(raw);
-  assert.equal(parsed.capabilityHash, before.capabilityHash);
-  assert.equal(parsed.schemaVersion, 18);
-  assert.equal(parsed.modelHash, before.modelHash);
-  assert.ok(Boolean(guided.result.serverInfo) && parsed.contractVersion === "2" && parsed.schemaVersion === 18);
-});
-
-test("scripts/knowledge-install-upgrade-test.mjs:153 and knowledge-round13-blackbox.mjs:202 accept it", () => {
-  assert.equal(JSON.parse(guided.result.instructions).capabilityHash, before.capabilityHash);
-  assert.equal(JSON.parse(guided?.result?.instructions ?? "null")?.schemaVersion, 18);
-});
-
-test("the app's parse_mcp_contract (src-tauri/src/runtime/knowledge_runtime.rs:660-712) accepts it", () => {
-  // Line for line: the first line with result.instructions, parsed as JSON; hash, schema (number or numeric string)
-  // and model hash, from a server named penguin-mcp. Unknown keys are ignored (serde_json::Value).
+test("the app's parse_mcp_capability_hash (src-tauri/src/runtime/penguin_runtime.rs) accepts it", () => {
+  // Line for line: the first line with result.instructions, parsed as JSON; a 64-hex capabilityHash from a server
+  // named penguin-mcp. Unknown keys are ignored (serde_json::Value).
   const parse = (stdout) => {
     for (const line of stdout.split("\n").map((l) => l.trim()).filter(Boolean)) {
       let value;
@@ -79,14 +64,11 @@ test("the app's parse_mcp_contract (src-tauri/src/runtime/knowledge_runtime.rs:6
       if (!result || typeof result.instructions !== "string") continue;
       const c = JSON.parse(result.instructions);
       const hash = typeof c.capabilityHash === "string" ? c.capabilityHash : "";
-      const schema = Number.isInteger(c.schemaVersion) ? c.schemaVersion : Number.parseInt(String(c.schemaVersion), 10);
-      const modelHash = typeof c.modelHash === "string" ? c.modelHash : "";
-      if (Number.isNaN(schema)) throw new Error("RUNTIME_VERIFY_FAILED: schemaVersion is invalid");
-      if (result.serverInfo?.name === "penguin-mcp" && hash && modelHash) return [hash, schema, modelHash];
+      if (result.serverInfo?.name === "penguin-mcp" && /^[0-9a-f]{64}$/.test(hash)) return hash;
     }
-    throw new Error("RUNTIME_VERIFY_FAILED: MCP health handshake had no Penguin contract");
+    throw new Error("RUNTIME_VERIFY_FAILED: MCP health handshake had no Penguin capability hash");
   };
-  assert.deepEqual(parse(`${JSON.stringify(guided)}\n`), parse(`${JSON.stringify(plain)}\n`));
+  assert.equal(parse(`${JSON.stringify(guided)}\n`), parse(`${JSON.stringify(plain)}\n`));
 });
 
 // Codex CLI's client is Rust (rmcp) and is not run here; its initialize result also types instructions as a string.

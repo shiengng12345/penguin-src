@@ -94,7 +94,7 @@ export function AgentTasksPane(): ReactElement {
           <h2 className="mb-2 mt-5 text-[13px] font-semibold text-muted-foreground">{a('p.running')}</h2>
           {running.length === 0 ? <p className="pg-ly-sheet mb-3.5 px-4 py-3 text-[13px] text-muted-foreground" data-testid="agents-none-running">{a('p.none_running')}</p> : running.map((run) => (
             <Sheet key={run.id} testId="agents-live">
-              <SheetHead icon={<LoaderCircle className="animate-spin motion-reduce:animate-none" />} tone="info" title={runTitle(run, nameOf(run))} sub={<span className="inline-flex flex-wrap items-center gap-2"><AgentTag agent={run.agent} /><span>{usageLine(run)}</span></span>}>
+              <SheetHead icon={<LoaderCircle className="animate-spin motion-reduce:animate-none" />} tone="neutral" title={runTitle(run, nameOf(run))} sub={<span className="inline-flex flex-wrap items-center gap-2"><AgentTag agent={run.agent} /><span>{usageLine(run)}</span></span>}>
                 <StatusPill tone="ok">{a('readonly.tag')}</StatusPill>
                 <button type="button" className={ROW_PRIMARY_BUTTON} onClick={() => setOpen(run.id)}>{a('p.see_progress')}</button>
                 <button type="button" className={ROW_BUTTON} onClick={() => void stopRun(run.id).then(reload)}><Square className="mr-1 h-3 w-3" aria-hidden="true" />{a('p.stop')}</button>

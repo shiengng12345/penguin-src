@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tauri = vi.hoisted(() => ({
@@ -12,6 +12,8 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => { tauri.heard.set(name, handler); return () => { tauri.heard.delete(name) } }),
 }))
 
+import { expectPinnedIn, pinLook } from '@/test/pinned'
+import { pinnedIn } from '../components/page'
 import { ArgoPane } from './ArgoPane'
 import type { ArgoApp, ArgoAppDetail } from './opsApi'
 import { resetOpsCache } from './opsCache'
@@ -37,14 +39,33 @@ afterEach(() => { vi.useRealTimers() })
 describe('the Argo app header stays on top', () => {
   it('is a sticky bar holding the name, its states, 刷新 and 同步', async () => {
     health = 'Progressing'
+    pinLook({ css: ['workbench/vault/argo.css'] })
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     const bar = await screen.findByTestId('argo-app-bar')
-    expect(bar.className).toContain('pg-argo-bar')
+    expectPinnedIn(bar, bar.closest('main'))
     expect(within(bar).getByText('auth')).toBeTruthy()
     expect(within(bar).getByTestId('argo-bar-health').textContent).toBe(EN['ops.argo.state_Progressing'])
     expect(within(bar).getByTestId('argo-bar-sync').textContent).toBe(EN['ops.argo.state_Synced'])
     expect(within(bar).getByTestId('argo-refresh')).toBeTruthy()
     expect(within(bar).getByTestId('argo-sync')).toBeTruthy()
+  })
+
+  it('leaves the tabs to scroll with the page, and measures the bar for what pins under it', async () => {
+    // 12-07: the owner asked for search and filter bars, not the tab row. The map's tools stick right below the bar,
+    // at its measured height.
+    pinLook({ css: ['workbench/vault/argo.css'] })
+    // jsdom lays nothing out: the bar is given a height to measure.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.dataset.testid === 'argo-app-bar' ? 91 : 0 })
+    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    const bar = await screen.findByTestId('argo-app-bar')
+    const tabs = screen.getByTestId('argo-tabs')
+    expect(tabs.getAttribute('role')).toBe('tablist')
+    expect(pinnedIn(tabs)).toBeNull()
+    const page = bar.closest('main')!
+    expectPinnedIn(bar, page)
+    expect(screen.getByTestId('argo-app').style.getPropertyValue('--pg-argo-bar-h')).toBe('91px')
+    // The page is told how far down the bar reaches: held at the very top of the page, over its 24 of padding.
+    expect(page.style.getPropertyValue('--pg-reach')).toBe('91px')
   })
 
   it('刷新 reads the app and the list again, turning while it reads', async () => {
@@ -64,6 +85,22 @@ describe('the Argo app header stays on top', () => {
     await act(async () => { release() })
     await flush()
     expect(screen.getByTestId('argo-refresh').getAttribute('data-state')).not.toBe('working')
+  })
+
+  it('its words roll in when a read changes them, never on first show; a resource\'s sync tag does too', async () => {
+    let sync = 'OutOfSync'
+    tauri.answer = (cmd) => (cmd === 'argocd_list_apps' ? [{ ...row('Healthy'), sync }]
+      : cmd === 'argocd_app' ? { ...detail('Healthy'), sync, resources: detail('Healthy').resources.map((r) => ({ ...r, sync })) } : undefined)
+    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    const bar = await screen.findByTestId('argo-app-bar')
+    fireEvent.click(within(screen.getByTestId('argo-tabs')).getByRole('tab', { name: 'Resources' }))
+    const word = (where: HTMLElement, key: 'ops.argo.state_OutOfSync' | 'ops.argo.state_Synced'): string => within(where).getByText(EN[key]).className
+    expect(word(within(bar).getByTestId('argo-bar-sync'), 'ops.argo.state_OutOfSync')).toBe('')
+    expect(word(screen.getByTestId('argo-resources'), 'ops.argo.state_OutOfSync')).toBe('')
+    sync = 'Synced'
+    await act(async () => { fireEvent.click(within(bar).getByTestId('argo-refresh')) })
+    await waitFor(() => expect(word(within(bar).getByTestId('argo-bar-sync'), 'ops.argo.state_Synced')).toBe('pg-tick'))
+    expect(word(screen.getByTestId('argo-resources'), 'ops.argo.state_Synced')).toBe('pg-tick')
   })
 
   it('同步 only opens the confirmation: nothing is written before it is confirmed', async () => {

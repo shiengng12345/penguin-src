@@ -1,0 +1,3 @@
+.penguin/knowledge/notes/a.md
+.penguin/knowledge/api-docs/previews/p.json
+.penguin/knowledge/knowledge.db

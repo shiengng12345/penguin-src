@@ -25,16 +25,15 @@ const MAX_QUERY: usize = 4096;
 /// Links the page has not taken yet (a cold start before the page loads); older ones are dropped beyond this.
 const MAX_QUEUED: usize = 16;
 
-/// (module, parameters it takes, parameters it needs). `bots` also takes `p.<name>` (a template's values).
+/// (module, parameters it takes, parameters it needs).
 const MODULES: &[(&str, &[&str], &[&str])] = &[
     ("sls", &["project", "logstore", "query", "from", "to", "preset", "case", "find", "order", "page", "size", "log", "mark", "site", "env"], &["logstore"]),
-    // `alert`: a pushed alert's 「在 Penguin 里初诊」 (Grafana's alerts at it, 告警初诊 started); a link needs uid or alert.
+    // `alert`: one alert in Grafana's alerts / 告警初诊 view (告警初诊 started); a link needs uid or alert.
     ("grafana", &["uid", "var", "from", "to", "panel", "alert"], &[]),
     ("jenkins", &["job", "build"], &["job"]),
     ("vault", &["site", "env", "mount", "path"], &["site", "env"]),
     ("argocd", &["site", "env", "app", "kind", "name", "pod", "container"], &["site", "env"]),
     ("broker", &["connection", "topic", "message", "position", "from", "view"], &["connection"]),
-    ("bots", &["bot", "entry", "compose", "template"], &["bot"]),
     ("client", &["call"], &["call"]),
     ("rest", &["call"], &["call"]),
 ];
@@ -81,7 +80,7 @@ fn refuse(module: &str, key: &str, value: &str) -> Option<String> {
         return Some(format!("{key} looks like it carries a secret; a link never does"));
     }
     let ok = match (module, key) {
-        (_, "build" | "panel" | "entry" | "position") => matches(r"^[0-9]{1,12}$", value),
+        (_, "build" | "panel" | "position") => matches(r"^[0-9]{1,12}$", value),
         ("sls", "from" | "to") => matches(r"^[0-9]{1,12}$", value),
         ("sls", "preset") => matches(r"^[0-9]{1,4}[mhd]$", value),
         ("sls", "case") => value.chars().count() <= 64,
@@ -102,8 +101,6 @@ fn refuse(module: &str, key: &str, value: &str) -> Option<String> {
         ("broker", "message") => matches(r"^[0-9]{1,19}:[0-9]{1,19}(:-?[0-9]{1,9}){0,2}$", value),
         ("broker", "from") => matches(r"^(earliest|latest)$", value),
         ("broker", "view") => value == "queue",
-        ("bots", "compose") => value == "1",
-        ("bots", "bot" | "template") => matches(r"^[A-Za-z0-9_-]{1,64}$", value),
         (_, "call") => matches(r"^[A-Za-z0-9-]{1,64}$", value),
         _ => true,
     };
@@ -116,22 +113,18 @@ pub(crate) fn build(module: &str, params: &[(String, String)]) -> Result<String,
         return Err(format!("unknown module {module}"));
     };
     for (key, value) in params {
-        let template_value = module == "bots" && key.strip_prefix("p.").is_some_and(|name| matches(r"^[A-Za-z0-9_.-]{1,64}$", name));
-        if !template_value && !allowed.contains(&key.as_str()) {
+        if !allowed.contains(&key.as_str()) {
             return Err(format!("{module} links take no {key}"));
         }
         if !REPEATABLE.contains(&key.as_str()) && params.iter().filter(|(k, _)| k == key).count() > 1 {
             return Err(format!("{key} appears twice"));
         }
-        if let Some(why) = refuse(module, if template_value { "p" } else { key }, value) {
+        if let Some(why) = refuse(module, key, value) {
             return Err(why);
         }
     }
     if let Some(missing) = required.iter().find(|r| !params.iter().any(|(k, _)| k == *r)) {
         return Err(format!("a {module} link needs {missing}"));
-    }
-    if module == "bots" && params.iter().any(|(k, _)| k == "template") && !params.iter().any(|(k, _)| k == "compose") {
-        return Err("template goes with compose=1".into());
     }
     let has = |name: &str| params.iter().any(|(k, _)| k == name);
     if module == "grafana" && !has("uid") && !has("alert") {
@@ -373,6 +366,12 @@ pub(crate) fn for_result(tool: &str, args: &Value, data: &mut Value) -> Option<S
             if tool != "sls_histogram" {
                 p.0.extend(order_page(tool, &a));
             }
+            // sls_logs with at: the log it placed, at the page size it was placed in (so the link opens the page the AI was
+            // told; order_page gives a size only with an offset, which at never has).
+            if let Some(at) = a.get("at").filter(|_| tool == "sls_logs") {
+                p.put("log", text(at, "time").zip(text(at, "pack_id")).zip(text(at, "pack_meta")).map(|((t, id), meta)| format!("{t}|{id}|{meta}")));
+                p.put("size", Some(a.get("line").and_then(Value::as_u64).unwrap_or(100).clamp(1, 100).to_string()));
+            }
             "sls"
         }
         "sls_patterns" => {
@@ -387,7 +386,7 @@ pub(crate) fn for_result(tool: &str, args: &Value, data: &mut Value) -> Option<S
             "sls"
         }
         "sls_context" => {
-            // The chosen log (index 0) opened expanded, in the half hour around it.
+            // The chosen log (index 0) opened in its place, in the half hour around it (every log, no query).
             let chosen = data.get("logs").and_then(Value::as_array).into_iter().flatten().find(|l| l.get("index").and_then(Value::as_i64) == Some(0));
             let time = chosen.and_then(|l| l.get("time")).and_then(Value::as_i64)?;
             p.put("project", text(args, "project")).put("logstore", text(args, "logstore"));
@@ -417,15 +416,21 @@ pub(crate) fn for_result(tool: &str, args: &Value, data: &mut Value) -> Option<S
             }
             return None;
         }
-        "jenkins_builds" | "jenkins_console" => {
+        "jenkins_builds" | "jenkins_console" | "jenkins_trigger" => {
             p.put("job", text(args, "job"));
             if tool == "jenkins_console" {
                 p.put("build", text(args, "build"));
             }
             "jenkins"
         }
-        "vault_read" | "vault_list" => {
+        "vault_read" | "vault_read_values" | "vault_list" => {
             p.put("site", text(args, "site")).put("env", text(args, "env")).put("mount", text(args, "mount")).put("path", text(args, "path"));
+            "vault"
+        }
+        "vault_patch" => {
+            // The first target, where the change was written first.
+            let first = args.pointer("/targets/0").unwrap_or(&Value::Null);
+            p.put("site", text(args, "site")).put("env", text(args, "env")).put("mount", text(first, "mount").or_else(|| text(args, "mount"))).put("path", text(first, "path"));
             "vault"
         }
         "argocd_app" | "argocd_pod" | "argocd_logs" | "argocd_events" | "argocd_diff" | "argocd_history" => {
@@ -476,21 +481,6 @@ pub(crate) fn for_result(tool: &str, args: &Value, data: &mut Value) -> Option<S
             }
             "broker"
         }
-        "bot_history" => {
-            let rows = match data {
-                Value::Array(rows) => Some(rows),
-                Value::Object(map) => map.get_mut("entries").and_then(Value::as_array_mut),
-                _ => None,
-            };
-            for row in rows.into_iter().flatten() {
-                let link = text(row, "botId").zip(text(row, "id")).and_then(|(bot, id)| build("bots", &[("bot".into(), bot), ("entry".into(), id)]).ok());
-                if let (Some(link), Some(map)) = (link, row.as_object_mut()) {
-                    map.insert("openInPenguin".into(), json!(link));
-                }
-            }
-            p.put("bot", text(args, "id"));
-            "bots"
-        }
         _ => return None,
     };
     build(module, &p.0).ok()
@@ -535,12 +525,9 @@ pub(crate) fn deliver(link: &str, source: &'static str) -> bool {
         queued.drain(..extra);
     }
     let Some(app) = APP.get() else { return false };
-    use tauri::{Emitter, Manager};
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    use tauri::Emitter;
+    // Also from the menu bar (a background start): the window comes back with its Dock icon.
+    crate::menu_bar::show_main_window(app);
     app.emit(OPEN_EVENT, ()).is_ok()
 }
 
@@ -559,8 +546,16 @@ fn params_of(args: &Value) -> Result<(String, Vec<(String, String)>), BridgeErro
     let s = |k: &str| text(args, k);
     match module.as_str() {
         "sls" => {
-            for key in ["project", "logstore", "query", "from", "to", "preset", "case", "find", "site", "env"] {
-                p.put(key, s(key));
+            // The window as every SLS tool takes it (seconds, epoch ms or ISO 8601); the link carries seconds.
+            let mut window = args.clone();
+            // A blank or null from / to is left out, as it was before the window was converted.
+            if let Some(m) = window.as_object_mut() {
+                m.retain(|k, _| !matches!(k.as_str(), "from" | "to") || text(args, k).is_some());
+            }
+            crate::ops::tools::sls_seconds(Some(&mut window))?;
+            // An older caller's `case` (a 排查 before 2026-12-24) is accepted by the schema and left out of the link.
+            for key in ["project", "logstore", "query", "from", "to", "preset", "find", "site", "env"] {
+                p.put(key, text(&window, key));
             }
             if let Some(topic) = s("topic") {
                 let query = crate::ops::sls::with_topic(&s("query").unwrap_or_default(), &topic);
@@ -612,16 +607,6 @@ fn params_of(args: &Value) -> Result<(String, Vec<(String, String)>), BridgeErro
                 p.put(key, s(key));
             }
         }
-        "bots" => {
-            p.put("bot", s("bot")).put("entry", s("entry"));
-            if args.get("compose").and_then(Value::as_bool) == Some(true) {
-                p.put("compose", Some("1".into()));
-            }
-            p.put("template", s("template"));
-            for (name, value) in args.get("params").and_then(Value::as_object).into_iter().flatten() {
-                p.put(&format!("p.{name}"), value.as_str().map(str::to_owned));
-            }
-        }
         "client" | "rest" => {
             p.put("call", s("call"));
         }
@@ -657,27 +642,28 @@ fn schema() -> Value {
         "type": "object",
         "required": ["time", "pack_id", "pack_meta"],
         "additionalProperties": false,
-        "description": "sls: open Penguin at this one log, shown expanded on top of the results (its time, packId and packMeta from sls_logs / sls_find; their openInPenguin links already carry it). Not with find",
+        "description": "sls: open Penguin at this one log in its place: the page runs this query over from / to in this order (reverse), opens the page holding the log and marks it, open, in its own row among the logs before and after it (its time, packId and packMeta from sls_logs / sls_find; their openInPenguin links already carry it). Give the query, from / to and reverse it was read with: its time must be inside from / to (none given: the half hour around it). A query with a | part cannot place it. Not with find",
         "properties": {
             "time": { "type": "integer", "minimum": 0, "description": "the log's time, unix seconds" },
             "pack_id": { "type": "string", "minLength": 1, "maxLength": 512, "description": "the log's packId" },
             "pack_meta": { "type": "string", "minLength": 1, "maxLength": 512, "description": "the log's packMeta" }
         }
     });
-    let mark = json!({ "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[A-Za-z0-9_.@:-]{1,64}$", "description": "a field name in that log" }, "description": "sls with log: field names to mark in that log and show on its first line, found at any depth (JSON inside text included), e.g. [\"operation\", \"httpStatus\"]" });
+    let mark = json!({ "type": "array", "maxItems": 5, "items": { "type": "string", "pattern": "^[A-Za-z0-9_.@:-]{1,64}$", "description": "a field name in that log" }, "description": "sls with log: field names to mark (ringed) in that log's row, found at any depth (JSON inside text included), e.g. [\"operation\", \"httpStatus\"]" });
     let mut schema = json!({
         "type": "object",
         "required": ["module"],
         "additionalProperties": false,
         "properties": {
-            "module": { "type": "string", "enum": MODULES.iter().map(|(m, ..)| *m).collect::<Vec<_>>(), "description": "Which page: sls (logs), grafana, jenkins, vault, argocd, broker, bots, client or rest" },
+            "module": { "type": "string", "enum": MODULES.iter().map(|(m, ..)| *m).collect::<Vec<_>>(), "description": "Which page: sls (logs), grafana, jenkins, vault, argocd, broker, client or rest" },
             "project": s(256, "sls: SLS project (default: the configured one)"),
             "logstore": s(256, "sls: logstore (required for sls)"),
             "query": s(4096, "sls: the query, as sls_logs takes it"),
-            "from": time("sls: window start, unix seconds. grafana: now-6h style or epoch milliseconds. broker: earliest or latest (with position)"),
-            "to": time("sls: window end, unix seconds. grafana: now or epoch milliseconds"),
+            "from": time("sls: window start, unix seconds, epoch ms or ISO 8601. grafana: now-6h style or epoch milliseconds. broker: earliest or latest (with position)"),
+            "to": time("sls: window end, unix seconds, epoch ms or ISO 8601. grafana: now or epoch milliseconds"),
             "preset": { "type": "string", "pattern": "^[0-9]{1,4}[mhd]$", "description": "sls: a relative window instead of from/to, e.g. 15m, 1h, 7d" },
-            "case": s(64, "sls: the investigation (排查) to open the tab in, by name; made when missing. Use one name for every link of one investigation"),
+            // Kept so an older caller's `case` is not refused: the log page has one row of tabs (owner 2026-12-24).
+            "case": s(64, "sls: no longer used; an older caller's value is accepted and ignored"),
             "find": s(4096, "sls: an id (trace id, request id) to look up in the window, as sls_find takes it"),
             "uid": s(128, "grafana: dashboard uid"),
             "vars": { "type": "object", "additionalProperties": { "type": ["string", "array"], "maxItems": 50, "items": { "type": "string", "maxLength": 512, "description": "One value of the variable" }, "description": "A value or a list of values" }, "description": "grafana: dashboard variables, name to value(s)" },
@@ -696,11 +682,6 @@ fn schema() -> Value {
             "topic": s(1024, "broker: full topic name, persistent://tenant/namespace/topic. sls: the log topic read (as sls_logs' topic)"),
             "message": { "type": "string", "pattern": "^[0-9]{1,19}:[0-9]{1,19}(:-?[0-9]{1,9}){0,2}$", "description": "broker: message id ledgerId:entryId to show" },
             "position": { "type": "integer", "minimum": 1, "maximum": 100000, "description": "broker: nth message from `from` (earliest / latest)" },
-            "bot": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "bots: bot id from bot_list" },
-            "entry": { "type": "integer", "minimum": 1, "description": "bots: history line id to show" },
-            "compose": { "type": "boolean", "description": "bots: open the send studio pre-filled (never sends; the owner sends)" },
-            "template": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$", "description": "bots: template id for compose" },
-            "params": { "type": "object", "additionalProperties": { "type": "string", "maxLength": 2048, "description": "The variable's value" }, "description": "bots: the template's {{variables}}, name to value" },
             "call": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$", "description": "client / rest: the call id from a call_method / rest_send answer's openInPenguin link" }
         }
     });
@@ -717,10 +698,10 @@ pub(crate) fn register() {
         "penguin_open",
         OPEN_VIEW,
         FnTool {
-            description: "Open a page in the owner's Penguin window so they can see what you found: SLS logs (in a 排查 named by case), a Grafana dashboard, a Jenkins build, a Vault path, an Argo CD app or pod, a Broker topic or message, a bot's history or send studio, or a Client / REST call you made (by its call id). For SLS, log + mark open one exact log expanded on top, its key fields marked (e.g. mark [\"operation\", \"httpStatus\"]). Only navigates and pre-fills: nothing is sent, triggered, written or deleted, and no secret goes into the link. Answers {opened, link}; the link (penguin://open/...) can also be given to the owner to click. Many answers already carry one in meta.openInPenguin.",
+            description: "Open a page in the owner's Penguin window so they can see what you found: SLS logs, a Grafana dashboard, a Jenkins build, a Vault path, an Argo CD app or pod, a Broker topic or message, or a Client / REST call you made (by its call id). For SLS, log + mark open the search at one exact log, in its place (its own page, marked among the logs around it), its key fields ringed (e.g. mark [\"operation\", \"httpStatus\"]). Only navigates and pre-fills: nothing is sent, triggered, written or deleted, and no secret goes into the link. Answers {opened, link}; the link (penguin://open/...) can also be given to the owner to click. Many answers already carry one in meta.openInPenguin.",
             schema,
             ui_command: "open_link_take",
-            example: || json!({ "module": "sls", "logstore": "app-log", "query": "level: ERROR", "preset": "1h", "case": "checkout errors" }),
+            example: || json!({ "module": "sls", "logstore": "app-log", "query": "level: ERROR", "preset": "1h" }),
             mcp_name: None,
             timeout: Duration::from_secs(10),
             run: |args| Box::pin(open(args)),
@@ -746,10 +727,9 @@ mod tests {
             ("vault", &[("site", "CP"), ("env", "QAT"), ("mount", "secret"), ("path", "app/config")], "penguin://open/vault?site=CP&env=QAT&mount=secret&path=app%2Fconfig"),
             ("argocd", &[("site", "CP"), ("env", "QAT"), ("app", "pay"), ("pod", "pay-7c9-x")], "penguin://open/argocd?site=CP&env=QAT&app=pay&pod=pay-7c9-x"),
             ("broker", &[("connection", "c1"), ("topic", "persistent://public/default/orders"), ("message", "12:3")], "penguin://open/broker?connection=c1&topic=persistent%3A%2F%2Fpublic%2Fdefault%2Forders&message=12%3A3"),
-            ("bots", &[("bot", "b1"), ("compose", "1"), ("template", "t1"), ("p.name", "Ann")], "penguin://open/bots?bot=b1&compose=1&template=t1&p.name=Ann"),
             ("client", &[("call", "0b9f6c1e-7d2a-4c47-9d5e-3f1a2b3c4d5e")], "penguin://open/client?call=0b9f6c1e-7d2a-4c47-9d5e-3f1a2b3c4d5e"),
             ("rest", &[("call", "c-1")], "penguin://open/rest?call=c-1"),
-            // A pushed alert's 「在 Penguin 里初诊」: Grafana's alerts at that alert (no dashboard).
+            // One alert in Grafana's alerts / 告警初诊 view (no dashboard).
             ("grafana", &[("alert", "a1b2c3d4e5f60718")], "penguin://open/grafana?alert=a1b2c3d4e5f60718"),
         ];
         for (module, params, want) in cases {
@@ -779,8 +759,7 @@ mod tests {
             ("vault", &[("site", "CP"), ("env", "QAT"), ("path", "a/../b")]),
             ("broker", &[("connection", "c"), ("topic", "orders")]),
             ("broker", &[("connection", "c"), ("view", "split")]),             // only the queue view is named
-            ("bots", &[("bot", "b"), ("template", "t")]),                 // template without compose
-            ("bots", &[("bot", "b"), ("compose", "1"), ("p.key", "hvs.abcdefghijklmnopqrstuv")]),
+            ("bots", &[("bot", "b1")]),                                   // the bots page is gone
             ("client", &[("call", "x y")]),
         ];
         for (module, params) in bad {
@@ -829,6 +808,13 @@ mod tests {
         let link = build(&module, &params).unwrap();
         assert!(link.contains("query=__topic__%3A+%22pay%22") && link.contains("order=newest") && link.contains("log=5%7CP%7C0%7CM%7C1%7C1"), "{link}");
         assert!(params_of(&json!({ "module": "sls", "logstore": "app", "reverse": false })).unwrap().1.contains(&("order".into(), "oldest".into())));
+        // penguin_open's SLS window as the SLS tools take it: seconds, epoch ms or ISO 8601, the link in seconds.
+        let (_, window) = params_of(&json!({ "module": "sls", "logstore": "app", "from": 1_700_000_000_000_i64, "to": "2023-11-15T07:13:20+08:00" })).unwrap();
+        assert!(window.contains(&("from".into(), "1700000000".into())) && window.contains(&("to".into(), "1700003600".into())), "{window:?}");
+        assert_eq!(params_of(&json!({ "module": "sls", "logstore": "app", "from": "yesterday" })).unwrap_err().code, "INVALID_ARGS");
+        // A blank or null window end is left out, as before, not refused.
+        let (_, window) = params_of(&json!({ "module": "sls", "logstore": "app", "from": " ", "to": null, "preset": "1h" })).unwrap();
+        assert!(!window.iter().any(|(k, _)| k == "from" || k == "to") && window.contains(&("preset".into(), "1h".into())), "{window:?}");
         let context = for_result("sls_context", &json!({ "logstore": "app", "pack_id": "P-1", "pack_meta": "0|M|1|1" }), &mut json!({ "logs": [{ "time": 1_700_000_000, "index": -1 }, { "time": 1_700_000_005, "index": 0 }] })).unwrap();
         assert_eq!(context, "penguin://open/sls?logstore=app&from=1699999105&to=1700000905&log=1700000005%7CP-1%7C0%7CM%7C1%7C1");
         let patterns = for_result("sls_patterns", &json!({ "logstore": "app", "from": 1_700_000_000, "to": 1_700_000_300, "query": "level: ERROR" }), &mut json!({})).unwrap();
@@ -837,6 +823,14 @@ mod tests {
         assert!(topic.contains("query=__topic__%3A+%22pay%22+and+%28level%3A+ERROR%29"), "{topic}");
         let compare = for_result("grafana_compare", &json!({ "uid": "abc", "baseline": { "from": "1700000000000", "to": "1700000600000" }, "current": { "from": "1700003600000", "to": "1700004200000" }, "panel_ids": [7] }), &mut json!({})).unwrap();
         assert_eq!(compare, "penguin://open/grafana?uid=abc&from=1700003600000&to=1700004200000&panel=7");
+    }
+
+    #[test]
+    fn a_jenkins_trigger_answer_carries_the_job_link() {
+        // A trigger or a rerun opens its job, where the new build lands.
+        for args in [json!({ "job": "a/b" }), json!({ "job": "a/b", "from_build": 7 })] {
+            assert_eq!(for_result("jenkins_trigger", &args, &mut json!({ "queueId": 9 })).unwrap(), "penguin://open/jenkins?job=a%2Fb");
+        }
     }
 
     #[test]
@@ -863,9 +857,6 @@ mod tests {
         assert!(for_result("grafana_alert_summary", &json!({}), &mut alerts).is_none());
         assert_eq!(alerts["groups"][0]["openInPenguin"], "penguin://open/grafana?uid=d9&panel=3");
         assert!(alerts["groups"][1].get("openInPenguin").is_none());
-        let mut history = json!({ "entries": [{ "id": 3, "botId": "b1" }] });
-        assert_eq!(for_result("bot_history", &json!({ "id": "b1" }), &mut history).unwrap(), "penguin://open/bots?bot=b1");
-        assert_eq!(history["entries"][0]["openInPenguin"], "penguin://open/bots?bot=b1&entry=3");
         assert!(for_result("sls_projects", &json!({}), &mut data).is_none());
     }
 
@@ -897,9 +888,8 @@ mod tests {
     fn the_tool_arguments_become_the_link() {
         let (module, params) = params_of(&json!({ "module": "grafana", "uid": "d1", "vars": { "env": "qat" }, "from": "now-1h", "panel": 2 })).unwrap();
         assert_eq!(build(&module, &params).unwrap(), "penguin://open/grafana?uid=d1&var=env%3Dqat&from=now-1h&panel=2");
-        let (module, params) = params_of(&json!({ "module": "bots", "bot": "b1", "compose": true, "template": "t1", "params": { "who": "Ann" } })).unwrap();
-        assert_eq!(build(&module, &params).unwrap(), "penguin://open/bots?bot=b1&compose=1&template=t1&p.who=Ann");
         assert!(params_of(&json!({ "module": "settings" })).is_err());
+        assert!(params_of(&json!({ "module": "bots", "bot": "b1" })).is_err());
     }
 
     // --- one exact log, its fields marked (linkage item 1) ---
@@ -948,6 +938,17 @@ mod tests {
         let schema = schema();
         assert_eq!(schema["properties"]["log"]["required"], json!(["time", "pack_id", "pack_meta"]));
         assert_eq!(schema["properties"]["mark"]["maxItems"], 5);
+    }
+
+    #[test]
+    fn penguin_open_still_takes_an_old_case_and_offers_none() {
+        // One row of tabs since 2026-12-24: an older caller's case passes the schema (the page leaves it aside), and no
+        // argument tells an AI about a 排查 any more.
+        let schema = schema();
+        assert!(crate::ai_bridge::schema::validate(&schema, &json!({ "module": "sls", "logstore": "app", "case": "退款失败" })).is_ok());
+        let (_, params) = params_of(&json!({ "module": "sls", "logstore": "app", "case": "退款失败" })).unwrap();
+        assert_eq!(params, p(&[("logstore", "app")]));
+        assert!(!schema.to_string().contains("排查"));
     }
 
     fn logs_of(n: usize) -> Value {
@@ -1091,5 +1092,24 @@ mod tests {
                 assert!(data["logs"][0]["openInPenguin"].as_str().unwrap().contains("logstore=app-log"), "{}", data["logs"][0]);
             }
         }
+    }
+
+    /// Plan sls-open-in-place §5.4: an sls_logs answer read with `at` opens at that log, in the order and at the page size it
+    /// was placed in (the page the AI was told); each listed log still links to itself as before.
+    #[test]
+    fn an_at_read_links_its_meta_to_the_log() {
+        let mut data = logs_of(2);
+        let at = json!({ "time": 1_795_868_001, "pack_id": "PACK-1", "pack_meta": "0|bWV0YQ==|1|0" });
+        let args = json!({ "project": "p", "logstore": "app", "query": "level: ERROR", "from": 1, "to": 2, "line": 20, "reverse": true, "at": at });
+        let meta = for_result("sls_logs", &args, &mut data).unwrap();
+        let search = "penguin://open/sls?project=p&logstore=app&query=level%3A+ERROR&from=1&to=2&order=newest";
+        assert_eq!(meta, format!("{search}&log=1795868001%7CPACK-1%7C0%7CbWV0YQ%3D%3D%7C1%7C0&size=20"));
+        assert_eq!(data["logs"][0]["openInPenguin"], format!("{search}&log=1795868000%7CPACK-0%7C0%7CbWV0YQ%3D%3D%7C0%7C0"));
+        // No line: the page of 100 it was placed in; oldest first by default.
+        let meta = for_result("sls_logs", &json!({ "logstore": "app", "from": 1, "to": 2, "at": at }), &mut logs_of(1)).unwrap();
+        assert!(meta.ends_with("&order=oldest&log=1795868001%7CPACK-1%7C0%7CbWV0YQ%3D%3D%7C1%7C0&size=100"), "{meta}");
+        // Only sls_logs takes at: another tool's link never carries it.
+        let histogram = for_result("sls_histogram", &json!({ "logstore": "app", "from": 1, "to": 2, "at": at }), &mut json!({})).unwrap();
+        assert!(!histogram.contains("log=") && !histogram.contains("size="), "{histogram}");
     }
 }

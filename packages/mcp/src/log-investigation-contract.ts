@@ -55,36 +55,6 @@ export interface TargetInvestigationResult extends TargetInvestigationState {
   completedAt: string;
 }
 
-export interface KnowledgeSeedFact {
-  factId: string;
-  source: "knowledge" | "wiki";
-  statement: string;
-  targetIds: string[];
-  repoId?: string;
-  repo?: string;
-  branch?: string;
-  commitSha?: string;
-  snapshotId?: string;
-  trust?: string;
-  evidenceIds: string[];
-}
-
-export interface KnowledgeSeedGap {
-  gapId: string;
-  code: string;
-  message: string;
-  targetIds: string[];
-  evidenceIds: string[];
-}
-
-export interface KnowledgeEvidenceSeed {
-  collectedAt: string;
-  facts: KnowledgeSeedFact[];
-  gaps: KnowledgeSeedGap[];
-  targetHints: Array<{ targetId: string; reason: string; evidenceIds: string[] }>;
-  evidence: Array<{ evidenceId: string; source: "knowledge" | "wiki"; locator: string }>;
-}
-
 export interface InvestigationContinuation {
   version: 1;
   sessionId: string;
@@ -99,8 +69,6 @@ export interface InvestigationSessionState {
   sessionId: string;
   request: ValidatedInvestigationRequest;
   targets: TargetInvestigationState[];
-  knowledgeEvidenceIds: string[];
-  knowledgeSeed?: KnowledgeEvidenceSeed;
   startedAt: string;
   deadlineAt: string;
   updatedAt: string;

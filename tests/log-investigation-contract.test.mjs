@@ -37,7 +37,6 @@ test("file continuation state is hashed, bounded and does not echo raw rows", ()
     version: 1,
     request: validateInvestigationRequest(base),
     targets: [{ target: INITIAL_SLS_TARGETS[0], rows: [{ secret: "raw-row" }], completedStepIds: [], pendingStepIds: ["step-1"], attempts: 1, truncated: false, warnings: [] }],
-    knowledgeEvidenceIds: [],
     startedAt: new Date().toISOString(),
     deadlineAt: new Date(Date.now() + 60_000).toISOString(),
   };

@@ -1,0 +1,16 @@
+{
+  "audit_id": "00000000000000000000000000000303",
+  "ok": false,
+  "results": [
+    {
+      "app": "demo-app",
+      "error": "failed",
+      "kind": "Service",
+      "name": "web-svc",
+      "namespace": "demo-app",
+      "ok": false,
+      "reason": "unavailable"
+    }
+  ],
+  "status": "failed"
+}

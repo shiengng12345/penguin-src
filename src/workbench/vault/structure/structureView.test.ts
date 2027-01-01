@@ -67,7 +67,7 @@ describe('结构对比 view', () => {
 
   it('counts near duplicates in groups', () => {
     const cards = findingCards(findingsOf(fakeReport({ base: 'CP' }), 'AP'), 'AP', 'CP')
-    expect(cards.map((card) => card.count)).toEqual(['2', '1 groups', '1', '1'])
+    expect(cards.map((card) => card.count)).toEqual(['2', '1 group', '1', '1'])
   })
 
   it('copies for SRE: a summary, then each service\'s fill JSON with empty values only', () => {
@@ -75,7 +75,7 @@ describe('结构对比 view', () => {
     expect(text).toBe([
       'Fill list · base CP → NP · 3 keys in all', 'Only the keys NP lacks, values left empty.', '',
       '## orders (2 keys)', '{\n  "ALPHA_URL": "",\n  "BETA_TOKEN": ""\n}', '',
-      '## notices (1 keys)', '{\n  "DELTA_ENABLED": ""\n}', '',
+      '## notices (1 key)', '{\n  "DELTA_ENABLED": ""\n}', '',
     ].join('\n'))
     const whole = sreText(siteView(fakeReport({ base: 'CP' }), 'AP', []))
     expect(whole).toContain('## billing (the whole service is missing · 4 keys)')

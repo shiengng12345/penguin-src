@@ -21,7 +21,7 @@ pub(crate) fn register() {
                 json!({
                     "type": "object",
                     "properties": {
-                        "module": { "type": "string", "maxLength": 32, "description": "Only this module, e.g. sls, grafana, argocd, vault, jenkins, broker, client, rest, bot, sites, settings, ops, ai. All modules when omitted." },
+                        "module": { "type": "string", "maxLength": 32, "description": "Only this module, e.g. sls, grafana, argocd, vault, jenkins, broker, client, rest, sites, settings, ops, ai. All modules when omitted." },
                         "query": { "type": "string", "maxLength": 200, "description": "Words that must all appear (case-insensitive) in a tool's name, description or module, e.g. \"logs error\"." }
                     },
                     "additionalProperties": false
@@ -88,7 +88,7 @@ pub(crate) fn register() {
                     "properties": {
                         "since": { "type": "integer", "minimum": 0, "description": "Only calls at or after this time, unix milliseconds." },
                         "tool": { "type": "string", "pattern": "^[a-z0-9_]{1,64}$", "description": "Only calls of this tool, e.g. sls_logs." },
-                        "outcome": { "type": "string", "enum": ["ok", "refused", "failed", "cancelled", "pending"], "description": "ok: ran and finished; refused: stopped before it ran (deny, owner rejected, no answer, SASE); failed: ran or was called wrongly and failed; cancelled; pending: still running." },
+                        "outcome": { "type": "string", "enum": ["ok", "refused", "failed", "cancelled", "pending"], "description": "ok: ran and finished; refused: stopped before it ran (deny, owner rejected, no answer, a gate or a down service); failed: ran or was called wrongly and failed; cancelled; pending: still running." },
                         "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Most calls to return, 1-200 (default 50)." },
                         "cursor": { "type": "string", "pattern": "^a-[0-9]{1,19}$", "description": "The nextCursor of the previous page, to read older calls." },
                         "requestId": { "type": "string", "minLength": 1, "maxLength": 64, "description": "Only the call with this requestId (an answer's or error's meta.requestId)." }

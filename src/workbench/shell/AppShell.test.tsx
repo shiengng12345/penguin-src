@@ -87,13 +87,22 @@ describe('App in the workbench frame', () => {
     await waitFor(() => expect(getPersistedValue(APP_VALUE_KEYS.activeModule)).toBe('settings'))
   })
 
-  it('a remembered module this build no longer has (Docs, Wiki, Extras) opens the Client', () => {
-    for (const old of ['docs', 'wiki', 'extras']) {
+  it('a remembered module this build no longer has opens the Client', () => {
+    for (const old of ['docs', 'wiki', 'extras', 'bots']) {
       setPersistedValue(APP_VALUE_KEYS.activeModule, old)
       const view = render(<App />)
       expect(screen.getByTestId('client-workbench').dataset.active, old).toBe('true')
       view.unmount()
     }
+  })
+
+  it('an old #bots link leaves the Client where it is', async () => {
+    render(<App />)
+    await goTo('#bots')
+    // A module switch waits for the leave check (a promise): give it its turn before looking.
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(screen.getByTestId('client-workbench').dataset.active).toBe('true')
+    expect(getPersistedValue(APP_VALUE_KEYS.activeModule)).toBe('client')
   })
 
   it('⌘, opens Settings from every module, the Client included', async () => {

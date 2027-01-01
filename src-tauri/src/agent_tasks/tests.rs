@@ -148,7 +148,7 @@ fn read_only_list_has_only_registered_read_tools() {
         assert_eq!(crate::ai_bridge::catalog::access(&tool.cap), "read", "{name} is not a read");
     }
     // The tools the probe found "allow" but not read-only, and every write, stay out.
-    for name in ["client_http_call", "rest_send", "client_saved_request_save", "broker_send_prepare", "broker_live_open", "broker_open_topic", "penguin_open", "argocd_restart_pod", "argocd_sync", "vault_write", "vault_read", "bot_send", "jenkins_trigger", "agent_tasks_list"] {
+    for name in ["client_http_call", "rest_send", "client_saved_request_save", "broker_send_prepare", "broker_live_open", "broker_open_topic", "penguin_open", "argocd_restart_pod", "argocd_sync", "vault_write", "vault_patch", "vault_read", "vault_read_values", "bot_send", "jenkins_trigger", "agent_tasks_list"] {
         assert!(!readonly::allows(name), "{name}");
     }
     for t in templates::builtins() {
@@ -313,6 +313,7 @@ fn owner_templates_are_checked() {
     assert!(commands::checked_template(templates::Template { id: templates::PATROL.into(), ..base.clone() }).is_err(), "built-ins are copied, never changed");
     assert_eq!(commands::checked_template(templates::Template { instructions: "token: abcdefgh12345678".into(), ..base.clone() }).unwrap_err(), "SECRET_IN_TEMPLATE");
     assert!(commands::checked_template(templates::Template { tools: vec!["vault_write".into()], ..base.clone() }).is_err());
+    assert!(commands::checked_template(templates::Template { tools: vec!["vault_patch".into()], ..base.clone() }).is_err());
     assert!(commands::checked_template(templates::Template { id: "../x".into(), ..base }).is_err());
 }
 
@@ -356,11 +357,19 @@ fn report_links_open_read_pages_only_and_drafts_keep_their_action() {
 
 #[test]
 fn drafts_carry_what_they_act_on() {
-    let text = format!("```json\n{}\n```", json!({ "summary": "s", "findings": [], "drafts": [{ "action": "rollback", "label": "回滚", "reason": "r", "target": "demo-gateway" }, { "action": "rerun_jenkins", "label": "重跑", "reason": "r" }] }));
+    let text = format!("```json\n{}\n```", json!({ "summary": "s", "findings": [], "drafts": [{ "action": "rollback", "label": "回滚", "reason": "r", "target": "demo-gateway" }, { "action": "rerun_jenkins", "label": "重跑", "reason": "r" }, { "action": "send_lark", "label": "发到飞书群", "reason": "r" }] }));
     let r = report::build(Some(&text), vec![]);
+    // 发到飞书群 went with the bots: an agent that still names it gets no draft.
+    assert_eq!(r.drafts.iter().map(|d| d.action.as_str()).collect::<Vec<_>>(), ["rollback", "rerun_jenkins"]);
+    assert!(!templates::prompt(&templates::builtin(templates::ALERT).unwrap(), "DEMO", "UAT", None).contains("send_lark"), "nor is it offered to the agent");
     assert_eq!(r.drafts[0].target, "demo-gateway");
     assert_eq!(r.drafts[1].target, "", "no target: empty");
     assert!(templates::prompt(&templates::builtin(templates::ALERT).unwrap(), "DEMO", "UAT", None).contains("\"target\""), "the agent is told it may name the app / job");
+    // A run saved before the upgrade keeps its send_lark draft in the store; agent_task_report leaves it out.
+    let mut saved = run_at("run-old", "builtin-alert", 1, &[]);
+    saved.report.as_mut().unwrap().drafts = vec![r.drafts[0].clone(), report::Draft { action: "send_lark".into(), label: "发到飞书群".into(), ..report::Draft::default() }];
+    let drafts = commands::run_for_ai(&saved, Some(&[]))["report"]["drafts"].as_array().unwrap().iter().map(|d| d["action"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(drafts, ["rollback"]);
 }
 
 #[test]

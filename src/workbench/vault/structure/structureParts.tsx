@@ -22,10 +22,11 @@ export function StructureModal(props: { title: string; onClose(): void; children
   const { leaving, close } = useClosing(props.onClose)
   useModalFocus(panel, close)
   return (
-    <div inert={leaving} className="pg-structure-modal fixed inset-0 z-50 grid place-items-center p-6 max-sm:p-0">
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30 backdrop-blur-[3px]', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
+    // One row as tall as the window: the panel's `100%` is then the window's height, so a long body scrolls inside it.
+    <div inert={leaving} className="pg-structure-modal fixed inset-0 z-50 grid grid-rows-[minmax(0,1fr)] place-items-center p-6 max-sm:p-0">
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
       <section ref={panel} role="dialog" data-pg-popup="" aria-modal="true" aria-label={props.title} data-testid={props.testId} style={{ width: `min(${props.width ?? 480}px, 100%)` }}
-        className={cn('pg-dialog-in relative flex max-h-[min(760px,100%)] flex-col overflow-hidden rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-ly-shadow-pop)] max-sm:h-full max-sm:max-h-none max-sm:!w-full max-sm:rounded-tiny max-sm:border-0', leaving && 'pg-leave')}>
+        className={cn('pg-dialog-in relative flex max-h-[min(760px,100%)] flex-col overflow-hidden rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)] max-sm:h-full max-sm:max-h-none max-sm:!w-full max-sm:rounded-tiny max-sm:border-0', leaving && 'pg-leave')}>
         <header className="flex shrink-0 items-center gap-3 border-b border-[var(--pg-ly-line)] px-5 py-3.5 max-sm:px-4">
           <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold">{props.title}</h2>
           <button type="button" data-pg-close="" aria-label={t('common.closeNamed', { name: props.title })} onClick={close} className={ICON_BUTTON}><X className="h-4 w-4" aria-hidden="true" /></button>

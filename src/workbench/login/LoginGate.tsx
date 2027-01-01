@@ -1,5 +1,5 @@
-// The Lark sign-in gate: while nobody is signed in, the whole app is not rendered at all (not inert behind a sheet like
-// the SASE gate): a static, content-free backdrop sits behind the page, so no module polls or queries. Wraps App in
+// The Lark sign-in gate: while nobody is signed in, the whole app is not rendered at all (not inert behind a sheet as
+// the old SASE gate did): a static, content-free backdrop sits behind the page, so no module polls or queries. Wraps App in
 // main.tsx; Rust refuses every other command meanwhile (lark_login::ALLOWED_WHILE_LOCKED). Owner-approved mock:
 // docs/upgrade/final/mockups/penguin-login-2026-11-28 (motion B 「活泼」, as the SASE gate). Sizes: 560 px column (720
 // while waiting), a 150 px penguin, 32 px title, 17 px text, a 52 px Lark button. Reduced motion: nothing moves.
@@ -157,7 +157,6 @@ export function LoginGatePage(props: { status: LoginStatus; now?: number; welcom
     try { await action() } catch (error) { setFailed(error instanceof Error ? error.message : String(error)) } finally { setBusy(false) }
   }
   const begin = run(beginLogin)
-  const stopped: Row = { tone: 'quiet', text: l('gate.stopped'), right: l('gate.stopped_value') }
   const foot = <p className="mt-5 text-balance text-[14px] text-muted-foreground">{l('gate.ai_foot')}</p>
   const mascot = (pose: MascotPose) => (
     <div className={cn('relative mx-auto h-[150px] w-[150px]', moving && 'pg-gate-idle')} data-testid="lark-gate-mascot">
@@ -235,7 +234,7 @@ export function LoginGatePage(props: { status: LoginStatus; now?: number; welcom
         <p className="mb-7 mt-2.5 text-balance text-[17px] leading-[1.6] text-muted-foreground">{page.lead}</p>
         {status.phase !== 'checking' && (
           <>
-            {page.rows.length > 0 && <Card rows={[...page.rows, stopped]} shake={refused} />}
+            {page.rows.length > 0 && <Card rows={page.rows} shake={refused} />}
             <div className="flex flex-wrap justify-center gap-3">
               {page.check
                 ? <button type="button" className={cn(PRIMARY_BUTTON, GATE_BUTTON)} disabled={busy} onClick={() => void run(recheckLogin)()} data-testid="lark-gate-recheck"><RefreshCw />{l('gate.retry_now')}</button>
@@ -245,7 +244,6 @@ export function LoginGatePage(props: { status: LoginStatus; now?: number; welcom
               {page.retry && <button type="button" className={cn(TEXT_BUTTON, GATE_BUTTON)} disabled={busy} onClick={() => void begin()} data-testid="lark-gate-retry"><RefreshCw />{l('gate.retry')}</button>}
             </div>
             {page.fine && <p className="mx-auto mt-4 max-w-[520px] text-balance text-[14px] text-muted-foreground">{l('gate.fine')}</p>}
-            {page.rows.length === 0 && <div className="mt-[18px]"><Card rows={[stopped]} /></div>}
           </>
         )}
         {failed && <p role="alert" className="pg-message-in mt-3 text-[14px] text-destructive">{failed}</p>}

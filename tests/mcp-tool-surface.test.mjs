@@ -35,8 +35,16 @@ test("the first tools/list is at most 80 KB: core tools whole, the rest stubs, t
   for (const name of ["penguin_tools", "penguin_guide", "call_method", "sls_find", "ops_pod_triage", "ops_env_changes", "list_environments"]) {
     assert.ok(named(first, name)?.inputSchema?.properties, `${name} is listed whole`);
   }
-  const stub = named(first, "argocd_pod");
-  assert.deepEqual(stub.inputSchema, { type: "object" }, "argocd_pod is a stub");
+  const stub = named(first, "argocd_events");
+  assert.deepEqual(stub.inputSchema, { type: "object" }, "argocd_events is a stub");
+  // The stubs a playbook leads to carry their arguments' names and types (round 3): no penguin_tools trip first.
+  const pod = named(first, "argocd_pod");
+  assert.deepEqual(pod.inputSchema.required, ["site", "env", "app", "pod", "namespace"]);
+  assert.equal(pod.inputSchema.properties.site.type, "string");
+  assert.equal(pod.inputSchema.properties.site.description, undefined, "names and types only");
+  assert.deepEqual(Object.keys(named(first, "resolve_environment").inputSchema.properties).sort(), ["environmentId", "environmentName", "protocol", "site"]);
+  assert.deepEqual(named(first, "penguin_open").inputSchema.required, ["module"], "a tool with many arguments lists only the required");
+  assert.ok(named(first, "jenkins_image_origin").inputSchema.properties.images, "jenkins_image_origin");
   assert.ok(stub.description.length <= 100 && stub.description.length > 20, stub.description);
   assert.equal(stub.annotations.readOnlyHint, true, "a stub keeps its hints");
   for (const name of ["list_sls_targets", "plan_log_investigation", "capture_log_investigation", "list_evidence_notes", "evidence_doctor", "set_evidence_status", "repair_evidence"]) {
@@ -44,6 +52,20 @@ test("the first tools/list is at most 80 KB: core tools whole, the rest stubs, t
   }
   // Every app tool is still listed (whole or stub): only the 7 old log tools left the list.
   for (const t of manifest.tools.filter((t) => t.mcpName === t.name)) assert.ok(named(first, t.name), t.name);
+});
+
+test("read-only tools carry no destructiveHint; write tools keep readOnlyHint: false", () => {
+  // Counted from the live list, not a fixed number.
+  const readOnly = first.filter((t) => t.annotations?.readOnlyHint === true);
+  assert.ok(readOnly.length > 100, `${readOnly.length} read-only tools`);
+  assert.deepEqual(readOnly.filter((t) => "destructiveHint" in t.annotations).map((t) => t.name), []);
+  const writes = [
+    ...manifest.tools.filter((t) => t.access === "write" && t.mcpName === t.name).map((t) => t.name),
+    "call_method", "compare_environments",
+  ].filter((name) => named(first, name));
+  assert.ok(writes.length > 20, `${writes.length} write tools`);
+  for (const name of writes) assert.equal(named(first, name).annotations?.readOnlyHint, false, name);
+  assert.equal(first.length, readOnly.length + first.filter((t) => t.annotations?.readOnlyHint === false).length, "every tool says which it is");
 });
 
 test("no permission footer on any tool; reason only on write tools", async () => {
@@ -55,11 +77,12 @@ test("no permission footer on any tool; reason only on write tools", async () =>
   assert.equal(entry.inputSchema.properties.reason.maxLength, 500, `${write.name} keeps reason`);
 });
 
-test("instructions: the contract fields, in order, then the guide; valid JSON within Claude Code's 4,096 characters", () => {
+test("instructions: the identity fields, in order, then the guide; valid JSON within Claude Code's 4,096 characters", () => {
   const raw = init.result.instructions;
   assert.ok(raw.length <= 4096, `${raw.length} characters`);
   const parsed = JSON.parse(raw);
-  assert.deepEqual(Object.keys(parsed), ["contractVersion", "schemaVersion", "capabilityHash", "modelHash", "sessionId", "clientConnectedAt", "guide"]);
+  assert.deepEqual(Object.keys(parsed), ["capabilityHash", "sessionId", "clientConnectedAt", "guide"]);
+  assert.match(parsed.capabilityHash, /^[0-9a-f]{64}$/);
   assert.equal(parsed.guide, read("packages/mcp/skills/penguin/guide.txt").trim());
   assert.deepEqual(init.result.capabilities.tools, { listChanged: true });
 });
@@ -79,6 +102,24 @@ test("a stub or a folded tool is called by name like any other", async () => {
   assert.equal(toolJson(r).containers[0].lastState.terminated.reason, "OOMKilled");
   const folded = toolJson(await call("list_sls_targets"));
   assert.ok(!["CAPABILITY_NOT_IMPLEMENTED", "UNKNOWN_TOOL"].includes(folded?.error?.code), JSON.stringify(folded).slice(0, 300));
+});
+
+// A client that is not told `keys` is a list sends it as text and the app refuses the call (found 2026-12-07 on
+// another tool): the short listing types it, and the list goes to the app as it came.
+test("vault_read_values is listed with keys as an array, and an array reaches the app", async () => {
+  const listed = named(first, "vault_read_values");
+  assert.equal(listed.description, "Read the values of chosen keys of one Vault secret, when the owner allows it for that site.");
+  assert.deepEqual(listed.inputSchema.required, ["site", "env", "mount", "path", "keys"]);
+  assert.deepEqual(Object.keys(listed.inputSchema.properties).sort(), ["env", "keys", "mount", "path", "site"], "the required arguments only");
+  assert.deepEqual(listed.inputSchema.properties.keys, { type: "array", items: { type: "string" } });
+  assert.deepEqual(listed.inputSchema.properties.path, { type: "string" }, "names and types only");
+  assert.equal(listed.annotations.readOnlyHint, false, "a write tool: never listed for an Agent 任务 run");
+  const before = fake.seen.length;
+  const r = await call("vault_read_values", { site: "CP", env: "UAT", mount: "secret", path: "auth/uat", keys: ["A", "B"], reason: "check that a list stays a list" });
+  assert.equal(r.result.isError, undefined);
+  const sent = fake.seen.slice(before).find((m) => m.t === "call" && m.tool === "vault_read_values");
+  assert.deepEqual(sent.args, { site: "CP", env: "UAT", mount: "secret", path: "auth/uat", keys: ["A", "B"] }, "keys arrive as the list; reason is not an argument");
+  assert.equal(sent.reason, "check that a list stays a list");
 });
 
 test("penguin_tools(module) hands out whole definitions, lists them whole from then on, and says so (list_changed)", async () => {
@@ -106,12 +147,15 @@ test("penguin_tools(module) hands out whole definitions, lists them whole from t
 
 test("trace: an empty header is said before anything is sent", async () => {
   const before = appCalls();
+  const sent = fake.world.callSeq;
   let r = await call("call_method", { protocol: "grpc", packageName: "@snsoft/demo-player-grpc", serviceName: "demo.player.PlayerService", methodName: "GetBalance", environmentName: "UAT", site: "BX", body: "{}", trace: true });
   assert.equal(toolJson(r).error.code, "EMPTY_HEADER", JSON.stringify(toolJson(r)));
   assert.match(toolJson(r).error.message, /authorization .*TOKEN/);
   r = await call("call_method", { protocol: "grpc", packageName: "@snsoft/demo-player-grpc", serviceName: "demo.player.PlayerService", methodName: "GetBalance", environmentName: "QAT", site: "BX", body: "{}", headers: { "platform-id": " " }, trace: true });
   assert.equal(toolJson(r).error.details.candidates[0].header, "platform-id");
-  assert.ok(!appCalls().slice(before.length).includes("client_call"), "nothing was sent");
+  // The environment's empty TOKEN is refused by the app (refuseEmptyHeaders); the typed empty header never leaves here.
+  assert.deepEqual(appCalls().slice(before.length).filter((t) => t === "client_call"), ["client_call"]);
+  assert.equal(fake.world.callSeq, sent, "nothing was sent");
   r = await call("call_method", { protocol: "grpc", packageName: "@snsoft/demo-player-grpc", serviceName: "demo.player.PlayerService", methodName: "GetBalance", url: "qat.bx.example.test:443", body: "{}", trace: true });
   assert.equal(toolJson(r).error.code, "INVALID_ARGS");
 });

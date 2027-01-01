@@ -10,11 +10,14 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use super::{argocd, check_place, grafana, investigate, jenkins, sls, vault, Places};
-use crate::ai_bridge::{BridgeError, Capability, ConfirmSummary, ToolFuture, ToolHandler};
+use crate::ai_bridge::{readable, BridgeError, Capability, ConfirmSummary, ToolFuture, ToolHandler};
 use crate::sites::Endpoint;
 
 pub const VAULT_LIST: Capability = crate::capability!(vault, list, Allow, site);
 pub const VAULT_READ: Capability = crate::capability!(vault, read_value, Deny, site);
+/// The one row that hands an AI secret values (`vault_read_values`; owner decision 2026-12-09). `VAULT_READ` gives
+/// key names only, and its Allow never stands in for this one.
+pub const VAULT_VALUES: Capability = crate::capability!(vault, reveal_values, Ask, site);
 pub const VAULT_WRITE: Capability = crate::capability!(vault, write_value, Deny, site);
 pub const ARGO_READ: Capability = crate::capability!(argocd, read, Allow, site);
 pub const ARGO_SYNC: Capability = crate::capability!(argocd, sync, Ask, site);
@@ -35,6 +38,10 @@ const AI_CONSOLE_BYTES: usize = 200 * 1024;
 /// The logs one `sls_logs` answer to an AI carries, at most: under the bridge's 256 KiB answer cap with room for the
 /// cursor, counts and links, so the bridge never cuts logs the cursor already counted (CP UAT 2026-11-29 #25).
 const AI_SLS_LOG_BYTES: usize = 224 * 1024;
+/// The whole `vault_read_values` answer to an AI, at most: larger is refused, never cut (a cut secret is a wrong one).
+const AI_VAULT_VALUES_BYTES: usize = 16 * 1024;
+/// Travels in every `vault_read_values` answer: the short tool listing has no room for the rule.
+const VALUES_HANDLING: &str = "Real secret values. Use them only for the user's task; never put one in a reply, a file, a commit, a ticket, a log or another tool's arguments unless the user asks for exactly that.";
 const UI_CONSOLE_BYTES: usize = 4 * 1024 * 1024;
 
 // --- arguments --------------------------------------------------------------------------------
@@ -69,6 +76,18 @@ pub struct VaultReadArgs {
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
+pub struct VaultReadValuesArgs {
+    pub site: String,
+    pub env: String,
+    pub mount: String,
+    pub path: String,
+    pub keys: Vec<String>,
+    #[serde(default)]
+    pub version: Option<u64>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct VaultWriteArgs {
     pub site: String,
     pub env: String,
@@ -77,6 +96,10 @@ pub struct VaultWriteArgs {
     pub data: Map<String, Value>,
     /// The version the change was made on; 0 creates a new secret.
     pub cas: u64,
+    /// Why (5 to 500 characters): what a create through the platform carries (PLAN D11); the direct way has no use for
+    /// it. Not in the AI's schema: an AI's reason for the call is put here (`call_tool_with`).
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -149,6 +172,10 @@ pub struct ArgoResourceArgs {
     pub resource: String,
     #[serde(default)]
     pub namespace: String,
+    /// Why (5 to 500 characters): what a restart through the platform carries (PLAN D11); the direct way has no use
+    /// for it. Not in the AI's schema: an AI's reason for the call is put here (`call_tool_with`).
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -224,6 +251,9 @@ pub struct JenkinsBuildsArgs {
     /// Build numbers (at most 5) whose consoles are read for what they deployed.
     #[serde(default)]
     pub deploy_of: Option<Vec<u64>>,
+    /// A build number: the answer also says what a rerun of it would send (`rerun`); nothing is started.
+    #[serde(default)]
+    pub rerun_of: Option<u64>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -256,6 +286,13 @@ pub struct JenkinsTriggerArgs {
     /// The same key within 10 minutes answers the first trigger's receipt instead of building again.
     #[serde(default)]
     pub idempotency_key: Option<String>,
+    /// A rerun: the values this build of the job ran with, `parameters` changing single names.
+    #[serde(default)]
+    pub from_build: Option<u64>,
+    /// Penguin's own rerun popup only (not in the AI's schema; `call_tool_with` drops an AI's): the values it showed
+    /// for the parameters Jenkins fills in. The rerun starts only when it sends exactly those.
+    #[serde(default)]
+    pub shown: Option<Map<String, Value>>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -341,6 +378,22 @@ pub struct ArgoWorkloadArgs {
     pub env: String,
     pub app: String,
     pub kind: String,
+    pub resource: String,
+    #[serde(default)]
+    pub namespace: String,
+}
+
+/// `argocd_manifest` and `argocd_links` (the owner's screen only): one resource of an app.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct ArgoManifestArgs {
+    pub site: String,
+    pub env: String,
+    pub app: String,
+    pub kind: String,
+    #[serde(default)]
+    pub group: String,
+    pub version: String,
     pub resource: String,
     #[serde(default)]
     pub namespace: String,
@@ -467,7 +520,7 @@ pub struct SlsIndexArgs {
 }
 
 /// One search: the range in unix seconds, the query (`*` when blank), and an optional topic. `line` / `offset` /
-/// `reverse` page `sls_logs`; `field` names the field of `sls_field_values`.
+/// `reverse` page `sls_logs`, or `at` reads the page that holds one log; `field` names the field of `sls_field_values`.
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct SlsSearchArgs {
@@ -503,6 +556,18 @@ pub struct SlsSearchArgs {
     /// sls_histogram: also each bucket's errors and warnings (`levels`; sls-colour B).
     #[serde(default)]
     pub by_level: Option<bool>,
+    /// sls_logs: the page that holds this log, and where it is (`located`; `insight::locate`). Not with offset or cursor.
+    #[serde(default)]
+    pub at: Option<SlsAt>,
+}
+
+/// One log as sls_logs / sls_find give it: its time and its pair.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct SlsAt {
+    pub time: i64,
+    pub pack_id: String,
+    pub pack_meta: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -606,9 +671,12 @@ pub struct SlsCompareArgs {
 fn sls_search<'a>(t: &'a sls::Target, a: &'a SlsSearchArgs, name: &str) -> Result<sls::Search<'a>, BridgeError> {
     let only = |field: bool, what: &str| if field { Err(BridgeError::invalid(format!("{name} takes no {what}"))) } else { Ok(()) };
     match name {
-        "sls_histogram" => only(a.line.is_some() || a.offset.is_some() || a.reverse.is_some() || a.field.is_some(), "line, offset, reverse or field")?,
+        "sls_histogram" => only(a.line.is_some() || a.offset.is_some() || a.reverse.is_some() || a.field.is_some() || a.at.is_some(), "line, offset, reverse, field or at")?,
         "sls_logs" => only(a.field.is_some() || a.by_level.is_some(), "field or by_level")?,
-        _ => only(a.line.is_some() || a.offset.is_some() || a.reverse.is_some() || a.site.is_some() || a.env.is_some() || a.by_level.is_some(), "line, offset, reverse, site, env or by_level")?,
+        _ => only(a.line.is_some() || a.offset.is_some() || a.reverse.is_some() || a.site.is_some() || a.env.is_some() || a.by_level.is_some() || a.at.is_some(), "line, offset, reverse, site, env, by_level or at")?,
+    }
+    if a.at.is_some() && a.offset.is_some() {
+        return Err(BridgeError::invalid("at reads the page that holds the log: give no offset"));
     }
     let logstore = a.logstore.as_deref().ok_or_else(|| BridgeError::invalid("logstore is required, or site and env to read the first SLS logstore set there"))?;
     Ok(sls::Search { project: t.project(a.project.as_deref())?, logstore, from: a.from, to: a.to, query: a.query.as_deref(), topic: a.topic.as_deref() })
@@ -652,6 +720,9 @@ fn keep_within(logs: &mut Vec<sls::Log>, max: usize) {
 fn from_cursor(mut args: Value) -> Result<Value, BridgeError> {
     use base64::Engine;
     let Some(cursor) = args.as_object_mut().and_then(|m| m.remove("cursor")) else { return Ok(args) };
+    if args.get("at").is_some_and(|at| !at.is_null()) {
+        return Err(BridgeError::invalid("at is not with cursor: give the search the log was read in"));
+    }
     let bad = || BridgeError::invalid("cursor is the nextCursor of a previous sls_logs page");
     let text = cursor.as_str().ok_or_else(bad)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(text).map_err(|_| bad())?;
@@ -817,16 +888,49 @@ where
     }))
 }
 
-fn parse<T: DeserializeOwned>(args: Value) -> Result<T, BridgeError> {
+pub(crate) fn parse<T: DeserializeOwned>(args: Value) -> Result<T, BridgeError> {
     serde_json::from_value(args).map_err(|e| BridgeError::invalid(crate::ai_bridge::redact::scrub_text(&e.to_string())))
 }
 
+/// Shown as nothing or as a blank although the dialog's `clean_text` keeps it: a filler, a line or paragraph
+/// separator, a variation selector, a tag character.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{034F}' | '\u{115F}' | '\u{1160}' | '\u{180E}' | '\u{2028}' | '\u{2029}' | '\u{3164}' | '\u{FFA0}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// `vault_read_values`' arguments, checked before the owner is asked: what the dialog shows is exactly what is read.
+/// Refused: no key; a mount, path or key with a character the dialog drops (`clean_text` itself is the test, so the
+/// two cannot drift) or shows as nothing (`unseen`); a key with outer spaces; a mount or path that would be read in
+/// another form than sent (`vault::read` trims outer spaces and slashes).
+pub(crate) fn values_args(args: Value) -> Result<VaultReadValuesArgs, BridgeError> {
+    let a: VaultReadValuesArgs = parse(args)?;
+    if a.keys.is_empty() {
+        return Err(BridgeError::invalid("keys: name at least one key"));
+    }
+    // `len()` counts bytes, never fewer than the characters: nothing is cut here, only hidden characters differ.
+    if [&a.mount, &a.path].into_iter().chain(&a.keys).any(|text| text.chars().any(unseen) || crate::ai_bridge::clean_text(text, text.len(), false) != *text) {
+        return Err(BridgeError::invalid("mount, path and keys must not hold control, zero-width, direction or other invisible characters"));
+    }
+    if a.keys.iter().any(|key| key.trim() != key.as_str()) {
+        return Err(BridgeError::invalid("keys: a key name must not start or end with a space"));
+    }
+    // The dialog's count, the audit and the answer then name the same keys.
+    if let Some(twice) = a.keys.iter().enumerate().find_map(|(i, key)| a.keys[..i].contains(key).then_some(key)) {
+        return Err(BridgeError::invalid(format!("keys: {twice} is asked twice; name each key once")));
+    }
+    let (mount, path) = (vault::check_mount(mount_of(&a.mount)?)?, super::http::path_segments("path", &a.path, false)?.join("/"));
+    if mount != a.mount || path != a.path {
+        return Err(BridgeError::invalid("mount and path: send them without outer spaces or slashes"));
+    }
+    Ok(a)
+}
+
 /// The KV mount the caller named: nothing is assumed (`vault_mounts` lists a place's mounts).
-fn mount_of(mount: &str) -> Result<&str, BridgeError> {
+pub(crate) fn mount_of(mount: &str) -> Result<&str, BridgeError> {
     Some(mount.trim()).filter(|m| !m.is_empty()).ok_or_else(|| BridgeError::invalid("mount is required: vault_mounts lists the mounts of a site and environment"))
 }
 
-fn to_value<T: serde::Serialize>(value: T) -> Result<Value, BridgeError> {
+pub(crate) fn to_value<T: serde::Serialize>(value: T) -> Result<Value, BridgeError> {
     serde_json::to_value(value).map_err(|e| BridgeError::internal(e.to_string()))
 }
 
@@ -913,6 +1017,43 @@ fn with_place(mut props: Value) -> Value {
     props
 }
 
+/// `vault_patch`'s arguments; the rules a schema cannot say are checked in `vault::patch` before any request.
+fn patch_schema() -> Value {
+    let id = json!({ "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$" });
+    let source = object(&["id"], json!({
+        "id": d(id.clone(), "name ops use in `source`"),
+        "generate": d(object(&[], json!({
+            "bytes": { "type": "integer", "minimum": 16, "maximum": 64, "description": "random bytes before encoding (default 32)" },
+            "encoding": { "type": "string", "enum": ["hex", "base64", "base64url"], "description": "hex = lowercase (32 bytes -> 64 chars, the signing-key format); base64 padded; base64url unpadded (default hex)" },
+        })), "a new random value made by Penguin"),
+        "copyFrom": d(object(&["path", "field"], json!({
+            "mount": d(s_mount(), "source mount (default: mount)"),
+            "path": d(s_text(1024), "source secret path, as vault_list lists it"),
+            "field": d(s_text(512), "field path in that secret, e.g. A.b.keys[0]"),
+            "version": { "type": "integer", "minimum": 1, "description": "read this version of the source instead of the latest (Penguin fills it in a repair call)" },
+        })), "a text, number or true/false value already in Vault at this same site and environment"),
+    }));
+    let op = object(&["op", "path"], json!({
+        "op": { "type": "string", "enum": ["add", "set", "append", "test"], "description": "add: new key in an object; set: change an existing text/number/true-false value (not text that holds JSON); append: new item at the end of a list; test: require the path to exist" },
+        "path": d(s_text(512), "field path: A.b.c, list items as [n], keys with dots as [\"a.b\"]"),
+        "value": { "description": "a literal non-null value for add/set/append; never a secret (use source)" },
+        "source": d(id, "id from sources, instead of value"),
+        "createParents": { "type": "boolean", "description": "add/append: create missing objects on the way, and the list itself for append (default false)" },
+        "type": { "type": "string", "enum": ["object", "array", "string", "number", "boolean"], "description": "test only: the type the existing value must have (values are never compared)" },
+    }));
+    let target = object(&["path", "ops"], json!({
+        "mount": d(s_mount(), "this target's mount (default: mount)"),
+        "path": d(s_text(1024), "existing secret path under the mount"),
+        "expectedVersion": { "type": "integer", "minimum": 1, "description": "optional: refuse before asking if the latest version is not this one" },
+        "ops": { "type": "array", "maxItems": 32, "items": op, "description": "applied in order; none removes anything" },
+    }));
+    object(&["site", "env", "mount", "targets"], with_place(json!({
+        "mount": d(s_mount(), "KV v2 mount, as vault_mounts lists it; the default for every target and copy source"),
+        "sources": { "type": "array", "maxItems": 4, "items": source, "description": "secret values Penguin makes or reads itself; ops use them by id and the AI never sees them" },
+        "targets": { "type": "array", "maxItems": 2, "items": target, "description": "1 or 2 existing secrets, written in this order under one confirmation" },
+    })))
+}
+
 // Deleting in Vault (versions, or for good) and deleting an Argo CD app are the owner's alone, from the page: no AI
 // tool does them (owner decision 2026-11-25); `run` still serves the page's own commands for them.
 pub const TOOLS: &[Spec] = &[
@@ -935,9 +1076,22 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "vault_read",
         cap: VAULT_READ,
-        description: "Read one Vault secret's key names and version (never its values), latest or a given version, of a site and environment, e.g. path 'auth/uat'. The values stay on the owner's Vault page.",
+        description: "Read one Vault secret's key names and version (never its values), latest or a given version, of a site and environment, e.g. path 'auth/uat'. For the values of chosen keys: vault_read_values, when the owner allows it; masked: true means the platform shows the values only as *******, so vault_read_values gives none (PLATFORM_MASKED).",
         schema: || object(&["site", "env", "mount", "path"], with_place(json!({ "mount": s_mount(), "path": d(s_text(1024), D_PATH), "version": { "type": "integer", "minimum": 1, "description": "secret version number from vault_versions (latest when omitted)" } }))),
         example: || json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat" }),
+        timeout_secs: 30,
+    },
+    Spec {
+        name: "vault_read_values",
+        cap: VAULT_VALUES,
+        description: "Read the values of chosen keys of one Vault secret, when the owner allows it for that site. Penguin may ask the owner first, every time. `keys`: 1 to 50 different top-level key names (vault_read lists them); `missing` lists the asked keys the secret does not hold; a deleted or destroyed version gives no values; null: no such secret or version (through the platform, also a deleted or destroyed one); a secret vault_read shows as masked gives no values (PLATFORM_MASKED). The answer holds real secret values: ask only for the keys the task needs, use them for that task only, and never put one in a reply, a file, a commit, a ticket, a log or another tool's arguments unless the user asks for exactly that. TOO_LARGE: nothing was returned; send details.retry (fewer keys).",
+        schema: || object(&["site", "env", "mount", "path", "keys"], with_place(json!({
+            "mount": s_mount(),
+            "path": d(s_text(1024), D_PATH),
+            "keys": { "type": "array", "maxItems": 50, "items": s_text(512), "description": "1 to 50 top-level key names of the secret, exactly as vault_read lists them" },
+            "version": { "type": "integer", "minimum": 1, "description": "secret version number from vault_versions (latest when omitted)" },
+        }))),
+        example: || json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat", "keys": ["DB_HOST"] }),
         timeout_secs: 30,
     },
     Spec {
@@ -951,15 +1105,30 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "vault_write",
         cap: VAULT_WRITE,
-        description: "Write a new version of a Vault secret: `data` is the WHOLE secret (every field), `cas` the version it was based on (0 to create). Someone else's newer version is never overwritten. The owner sees a side-by-side diff.",
-        schema: || object(&["site", "env", "mount", "path", "data", "cas"], with_place(json!({ "mount": s_mount(), "path": d(s_text(1024), D_PATH), "data": { "type": "object", "description": "the WHOLE new secret: field name to value; fields left out are removed" }, "cas": { "type": "integer", "minimum": 0, "description": "version this change is based on (vault_read gives it); 0 creates a new secret" } }))),
-        example: || json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat", "data": { "PASSKEY_ORIGIN": "https://cp-uat.example.invalid" }, "cas": 12 }),
+        description: "Create a NEW Vault secret (cas 0): `data` is the whole secret. An AI may not overwrite an existing secret with it: change fields of an existing secret with vault_patch, which keeps everything else. The owner sees the values before it is written. Through the platform it needs `reason` (5 to 500 characters, kept in the platform's audit log).",
+        schema: || object(&["site", "env", "mount", "path", "data", "cas"], with_place(json!({ "mount": s_mount(), "path": d(s_text(1024), D_PATH), "data": { "type": "object", "description": "the whole new secret: field name to value" }, "cas": { "type": "integer", "minimum": 0, "description": "0: create only (an existing secret is never overwritten; change one with vault_patch)" } }))),
+        example: || json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat-new", "data": { "PASSKEY_ORIGIN": "https://cp-uat.example.invalid" }, "cas": 0 }),
         timeout_secs: 30,
+    },
+    Spec {
+        name: "vault_patch",
+        cap: VAULT_WRITE,
+        description: "Add or change single fields inside existing Vault secrets without replacing them: nothing else changes and nothing can be removed. A field holding JSON as text is edited inside, keeping its layout. New secret values come from `sources` (generated by Penguin, or copied from another Vault field) and never pass through the AI. Up to 2 secrets under one confirmation, written in the order given: put the side that verifies or receives first. Based on the version Penguin reads; a change before the first write writes nothing. Returns paths, shapes and versions, never values.",
+        schema: patch_schema,
+        example: || json!({
+            "site": "CP", "env": "UAT", "mount": "secret",
+            "sources": [ { "id": "new_key", "generate": { "bytes": 32, "encoding": "hex" } } ],
+            "targets": [
+                { "path": "auth/uat-signing", "ops": [ { "op": "append", "path": "REQUEST_SIGNING.verify.requesters.ccms.keys", "source": "new_key", "createParents": true } ] },
+                { "path": "ccms/uat-signing", "ops": [ { "op": "append", "path": "REQUEST_SIGNING.sign.receivers.player.keys", "source": "new_key" } ] }
+            ]
+        }),
+        timeout_secs: 60,
     },
     Spec {
         name: "vault_compare_keys",
         cap: VAULT_LIST,
-        description: "Compare two Vault secrets by field NAME only: left at `mount`/`path`, right at its own site x environment and `right_mount`/`right_path` (each defaults to the left's). `fields` gives every nested field path (A.b.c[0], aligned by name, lists by position) with its status: same, different, left_only or right_only. Values are never returned.",
+        description: "Compare two Vault secrets by field NAME only: left at `mount`/`path`, right at its own site x environment and `right_mount`/`right_path` (each defaults to the left's). `fields` gives every nested field path (A.b.c[0], aligned by name, lists by position) with its status: same, different, left_only or right_only. Values are never returned; a side the platform masks cannot be compared.",
         schema: || object(&["left", "right", "mount", "path"], json!({
             "left": d(object(&["site", "env"], with_place(json!({}))), "the reference site and environment"),
             "right": d(object(&["site", "env"], with_place(json!({}))), "the site and environment checked against left"),
@@ -974,10 +1143,10 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "argocd_list_apps",
         cap: ARGO_READ,
-        description: "List the Argo CD apps of a site and environment, problems first, each with health, sync (as Argo CD gives it; empty = not fetched, never synced), namespace, revision (short sha; an Argo CD that does not list it has it read from each app, a few at once, kept 2 minutes; may be null when that read did not finish), and a one-sentence verdict; an app whose last sync failed is read in full so its verdict and operationMessage say why.",
+        description: "List the Argo CD apps of a site and environment, problems first, each with health, sync (as Argo CD gives it; empty = not fetched, never synced), namespace, revision (short sha; an Argo CD that does not list it has it read from each app, a few at once, kept 2 minutes; may be null when that read did not finish), and a one-sentence verdict; an app whose last sync failed is read in full so its verdict and operationMessage say why. Argo CD is read at most 3 times a second, so an older Argo CD or many failed apps can take 20 s.",
         schema: || object(&["site", "env"], with_place(json!({}))),
         example: || json!({ "site": "CP", "env": "QAT" }),
-        timeout_secs: 30,
+        timeout_secs: 60,
     },
     Spec {
         name: "argocd_app",
@@ -1031,7 +1200,7 @@ pub const TOOLS: &[Spec] = &[
         name: "argocd_events",
         cap: ARGO_READ,
         description: "Kubernetes events about one resource of an Argo CD app (a pod, a ReplicaSet, a Rollout…), newest first, at most 100. Without a uid the resource tree's is used: kind tells same-named resources apart (without one a pod or workload of that name is taken; several other kinds of that name are refused, naming them).",
-        schema: || object(&["site", "env", "app", "resource", "namespace"], with_place(json!({ "app": d(s_text(253), D_APP), "resource": d(s_text(253), "resource name (a pod, a ReplicaSet…) from argocd_app's tree"), "namespace": d(s_text(253), D_NS), "kind": d(s_text(63), "Kubernetes kind of the resource (Pod, Rollout, Service…), to tell same-named ones apart (optional)"), "uid": d(s_text(64), "Kubernetes uid of the resource (optional: without it, the one the resource tree gives that kind and name; without a kind, a pod or workload of that name first)") }))),
+        schema: || object(&["site", "env", "app", "resource", "namespace"], with_place(json!({ "app": d(s_text(253), D_APP), "resource": d(s_text(253), "resource name (a pod, a ReplicaSet…) from argocd_app's tree"), "namespace": d(s_text(253), D_NS), "kind": d(s_text(63), "Kubernetes kind of the resource (Pod, Rollout, Service…), to tell same-named ones apart (optional; needed where Argo CD is read through the platform: give it when known)"), "uid": d(s_text(64), "Kubernetes uid of the resource (optional: without it, the one the resource tree gives that kind and name; without a kind, a pod or workload of that name first)") }))),
         example: || json!({ "site": "CP", "env": "QAT", "app": "fpms-nt", "resource": "ccms-rollout-7bc87f7656-abcde", "namespace": "fpms-nt" }),
         timeout_secs: 30,
     },
@@ -1054,7 +1223,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "argocd_restart",
         cap: ARGO_RESTART,
-        description: "Rolling restart of one workload of an Argo CD app (Deployment, StatefulSet, DaemonSet or Rollout): its pods are replaced one by one; settings and version stay.",
+        description: "Rolling restart of one workload of an Argo CD app (Deployment, StatefulSet, DaemonSet or Rollout): its pods are replaced one by one; settings and version stay. Through the platform only a Deployment, and it needs `reason` (5 to 500 characters, kept in the platform's audit log).",
         schema: || object(&["site", "env", "app", "kind", "resource", "namespace"], with_place(json!({ "app": d(s_text(253), D_APP), "group": d(s_text(253), "API group, e.g. apps or argoproj.io (empty for core kinds)"), "kind": d(s_text(63), "workload kind: Deployment, StatefulSet, DaemonSet or Rollout"), "version": d(s_text(63), "API version of the kind, e.g. v1 or v1alpha1 (default v1)"), "resource": d(s_text(253), "workload name, from argocd_app's tree"), "namespace": d(s_text(253), D_NS) }))),
         example: || json!({ "site": "CP", "env": "QAT", "app": "fpms-nt", "group": "argoproj.io", "kind": "Rollout", "version": "v1alpha1", "resource": "ccms-rollout", "namespace": "fpms-nt" }),
         timeout_secs: 60,
@@ -1095,7 +1264,7 @@ pub const TOOLS: &[Spec] = &[
         name: "jenkins_builds",
         cap: JENKINS_READ,
         description: "One Jenkins job: its parameters, the values the last build used, and recent builds (number, result, who, when). `limit` builds (25 when omitted, up to 200); deploy_of (up to 5 build numbers): `deploys` says per build what its console shows it deployed (images, manifest files, GitOps repo / branch / commit, app repo / commit), how each step went (steps: 服务清单更新 / Argo 刷新 / 构建收尾 and any other failed stage, each ok or failed with the reason line; use it to explain an UNSTABLE or FAILURE result) and which services it covered (services: the historical scope of that build, read from its console; compare builds to see what a later build left out), child jobs it asked for (children: number and result only when the console prints them, else zh 已请求调度，子任务结果未知; never the parent's result), the (full image name, Rollout) pairs it wrote (targets) and timing (总耗时 / 排队耗时 / 阶段耗时 apart, 未知 when Jenkins does not say). With 2+ builds, overwrites says per pair whether they overwrite each other: only the same full image name into the same Rollout counts, never time overlap or tag alone. Each parameter has control (how Jenkins' form shows it: text, password, toggle, select, checklist (several, sent comma-joined), hidden (Jenkins fills it in) or unknown). Hidden and password parameters are named but their values (default, lastParameters, each build's parameters) read 隐藏参数，值不给 AI: leave them out of jenkins_trigger and Penguin fills in the real values itself, required (its description says so) and default (Jenkins' own starting value). lastParameters and each build's parameters drop the trailing comma Jenkins' web form adds to Active Choices reference values; jenkins_trigger adds it back as the form does. With page_choices: true, Active Choices parameters' choices, labels and defaults are read the way Jenkins' build form reads them (the build page, then the plugin's choice calls), with the parameters they depend on (referenced) at choice_values, else at their defaults; read again with new choice_values when one of those changes. One whose list says there is nothing to pick has empty_text and no choices; one that cannot be read has control unknown, choices_note 选项未知：<why> and choices_why (HTTP status, timeout, unreachable, absent, unreadable), multiple null. Without page_choices, Active Choices parameters have control unknown and no choices or default, and the answer carries needsPageChoices { candidates: their names, fix, retry: this call's arguments with page_choices: true }: send retry to get them.",
-        schema: || object(&["job"], json!({ "job": d(s_text(1024), D_JOB), "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "how many recent builds (default 25)" }, "page_choices": { "type": "boolean", "description": "true: also read Active Choices parameters' choices from the build page (slower; default false)" }, "choice_values": { "type": "object", "description": "with page_choices: parameter name to value for the parameters Active Choices lists depend on (e.g. the NAMESPACE picked); omitted ones take their defaults" }, "deploy_of": { "type": "array", "maxItems": 5, "items": { "type": "integer", "minimum": 1 }, "description": "build numbers whose consoles to read for what they deployed" } })),
+        schema: || object(&["job"], json!({ "job": d(s_text(1024), D_JOB), "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "how many recent builds (default 25)" }, "page_choices": { "type": "boolean", "description": "true: also read Active Choices parameters' choices from the build page (slower; default false)" }, "choice_values": { "type": "object", "description": "with page_choices: parameter name to value for the parameters Active Choices lists depend on (e.g. the NAMESPACE picked); omitted ones take their defaults" }, "deploy_of": { "type": "array", "maxItems": 5, "items": { "type": "integer", "minimum": 1 }, "description": "build numbers whose consoles to read for what they deployed" }, "rerun_of": { "type": "integer", "minimum": 1, "description": "a build number: also answer rerun (jenkins_trigger from_build)" } })),
         example: || json!({ "job": "FPMS_NT/player-service-deploy" }),
         timeout_secs: 30,
     },
@@ -1118,10 +1287,11 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "jenkins_trigger",
         cap: JENKINS_TRIGGER,
-        description: "Start a Jenkins build of a job (full path), with parameters (name to value; omitted ones take the job's defaults). Returns the queue id. With idempotency_key, the same key within 10 minutes answers the first trigger's receipt (replayed: true) instead of building again; the same key for another job or parameters is refused. A trigger that failed frees its key; one that got no answer may still have queued a build, so check jenkins_queue / jenkins_builds before retrying.",
-        schema: || object(&["job"], json!({ "job": d(s_text(1024), D_JOB), "parameters": { "type": "object", "description": "build parameters: name to value, as jenkins_builds lists them (omitted ones take the job's defaults)" }, "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "your key for this one trigger (letters, digits, . _ : -): a retry with it within 10 minutes returns the first receipt instead of a second build" } })),
+        description: "Start a Jenkins build of a job (full path), with parameters (name to value; omitted ones take the job's defaults). Returns the queue id. With from_build (a build number of this job) it reruns that build: Penguin copies its values itself (never copy them yourself), and parameters then change single names. Passwords are left out (Jenkins uses the job's default password), parameters added since take their defaults, removed ones are dropped, hidden ones are worked out again; a choice no longer offered, a file parameter, an empty required value or a value over 64 KiB refuses with RERUN_BLOCKED and triggers nothing. The answer lists notCopied, changed and unchecked; the new build is the one in jenkins_builds whose queueId matches (each build there has queueId, and rerunOf when it reran another build). To show first what would be sent: jenkins_builds with rerun_of (that build's number, no choice_values), which reads the Active Choices lists with that build's values and answers rerun {fromBuild, blocked, rows: name, state, old, send (when it differs from old), why, gone}. With idempotency_key, the same key within 10 minutes answers the first trigger's receipt (replayed: true) instead of building again; the same key for another job or parameters is refused. A trigger that failed frees its key; one that got no answer may still have queued a build, so check jenkins_queue / jenkins_builds before retrying.",
+        schema: || object(&["job"], json!({ "job": d(s_text(1024), D_JOB), "parameters": { "type": "object", "description": "build parameters: name to value, as jenkins_builds lists them (omitted ones take the job's defaults)" }, "idempotency_key": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$", "description": "your key for this one trigger (letters, digits, . _ : -): a retry with it within 10 minutes returns the first receipt instead of a second build" }, "from_build": { "type": "integer", "minimum": 1, "description": "rerun: copy the values build N of this job ran with (jenkins_builds rerun_of shows them first); parameters then change single names" } })),
         example: || json!({ "job": "FPMS_NT/player-service-deploy", "parameters": { "SITE": "CP", "ENV": "QAT", "BRANCH": "main" } }),
-        timeout_secs: 30,
+        // A rerun reads the build and the job's lists first (up to about 15 s).
+        timeout_secs: 60,
     },
     Spec {
         name: "jenkins_abort",
@@ -1361,7 +1531,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_histogram",
         cap: SLS_READ,
-        description: "How many SLS logs match a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): counts per time bucket, their total, and whether SLS read everything (complete; otherwise ask again). Counts are log lines, not requests: without a request-id field to dedupe by, say 只能报告日志条数，受影响请求数未知. A total of 0 for a query naming a `_name_` field (e.g. _container_name_) that is empty on this logstore carries emptyHint: the same search on the tag (__tag__:_name_), its count and query, and zh / en text to tell the owner. Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+        description: "How many SLS logs match a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): counts per time bucket, their total, and whether SLS read everything (complete; otherwise ask again). Counts are log lines, not requests: without a request-id field to dedupe by, say 只能报告日志条数，受影响请求数未知. A total of 0 for a query naming a `_name_` field (e.g. _container_name_) that is empty on this logstore carries emptyHint: the same search on the tag (__tag__:_name_), its count and query, and zh / en text to tell the owner. Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env. In IDaaS mode, a role that may read the logs but not the chart (GetLogStoreHistogram refused) still gets an answer: chartDenied is that refusal (the role, and in details.candidates the owner's other roles found able to read; only the owner switches), buckets is empty, and total is counted through GetLogs (null with complete false when that count could not be read).",
         schema: || {
             let mut schema = s_search(json!({ "by_level": { "type": "boolean", "description": "Also split each bucket by level: levels.buckets[i] = { bad, warn } (bad: ERROR / FATAL / PANIC / CRITICAL; warn: WARN / WARNING, not also an error), levels.by = level (a `level` field, preferred when it finds any) or words (the log text, full-text index; usually any case, so a lowercase error counts). Four more SLS histogram reads, at once. No levels in the answer: the level could not be told (no full-text index and no level field, or an analytic query)." } }));
             with_sls_place(&mut schema);
@@ -1373,12 +1543,18 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_logs",
         cap: SLS_READ,
-        description: "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+        description: "Read SLS logs matching a query over a time range: up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin at that log, placed in this search; to mark its key fields, call penguin_open with log + mark). Logs carry appLogs and unpacked as sls_find says. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env. With at: the page of line logs holding that log in this search, and located: {found: true, offset (0-based, in the search), page (1-based), row (0-based)}, or {found: false, why} with page 1; why: gone (no longer in SLS), not_in_search (query or window leaves it out), not_found (SLS could not say which), outside_window, analytic, too_many (more than read logs share its minute), too_deep (before logs come first), incomplete (ask again shortly) or timeout.",
         schema: || {
             let mut schema = s_search(json!({ "line": { "type": "integer", "minimum": 1, "maximum": 100, "description": "logs per page (default 100)" }, "offset": { "type": "integer", "minimum": 0, "description": "logs to skip, for paging (default 0)" }, "reverse": { "type": "boolean", "description": "true: newest first (default false: oldest first)" }, "cursor": { "type": "string", "maxLength": 12288, "description": "nextCursor of the previous page: the whole search to read on (logstore, from and to are then not needed; any other argument given must match it)" } }));
             with_sls_place(&mut schema);
             // A cursor carries the search: logstore, from and to are checked when it is absent.
             schema["required"] = json!([]);
+            schema["properties"]["at"] = json!({ "type": "object", "required": ["time", "pack_id", "pack_meta"], "additionalProperties": false,
+                "description": "A log to find, from sls_logs / sls_find. Not with offset or cursor; give its logstore",
+                "properties": {
+                    "time": { "type": "integer", "minimum": 0, "description": "unix seconds" },
+                    "pack_id": { "type": "string", "maxLength": 512, "description": "its packId" },
+                    "pack_meta": { "type": "string", "maxLength": 512, "description": "its packMeta" } } });
             schema
         },
         example: || json!({ "project": "demo-project", "logstore": "app-log", "from": 1_700_000_000, "to": 1_700_003_600, "query": "level: ERROR", "line": 20, "reverse": true }),
@@ -1387,7 +1563,7 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "sls_find",
         cap: SLS_READ,
-        description: "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
+        description: "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin at that log, placed among this id's logs; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
         schema: || {
             let mut schema = object(&["id", "from", "to"], json!({
             "project": s_project(),
@@ -1441,14 +1617,14 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: "ops_investigate",
         cap: OPS_INVESTIGATE,
-        description: "Use first when asked why a service misbehaved in a time window (unix seconds): one bounded evidence bundle from the read tools, each called (and permission-checked and audited) on its own. Name any of the sources, together or alone, on any configured site and environment: grafana (grafana_dashboard_read of grafana_uid: its panels worth a look first), sls (sls_error_summary: without site and env, of the logstore named; with site and env, of the SLS logstores the owner set for that place, sites_list's slsLogstores: sls {} for them all, at most 3, or one of them by logstore; each item marked with its project/logstore), argocd (argo_app on site and env: deployments and unhealthy pods' events within the window) and jenkins (jenkins_job's builds within the window). The bundle has a section per source named, with its environment when it was read at a site and env; each section is ok (items, at most 10, truncated, links) or error (why). Read only; at most 60 s and 2 MB.",
+        description: "Use first when asked why a service misbehaved in a time window (unix seconds, epoch ms or ISO 8601): one bounded evidence bundle from the read tools, each called (and permission-checked and audited) on its own. Name any of the sources, together or alone, on any configured site and environment: grafana (grafana_dashboard_read of grafana_uid: its panels worth a look first), sls (sls_error_summary: without site and env, of the logstore named; with site and env, of the SLS logstores the owner set for that place, sites_list's slsLogstores: sls {} for them all, at most 3, or one of them by logstore; each item marked with its project/logstore), argocd (argo_app on site and env: deployments and unhealthy pods' events within the window) and jenkins (jenkins_job's builds within the window). The bundle has a section per source named, with its environment when it was read at a site and env; each section is ok (items, at most 10, truncated, links) or error (why). Read only; at most 60 s and 2 MB.",
         schema: || {
             object(&["service", "from", "to"], json!({
                 "service": { "type": "string", "minLength": 1, "maxLength": 128, "description": "the service being investigated (a label for the bundle)" },
                 "site": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", "description": "the site of argo_app and sls, as sites_list names it (with env)" },
                 "env": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", "description": "the environment of argo_app and sls, as sites_list names it (with site)" },
-                "from": { "type": "integer", "minimum": 0, "description": "window start, unix seconds" },
-                "to": { "type": "integer", "minimum": 1, "description": "window end, unix seconds, after from (any length)" },
+                "from": s_sls_time("window start"),
+                "to": s_sls_time("window end, after from (any length)"),
                 "grafana_uid": { "type": "string", "pattern": "^[A-Za-z0-9._-]{1,128}$", "description": "the Grafana dashboard uid to read (grafana_search finds it)" },
                 "grafana_vars": { "type": "object", "maxProperties": 20, "additionalProperties": { "type": ["string", "array"] }, "description": "dashboard variables that narrow it to the service, e.g. {\"container\": \"auth-apiserver\"} (grafana_dashboard finds the names). Without them the grafana section is the whole dashboard and says so (narrowed_to_service false)" },
                 "sls": { "type": "object", "additionalProperties": false, "description": "without site and env: the SLS logstore whose errors to summarise (logstore required). With site and env: the SLS logstores the owner set for that place — {} for them all (at most 3), or one of them by logstore", "properties": { "project": s_project(), "logstore": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,61}[a-z0-9]$", "description": "SLS logstore, as sls_logstores (without site and env) or sites_list's slsLogstores (with them) list it" }, "filter": { "type": "string", "maxLength": 1000, "description": "the error summary's whole filter, narrowed to the service: it replaces the built-in error condition, so it must keep one, e.g. level: error and __tag__:_container_name_: auth-apiserver (sls_index shows which fields have values); one without the word error is refused. Without it the sls section is the whole logstore and says so (narrowed_to_service false)" } } },
@@ -1489,7 +1665,7 @@ fn record_word(result: &Result<Value, BridgeError>) -> Option<&'static str> {
     }
 }
 
-async fn recorded<F>(places: &dyn Places, site: &str, env: &str, kind: Endpoint, run: F) -> Result<Value, BridgeError>
+pub(crate) async fn recorded<F>(places: &dyn Places, site: &str, env: &str, kind: Endpoint, run: F) -> Result<Value, BridgeError>
 where
     F: std::future::Future<Output = Result<Value, BridgeError>>,
 {
@@ -1543,18 +1719,35 @@ pub async fn jenkins_builds(args: Value, places: &dyn Places, for_form: bool) ->
     let asked = args.clone();
     let a: JenkinsBuildsArgs = parse(args)?;
     let t = places.jenkins()?;
+    if a.rerun_of.is_some() && a.choice_values.is_some() {
+        return Err(BridgeError::invalid("rerun_of reads the lists with that build's values; leave out choice_values"));
+    }
     let values = a.choice_values.unwrap_or_default();
     jenkins::check_parameters(&values)?;
-    let mut detail = jenkins::builds(&t, &a.job, a.limit, a.page_choices.unwrap_or(false), &values).await?;
-    // Every caller of `run` may be an AI (MCP, agent tasks, Lark): hidden and password values stay out.
+    // A rerun's preview: the job with its Active Choices read at that build's values, and what would be sent.
+    let (mut detail, mut rerun) = match a.rerun_of {
+        Some(from) => {
+            let (detail, plan) = jenkins::rerun::plan(&t, &a.job, from, &Map::new(), a.limit).await?;
+            (detail, Some(plan))
+        }
+        None => (jenkins::builds(&t, &a.job, a.limit, a.page_choices.unwrap_or(false), &values).await?, None),
+    };
+    jenkins::rerun::label(places, t.base.as_str(), &a.job, &mut detail.builds);
+    // Every caller of `run` may be an AI (MCP, agent tasks): hidden and password values stay out.
     // Penguin's own form reads the job through `jenkins_builds_for_form`.
     if !for_form {
         jenkins::for_ai(&t, &a.job, &mut detail).await;
+        if let Some(plan) = rerun.as_mut() {
+            plan.mask();
+        }
     }
     let unread: Vec<String> = detail.parameters.iter().filter(|p| p.control == "unknown" && p.choices_why.is_none()).map(|p| p.name.clone()).collect();
     let mut out = to_value(detail)?;
+    if let Some(plan) = rerun {
+        out["rerun"] = to_value(plan)?;
+    }
     // Active Choices lists come only from the build page: said once, with the call that reads them.
-    if !for_form && a.page_choices != Some(true) && !unread.is_empty() {
+    if !for_form && a.page_choices != Some(true) && a.rerun_of.is_none() && !unread.is_empty() {
         let mut retry = asked;
         retry["page_choices"] = json!(true);
         out["needsPageChoices"] = json!({
@@ -1597,11 +1790,15 @@ pub async fn jenkins_builds(args: Value, places: &dyn Places, for_form: bool) ->
 
 pub async fn run(name: &str, mut args: Value, places: &dyn Places) -> Result<Value, BridgeError> {
     if !name.starts_with("sls_") {
-        // An Argo CD write (UI or AI) tells an open Argo page to read that app again.
+        // An Argo CD write (UI or AI) tells an open Argo page to read that app again; a Jenkins build, that job's page.
         let changed = super::argo_notice::changed(name, &args);
+        let built = jenkins::notice::changed(name, &args);
         let out = run_one(name, args, places).await;
         if let (Ok(_), Some(app)) = (&out, changed) {
             super::argo_notice::emit(app);
+        }
+        if let (Ok(answer), Some(job)) = (&out, built) {
+            jenkins::notice::emit(&job, answer);
         }
         return out;
     }
@@ -1629,7 +1826,17 @@ pub async fn run(name: &str, mut args: Value, places: &dyn Places) -> Result<Val
     Ok(out)
 }
 
-async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, BridgeError> {
+/// `operation`, boxed where it is made: held inline, its future (the largest tool's) was copied into every frame of an
+/// AI call above it, and ops_investigate's nested calls overflowed a 2 MiB thread stack in a debug build.
+fn run_one<'a>(name: &'a str, args: Value, places: &'a dyn Places) -> futures::future::BoxFuture<'a, Result<Value, BridgeError>> {
+    Box::pin(operation(name, args, places))
+}
+
+async fn operation(name: &str, args: Value, places: &dyn Places) -> Result<Value, BridgeError> {
+    // A Vault or Argo CD call that does not go direct at its place (PLAN D7): through the platform, or why neither.
+    if let Some(answer) = super::platform::route::try_run(name, &args, places).await {
+        return answer;
+    }
     match name {
         "vault_mounts" => {
             let a: PlaceArgs = parse(args)?;
@@ -1649,6 +1856,13 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
             let (site, env) = check_place(&a.site, &a.env)?;
             recorded(places, &site, &env, Endpoint::Vault, async { to_value(vault::read(&places.vault(&site, &env)?, mount_of(&a.mount)?, &a.path, a.version).await?) }).await
         }
+        "vault_read_values" => {
+            let a = values_args(args)?;
+            let (site, env) = check_place(&a.site, &a.env)?;
+            let secret = recorded(places, &site, &env, Endpoint::Vault, async { to_value(vault::read(&places.vault(&site, &env)?, mount_of(&a.mount)?, &a.path, a.version).await?) }).await?;
+            // After `recorded`: an answer too large for an AI says nothing about the address.
+            picked_values(&secret, &a.keys)
+        }
         "vault_versions" => {
             let a: VaultVersionsArgs = parse(args)?;
             let (site, env) = check_place(&a.site, &a.env)?;
@@ -1660,6 +1874,17 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
             recorded(places, &site, &env, Endpoint::Vault, async {
                 let version = vault::write(&places.vault(&site, &env)?, mount_of(&a.mount)?, &a.path, &a.data, a.cas).await?;
                 Ok(json!({ "version": version }))
+            })
+            .await
+        }
+        "vault_patch" => {
+            // Plan and apply with no dialog in between: the owner's own call (the AI's goes through `patch_by_ai`).
+            let a: vault::patch::PatchArgs = parse(args)?;
+            let (site, env) = check_place(&a.site, &a.env)?;
+            recorded(places, &site, &env, Endpoint::Vault, async {
+                let t = places.vault(&site, &env)?;
+                let plan = vault::patch::plan(&t, a).await?;
+                vault::patch::apply(&t, &plan).await
             })
             .await
         }
@@ -1748,6 +1973,19 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
             })
             .await
         }
+        // The owner's screen only (no TOOLS entry: a manifest can hold secret values).
+        "argocd_manifest" | "argocd_links" => {
+            let a: ArgoManifestArgs = parse(args)?;
+            let (site, env) = check_place(&a.site, &a.env)?;
+            recorded(places, &site, &env, Endpoint::ArgoCd, async {
+                let t = places.argocd(&site, &env)?;
+                match name {
+                    "argocd_manifest" => argocd::manifest(&t, &a.app, &a.kind, &a.group, &a.version, &a.resource, &a.namespace).await,
+                    _ => to_value(argocd::links(&t, &a.app, &a.kind, &a.group, &a.version, &a.resource, &a.namespace).await?),
+                }
+            })
+            .await
+        }
         "argocd_sync" => {
             let a: ArgoSyncArgs = parse(args)?;
             let (site, env) = check_place(&a.site, &a.env)?;
@@ -1809,9 +2047,25 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
         }
         "jenkins_trigger" => {
             let a: JenkinsTriggerArgs = parse(args)?;
+            if let Some(from) = a.from_build {
+                // A rerun (the page's 「用同样参数再跑」 and an AI alike): a key used already answers its receipt without
+                // reading the build again; else checked, then started as it was planned.
+                if let Some(receipt) = rerun_receipt(&a, places)? {
+                    return Ok(receipt);
+                }
+                let t = places.jenkins()?;
+                let (_, plan) = jenkins::rerun::plan(&t, &a.job, from, &a.parameters, Some(1)).await?;
+                // The page's popup: a value Jenkins fills in is worked out again here and goes only as the popup
+                // showed it; otherwise nothing starts and the popup checks again.
+                if !plan.blocked && a.shown.as_ref().is_some_and(|shown| !plan.sends_as_shown(shown)) {
+                    return Err(jenkins::rerun::not_as_shown());
+                }
+                return jenkins::rerun::start(places, &t, &a.job, &plan, &a.parameters, a.idempotency_key.as_deref()).await;
+            }
+            let start = async { to_value(jenkins::trigger(&places.jenkins()?, &a.job, &a.parameters).await?) };
             match a.idempotency_key.as_deref() {
-                Some(key) => jenkins::ledger::trigger_once(places, key, &a.job, &a.parameters).await,
-                None => to_value(jenkins::trigger(&places.jenkins()?, &a.job, &a.parameters).await?),
+                Some(key) => jenkins::ledger::trigger_once(places, key, &a.job, &a.parameters, None, start).await,
+                None => start.await,
             }
         }
         "jenkins_abort" => {
@@ -1987,6 +2241,10 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
         "sls_histogram" | "sls_logs" | "sls_field_values" => {
             let args = if name == "sls_logs" { from_cursor(args)? } else { args };
             let mut a: SlsSearchArgs = parse(args)?;
+            if name == "sls_logs" && a.at.is_some() && a.logstore.is_none() {
+                // A place's first logstore may not be the one a place-wide sls_find found the log in: a miss there says gone.
+                return Err(BridgeError::invalid("at needs the logstore the log came from"));
+            }
             let place = if name == "sls_field_values" { None } else { search_place(places, &mut a)? };
             let t = places.sls()?;
             // A logstore kept in another region is read at that region's SLS.
@@ -1996,12 +2254,27 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
                 "sls_histogram" => {
                     // The level split is read beside the counts; when it cannot be told the answer has none.
                     let (counts, levels) = if a.by_level == Some(true) { tokio::join!(sls::histogram(&t, &search), sls::levels(&t, &search)) } else { (sls::histogram(&t, &search).await, None) };
-                    let counts = counts?;
-                    let mut out = to_value(&counts)?;
-                    if let Some(levels) = levels.filter(|l| l.buckets.len() == counts.buckets.len()) {
-                        out["levels"] = to_value(&levels)?;
-                    }
-                    if counts.total == 0 && a.hint != Some(false) {
+                    let mut out = match counts {
+                        Err(e) if e.code == "ROLE_DENIED" => {
+                            let (total, complete) = match sls::count(&t, &search).await {
+                                Ok((total, complete)) => (Some(total), complete),
+                                // The logs are refused too: the search's refusal as it is, nothing to show beside it.
+                                Err(count) if count.code == "ROLE_DENIED" => return Err(e),
+                                // The count alone failed (for example, analytics is off): the logs may still read.
+                                Err(_) => (None, false),
+                            };
+                            json!({ "buckets": [], "total": total, "complete": complete, "chartDenied": e })
+                        }
+                        other => {
+                            let counts = other?;
+                            let mut out = to_value(&counts)?;
+                            if let Some(levels) = levels.filter(|l| l.buckets.len() == counts.buckets.len()) {
+                                out["levels"] = to_value(&levels)?;
+                            }
+                            out
+                        }
+                    };
+                    if out["total"].as_u64() == Some(0) && a.hint != Some(false) {
                         if let Some(hint) = sls::hint::empty_hint(&t, &search).await {
                             out["emptyHint"] = hint;
                         }
@@ -2009,7 +2282,13 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
                     Ok(out)
                 }
                 "sls_logs" => {
-                    let mut page = sls::logs(&t, &search, a.line, a.offset, a.reverse.unwrap_or(false)).await?;
+                    let reverse = a.reverse.unwrap_or(false);
+                    let (mut page, located) = match &a.at {
+                        Some(at) => sls::insight::locate(&t, &search, (at.time, &at.pack_id, &at.pack_meta), a.line, reverse).await.map(|(page, located)| (page, Some(located)))?,
+                        None => (sls::logs(&t, &search, a.line, a.offset, reverse).await?, None),
+                    };
+                    // Where this page starts: an `at` page where its log's page does (page 1 when not placed).
+                    let first = located.as_ref().map_or(a.offset.unwrap_or(0), |l| (l["offset"].as_u64().unwrap_or(0) - l["row"].as_u64().unwrap_or(0)) as u32);
                     let fetched = page.logs.len();
                     if let Some(max) = a.max_bytes {
                         // An AI's page (only it sets max_bytes): a pm2 batch's lines as appLogs, and fields holding JSON or
@@ -2022,6 +2301,9 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
                     }
                     let dropped = fetched - page.logs.len();
                     let mut out = to_value(&page)?;
+                    if let Some(located) = located {
+                        out["located"] = located;
+                    }
                     if dropped > 0 {
                         out["truncated"] = json!(true);
                         out["droppedLogs"] = json!(dropped);
@@ -2029,7 +2311,7 @@ async fn run_one(name: &str, args: Value, places: &dyn Places) -> Result<Value, 
                     // The next page starts right after the last log delivered, never after the last one fetched.
                     let pageable = sls::pages_by_offset(search.query.unwrap_or(""));
                     if pageable && (page.more || dropped > 0) {
-                        out["nextCursor"] = json!(logs_cursor(&a, search.project, a.offset.unwrap_or(0) + page.logs.len() as u32));
+                        out["nextCursor"] = json!(logs_cursor(&a, search.project, first + page.logs.len() as u32));
                     } else if dropped > 0 {
                         out["note"] = json!(format!("这个查询自带 LIMIT，不能翻页：有 {dropped} 条因为答案大小上限没有给出；请缩小 LIMIT 或时间窗口"));
                     } else if !pageable && !page.logs.is_empty() {
@@ -2118,11 +2400,22 @@ async fn follow_console(t: jenkins::Target, job: String, build: u64, start: u64)
 #[async_trait]
 pub trait Gate: Send + Sync {
     async fn check(&self, cap: &Capability, site: Option<&str>, env: Option<&str>, summary: ConfirmSummary) -> Result<(), BridgeError>;
-    /// Would `check` refuse outright (gate closed, Deny)? Asked before reading anything for the dialog.
-    fn refuses(&self, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool;
+    /// Would `check` refuse outright (gate closed, Deny)? Asked before reading anything for the dialog. `tool` is the
+    /// call's own name: the network check then reads the same row `check` will (the way that tool goes, PLAN D13).
+    fn refuses(&self, tool: &str, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool;
+    /// Did the owner set Deny for this row at this place (not the built-in default)? `vault_patch` asks it of
+    /// `vault.read_value` before it reads a secret for the dialog.
+    fn owner_denies(&self, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool {
+        crate::ai_bridge::owner_denies(cap, site, env)
+    }
     /// The AI's pace: an allowed call that would be one too many this minute is refused (RATE_LIMITED, retryable).
     fn pace(&self, _tool: &str) -> Result<(), BridgeError> {
         Ok(())
+    }
+    /// The reason the AI gave for this call (the MCP server takes a `reason` argument out as it): what a change
+    /// through the platform carries (PLAN D11).
+    fn reason(&self) -> Option<String> {
+        None
     }
 }
 
@@ -2133,11 +2426,14 @@ impl Gate for BridgeGate {
     async fn check(&self, cap: &Capability, site: Option<&str>, env: Option<&str>, summary: ConfirmSummary) -> Result<(), BridgeError> {
         crate::ai_bridge::authorize(cap, site, env, summary).await
     }
-    fn refuses(&self, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool {
-        crate::ai_bridge::refuses(cap, site, env)
+    fn refuses(&self, tool: &str, cap: &Capability, site: Option<&str>, env: Option<&str>) -> bool {
+        crate::ai_bridge::refuses(Some(tool), cap, site, env)
     }
     fn pace(&self, tool: &str) -> Result<(), BridgeError> {
         sls::insight::family(tool).map_or(Ok(()), |family| sls::insight::RATE.take(family))
+    }
+    fn reason(&self) -> Option<String> {
+        crate::ai_bridge::CALL.try_with(|call| call.reason.clone()).ok().flatten()
     }
 }
 
@@ -2145,22 +2441,47 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_default()
 }
 
-/// What the owner is asked about (titles in Chinese, as the dialog shows them).
-fn summary_of(name: &str, args: &Value) -> ConfirmSummary {
+/// What the owner is asked about (titles in Chinese, as the dialog shows them). A Vault or Argo CD call that goes
+/// through the platform says so right after its place (the audit keeps only the start of a target).
+/// `way`: `route::via_of` of the call, worked out once by the caller (what the dialog shows is what is checked after).
+fn summary_of(name: &str, args: &Value, places: &dyn Places, way: Option<&super::platform::capability::Via>) -> ConfirmSummary {
+    use super::platform::route;
     let s = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
-    let place = format!("{} × {}", s("site"), s("env"));
+    let place = format!("{} × {}{}", s("site"), s("env"), route::said(way));
     let path = format!("{}/{}", args.get("mount").and_then(Value::as_str).unwrap_or(""), s("path"));
     let (title, target, operation) = match name {
         "vault_mounts" => ("列出 Vault 挂载点".to_owned(), format!("{place} · Vault"), "list mounts".to_owned()),
         "vault_list" => ("列出 Vault 路径".to_owned(), format!("{place} · Vault · {path}"), "list".to_owned()),
         "vault_read" => ("读取 Vault 的键名".to_owned(), format!("{place} · Vault · {path}"), "read key names and version (no values)".to_owned()),
+        "vault_read_values" => {
+            let keys: Vec<&str> = args.get("keys").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+            let version = args.get("version").and_then(Value::as_u64).map(|v| format!(" (version {v})")).unwrap_or_default();
+            // The audit's record of which keys: bare names joined by ", " (the scrubber eats what follows "name:" or "name=").
+            ("读取 Vault 的值".to_owned(), format!("{place} · Vault · {path}"), format!("read values of {} key(s){version}: {}", keys.len(), keys.join(", ")))
+        }
         "vault_versions" => ("查看 Vault 版本".to_owned(), format!("{place} · Vault · {path}"), "list versions".to_owned()),
         "vault_write" => ("修改 Vault 的值".to_owned(), format!("{place} · Vault · {path}"), format!("write a new version (based on version {})", args.get("cas").and_then(Value::as_u64).unwrap_or(0))),
+        "vault_patch" => {
+            let mount = s("mount");
+            let paths: Vec<String> = args
+                .get("targets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|t| format!("{}/{}", t.get("mount").and_then(Value::as_str).unwrap_or(&mount), t.get("path").and_then(Value::as_str).unwrap_or("")))
+                .collect();
+            ("局部修改 Vault 的值".to_owned(), format!("{place} · Vault · {}", paths.join(" + ")), format!("patch {} secret(s): add or change named fields only, nothing removed", paths.len()))
+        }
         "vault_delete" => ("删除 Vault 版本".to_owned(), format!("{place} · Vault · {path}"), "soft delete".to_owned()),
         "vault_undelete" => ("恢复 Vault 版本".to_owned(), format!("{place} · Vault · {path}"), "undelete".to_owned()),
         "vault_destroy" => ("永久销毁 Vault 版本".to_owned(), format!("{place} · Vault · {path}"), "destroy permanently".to_owned()),
         "vault_compare_keys" => {
-            let side = |k: &str| format!("{} × {}", args.pointer(&format!("/{k}/site")).and_then(Value::as_str).unwrap_or(""), args.pointer(&format!("/{k}/env")).and_then(Value::as_str).unwrap_or(""));
+            let side = |k: &str| {
+                let (site, env) = (args.pointer(&format!("/{k}/site")).and_then(Value::as_str).unwrap_or(""), args.pointer(&format!("/{k}/env")).and_then(Value::as_str).unwrap_or(""));
+                // Each side goes its own way.
+                let way = check_place(site, env).ok().and_then(|(site, env)| route::way_at(places, name, &site, &env, None, 0));
+                format!("{site} × {env}{}", route::said(way.as_ref()))
+            };
             let right = format!("{}/{}", args.get("right_mount").and_then(Value::as_str).unwrap_or(args.get("mount").and_then(Value::as_str).unwrap_or("")), args.get("right_path").and_then(Value::as_str).unwrap_or(&s("path")));
             ("对比 Vault 的 key".to_owned(), format!("{} · {path} ↔ {} · {right} · Vault", side("left"), side("right")), "compare field names".to_owned())
         }
@@ -2170,7 +2491,11 @@ fn summary_of(name: &str, args: &Value) -> ConfirmSummary {
         "argocd_restart_pod" => ("重启 Pod".to_owned(), format!("{place} · Argo CD · {} · Pod {}", s("app"), s("pod")), "delete the pod (its ReplicaSet starts a new one)".to_owned()),
         "argocd_rollback" => ("回滚 Argo CD 应用".to_owned(), format!("{place} · Argo CD · {}", s("app")), format!("roll back to history id {}", args.get("id").and_then(Value::as_i64).unwrap_or(-1))),
         n if n.starts_with("argocd_") => ("查看 Argo CD".to_owned(), format!("{place} · Argo CD · {}", s("app")), n.trim_start_matches("argocd_").to_owned()),
-        "jenkins_trigger" => ("触发 Jenkins 构建".to_owned(), format!("Jenkins · {}", s("job")), "build".to_owned()),
+        // A rerun has its own target, so an approval remembered for a plain trigger is not one for it.
+        "jenkins_trigger" => match args.get("from_build").and_then(Value::as_u64) {
+            Some(n) => (format!("照 #{n} 重跑 Jenkins 构建"), format!("Jenkins · {} · 重跑 #{n}", s("job")), format!("rerun #{n}")),
+            None => ("触发 Jenkins 构建".to_owned(), format!("Jenkins · {}", s("job")), "build".to_owned()),
+        },
         "jenkins_abort" => ("中止 Jenkins 构建".to_owned(), format!("Jenkins · {} #{}", s("job"), args.get("build").and_then(Value::as_u64).unwrap_or(0)), "abort".to_owned()),
         n if n.starts_with("grafana_") => {
             let what = [s("uid"), s("query"), s("datasource_uid"), s("label")].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -2187,20 +2512,137 @@ fn summary_of(name: &str, args: &Value) -> ConfirmSummary {
         }
         n => ("查看 Jenkins".to_owned(), format!("Jenkins · {}", s("job")), n.trim_start_matches("jenkins_").to_owned()),
     };
+    let readable = match name {
+        "jenkins_trigger" => Some(readable::jenkins_trigger(args)),
+        "jenkins_abort" => Some(readable::jenkins_abort(args)),
+        "argocd_sync" | "argocd_sync_resource" | "argocd_restart" | "argocd_restart_pod" | "argocd_rollback" => Some(readable::argocd(name, args)),
+        "vault_read_values" => Some(readable::vault_read_values(args, way)),
+        _ => None,
+    };
     // The dialog shows the arguments in full; the audit keeps only their shape.
-    ConfirmSummary { title, target, operation, payload_preview: pretty(args), diff: None, ai_reason: None, never_remember: false }
+    // vault_read_values asks every time: an approval is for these keys of this version, which the target does not hold.
+    ConfirmSummary { title, target, operation, payload_preview: pretty(args), diff: None, ai_reason: None, never_remember: name == "vault_read_values", readable, facts: None }
 }
 
-/// The current secret for the dialog's side-by-side diff. Read before asking, never returned to the AI;
-/// when it cannot be read the dialog shows the new values alone (the write itself still checks the version).
-async fn current_for_diff(args: &Value, places: &dyn Places) -> Option<String> {
-    let site = args.get("site")?.as_str()?;
-    let env = args.get("env")?.as_str()?;
-    let (site, env) = check_place(site, env).ok()?;
-    let t = places.vault(&site, &env).ok()?;
-    let mount = mount_of(args.get("mount")?.as_str()?).ok()?;
-    let secret = vault::read(&t, mount, args.get("path")?.as_str()?, None).await.ok()??;
-    Some(pretty(&Value::Object(secret.data.unwrap_or_default())))
+/// The secret an AI's `vault_write` names already exists (any version the read shows: cas 0 could never land). Read
+/// the way the write itself will go (its own row, PLAN D7: a read through the platform says nothing of a write that
+/// goes direct), before asking; nothing of it is returned. Only "not found" says it does not exist: a read that failed
+/// another way, or a write that can go neither way, is said, and the owner is not asked.
+async fn secret_exists(args: &Value, places: &dyn Places) -> Result<bool, BridgeError> {
+    use super::platform::{capability::Via, noted, route};
+    let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (site, env) = check_place(text("site"), text("env"))?;
+    let (mount, path) = (mount_of(text("mount"))?, text("path"));
+    let found = match route::via_of("vault_write", args, places) {
+        Some(Via::Platform(link)) => {
+            let t = places.platform()?;
+            noted(places, &t, route::read(&t, &link, mount, path, None).await).map(|secret| secret.is_some())
+        }
+        Some(Via::None(why)) => Err(why),
+        _ => recorded(places, &site, &env, Endpoint::Vault, async { to_value(vault::read(&places.vault(&site, &env)?, mount, path, None).await?) }).await.map(|secret| !secret.is_null()),
+    };
+    match found {
+        Err(e) if e.code == "NOT_FOUND" => Ok(false),
+        found => found,
+    }
+}
+
+fn create_only() -> BridgeError {
+    BridgeError::invalid("vault_write only creates a new secret (cas 0); change an existing secret with vault_patch")
+        .with_details(Vec::new(), "use vault_patch to change an existing secret: it adds or changes the named fields and keeps everything else")
+}
+
+/// `vault_patch` for an AI: Penguin reads and merges first (nothing is written, and a refused call reads nothing), the
+/// owner sees the exact change with its values, then Penguin rereads and writes. The answer carries no value.
+async fn patch_by_ai(args: Value, mut summary: ConfirmSummary, gate: &dyn Gate, places: &dyn Places) -> Result<Value, BridgeError> {
+    let (site, env) = (args.get("site").and_then(Value::as_str), args.get("env").and_then(Value::as_str));
+    let mut planned = None;
+    if !gate.refuses("vault_patch", &VAULT_WRITE, site, env) {
+        // The plan reads the secrets (their layout, types and deletion state) before the dialog: the read rows must
+        // allow that too, as for vault_copy_to_keychain.
+        if gate.refuses("vault_patch", &VAULT_LIST, site, env) {
+            return Err(BridgeError::denied(&VAULT_LIST));
+        }
+        if gate.owner_denies(&VAULT_READ, site, env) {
+            return Err(BridgeError::denied(&VAULT_READ));
+        }
+        let a: vault::patch::PatchArgs = parse(args.clone())?;
+        let (site, env) = check_place(&a.site, &a.env)?;
+        // A patch stays direct: where only the platform is connected, that is said (not "Vault is not set").
+        super::platform::route::refusal(places, "vault_patch", &site, &env)?;
+        let t = places.vault(&site, &env)?;
+        let plan = vault::patch::plan(&t, a).await?;
+        vault::patch::describe(&plan, &mut summary);
+        planned = Some((t, plan, site, env));
+    }
+    gate.check(&VAULT_WRITE, site, env, summary).await?;
+    gate.pace("vault_patch")?;
+    let (t, plan, site, env) = planned.ok_or_else(|| BridgeError::internal("vault_patch was allowed without a plan; nothing was written"))?;
+    crate::ai_bridge::committing();
+    recorded(places, &site, &env, Endpoint::Vault, vault::patch::apply(&t, &plan)).await
+}
+
+/// A rerun's idempotency key used already: its receipt (`replayed`), BUSY or CONFLICT; nothing when the key is free or
+/// there is none. Asked before build #N is read.
+fn rerun_receipt(a: &JenkinsTriggerArgs, places: &dyn Places) -> Result<Option<Value>, BridgeError> {
+    match a.idempotency_key.as_deref() {
+        Some(key) => jenkins::ledger::peek(places, key, &a.job, &a.parameters, a.from_build),
+        None => Ok(None),
+    }
+}
+
+/// `jenkins_trigger` with `from_build` for an AI: Penguin reads the build and the job first (a refused call reads
+/// nothing), a rerun that cannot be copied is refused without asking, the owner sees what would be sent, and exactly
+/// that is started (not checked again after the owner allowed it). A key used already reads nothing: the owner is
+/// asked with the plain trigger card (and a line saying so), then the AI gets that first receipt.
+async fn rerun_by_ai(args: Value, mut summary: ConfirmSummary, gate: &dyn Gate, places: &dyn Places) -> Result<Value, BridgeError> {
+    let mut planned = None;
+    if !gate.refuses("jenkins_trigger", &JENKINS_TRIGGER, None, None) {
+        // The plan reads Jenkins before the dialog: the read row must allow that too.
+        if gate.refuses("jenkins_trigger", &JENKINS_READ, None, None) {
+            return Err(BridgeError::denied(&JENKINS_READ));
+        }
+        let a: JenkinsTriggerArgs = parse(args.clone())?;
+        if let Some(receipt) = rerun_receipt(&a, places)? {
+            let q = receipt.get("queueId").and_then(Value::as_u64).map_or_else(|| "?".to_owned(), |q| q.to_string());
+            // Nothing starts: no deploy badge or warning, the line saying so on the first screen (注意), and its own
+            // operation, so the popup's 动作 cell says 取回上次的结果, not 重新构建 (`readable::facts`).
+            let mut card = readable::jenkins_trigger(&args);
+            // The title says what allowing does, as the 动作 cell does (RECHECK-KP K10): no 运行 / Run.
+            let short = a.job.rsplit('/').next().unwrap_or(&a.job);
+            card.headline = readable::t(format!("取回 Jenkins 任务 {short} 上次的结果"), format!("Get the earlier result of Jenkins job {short}"));
+            card.badge = None;
+            card.warnings.retain(|w| w.level == readable::Level::Info);
+            let card = card.warn(
+                readable::Level::Warn,
+                readable::t(format!("这个幂等键已经触发过一次（排队号 {q}）：允许后不会再触发，只把那次的结果给 AI。"), format!("This idempotency key already triggered once (queue item {q}): allowing triggers nothing and gives the AI that result.")),
+            );
+            summary.readable = Some(card);
+            summary.operation = format!("receipt: {}", summary.operation);
+            // No 「1 小时内不再问」: the remember key is the rerun's own target, so a tick here would let a real rerun of
+            // #N through unasked for an hour (RECHECK-A A3).
+            summary.never_remember = true;
+            gate.check(&JENKINS_TRIGGER, None, None, summary).await?;
+            return Ok(receipt);
+        }
+        let t = places.jenkins()?;
+        let (_, plan) = jenkins::rerun::plan(&t, &a.job, a.from_build.unwrap_or(0), &a.parameters, Some(1)).await?;
+        if plan.blocked {
+            return Err(jenkins::rerun::refusal(&plan));
+        }
+        summary.readable = Some(readable::jenkins_rerun(&a.job, t.base.host_str().unwrap_or(t.base.as_str()), &plan));
+        planned = Some((t, a, plan));
+    }
+    gate.check(&JENKINS_TRIGGER, None, None, summary).await?;
+    gate.pace("jenkins_trigger")?;
+    let (t, a, plan) = planned.ok_or_else(|| BridgeError::internal("jenkins_trigger was allowed without a plan; nothing was started"))?;
+    crate::ai_bridge::committing();
+    let out = jenkins::rerun::start(places, &t, &a.job, &plan, &a.parameters, a.idempotency_key.as_deref()).await?;
+    // Not through `run`: the open Jenkins page is told here.
+    if let Some(job) = jenkins::notice::changed("jenkins_trigger", &json!({ "job": a.job })) {
+        jenkins::notice::emit(&job, &out);
+    }
+    Ok(out)
 }
 
 /// Children of an `ops_investigate` called straight through `call_tool` with the same gate (tests, and any caller
@@ -2223,15 +2665,73 @@ pub async fn call_tool(name: &str, args: Value, gate: &dyn Gate, places: &dyn Pl
 }
 
 /// `call_tool`, with `ops_investigate`'s children called through `children`.
-pub async fn call_tool_with(name: &str, args: Value, gate: &dyn Gate, places: &dyn Places, children: &dyn investigate::Children) -> Result<Value, BridgeError> {
+pub async fn call_tool_with(name: &str, mut args: Value, gate: &dyn Gate, places: &dyn Places, children: &dyn investigate::Children) -> Result<Value, BridgeError> {
+    use super::platform::capability::Via;
     let spec = spec(name).ok_or_else(|| BridgeError::invalid(format!("unknown tool {name}")))?;
-    let mut summary = summary_of(name, &args);
+    if name == "jenkins_trigger" {
+        // `shown` is the page popup's own check (not in the AI's schema): one an AI sends is dropped before anything reads it.
+        if let Some(map) = args.as_object_mut() {
+            map.remove("shown");
+        }
+    }
+    let way = super::platform::route::via_of(name, &args, places);
+    let mut summary = summary_of(name, &args, places, way.as_ref());
+    if name == "vault_patch" {
+        return patch_by_ai(args, summary, gate, places).await;
+    }
+    // vault_read_values: the way the dialog names (direct, or through the platform) is the way it is read (`still`
+    // below); one that can go neither way now is said before the owner is asked, unless the check point refuses anyway.
+    let read_way = if name == "vault_read_values" {
+        // Refused before the owner is asked: the dialog never shows a mount, path or key that is not the one read.
+        values_args(args.clone())?;
+        if let Some(Via::None(why)) = &way {
+            if !gate.refuses(name, &spec.cap, args.get("site").and_then(Value::as_str), args.get("env").and_then(Value::as_str)) {
+                return Err(why.clone());
+            }
+        }
+        way
+    } else {
+        None
+    };
+    if name == "jenkins_trigger" && args.get("from_build").is_some_and(|v| !v.is_null()) {
+        return rerun_by_ai(args, summary, gate, places).await;
+    }
+    // Owner decision 2026-12-03 (Q1): an AI's whole-secret write only creates. Changing an existing secret goes through
+    // vault_patch, which cannot remove a field. The owner's own save on the Vault page (`run`) is unchanged.
+    if name == "vault_write" && args.get("cas").and_then(Value::as_u64).is_some_and(|cas| cas > 0) {
+        return Err(create_only());
+    }
+    // A change the platform makes (PLAN D11): one that can go neither way is said before anything is read or asked; one
+    // that goes through the platform carries the call's reason, checked first (also against the first reason of the same
+    // change still unanswered) and shown as it is sent, and its dialog names the 平台环境. One the check point refuses
+    // anyway (Deny, the network) is refused there, as it says.
+    let change = super::platform::write::way_of_change(name, &args, places);
+    let refused = change.is_some() && gate.refuses(name, &spec.cap, args.get("site").and_then(Value::as_str), args.get("env").and_then(Value::as_str));
+    match &change {
+        _ if refused => {}
+        Some(Via::None(why)) => return Err(why.clone()),
+        Some(Via::Platform(link)) => {
+            let reason = super::platform::write::reason(gate.reason().as_deref())?;
+            args["reason"] = json!(reason);
+            super::platform::write::held_before(name, &args, places, link)?;
+            summary.ai_reason = Some(reason);
+        }
+        _ => {}
+    }
     if name == "vault_write" {
+        // An existing secret is refused before the owner is asked to approve a write that cas 0 would refuse anyway.
         // Nothing is read with the owner's token for a write that is refused anyway (Deny is its default).
         let (site, env) = (args.get("site").and_then(Value::as_str), args.get("env").and_then(Value::as_str));
-        let current = if gate.refuses(&spec.cap, site, env) { String::new() } else { current_for_diff(&args, places).await.unwrap_or_default() };
-        summary.diff = Some((current, pretty(args.get("data").unwrap_or(&Value::Null))));
+        if !gate.refuses(name, &spec.cap, site, env) && secret_exists(&args, places).await? {
+            return Err(create_only());
+        }
+        // The secret does not exist (checked above, or cas 0 refuses the write): every key is new.
+        summary.readable = Some(readable::vault_write(&args, "{}"));
+        summary.diff = Some((String::new(), pretty(args.get("data").unwrap_or(&Value::Null))));
         summary.payload_preview = String::new();
+    }
+    if let Some(Via::Platform(link)) = &change {
+        summary.readable = summary.readable.map(|card| card.through_platform(link));
     }
     let site_env = |v: &Value| (v.get("site").and_then(Value::as_str).map(str::to_owned), v.get("env").and_then(Value::as_str).map(str::to_owned));
     if name == "vault_compare_keys" {
@@ -2245,10 +2745,17 @@ pub async fn call_tool_with(name: &str, args: Value, gate: &dyn Gate, places: &d
         gate.check(&spec.cap, site.as_deref(), env.as_deref(), summary).await?;
     }
     gate.pace(name)?;
+    // The way moved while the owner was asked (Settings, the token's end, a `/me` read again): what was approved is not
+    // sent another way.
+    if let Some(approved) = &change {
+        super::platform::write::still(approved, super::platform::write::way_of_change(name, &args, places))?;
+    }
+    if let Some(approved) = &read_way {
+        super::platform::write::still(approved, super::platform::route::via_of(name, &args, places))?;
+    }
     if name == "ops_investigate" {
         return investigate::investigate(args, children, places).await;
     }
-    let mut args = args;
     if name == "sls_logs" {
         // An AI reads logs in pages that fit its answer (the cursor goes on after the last log it got).
         args["max_bytes"] = json!(AI_SLS_LOG_BYTES);
@@ -2260,7 +2767,21 @@ pub async fn call_tool_with(name: &str, args: Value, gate: &dyn Gate, places: &d
     }
     let result = match cache_identity(name, &args, places) {
         // Only the upstream read is cached: the check above ran (and was audited) for this call.
-        Some(identity) => crate::ai_bridge::cache::through(name, &args, &identity, run(name, args.clone(), places)).await?,
+        Some((identity, through_platform)) => {
+            if through_platform {
+                // An answer kept under this identity came through the platform: a hit says so too.
+                crate::ai_bridge::mark_via(Some("platform"));
+            }
+            let answer = crate::ai_bridge::cache::through(name, &args, &identity, run(name, args.clone(), places)).await?;
+            // The way changed in Settings while it was read (the dispatch asks it again): what was kept may be the
+            // other way's answer, so it is not kept under this one's identity.
+            if cache_identity(name, &args, places).is_none_or(|(now, _)| now != identity) {
+                crate::ai_bridge::cache::forget(name, &args, &identity);
+            }
+            answer
+        }
+        // An AI's cas 0 that Vault refuses: the secret appeared since the check above (or could not be read there).
+        None if name == "vault_write" => run(name, args, places).await.map_err(|e| if e.code == "CONFLICT" { create_only() } else { e })?,
         None => run(name, args, places).await?,
     };
     Ok(match name {
@@ -2324,20 +2845,28 @@ fn with_parsed(mut result: Value) -> Value {
 const CACHED: &[&str] = &["sls_projects", "sls_logstores", "sls_index", "grafana_search", "grafana_datasources", "argocd_list_apps", "jenkins_list_jobs"];
 
 /// The target a cached read goes to: address, user and credential (digested), so a change in Settings or the
-/// keychain misses. `None`: not cached (or the target cannot be read; `run` then reports why).
-fn cache_identity(name: &str, args: &Value, places: &dyn Places) -> Option<String> {
+/// keychain misses; for a read through the platform, that way's own (`route::cache_identity`), so no answer of one
+/// way, 平台环境 or token is given for another; and whether it is that way. `None`: not cached (or the target cannot be
+/// read; `run` then reports why).
+fn cache_identity(name: &str, args: &Value, places: &dyn Places) -> Option<(String, bool)> {
+    use super::platform::capability::Via;
     use crate::ai_bridge::cache::identity;
     if !CACHED.contains(&name) {
         return None;
     }
+    let direct = |identity: Option<String>| identity.map(|identity| (identity, false));
     match name.split('_').next()? {
-        "sls" => places.sls().ok().map(|t| t.cache_identity()),
-        "grafana" => places.grafana().ok().map(|t| identity(&[t.base.as_str(), t.username.as_deref().unwrap_or_default(), &t.token])),
-        "jenkins" => places.jenkins().ok().map(|t| identity(&[t.base.as_str(), &t.username, &t.secret])),
-        "argocd" => {
-            let (site, env) = check_place(args.get("site")?.as_str()?, args.get("env")?.as_str()?).ok()?;
-            places.argocd(&site, &env).ok().map(|t| identity(&[t.base.as_str(), &t.username, &t.password]))
-        }
+        "sls" => direct(places.sls().ok().map(|t| t.cache_identity())),
+        "grafana" => direct(places.grafana().ok().map(|t| identity(&[t.base.as_str(), t.username.as_deref().unwrap_or_default(), &t.token]))),
+        "jenkins" => direct(places.jenkins().ok().map(|t| identity(&[t.base.as_str(), &t.username, &t.secret]))),
+        "argocd" => match super::platform::route::via_of(name, args, places)? {
+            Via::Direct => {
+                let (site, env) = check_place(args.get("site")?.as_str()?, args.get("env")?.as_str()?).ok()?;
+                direct(places.argocd(&site, &env).ok().map(|t| identity(&[t.base.as_str(), &t.username, &t.password])))
+            }
+            Via::Platform(link) => super::platform::route::cache_identity(places, &link).map(|identity| (identity, true)),
+            Via::None(_) => None,
+        },
         _ => None,
     }
 }
@@ -2350,67 +2879,97 @@ fn key_names_only(secret: Value) -> Value {
     }
     let mut keys: Vec<&String> = secret["data"].as_object().map(|d| d.keys().collect()).unwrap_or_default();
     keys.sort();
-    json!({
+    let mut names = json!({
         "path": secret["path"],
         "version": secret["version"],
         "createdTime": secret["createdTime"],
         "deleted": secret["deleted"],
         "destroyed": secret["destroyed"],
         "keys": keys,
-    })
+    });
+    // The platform shows this secret's values only as `*******`: vault_read_values gives none (PLATFORM_MASKED).
+    if secret["masked"] == true {
+        names["masked"] = json!(true);
+    }
+    names
 }
 
-// --- the Lark side ----------------------------------------------------------------------------------
-
-/// What a Lark chat command may run: reads, and the three writes a command may be made of. Never a delete, a credential
-/// or Vault.
-pub const LARK_OPS: [&str; 7] = ["jenkins_builds", "jenkins_trigger", "argocd_app", "argocd_sync", "argocd_restart", "grafana_alert_summary", "sls_error_summary"];
-
-/// A chat command's operation (`bots::chat`), with the Lark people who asked (and confirmed) in the audit (`actor`).
-/// Not the raw `run`: only `LARK_OPS`. The audit row is written before it runs; one that cannot be written means
-/// nothing runs.
-pub async fn run_for_lark(name: &str, args: Value, places: &dyn Places, actor: &str, open: &(dyn Fn() -> Result<rusqlite::Connection, BridgeError> + Sync)) -> Result<Value, BridgeError> {
-    let spec = spec(name).filter(|_| LARK_OPS.contains(&name)).ok_or_else(|| BridgeError::invalid(format!("{name} is not an operation a chat command may run")))?;
-    let text = |k: &str| args.get(k).and_then(Value::as_str);
-    let summary = summary_of(name, &args);
-    let writes = matches!(name, "jenkins_trigger" | "argocd_sync" | "argocd_restart");
-    let mut row = crate::ai_bridge::audit::Row {
-        at: crate::ai_bridge::store::now_ms(),
-        client: crate::ai_bridge::redact::scrub_text(actor),
-        tool: name.to_owned(),
-        capability: spec.cap.id(),
-        site: text("site").map(str::to_owned),
-        env: text("env").map(str::to_owned),
-        title: summary.title,
-        target: summary.target,
-        operation: summary.operation,
-        payload_shape: crate::ai_bridge::redact::shape(&summary.payload_preview),
-        args: crate::ai_bridge::redact::audit_args(&args, !writes),
-        ai_reason: None,
-        // A write ran on a 确认 pressed in Lark; a read on the owner's standing command.
-        decision: if writes { "approved" } else { "allowed" },
-        error_code: None,
-        duration_ms: 0,
-        request_id: None,
-    };
-    row.title = format!("Lark 命令 · {}", row.title);
-    let audit = open().map_err(|e| e.message_en).and_then(|conn| {
-        crate::ai_bridge::store::ensure(&conn)?;
-        crate::ai_bridge::audit::insert(&conn, &row)
-    });
-    let Ok(id) = audit else {
-        return Err(BridgeError::internal("the audit log could not be written; nothing was done"));
-    };
-    let started = std::time::Instant::now();
-    let result = run(name, args, places).await;
-    let (outcome, code) = match &result {
-        Ok(_) => ("ok", None),
-        Err(e) => ("error", Some(e.code.as_str())),
-    };
-    if let Err(e) = open().map_err(|e| e.message_en).and_then(|conn| crate::ai_bridge::audit::finish(&conn, id, outcome, code, started.elapsed().as_millis() as i64)) {
-        eprintln!("lark command: audit finish failed: {}", crate::ai_bridge::redact::scrub_text(&e));
+/// What an AI gets from `vault_read_values` (owner's decision 2026-12-09): the asked top-level keys exactly as Vault
+/// stores them and nothing else of the secret; `missing` names the asked keys it does not hold. It goes by the data
+/// Vault returned, not by the deletion flag: a deleted or destroyed version has no data, so no value. An answer over
+/// `AI_VAULT_VALUES_BYTES` is refused whole, with the keys that fit together as the ready retry; the refusal holds
+/// key names only, never a value.
+pub(crate) fn picked_values(secret: &Value, keys: &[String]) -> Result<Value, BridgeError> {
+    if secret.is_null() {
+        return Ok(Value::Null);
     }
-    result
+    // Values the platform shows as `*******` (a 平台环境 it only lets be viewed) are not the secret's: never handed on
+    // as values, and never read another way instead (PORT-NOTES §2.1).
+    if secret.get("masked").and_then(Value::as_bool) == Some(true) {
+        return Err(BridgeError::new(
+            "PLATFORM_MASKED",
+            "平台只给看：这里的密钥值显示为 *******，不是真正的值，不能给 AI。什么都没返回。",
+            "The platform only lets this place be viewed: its secret values show as *******, not the real ones, so none is given to the AI. Nothing was returned.",
+            false,
+        ));
+    }
+    // Each key once: `values_args` refuses one asked twice.
+    let asked: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let data = secret["data"].as_object();
+    let answer = |picked: &[&str]| {
+        let (mut values, mut missing) = (Map::new(), Vec::new());
+        for &key in picked {
+            match data.and_then(|d| d.get(key)) {
+                Some(value) => {
+                    values.insert(key.to_owned(), value.clone());
+                }
+                None => missing.push(key),
+            }
+        }
+        json!({
+            "path": secret["path"],
+            "version": secret["version"],
+            "createdTime": secret["createdTime"],
+            "deleted": secret["deleted"],
+            "destroyed": secret["destroyed"],
+            "values": values,
+            "missing": missing,
+            "handling": VALUES_HANDLING,
+        })
+    };
+    let fits = |picked: &[&str]| answer(picked).to_string().len() <= AI_VAULT_VALUES_BYTES;
+    let whole = answer(&asked);
+    if whole.to_string().len() <= AI_VAULT_VALUES_BYTES {
+        return Ok(whole);
+    }
+    // In asked order: a key stays while the answer for the kept keys still fits.
+    let (mut fit, mut alone): (Vec<&str>, Vec<&str>) = (Vec::new(), Vec::new());
+    for &key in &asked {
+        if !fits(&[key]) {
+            alone.push(key);
+            continue;
+        }
+        fit.push(key);
+        if !fits(&fit) {
+            fit.pop();
+        }
+    }
+    let fix = if fit.is_empty() {
+        "Each asked value is too large on its own for an AI answer: only the owner can read it, on Penguin's Vault page.".to_owned()
+    } else if alone.is_empty() {
+        "Ask again with fewer keys: details.retry asks for the ones that fit together.".to_owned()
+    } else {
+        format!("Ask again with fewer keys: details.retry asks for the ones that fit together. Too large on its own (only the owner can read it, on Penguin's Vault page): {}.", alone.join(", "))
+    };
+    let candidates = if fit.is_empty() { Vec::new() } else { vec![json!({ "set": { "keys": fit } })] };
+    let kib = AI_VAULT_VALUES_BYTES / 1024;
+    Err(BridgeError::new(
+        "TOO_LARGE",
+        format!("这些值太大，一次给不了 AI（最多 {kib} KiB）。什么都没返回。"),
+        format!("These values are too large for one answer to an AI (at most {kib} KiB). Nothing was returned."),
+        false,
+    )
+    .with_details(candidates, fix))
 }
 
 struct OpsTool(&'static Spec);
@@ -2433,7 +2992,8 @@ impl ToolHandler for OpsTool {
         (self.0.schema)()
     }
     fn ui_command(&self) -> &'static str {
-        self.0.name
+        // vault_read_values has no window command of its own: the window's read of the same secret is `vault_read`.
+        if self.0.name == "vault_read_values" { "vault_read" } else { self.0.name }
     }
     fn example_args(&self) -> Value {
         (self.0.example)()

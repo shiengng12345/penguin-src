@@ -2,22 +2,30 @@
 //! `POST /api/v1/session`. The token lives only in memory; when it expires (401) Penguin logs in again
 //! once and repeats the call. Apps come back problem-first with a one-sentence verdict; writes (sync with
 //! prune off, rollback, delete app) are plain calls here, and the AI reaches them only through `authorize`.
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+//! Read gently (PLAN D16, D16b; on 2026-12-22 fast reads took an Argo CD down five times): at most READS_AT_ONCE reads
+//! per Argo CD and user at once, each held until its whole answer is in, and at most READS_A_SECOND sent in any
+//! READ_WINDOW; writes never wait behind them, and callers that need a session share one login.
+use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Duration;
 
+use futures::future::{BoxFuture, FutureExt};
 use serde::Serialize;
 use serde_json::{json, Value};
 use url::Url;
 use zeroize::Zeroizing;
 
-use super::http::{self, base_url, client, json_or_error};
+use super::http::{self, base_url, client};
 use crate::ai_bridge::BridgeError;
 
 pub mod workload;
 
 const SYSTEM: &str = "Argo CD";
-const MAX_LOG_LINES: u32 = 5000;
+pub(crate) const MAX_LOG_LINES: u32 = 5000;
 
+#[derive(Clone)]
 pub struct Target {
     pub base: Url,
     pub username: String,
@@ -33,14 +41,103 @@ impl Target {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn sessions() -> &'static Mutex<HashMap<String, Zeroizing<String>>> {
     static MAP: OnceLock<Mutex<HashMap<String, Zeroizing<String>>>> = OnceLock::new();
     MAP.get_or_init(Default::default)
 }
 
-/// Credentials changed: every cached session is dropped (the next call logs in again).
+/// A login on its way, which callers that need a session meanwhile wait for.
+type Login = futures::future::Shared<BoxFuture<'static, Result<Zeroizing<String>, BridgeError>>>;
+
+/// The login on its way per target, with its number (`Running`). A login is taken out when it ends.
+fn logins() -> &'static Mutex<HashMap<String, (u64, Login)>> {
+    static MAP: OnceLock<Mutex<HashMap<String, (u64, Login)>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+/// Credentials changed: every cached session is dropped (the next call logs in again), and a login on its way is
+/// neither joined by later calls nor kept when it ends (it was made with the old ones).
 pub fn forget_sessions() {
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).clear();
+    forget(|_| true);
+}
+
+/// `forget_sessions` for the targets whose key `which` picks.
+fn forget(which: impl Fn(&str) -> bool) {
+    lock(logins()).retain(|key, _| !which(key));
+    lock(sessions()).retain(|key, _| !which(key));
+}
+
+/// Reads one Argo CD and user may have in flight (PLAN D16).
+const READS_AT_ONCE: usize = 4;
+
+/// The target's read permits (READS_AT_ONCE of them), shared by every call to it.
+fn read_permits(t: &Target) -> Arc<tokio::sync::Semaphore> {
+    static MAP: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>> = OnceLock::new();
+    let mut map = lock(MAP.get_or_init(Default::default));
+    Arc::clone(map.entry(t.key()).or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(READS_AT_ONCE))))
+}
+
+/// Reads one Argo CD and user may send in any READ_WINDOW, every page, tool and AI session together (PLAN D16b).
+const READS_A_SECOND: usize = 3;
+/// A second and a tenth: reads sent a second apart can arrive closer together over the network.
+const READ_WINDOW: Duration = Duration::from_millis(1100);
+/// Said with a call's time-out when the pace held its reads back (the AI asks again later instead of at once).
+const PACED: (&str, &str) = (
+    "Argo CD 读得慢：为了不把 Argo CD 读垮，Penguin 每秒最多向它读 3 次，这次要读的还没读完。请过一会儿再试，或少读一些（例如指定一个应用）",
+    "Argo CD is read slowly: so as not to overload it, Penguin reads it at most 3 times a second, and this call still had reads to make. Try again in a while, or read less (for example name one app)",
+);
+
+/// Waits until the target may send a read: at most READS_A_SECOND in any READ_WINDOW. A read is counted only when it is
+/// let go, and the window is looked at again under the lock each time a wait ends (C6): reads that waited through a
+/// sleep of the Mac, or past their time, never go out together, and one whose caller gave up was never counted.
+async fn pace(t: &Target) {
+    static MAP: OnceLock<Mutex<HashMap<String, VecDeque<tokio::time::Instant>>>> = OnceLock::new();
+    loop {
+        let next = {
+            let mut map = lock(MAP.get_or_init(Default::default));
+            let now = tokio::time::Instant::now();
+            // When the last READS_A_SECOND reads were let go, oldest first.
+            let sent = map.entry(t.key()).or_default();
+            if sent.len() < READS_A_SECOND || sent[0] + READ_WINDOW <= now {
+                sent.push_back(now);
+                if sent.len() > READS_A_SECOND {
+                    sent.pop_front();
+                }
+                return;
+            }
+            sent[0] + READ_WINDOW
+        };
+        crate::ai_bridge::mark_paced(PACED.0, PACED.1);
+        tokio::time::sleep_until(next).await;
+    }
+}
+
+tokio::task_local! {
+    /// The clock of a read on the side (`within`): set by the first call inside it that holds its permit.
+    static CLOCK: tokio::sync::watch::Sender<Option<tokio::time::Instant>>;
+}
+
+/// `work` within `limit`, counted from when its first read holds its permit: time spent waiting for a permit behind the
+/// target's other reads is not counted (PLAN D16); the wait for its turn (`pace`) after it is: usually two READ_WINDOWs
+/// at most (only the READS_AT_ONCE holding a permit wait for a turn). None: the time ran out (`work` is dropped, its
+/// permits with it).
+async fn within<F: Future>(limit: Duration, work: F) -> Option<F::Output> {
+    let (clock, mut started) = tokio::sync::watch::channel(None);
+    let ends = async move {
+        match started.wait_for(Option::is_some).await.map(|at| *at) {
+            Ok(Some(at)) => tokio::time::sleep_until(at + limit).await,
+            // `work` is done: its own branch answers.
+            _ => std::future::pending().await,
+        }
+    };
+    tokio::select! {
+        out = CLOCK.scope(clock, work) => Some(out),
+        () = ends => None,
+    }
 }
 
 /// Kubernetes object names: lower-case letters, digits, `-` and `.`.
@@ -58,10 +155,14 @@ pub fn check_name(what: &str, name: &str) -> Result<String, BridgeError> {
     }
 }
 
+/// A login is one small answer: one not back by then is not coming, and the calls waiting for it (a write too) are
+/// told so instead of waiting the client's whole minute.
+const LOGIN_LIMIT: Duration = Duration::from_secs(15);
+
 async fn login(t: &Target) -> Result<Zeroizing<String>, BridgeError> {
     let at = http::join(&t.base, &["api", "v1", "session"]);
     let body = json!({ "username": t.username, "password": t.password.as_str() });
-    let response = client().post(at.clone()).json(&body).send().await.map_err(|e| http::send_error(SYSTEM, &at, &e))?;
+    let response = client().post(at.clone()).json(&body).timeout(LOGIN_LIMIT).send().await.map_err(|e| http::send_error(SYSTEM, &at, &e))?;
     let status = response.status().as_u16();
     let text = Zeroizing::new(http::body_text(SYSTEM, response).await?);
     if status == 401 || status == 403 {
@@ -72,40 +173,115 @@ async fn login(t: &Target) -> Result<Zeroizing<String>, BridgeError> {
     }
     let answer: Value = serde_json::from_str(&text).map_err(|_| http::bad_response(SYSTEM, "session"))?;
     let token = answer.get("token").and_then(Value::as_str).filter(|t| !t.is_empty()).ok_or_else(|| http::bad_response(SYSTEM, "session"))?;
-    let token = Zeroizing::new(token.to_owned());
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).insert(t.key(), token.clone());
-    Ok(token)
+    Ok(Zeroizing::new(token.to_owned()))
 }
 
-async fn session(t: &Target) -> Result<Zeroizing<String>, BridgeError> {
-    let cached = sessions().lock().unwrap_or_else(|e| e.into_inner()).get(&t.key()).cloned();
-    match cached {
-        Some(token) => Ok(token),
-        None => login(t).await,
+/// A login's entry in `logins()`, held by the login's own task: taken out however the login ends (an answer, an error, a
+/// panic, a runtime that stops), and its session is kept only while the entry is still there (not after
+/// `forget_sessions`).
+struct Running {
+    key: String,
+    number: u64,
+}
+
+impl Running {
+    fn keep(&self, token: &Zeroizing<String>) {
+        let mut logins = lock(logins());
+        if logins.get(&self.key).is_some_and(|(n, _)| *n == self.number) {
+            lock(sessions()).insert(self.key.clone(), token.clone());
+            logins.remove(&self.key);
+        }
     }
 }
 
-/// One API call with the session token; a 401 (expired session) logs in again once.
-async fn call(t: &Target, method: reqwest::Method, at: Url, body: Option<&Value>) -> Result<reqwest::Response, BridgeError> {
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut logins = lock(logins());
+        if logins.get(&self.key).is_some_and(|(n, _)| *n == self.number) {
+            logins.remove(&self.key);
+        }
+    }
+}
+
+/// The cached session, else the login on its way, else a new login that later callers share. The login runs on its
+/// own task, so it ends (within LOGIN_LIMIT) even when every caller waiting for it gave up: a caller never joins a
+/// login nobody drove on. A failure goes to the callers that waited for it, and the next call tries anew.
+async fn session(t: &Target) -> Result<Zeroizing<String>, BridgeError> {
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+    let login = {
+        let mut logins = lock(logins());
+        // Looked at under the logins lock: a login that just ended has kept its session already.
+        if let Some(token) = lock(sessions()).get(&t.key()).cloned() {
+            return Ok(token);
+        }
+        match logins.get(&t.key()) {
+            Some((_, running)) => running.clone(),
+            None => {
+                let (owned, running) = (t.clone(), Running { key: t.key(), number: NUMBER.fetch_add(1, Ordering::Relaxed) });
+                let number = running.number;
+                let task = tokio::spawn(async move {
+                    let token = login(&owned).await?;
+                    running.keep(&token);
+                    Ok(token)
+                });
+                let next = async move { task.await.unwrap_or_else(|e| Err(BridgeError::internal(format!("the Argo CD login stopped: {e}")))) }.boxed().shared();
+                logins.insert(t.key(), (number, next.clone()));
+                next
+            }
+        }
+    };
+    login.await
+}
+
+/// One API call with the session token, its status and its whole body; a 401 (expired session) logs in again once. A
+/// read first waits for one of the target's permits, then for its turn (`pace`) before each send, and holds the permit
+/// until its whole answer is in (a log streams after its headers); a write never waits for either.
+async fn call(t: &Target, method: reqwest::Method, at: Url, body: Option<&Value>) -> Result<(u16, String), BridgeError> {
+    let read = method == reqwest::Method::GET;
+    // Dropped with this future: an answer, an error, a time limit or a caller that gave up all free the permit.
+    let _permit = if read { read_permits(t).acquire_owned().await.ok() } else { None };
+    // A read on the side (`within`) is timed from here, not from when it began to wait.
+    let _ = CLOCK.try_with(|clock| {
+        clock.send_if_modified(|started| {
+            let first = started.is_none();
+            started.get_or_insert_with(tokio::time::Instant::now);
+            first
+        })
+    });
     let mut retried = false;
     loop {
         let token = session(t).await?;
+        if read {
+            pace(t).await;
+        }
         let mut builder = client().request(method.clone(), at.clone()).bearer_auth(token.as_str());
         if let Some(body) = body {
             builder = builder.json(body);
         }
-        let response = http::send(builder).await.map_err(|e| http::send_error(SYSTEM, &at, &e))?;
-        if response.status().as_u16() == 401 && !retried {
+        // The one retry of a read whose connection broke is a send too: it takes a turn of its own.
+        let again = async {
+            if read {
+                pace(t).await;
+            }
+        };
+        let response = http::send_paced(builder, again).await.map_err(|e| http::send_error(SYSTEM, &at, &e))?;
+        let status = response.status().as_u16();
+        if status == 401 && !retried {
             retried = true;
-            sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&t.key());
+            // Only the session this call used: another call may already have logged in again.
+            let mut cached = lock(sessions());
+            if cached.get(&t.key()).is_some_and(|c| c.as_str() == token.as_str()) {
+                cached.remove(&t.key());
+            }
             continue;
         }
-        return Ok(response);
+        return Ok((status, http::body_text(SYSTEM, response).await?));
     }
 }
 
 async fn call_json(t: &Target, method: reqwest::Method, at: Url, body: Option<&Value>) -> Result<Value, BridgeError> {
-    json_or_error(SYSTEM, call(t, method, at, body).await?).await
+    let (status, text) = call(t, method, at, body).await?;
+    http::json_of(SYSTEM, status, &text)
 }
 
 fn app_url(t: &Target, name: &str, rest: &[&str]) -> Url {
@@ -114,10 +290,16 @@ fn app_url(t: &Target, name: &str, rest: &[&str]) -> Url {
     http::join(&t.base, &segments)
 }
 
-/// A credential check for Settings: a fresh login.
+/// A credential check for Settings: a fresh login, whose session is kept. It is the shared login (`session`, C7): one
+/// already on its way is joined, never a second beside it, and its session is kept only if the credentials did not
+/// change meanwhile (`Running::keep`; `forget_sessions` drops a login on its way).
 pub async fn check(t: &Target) -> Result<(), BridgeError> {
-    sessions().lock().unwrap_or_else(|e| e.into_inner()).remove(&t.key());
-    login(t).await.map(|_| ())
+    {
+        // Under the logins lock, as `session` looks: the cached session goes, a login on its way stays to be joined.
+        let _logins = lock(logins());
+        lock(sessions()).remove(&t.key());
+    }
+    session(t).await.map(drop)
 }
 
 // --- reading -----------------------------------------------------------------------------------
@@ -203,8 +385,9 @@ fn resource_rank(r: &Resource) -> u8 {
 const WORKLOADS: &[&str] = &["Deployment", "Rollout", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"];
 
 /// A Degraded app's verdict: how many resources are unhealthy and how many out of sync first, then every one by name
-/// (CP UAT 2026-11-29: naming only the first hid two of three broken Deployments).
-fn problem_counts(resources: &[Resource], fine: usize) -> Verdict {
+/// (CP UAT 2026-11-29: naming only the first hid two of three broken Deployments). `whole` false: the counts are said
+/// to be of the resources listed, and the fine ones are not counted (the rest are not listed).
+fn problem_counts(resources: &[Resource], fine: usize, whole: bool) -> Verdict {
     let bad: Vec<&Resource> = resources.iter().filter(|r| matches!(r.health.as_str(), "Degraded" | "Missing")).collect();
     let drift: Vec<&Resource> = resources.iter().filter(|r| r.sync == "OutOfSync").collect();
     let (zh_word, en_word) = if bad.iter().all(|r| WORKLOADS.contains(&r.kind.as_str())) { ("部署", "deployment") } else { ("资源", "resource") };
@@ -227,11 +410,20 @@ fn problem_counts(resources: &[Resource], fine: usize) -> Verdict {
         zh += &format!("。{} 个资源发布中或状态未知：{}", moving.len(), moving.iter().map(|r| format!("{} {}（{}）", r.kind, r.name, r.health)).collect::<Vec<_>>().join("、"));
         en += &format!(". {} progressing or unknown: {}", plural(moving.len(), "resource"), moving.iter().map(|r| format!("{} {} ({})", r.kind, r.name, r.health)).collect::<Vec<_>>().join(", "));
     }
+    if !whole {
+        return Verdict { level: "problem", zh: format!("{PART_ZH}{zh}。"), en: format!("{PART_EN}{en}.") };
+    }
     Verdict { level: "problem", zh: format!("{zh}。{fine} 个资源正常。"), en: format!("{en}. {} fine.", plural(fine, "resource")) }
 }
 
-/// One sentence for what is wrong (or that nothing is), from the app and its resources.
-pub fn verdict(app: &Value, resources: &[Resource]) -> Verdict {
+/// What the counts of a Degraded app's resources are of, when they are only part of them.
+const PART_ZH: &str = "平台列出的资源中：";
+const PART_EN: &str = "Of the resources the platform lists: ";
+
+/// One sentence for what is wrong (or that nothing is), from the app and its resources. `whole` false: `resources`
+/// may be only part of the app's (the platform lists the kinds it shows, and none in its app list), so a count is
+/// said to be of what is listed, and one they cannot give is left out, never guessed.
+pub fn verdict(app: &Value, resources: &[Resource], whole: bool) -> Verdict {
     let health = text(app, "/status/health/status");
     let sync = text(app, "/status/sync/status");
     let phase = text(app, "/status/operationState/phase");
@@ -247,13 +439,20 @@ pub fn verdict(app: &Value, resources: &[Resource]) -> Verdict {
         return problem(format!("上次同步失败：{m}"), format!("The last sync failed: {m}"));
     }
     if resources.iter().any(|r| r.health == "Degraded") {
-        return problem_counts(resources, fine);
+        return problem_counts(resources, fine, whole);
     }
     if health == "Degraded" {
         return problem("应用状态异常（Degraded）".into(), "The app is unhealthy (Degraded)".into());
     }
     if health == "Missing" || resources.iter().any(|r| r.health == "Missing") {
-        let missing = resources.iter().filter(|r| r.health == "Missing").count().max(1);
+        let missing = resources.iter().filter(|r| r.health == "Missing").count();
+        if missing == 0 && !whole {
+            return problem("有资源还没创建（Missing）".into(), "Some resources do not exist yet (Missing)".into());
+        }
+        if !whole {
+            return problem(format!("平台列出的资源中有 {missing} 个还没创建（Missing）"), format!("{missing} of the resources the platform lists do not exist yet (Missing)"));
+        }
+        let missing = missing.max(1);
         return problem(format!("有 {missing} 个资源还没创建（Missing）"), format!("{missing} resources do not exist yet (Missing)"));
     }
     if phase == "Running" {
@@ -263,7 +462,14 @@ pub fn verdict(app: &Value, resources: &[Resource]) -> Verdict {
         return busy("正在发布，等资源就绪".into(), "Rolling out; waiting for resources to be ready".into());
     }
     if sync == "OutOfSync" {
-        let n = resources.iter().filter(|r| r.sync == "OutOfSync").count().max(1);
+        let n = resources.iter().filter(|r| r.sync == "OutOfSync").count();
+        if n == 0 && !whole {
+            return busy("和 Git 不一致：有资源待同步".into(), "Out of sync with Git: some resources differ".into());
+        }
+        if !whole {
+            return busy(format!("和 Git 不一致：平台列出的资源中有 {n} 个待同步"), format!("Out of sync with Git: {n} of the resources the platform lists differ"));
+        }
+        let n = n.max(1);
         return busy(format!("和 Git 不一致：{n} 个资源待同步"), format!("Out of sync with Git: {n} resources differ"));
     }
     if health == "Suspended" {
@@ -290,6 +496,11 @@ pub fn verdict(app: &Value, resources: &[Resource]) -> Verdict {
 }
 
 fn row_of(app: &Value) -> AppRow {
+    row_with(app, true)
+}
+
+/// An app's row from Argo CD's own app shape. `whole`: see `verdict`.
+pub(crate) fn row_with(app: &Value, whole: bool) -> AppRow {
     let resources = resources_of(app);
     AppRow {
         name: text(app, "/metadata/name"),
@@ -301,11 +512,11 @@ fn row_of(app: &Value) -> AppRow {
         revision: app.pointer("/status/sync/revision").and_then(Value::as_str).map(short_rev),
         operation_message: opt(app, "/status/operationState/message"),
         auto_sync: app.pointer("/spec/syncPolicy/automated").is_some_and(|v| !v.is_null()),
-        verdict: verdict(app, &resources),
+        verdict: verdict(app, &resources, whole),
     }
 }
 
-fn level_rank(level: &str) -> u8 {
+pub(crate) fn level_rank(level: &str) -> u8 {
     match level {
         "problem" => 0,
         "busy" => 1,
@@ -333,13 +544,20 @@ pub async fn list_apps(t: &Target) -> Result<Vec<AppRow>, BridgeError> {
     let answer = call_json(t, reqwest::Method::GET, at, None).await?;
     let mut rows: Vec<AppRow> = answer.get("items").and_then(Value::as_array).into_iter().flatten().map(row_of).collect();
     // No list carries the last sync's message: a failed app is read in full so its verdict says why (CP UAT
-    // 2026-11-29: highfive's was cut to 「上次同步失败：」). A read that fails keeps the list's row.
-    let failed: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| matches!(r.operation.as_deref(), Some("Failed" | "Error"))).map(|(i, _)| i).take(MAX_FAILED_READS).collect();
-    let full = futures::future::join_all(failed.iter().map(|&i| tokio::time::timeout(SIDE_READ, call_json(t, reqwest::Method::GET, app_url(t, &rows[i].name, &[]), None)))).await;
-    for (i, app) in failed.into_iter().zip(full) {
-        if let Ok(Ok(app)) = app {
-            rows[i] = row_of(&app);
-        }
+    // 2026-11-29: highfive's was cut to 「上次同步失败：」). A read that fails, or is not back within the one SIDE_READ
+    // all of them share (PLAN D16b), keeps the list's row; the ones back by then are kept.
+    {
+        use futures::StreamExt;
+        let failed: Vec<(usize, String)> = rows.iter().enumerate().filter(|(_, r)| matches!(r.operation.as_deref(), Some("Failed" | "Error"))).map(|(i, r)| (i, r.name.clone())).take(MAX_FAILED_READS).collect();
+        let mut reads: futures::stream::FuturesUnordered<_> = failed.into_iter().map(|(i, name)| async move { (i, call_json(t, reqwest::Method::GET, app_url(t, &name, &[]), None).await) }).collect();
+        within(SIDE_READ, async {
+            while let Some((i, read)) = reads.next().await {
+                if let Ok(app) = read {
+                    rows[i] = row_of(&app);
+                }
+            }
+        })
+        .await;
     }
     fill_revisions(t, &mut rows).await;
     rows.sort_by(|a, b| (level_rank(a.verdict.level), &a.name).cmp(&(level_rank(b.verdict.level), &b.name)));
@@ -348,7 +566,8 @@ pub async fn list_apps(t: &Target) -> Result<Vec<AppRow>, BridgeError> {
 
 /// Detail reads at once, when a list has no revisions (an older Argo CD: see LIST_FIELDS).
 const REV_READS_AT_ONCE: usize = 8;
-/// All of a list's revision reads together: the ones not back by then come on a later refresh (the cache keeps the rest).
+/// All of a list's revision reads together, from when the first holds its permit: the ones not back by then come on a
+/// later refresh (the cache keeps the rest).
 const REV_READ_BUDGET: std::time::Duration = std::time::Duration::from_secs(6);
 /// How long a read revision is reused. shortcut: a deploy within this time shows the old sha until it passes.
 const REV_TTL: std::time::Duration = std::time::Duration::from_secs(120);
@@ -379,15 +598,17 @@ async fn fill_revisions(t: &Target, rows: &mut [AppRow]) {
     }
     let names: Vec<(usize, String)> = missing.into_iter().map(|i| (i, rows[i].name.clone())).collect();
     let mut reads = futures::stream::iter(names).map(|(i, name)| async move { (i, call_json(t, reqwest::Method::GET, app_url(t, &name, &[]), None).await) }).buffer_unordered(REV_READS_AT_ONCE);
-    let deadline = tokio::time::Instant::now() + REV_READ_BUDGET;
-    while let Ok(Some((i, read))) = tokio::time::timeout_at(deadline, reads.next()).await {
-        // A read that failed is tried again next time; one that answered is kept, with or without a revision.
-        let Ok(app) = read else { continue };
-        // A multi-source app keeps its revisions in `revisions` (the first source's first).
-        let rev = ["/status/sync/revision", "/status/sync/revisions/0"].iter().find_map(|p| app.pointer(p).and_then(Value::as_str).filter(|r| !r.is_empty())).map(short_rev).unwrap_or_default();
-        revisions().lock().unwrap_or_else(|e| e.into_inner()).insert(key(&rows[i].name), (std::time::Instant::now(), rev.clone()));
-        rows[i].revision = Some(rev).filter(|r| !r.is_empty());
-    }
+    within(REV_READ_BUDGET, async {
+        while let Some((i, read)) = reads.next().await {
+            // A read that failed is tried again next time; one that answered is kept, with or without a revision.
+            let Ok(app) = read else { continue };
+            // A multi-source app keeps its revisions in `revisions` (the first source's first).
+            let rev = ["/status/sync/revision", "/status/sync/revisions/0"].iter().find_map(|p| app.pointer(p).and_then(Value::as_str).filter(|r| !r.is_empty())).map(short_rev).unwrap_or_default();
+            revisions().lock().unwrap_or_else(|e| e.into_inner()).insert(key(&rows[i].name), (std::time::Instant::now(), rev.clone()));
+            rows[i].revision = Some(rev).filter(|r| !r.is_empty());
+        }
+    })
+    .await;
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -400,20 +621,19 @@ pub struct HistoryEntry {
     pub path: String,
 }
 
+/// One deployment of Argo CD's `status.history`.
+pub(crate) fn history_entry(h: &Value) -> HistoryEntry {
+    HistoryEntry {
+        id: h.get("id").and_then(Value::as_i64).unwrap_or(0),
+        revision: text(h, "/revision"),
+        deployed_at: text(h, "/deployedAt"),
+        repo: text(h, "/source/repoURL"),
+        path: text(h, "/source/path"),
+    }
+}
+
 fn history_of(app: &Value) -> Vec<HistoryEntry> {
-    let mut out: Vec<HistoryEntry> = app
-        .pointer("/status/history")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|h| HistoryEntry {
-            id: h.get("id").and_then(Value::as_i64).unwrap_or(0),
-            revision: text(h, "/revision"),
-            deployed_at: text(h, "/deployedAt"),
-            repo: text(h, "/source/repoURL"),
-            path: text(h, "/source/path"),
-        })
-        .collect();
+    let mut out: Vec<HistoryEntry> = app.pointer("/status/history").and_then(Value::as_array).into_iter().flatten().map(history_entry).collect();
     out.reverse();
     out
 }
@@ -444,7 +664,7 @@ pub struct AppDetail {
     /// Every node of Argo CD's resource tree, for the relationship view. Names and states only, never contents.
     pub tree: Vec<TreeNode>,
     pub history: Vec<HistoryEntry>,
-    /// What to look at first (the UI's button and the AI's hint), or none.
+    /// What to look at first, for the AI (the page has no button for it: the Diff tab counts missing resources, 概览 and 资源 list them), or none.
     pub next_step: Option<NextStep>,
     /// While a rollout is in progress: each progressing workload's newest warning event (what blocks it).
     pub blocking: Vec<Blocker>,
@@ -556,8 +776,9 @@ pub fn shared_of(app: &Value, name: &str) -> Vec<Shared> {
 const MAX_BLOCKER_READS: usize = 4;
 /// A warning older than this does not block a rollout now.
 const BLOCKER_AGE: i64 = 30 * 60;
-/// How long a read on the side of a list or detail may take before it is left out.
-const SIDE_READ: std::time::Duration = std::time::Duration::from_secs(8);
+/// How long a read on the side of a list or detail may take before it is left out (on the direct path, from when it
+/// holds its permit; a list's failed-app reads share one).
+pub(crate) const SIDE_READ: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// An RFC 3339 time as `YYYY-MM-DD HH:MM MYT`.
 fn myt_minute(at: &str) -> Option<String> {
@@ -565,26 +786,31 @@ fn myt_minute(at: &str) -> Option<String> {
     Some(t.with_timezone(&chrono::FixedOffset::east_opt(8 * 3600)?).format("%Y-%m-%d %H:%M MYT").to_string())
 }
 
-/// A rollout in progress: each progressing workload's newest warning, from its own events (asked by its uid in the
-/// tree). CP UAT 2026-11-29: 「等资源就绪」 hid two Rollouts failing with ApisixRouteCreateError for hours.
-async fn blockers(t: &Target, app: &str, resources: &[Resource], tree: &[TreeNode]) -> Vec<Blocker> {
-    let moving: Vec<&Resource> = resources.iter().filter(|r| r.health == "Progressing" && workload::KINDS.contains(&r.kind.as_str())).take(MAX_BLOCKER_READS).collect();
-    let read = futures::future::join_all(moving.iter().map(|r| {
-        let uid = pick_uid(tree, Some(&r.kind), &r.name, &r.namespace).ok().flatten();
-        // Its own short limit: a slow cluster leaves the plain verdict, never the whole app unread.
-        async move { tokio::time::timeout(SIDE_READ, events(t, app, &r.name, &r.namespace, Some(&r.kind), uid.as_deref())).await.unwrap_or_else(|_| Ok(Vec::new())) }
-    }))
-    .await;
+/// The progressing workloads whose events are read for what blocks a rollout, only when the verdict is the plain
+/// "rolling out": a failed sync or a broken resource says more already.
+pub(crate) fn moving(detail: &AppDetail) -> Vec<Resource> {
+    if detail.row.health != "Progressing" || detail.row.verdict.level != "busy" {
+        return Vec::new();
+    }
+    detail.resources.iter().filter(|r| r.health == "Progressing" && workload::KINDS.contains(&r.kind.as_str())).take(MAX_BLOCKER_READS).cloned().collect()
+}
+
+/// A rollout in progress: each moving workload's newest warning, from its own events (`read`, in `moving`'s order).
+/// CP UAT 2026-11-29: 「等资源就绪」 hid two Rollouts failing with ApisixRouteCreateError for hours.
+pub(crate) fn block(detail: &mut AppDetail, moving: &[Resource], read: Vec<Result<Vec<Event>, BridgeError>>) {
     let recent = chrono::Utc::now().timestamp() - BLOCKER_AGE;
-    moving
-        .into_iter()
+    detail.blocking = moving
+        .iter()
         .zip(read)
         .filter_map(|(r, e)| {
             // Only a recent warning blocks (an old one may have cleared since).
             let e = e.ok()?.into_iter().find(|e| e.kind == "Warning" && e.last.as_deref().and_then(|l| chrono::DateTime::parse_from_rfc3339(l).ok()).is_some_and(|l| l.timestamp() >= recent))?;
             Some(Blocker { kind: r.kind.clone(), name: r.name.clone(), namespace: r.namespace.clone(), reason: e.reason, message: e.message, count: e.count, last: e.last })
         })
-        .collect()
+        .collect();
+    if !detail.blocking.is_empty() {
+        detail.row.verdict = blocked_verdict(&detail.blocking);
+    }
 }
 
 /// The verdict of a rollout that is blocked: every blocker, its reason, when it last happened and how often.
@@ -698,8 +924,24 @@ pub async fn app(t: &Target, name: &str) -> Result<AppDetail, BridgeError> {
     );
     let app = app?;
     // The tree adds the pods (for logs) and the relationship view; an app without one still shows.
-    let tree = tree.unwrap_or(Value::Null);
-    let pods: Vec<Pod> = tree
+    let mut detail = detail_of(&app, &tree.unwrap_or(Value::Null), &name, history_of(&app), true);
+    let moving = moving(&detail);
+    let read = futures::future::join_all(moving.iter().map(|r| {
+        // Asked by its uid in the tree.
+        let uid = pick_uid(&detail.tree, Some(&r.kind), &r.name, &r.namespace).ok().flatten();
+        let name = &name;
+        // Its own short limit: a slow cluster leaves the plain verdict, never the whole app unread.
+        async move { within(SIDE_READ, events(t, name, &r.name, &r.namespace, Some(&r.kind), uid.as_deref())).await.unwrap_or_else(|| Ok(Vec::new())) }
+    }))
+    .await;
+    block(&mut detail, &moving, read);
+    Ok(detail)
+}
+
+/// An app's detail from Argo CD's own app and resource-tree shapes and its history (newest first), before what blocks
+/// a rollout is read (`moving`, `block`). `whole`: see `verdict`.
+pub(crate) fn detail_of(app: &Value, tree: &Value, name: &str, history: Vec<HistoryEntry>, whole: bool) -> AppDetail {
+    let mut pods: Vec<Pod> = tree
         .get("nodes")
         .and_then(Value::as_array)
         .into_iter()
@@ -712,25 +954,19 @@ pub async fn app(t: &Target, name: &str) -> Result<AppDetail, BridgeError> {
             uid: text(n, "/uid"),
         })
         .collect();
-    let mut pods = pods;
     pods.sort_by(|a, b| (a.health == "Healthy", &a.name).cmp(&(b.health == "Healthy", &b.name)));
-    let mut row = row_of(&app);
-    let resources = resources_of(&app);
-    let tree = tree_of(&tree);
-    // Only when the verdict is the plain "rolling out": a failed sync or a broken resource says more already.
-    let blocking = if row.health == "Progressing" && row.verdict.level == "busy" { blockers(t, &name, &resources, &tree).await } else { Vec::new() };
-    if !blocking.is_empty() {
-        row.verdict = blocked_verdict(&blocking);
-    }
-    Ok(AppDetail {
+    let row = row_with(app, whole);
+    let resources = resources_of(app);
+    let tree = tree_of(tree);
+    AppDetail {
         next_step: next_step(&resources, pods.len(), row.verdict.level),
         revisions: by_revision(&tree),
-        shared: shared_of(&app, &name),
-        blocking,
+        shared: shared_of(app, name),
+        blocking: Vec::new(),
         row,
-        repo: text(&app, "/spec/source/repoURL"),
-        path: text(&app, "/spec/source/path"),
-        target_revision: text(&app, "/spec/source/targetRevision"),
+        repo: text(app, "/spec/source/repoURL"),
+        path: text(app, "/spec/source/path"),
+        target_revision: text(app, "/spec/source/targetRevision"),
         operation_finished_at: app.pointer("/status/operationState/finishedAt").and_then(Value::as_str).map(str::to_owned),
         conditions: app
             .pointer("/status/conditions")
@@ -742,8 +978,8 @@ pub async fn app(t: &Target, name: &str) -> Result<AppDetail, BridgeError> {
         resources,
         pods,
         tree,
-        history: history_of(&app),
-    })
+        history,
+    }
 }
 
 pub async fn history(t: &Target, name: &str) -> Result<Vec<HistoryEntry>, BridgeError> {
@@ -1019,9 +1255,7 @@ pub async fn logs(t: &Target, name: &str, pod: &str, namespace: Option<&str>, co
             q.append_pair("container", &check_name("container", c)?);
         }
     }
-    let response = call(t, reqwest::Method::GET, at, None).await?;
-    let status = response.status().as_u16();
-    let body = http::body_text(SYSTEM, response).await?;
+    let (status, body) = call(t, reqwest::Method::GET, at, None).await?;
     if !(200..300).contains(&status) {
         return Err(http::status_error(SYSTEM, status, &body));
     }
@@ -1038,20 +1272,32 @@ pub async fn logs(t: &Target, name: &str, pod: &str, namespace: Option<&str>, co
         }
         // `timeStamp` can be null where `timeStampStr` is set (CP UAT 2026-11-29); colour codes are no text.
         let time = opt(r, "/timeStamp").or_else(|| opt(r, "/timeStampStr")).unwrap_or_default();
-        lines.push(LogLine { content: ANSI.replace_all(&text(r, "/content"), "").into_owned(), time });
+        lines.push(LogLine { content: plain_line(&text(r, "/content")), time });
     }
     if let [only] = lines.as_slice() {
-        if let Some(e) = not_logs(t, &name, &pod, namespace, container, &only.content).await {
-            return Err(e);
+        if not_logs(container, &only.content, None).is_some() {
+            // The pod's own containers and states, when its namespace is known.
+            let detail = match namespace.filter(|n| !n.is_empty()) {
+                Some(ns) => self::pod(t, &name, &pod, ns).await.ok(),
+                None => None,
+            };
+            if let Some(e) = not_logs(container, &only.content, detail.as_ref()) {
+                return Err(e);
+            }
         }
     }
     Ok(lines)
 }
 
+/// A log line without its terminal colour and cursor codes.
+pub(crate) fn plain_line(content: &str) -> String {
+    ANSI.replace_all(content, "").into_owned()
+}
+
 /// Kubernetes' answer in place of logs (Argo CD passes it on as one line): a container name the pod does not have, or
 /// a container that has not started. Each is its own outcome with no log line (CP UAT 2026-11-29: both were counted as
-/// one log line).
-async fn not_logs(t: &Target, app: &str, pod_name: &str, namespace: Option<&str>, container: Option<&str>, line: &str) -> Option<BridgeError> {
+/// one log line). `detail`: the pod's own containers and states, when it could be read.
+pub(crate) fn not_logs(container: Option<&str>, line: &str, detail: Option<&PodDetail>) -> Option<BridgeError> {
     static INVALID: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r#"^container "?([^" ]+)"? is not valid for pod \S+$|^a container name must be specified for pod \S+, choose one of: \[([^\]]*)\]"#).expect("regex"));
     static WAITING: std::sync::LazyLock<regex::Regex> =
@@ -1059,17 +1305,9 @@ async fn not_logs(t: &Target, app: &str, pod_name: &str, namespace: Option<&str>
     let line = line.trim();
     let invalid = INVALID.captures(line);
     let waiting = WAITING.captures(line);
-    if invalid.is_none() && waiting.is_none() {
-        return None;
-    }
-    // The pod's own containers and states, when its namespace is known.
-    let detail = match namespace.filter(|n| !n.is_empty()) {
-        Some(ns) => pod(t, app, pod_name, ns).await.ok(),
-        None => None,
-    };
     if let Some(c) = invalid {
         let asked = c.get(1).map_or_else(|| container.unwrap_or_default().to_owned(), |m| m.as_str().to_owned());
-        let names: Vec<String> = match (&detail, c.get(2)) {
+        let names: Vec<String> = match (detail, c.get(2)) {
             (Some(d), _) => d.containers.iter().map(|c| c.name.clone()).collect(),
             (None, Some(listed)) => listed.as_str().split_whitespace().map(str::to_owned).collect(),
             (None, None) => Vec::new(),
@@ -1084,7 +1322,7 @@ async fn not_logs(t: &Target, app: &str, pod_name: &str, namespace: Option<&str>
     let c = waiting?;
     let name = c[1].to_owned();
     let said = c[2].to_owned();
-    let reason = detail.as_ref().and_then(|d| d.containers.iter().find(|x| x.name == name)).and_then(|x| x.reason.clone()).unwrap_or_else(|| said.clone());
+    let reason = detail.and_then(|d| d.containers.iter().find(|x| x.name == name)).and_then(|x| x.reason.clone()).unwrap_or_else(|| said.clone());
     Some(BridgeError::new(
         "CONTAINER_NOT_STARTED",
         format!("容器尚未启动：{name}（{reason}：{said}）。没有业务日志。"),
@@ -1201,7 +1439,7 @@ pub async fn pod(t: &Target, name: &str, pod: &str, namespace: &str) -> Result<P
     Ok(pod_detail(&manifest, &pod, &namespace))
 }
 
-fn pod_detail(manifest: &Value, name: &str, namespace: &str) -> PodDetail {
+pub(crate) fn pod_detail(manifest: &Value, name: &str, namespace: &str) -> PodDetail {
     let status = manifest.get("status").cloned().unwrap_or(Value::Null);
     let mut containers = containers_of(&status, "initContainerStatuses");
     containers.extend(containers_of(&status, "containerStatuses"));
@@ -1339,10 +1577,7 @@ pub async fn events(t: &Target, name: &str, resource: &str, namespace: &str, kin
     let name = check_name("app", name)?;
     let resource = check_name("resource", resource)?;
     let namespace = check_name("namespace", namespace)?;
-    let uid = uid.filter(|u| !u.is_empty());
-    if uid.is_some_and(|uid| !uid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || uid.len() > 64) {
-        return Err(BridgeError::invalid("uid must be a Kubernetes uid"));
-    }
+    let uid = check_uid(uid)?;
     let kind = kind.filter(|k| !k.is_empty()).map(|k| kube_word("kind", k, &[])).transpose()?;
     // No uid given: the one the resource tree gives that resource. Argo CD refuses a pod's events without it (HTTP 400,
     // CP UAT 2026-11-29). Not in the tree: asked by name, as before.
@@ -1360,7 +1595,20 @@ pub async fn events(t: &Target, name: &str, resource: &str, namespace: &str, kin
             q.append_pair("resourceUID", uid);
         }
     }
-    let answer = call_json(t, reqwest::Method::GET, at, None).await?;
+    Ok(events_of(&call_json(t, reqwest::Method::GET, at, None).await?))
+}
+
+/// A Kubernetes uid when one is given (an empty one is none).
+pub(crate) fn check_uid(uid: Option<&str>) -> Result<Option<&str>, BridgeError> {
+    let uid = uid.filter(|u| !u.is_empty());
+    if uid.is_some_and(|uid| !uid.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || uid.len() > 64) {
+        return Err(BridgeError::invalid("uid must be a Kubernetes uid"));
+    }
+    Ok(uid)
+}
+
+/// The events of Argo CD's own answer (`items`), newest first.
+pub(crate) fn events_of(answer: &Value) -> Vec<Event> {
     let mut out: Vec<Event> = answer
         .get("items")
         .and_then(Value::as_array)
@@ -1377,7 +1625,7 @@ pub async fn events(t: &Target, name: &str, resource: &str, namespace: &str, kin
         .collect();
     out.sort_by(|a, b| b.last.cmp(&a.last));
     out.truncate(MAX_EVENTS);
-    Ok(out)
+    out
 }
 
 /// The uid of the node `(kind, namespace, resource)` in the app's resource tree, if the tree reads. Without a kind, one
@@ -1398,7 +1646,7 @@ fn pick_uid(nodes: &[TreeNode], kind: Option<&str>, resource: &str, namespace: &
     Ok(found.into_iter().min_by_key(rank).map(|n| n.uid.clone()))
 }
 
-fn kube_word(what: &str, value: &str, extra: &[char]) -> Result<String, BridgeError> {
+pub(crate) fn kube_word(what: &str, value: &str, extra: &[char]) -> Result<String, BridgeError> {
     let ok = value.len() <= 253 && value.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c));
     if ok {
         Ok(value.to_owned())
@@ -1425,7 +1673,13 @@ pub async fn manifest(t: &Target, name: &str, kind: &str, group: &str, version: 
         }
     }
     let answer = call_json(t, reqwest::Method::GET, at, None).await?;
-    let mut live: Value = answer.get("manifest").and_then(Value::as_str).and_then(|m| serde_json::from_str(m).ok()).unwrap_or(Value::Null);
+    let live: Value = answer.get("manifest").and_then(Value::as_str).and_then(|m| serde_json::from_str(m).ok()).unwrap_or(Value::Null);
+    Ok(shown(live, &kind))
+}
+
+/// A live manifest as the owner's screen shows it: without managed fields, a Secret's values (and the copy of them in
+/// its last-applied annotation) masked.
+pub(crate) fn shown(mut live: Value, kind: &str) -> Value {
     if let Some(meta) = live.get_mut("metadata").and_then(Value::as_object_mut) {
         meta.remove("managedFields");
     }
@@ -1441,7 +1695,7 @@ pub async fn manifest(t: &Target, name: &str, kind: &str, group: &str, version: 
             notes.remove("kubectl.kubernetes.io/last-applied-configuration");
         }
     }
-    Ok(live)
+    live
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -1522,9 +1776,9 @@ pub async fn restart(t: &Target, name: &str, group: &str, kind: &str, version: &
     let group = kube_word("group", group, &['.', '-'])?;
     let version = kube_word("version", version, &[])?;
     let v2 = json!({ "name": name, "namespace": namespace, "resourceName": resource, "version": version, "group": group, "kind": kind, "action": "restart" });
-    let response = call(t, reqwest::Method::POST, app_url(t, &name, &["resource", "actions", "v2"]), Some(&v2)).await?;
-    if response.status().as_u16() != 404 && response.status().as_u16() != 405 {
-        json_or_error(SYSTEM, response).await?;
+    let (status, text) = call(t, reqwest::Method::POST, app_url(t, &name, &["resource", "actions", "v2"]), Some(&v2)).await?;
+    if status != 404 && status != 405 {
+        http::json_of(SYSTEM, status, &text)?;
         return Ok(());
     }
     let mut at = app_url(t, &name, &["resource", "actions"]);
@@ -1570,19 +1824,43 @@ pub async fn rollback(t: &Target, name: &str, id: i64) -> Result<AppRow, BridgeE
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod gentle_tests;
+#[cfg(test)]
 mod workload_tests;
 
 /// `argocd_workload`: how a Rollout / Deployment / StatefulSet of the app stands now (`workload::state_of`). Its live
 /// manifest is read but never returned (env values may be secret); one Argo CD shows Missing is not read at all.
 pub async fn workload_state(t: &Target, app: &str, kind: &str, group: &str, version: &str, resource: &str, namespace: &str) -> Result<Value, BridgeError> {
-    if !workload::KINDS.contains(&kind) {
-        return Err(BridgeError::invalid("kind is Rollout, Deployment or StatefulSet"));
-    }
+    check_workload_kind(kind)?;
     let name = check_name("app", app)?;
     let resource = check_name("resource", resource)?;
     let detail = call_json(t, reqwest::Method::GET, app_url(t, &name, &[]), None).await?;
-    let found: Vec<Resource> = resources_of(&detail).into_iter().filter(|r| r.kind == kind && r.name == resource && (namespace.is_empty() || r.namespace == namespace)).collect();
-    // No namespace given: the app's own resource list names it (Argo CD answers HTTP 400 without one, UAT 1.16.0).
+    let (managed, namespace) = workload_row(&detail, &name, kind, &resource, namespace)?;
+    let live = if managed.as_ref().is_some_and(|r| r.health == "Missing") {
+        None
+    } else {
+        match manifest(t, &name, kind, group, version, &resource, &namespace).await {
+            Ok(live) => Some(live),
+            Err(e) if e.code == "NOT_FOUND" => None,
+            Err(e) => return Err(e),
+        }
+    };
+    let events = events(t, &name, &resource, &namespace, Some(kind), None).await.unwrap_or_default();
+    Ok(workload_answer(kind, &resource, &namespace, managed.as_ref(), live.as_ref(), &events))
+}
+
+pub(crate) fn check_workload_kind(kind: &str) -> Result<(), BridgeError> {
+    if workload::KINDS.contains(&kind) {
+        Ok(())
+    } else {
+        Err(BridgeError::invalid("kind is Rollout, Deployment or StatefulSet"))
+    }
+}
+
+/// The workload's row in the app's own resource list (none: the app does not manage it) and its namespace: the one
+/// asked, else the one that list names (Argo CD answers HTTP 400 without one, UAT 1.16.0).
+pub(crate) fn workload_row(detail: &Value, name: &str, kind: &str, resource: &str, namespace: &str) -> Result<(Option<Resource>, String), BridgeError> {
+    let found: Vec<Resource> = resources_of(detail).into_iter().filter(|r| r.kind == kind && r.name == resource && (namespace.is_empty() || r.namespace == namespace)).collect();
     let namespace = if namespace.is_empty() {
         let mut spaces: Vec<&str> = found.iter().map(|r| r.namespace.as_str()).collect();
         spaces.sort_unstable();
@@ -1602,25 +1880,16 @@ pub async fn workload_state(t: &Target, app: &str, kind: &str, group: &str, vers
     } else {
         namespace.to_owned()
     };
-    let namespace = namespace.as_str();
     let managed = found.into_iter().find(|r| r.namespace == namespace);
-    let seen = workload::Seen {
-        health: managed.as_ref().map_or("", |r| r.health.as_str()),
-        sync: managed.as_ref().map(|r| r.sync.as_str()),
-        message: managed.as_ref().map_or("", |r| r.message.as_str()),
-    };
-    let live = if seen.health == "Missing" {
-        None
-    } else {
-        match manifest(t, &name, kind, group, version, &resource, namespace).await {
-            Ok(live) => Some(live),
-            Err(e) if e.code == "NOT_FOUND" => None,
-            Err(e) => return Err(e),
-        }
-    };
-    let events = events(t, &name, &resource, namespace, Some(kind), None).await.unwrap_or_default();
-    let mut out = workload::state_of(kind, live.as_ref(), &seen, &events);
+    Ok((managed, namespace))
+}
+
+/// `workload::state_of` for the row `workload_row` found (one Argo CD shows Missing has no `live`), with its name
+/// and namespace.
+pub(crate) fn workload_answer(kind: &str, resource: &str, namespace: &str, managed: Option<&Resource>, live: Option<&Value>, events: &[Event]) -> Value {
+    let seen = workload::Seen { health: managed.map_or("", |r| r.health.as_str()), sync: managed.map(|r| r.sync.as_str()), message: managed.map_or("", |r| r.message.as_str()) };
+    let mut out = workload::state_of(kind, live, &seen, events);
     out["name"] = json!(resource);
     out["namespace"] = json!(namespace);
-    Ok(out)
+    out
 }

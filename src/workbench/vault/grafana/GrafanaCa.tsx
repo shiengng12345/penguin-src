@@ -12,6 +12,7 @@ import { ConfirmDialog, DANGER_BUTTON, Field, INPUT, ROW_BUTTON, ROW_DANGER_BUTT
 import { cn } from '../../features/workbench/cn'
 import { useEntrance, useLeave, useSettle } from '../motion'
 import { errorText, grafanaCa, grafanaCaRead, setGrafanaCa, type CertInfo } from '../opsApi'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { Leaving } from '../parts'
 
@@ -87,11 +88,11 @@ export function GrafanaCa(props: { url: string | null; focus?: boolean }): React
       <div className="mt-2 border-t border-[var(--pg-ly-line-soft)] pt-2">
         {mode.kind === 'chain' ? (
           <div key="chain" className={cn(moved && 'pg-ly-open', 'flex flex-col gap-2')} data-testid="grafana-ca-chain">
-            <p className="text-xs text-muted-foreground">{mode.chain.some((c) => c.selfSigned) ? o('grafana.ca.pick', { n: mode.chain.length }) : o('grafana.ca.no_root')}</p>
+            <p className="text-xs text-muted-foreground">{mode.chain.some((c) => c.selfSigned) ? tn('ops.grafana.ca.pick', mode.chain.length) : o('grafana.ca.no_root')}</p>
             <div role="radiogroup" aria-label={o('grafana.ca.title')} className="flex flex-col gap-1.5">
               {mode.chain.map((cert, i) => (
                 <button key={cert.sha256} type="button" role="radio" aria-checked={mode.pick === i} onClick={() => setMode({ ...mode, pick: i })} data-testid="grafana-ca-option"
-                  className={cn('rounded-control border px-2.5 py-1.5 text-left', mode.pick === i ? 'border-primary bg-[var(--pg-ly-accent-soft)]' : 'border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] hover:border-muted-foreground/50')}>
+                  className={cn('rounded-control border px-2.5 py-1.5 text-left', mode.pick === i ? 'border-[var(--pg-ink-3)] bg-[var(--pg-sel)]' : 'border-[var(--pg-ly-line)] hover:bg-[var(--pg-hover)]')}>
                   <span className="flex items-center gap-2 text-[13px] font-semibold"><span className="min-w-0 flex-1 break-all">{cert.subject}</span>{cert.selfSigned && <StatusPill tone="ok">{o('grafana.ca.root')}</StatusPill>}</span>
                   <span className="block break-all text-xs text-muted-foreground">{o('grafana.ca.issuer')}：{cert.issuer}</span>
                   <span className="block break-all font-mono text-[11px] text-muted-foreground">{cert.sha256}</span>

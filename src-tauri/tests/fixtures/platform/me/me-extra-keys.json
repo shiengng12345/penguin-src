@@ -1,0 +1,55 @@
+{
+  "future_field": null,
+  "limits": {
+    "per_minute": 600,
+    "per_minute_remaining": 412,
+    "vault_per_hour": 1000,
+    "vault_used": 185
+  },
+  "ok": true,
+  "quota": {
+    "read_per_min_left": 412,
+    "vault_per_hour_left": 815,
+    "write_per_min_left": 57
+  },
+  "scopes": [
+    {
+      "env": "qat",
+      "features": [
+        "argocd_read",
+        "argocd_logs",
+        "argocd_events",
+        "argocd_env",
+        "vault_read",
+        "argocd_restart",
+        "argocd_sync",
+        "argocd_pod_delete",
+        "vault_edit",
+        "endpoints_read",
+        "future_feature"
+      ],
+      "future_field": "x",
+      "project": "alpha-shop",
+      "site": "alpha"
+    }
+  ],
+  "token": {
+    "all_scopes": false,
+    "can_write": true,
+    "expires_at": "2026-12-29T06:05:42Z",
+    "expires_in_days": 6,
+    "features": [
+      "argocd",
+      "endpoints",
+      "vault"
+    ],
+    "future_field": 1,
+    "last4": "0000",
+    "name": "demo-token"
+  },
+  "user": {
+    "email": "sam@example.net",
+    "name": "Sam Example",
+    "role": "member"
+  }
+}

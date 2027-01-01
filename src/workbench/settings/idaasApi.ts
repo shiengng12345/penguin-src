@@ -32,11 +32,16 @@ export interface IdaasStatus {
   /** When the temporary credentials run out (unix seconds). */
   stsExpiresAt?: number
   login?: IdaasLogin
+  /** The selected role's last credential exchange failed: why, as any error (unix seconds). Gone once one works. */
+  lastExchangeError?: { code: string; message_zh: string; message_en: string; at: number }
 }
 
 /** The error code an SLS call answers with when the IDaaS sign-in has to be done again. */
 export const IDAAS_LOGIN_REQUIRED = 'IDAAS_LOGIN_REQUIRED'
 export const IDAAS_ROLE_REQUIRED = 'IDAAS_ROLE_REQUIRED'
+/** IDaaS (or SLS) refused the role's temporary key, not the sign-in: the error says why; another role or the admin. */
+const IDAAS_REFUSALS = new Set(['IDAAS_EXCHANGE_REFUSED', 'IDAAS_ROLE_NOT_AUTHORIZED', 'IDAAS_SCOPE_MISSING', 'IDAAS_SERVER_MISCONFIGURED', 'IDAAS_API_REFUSED', 'IDAAS_STS_REJECTED', 'IDAAS_FEDERATION_FINGERPRINT'])
+export const isIdaasRefusal = (code: string | null | undefined): boolean => IDAAS_REFUSALS.has(code ?? '')
 
 export const POLL_MS = 2000
 

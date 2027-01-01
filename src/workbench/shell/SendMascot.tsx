@@ -1,9 +1,9 @@
 import type { ReactElement } from 'react'
+import { Send } from 'lucide-react'
 
-import { ThemedMascotImg } from '@/components/common/ThemedMascotImg'
 import { cn } from '../features/workbench/cn'
 
-/** Penguin's old Send button mascot. */
+/** The Send button's mark: a line icon (the penguin is only the app icon and one empty state, ui-premium/RULES.md). */
 export function SendMascot(props: { className?: string; busy?: boolean }): ReactElement | null {
-  return <ThemedMascotImg base="/mascot/penguin/send.png" alt="" draggable={false} data-testid="send-mascot" className={cn('w-auto', props.busy && 'animate-bounce motion-reduce:animate-none', props.className)} />
+  return <Send aria-hidden="true" data-testid="send-mascot" className={cn(props.busy && 'animate-bounce motion-reduce:animate-none', props.className)} />
 }

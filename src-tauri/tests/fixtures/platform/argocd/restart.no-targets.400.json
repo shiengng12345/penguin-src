@@ -1,0 +1,8 @@
+{
+  "audit_id": "00000000000000000000000000000005",
+  "detail": "targets: 1-50 objects {app, kind, name, namespace}",
+  "error": "bad_request",
+  "ok": false,
+  "results": [],
+  "status": "failed"
+}

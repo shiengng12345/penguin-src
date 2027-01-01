@@ -4,6 +4,7 @@ import { useRef, useState, type CSSProperties, type ReactElement, type ReactNode
 
 import { cn } from '../../features/workbench/cn'
 import { motionWanted, useEntrance } from '../motion'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { Chevron, useSkip, type LayoutProps } from './structureParts'
 import type { ViewKey, ViewService } from './structureView'
@@ -87,7 +88,7 @@ export function StructureVolume(props: LayoutProps): ReactElement {
                 {one.whole && <span className="vol-tag">{o('structure.whole_service')}</span>}
                 <span className="vol-spacer" />
                 <span className="vol-meter" aria-hidden="true"><span style={{ width: `${Math.max(8, Math.round((one.n / max) * 100))}%` }} /></span>
-                <span className="vol-n">{o('structure.items', { n: one.n })}</span>
+                <span className="vol-n">{tn('ops.structure.items', one.n)}</span>
                 <span className="vol-acts">
                   <button type="button" className="vol-btn" onClick={() => props.onCopy(one.json, one.label)}>{o('structure.copy')}</button>
                   <button type="button" className="vol-btn is-danger" data-testid="structure-skip-service" onClick={() => skip(one.id, mark()(one))}>{o('structure.skip_service')}</button>
@@ -110,7 +111,7 @@ export function StructureVolume(props: LayoutProps): ReactElement {
                               <div key={group.name} className={cn('vol-card', (group.keys.length > 8 || groups.length === 1) && 'is-full', out.has(groupKey) && 'is-out')} data-testid="structure-group">
                                 <div className="vol-card-head">
                                   <span className={cn('vol-card-name', !group.name && 'is-root')}>{group.name || o('structure.top_keys')}</span>
-                                  <span className="vol-card-n">{o('structure.items', { n: group.keys.length })}</span>
+                                  <span className="vol-card-n">{tn('ops.structure.items', group.keys.length)}</span>
                                   {/* While filtering, a block's mark would also take the keys the filter hides. */}
                                   {group.name && !filtering && <button type="button" className="vol-skip" data-testid="structure-skip-group" onClick={() => skip(groupKey, mark([group.name])(one))}>{o('structure.skip_group')}</button>}
                                 </div>

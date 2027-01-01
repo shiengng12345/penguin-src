@@ -1,5 +1,5 @@
 //! The UI's Tauri commands. Each operation command runs the same `tools::run` the AI tools run (after
-//! the SASE gate, as every Penguin command does); the credential commands are the owner's alone and are
+//! the app gate (sign-in, terms), as every Penguin command does); the credential commands are the owner's alone and are
 //! never AI tools. A credential is kept by `secret_store` and shown in full on the owner's own pages (their decision
 //! of 2026-11-24); no AI tool returns one.
 use serde::Serialize;
@@ -44,6 +44,26 @@ pub async fn vault_versions(args: Value) -> Result<Value, BridgeError> {
 #[tauri::command]
 pub async fn vault_write(args: Value) -> Result<Value, BridgeError> {
     ui("vault_write", args).await
+}
+
+#[tauri::command]
+pub async fn vault_patch(args: Value) -> Result<Value, BridgeError> {
+    ui("vault_patch", args).await
+}
+
+/// The Vault page's 「按字段修改」 preview: reads and merges, writes nothing; values in full (owner only, never a tool).
+#[tauri::command]
+pub async fn vault_patch_preview(args: Value) -> Result<Value, BridgeError> {
+    gate().await?;
+    vault::patch::ui::preview(args, &AppPlaces).await
+}
+
+/// Writes a previewed plan once (`{ planId }`); a used or expired id writes nothing.
+#[tauri::command]
+pub async fn vault_patch_apply(args: Value) -> Result<Value, BridgeError> {
+    gate().await?;
+    let id = args.get("planId").and_then(Value::as_str).ok_or_else(|| BridgeError::invalid("planId is required"))?;
+    vault::patch::ui::apply(id, &AppPlaces).await
 }
 
 #[tauri::command]
@@ -117,39 +137,16 @@ pub async fn grafana_coverage(args: Value) -> Result<Value, BridgeError> {
     ui("grafana_coverage", args).await
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ArgoManifestArgs {
-    pub site: String,
-    pub env: String,
-    pub app: String,
-    pub kind: String,
-    #[serde(default)]
-    pub group: String,
-    pub version: String,
-    pub resource: String,
-    #[serde(default)]
-    pub namespace: String,
-}
-
 /// A resource's live manifest for the owner's screen. Not an AI tool: a manifest can hold secret values.
 #[tauri::command]
 pub async fn argocd_manifest(args: Value) -> Result<Value, BridgeError> {
-    gate().await?;
-    let a: ArgoManifestArgs = serde_json::from_value(args).map_err(|e| BridgeError::invalid(e.to_string()))?;
-    let (site, env) = super::check_place(&a.site, &a.env)?;
-    let t = AppPlaces.argocd(&site, &env)?;
-    argocd::manifest(&t, &a.app, &a.kind, &a.group, &a.version, &a.resource, &a.namespace).await
+    ui("argocd_manifest", args).await
 }
 
 /// A resource's deep links (Argo CD's LINKS row), for the resource popup. Takes the manifest's arguments.
 #[tauri::command]
 pub async fn argocd_links(args: Value) -> Result<Value, BridgeError> {
-    gate().await?;
-    let a: ArgoManifestArgs = serde_json::from_value(args).map_err(|e| BridgeError::invalid(e.to_string()))?;
-    let (site, env) = super::check_place(&a.site, &a.env)?;
-    let t = AppPlaces.argocd(&site, &env)?;
-    serde_json::to_value(argocd::links(&t, &a.app, &a.kind, &a.group, &a.version, &a.resource, &a.namespace).await?).map_err(|e| BridgeError::internal(e.to_string()))
+    ui("argocd_links", args).await
 }
 
 #[tauri::command]
@@ -380,10 +377,12 @@ pub async fn grafana_ca_read(url: Option<String>) -> Result<Vec<grafana::ca::Cer
     tauri::async_runtime::spawn_blocking(move || grafana::ca::read_chain(&url)).await.map_err(|e| BridgeError::internal(e.to_string()))?
 }
 
-/// Settings › 连接与凭据: the stored credential as the page shows it, the secret included.
+/// Settings › 连接与凭据: the stored credential as the page shows it, the secret included. Owner only, as are setting
+/// and clearing one: no tool reaches these, and none could inside an AI call either.
 // Off the main thread: a slow disk must not hold up the window.
 #[tauri::command(async)]
 pub fn ops_credential_status(system: System, site: Option<String>, env: Option<String>) -> Result<CredentialStatus, String> {
+    owner_only().map_err(|e| e.message_en)?;
     creds::status(system, site.as_deref(), env.as_deref())
 }
 
@@ -428,6 +427,17 @@ fn forget_check(system: System, site: Option<&str>, env: Option<&str>) {
     let kind = match system {
         System::Vault => Endpoint::Vault,
         System::Argocd => Endpoint::ArgoCd,
+        // Its last check is the cached /me: what it said was about the old token.
+        System::Platform => {
+            if let Ok(conn) = crate::db::open_product_db_shared() {
+                if let Err(e) = super::platform::forget(&conn) {
+                    eprintln!("ops: could not drop the platform's last /me: {}", crate::ai_bridge::redact::scrub_text(&e));
+                }
+            }
+            // A new token (or none): the windows hear it now, not at the watch's next look.
+            super::platform::watch::announce(&super::AppPlaces, chrono::Utc::now());
+            return;
+        }
         System::Jenkins | System::Grafana | System::Sls => return,
     };
     if let (Some(site), Some(env), Ok(conn)) = (site, env, crate::db::open_product_db_shared()) {
@@ -440,6 +450,7 @@ fn forget_check(system: System, site: Option<&str>, env: Option<&str>) {
 /// The owner types a credential: it is stored bound to the address they saw (`expected_address`).
 #[tauri::command]
 pub fn ops_credential_set(system: System, site: Option<String>, env: Option<String>, username: Option<String>, secret: String, kind: Option<SecretKind>, expected_address: Option<String>) -> Result<CredentialStatus, BridgeError> {
+    owner_only()?;
     credential_place(&crate::db::open_product_db_shared().map_err(BridgeError::failed)?, system, site.as_deref(), env.as_deref())?;
     let address = super::current_address(system, site.as_deref(), env.as_deref());
     address_seen(address.as_deref(), expected_address.as_deref())?;
@@ -451,6 +462,12 @@ pub fn ops_credential_set(system: System, site: Option<String>, env: Option<Stri
 
 #[tauri::command]
 pub fn ops_credential_clear(system: System, site: Option<String>, env: Option<String>) -> Result<(), String> {
+    owner_only().map_err(|e| e.message_en)?;
+    // The platform connection goes: first every place stops going through it (a failure leaves the token, and so
+    // every link and way, as they were).
+    if system == System::Platform {
+        super::platform::unlink_all(&crate::db::open_product_db_shared()?)?;
+    }
     creds::clear(system, site.as_deref(), env.as_deref())?;
     forget_check(system, site.as_deref(), env.as_deref());
     crate::settings_transfer::credentials_changed();
@@ -547,14 +564,18 @@ pub async fn ops_check(system: System, site: Option<String>, env: Option<String>
     if let Err(e) = gate().await {
         return Ok(check_result(Err(e)));
     }
-    let places = AppPlaces;
+    Ok(check_at(&AppPlaces, system, site, env).await)
+}
+
+/// `ops_check` past the app gate, at `places`: the re-check of stale addresses runs it too (`sites::recheck`).
+pub(crate) async fn check_at(places: &dyn Places, system: System, site: Option<String>, env: Option<String>) -> CheckResult {
     let place = match (&site, &env) {
         (Some(s), Some(e)) => super::check_place(s, e).map(Some),
         _ => Ok(None),
     };
     let place = match place {
         Ok(p) => p,
-        Err(e) => return Ok(check_result(Err(e))),
+        Err(e) => return check_result(Err(e)),
     };
     let kind = if system == System::Vault { Endpoint::Vault } else { Endpoint::ArgoCd };
     // Read before the call: its result is kept only while this is still the address (see `record_status`).
@@ -572,6 +593,7 @@ pub async fn ops_check(system: System, site: Option<String>, env: Option<String>
             Ok(t) => sls::check(&t).await,
             Err(e) => Err(e),
         },
+        (System::Platform, _) => super::platform::check(places).await,
         (System::Vault, Some((s, e))) => match places.vault(s, e) {
             Ok(t) => vault::check(&t).await,
             Err(err) => Err(err),
@@ -586,5 +608,5 @@ pub async fn ops_check(system: System, site: Option<String>, env: Option<String>
     if let (Some((s, e)), Some(url), true) = (&place, &called, crate::sites::STATUSES.contains(&checked.status)) {
         places.record(s, e, kind, url, checked.status);
     }
-    Ok(checked)
+    checked
 }

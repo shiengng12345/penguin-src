@@ -48,8 +48,14 @@ fn bounded(mut record: Value) -> Value {
     record
 }
 
+#[cfg(test)]
 pub(crate) fn insert(conn: &Connection, kind: &str, client: &str, record: Value) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().to_string();
+    insert_as(conn, &id, kind, client, record)?;
+    Ok(id)
+}
+
+fn insert_as(conn: &Connection, id: &str, kind: &str, client: &str, record: Value) -> Result<(), String> {
     let now = store::now_ms();
     let text = bounded(record).to_string();
     conn.execute("INSERT INTO ai_calls (id, at, kind, client, record) VALUES (?1, ?2, ?3, ?4, ?5)", params![id, now, kind, client, text]).map_err(|e| e.to_string())?;
@@ -58,7 +64,27 @@ pub(crate) fn insert(conn: &Connection, kind: &str, client: &str, record: Value)
         params![now - KEEP_MS, KEEP],
     )
     .map_err(|e| e.to_string())?;
-    Ok(id)
+    Ok(())
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The one thread that writes call records, in the order they were made: a call's answer never waits for its record,
+/// and a later read or `add_view` (queued behind it) always finds it.
+fn writer() -> &'static std::sync::mpsc::Sender<Job> {
+    static WRITER: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+    WRITER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new().name("ai-calls".into()).spawn(move || rx.into_iter().for_each(|job| drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))))).expect("spawn the call record writer");
+        tx
+    })
+}
+
+/// `job` run after every record queued before it; its answer.
+fn in_order<T: Send + 'static>(job: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    writer().send(Box::new(move || drop(tx.send(job())))).map_err(|_| "the call record writer stopped".to_string())?;
+    rx.recv().map_err(|_| "the call record writer stopped".to_string())
 }
 
 pub(crate) fn get(conn: &Connection, id: &str) -> Result<Option<AiCall>, String> {
@@ -84,20 +110,53 @@ pub(crate) fn add_view(conn: &Connection, id: &str, view: Value) -> Result<bool,
     Ok(true)
 }
 
-/// Records a call made by the running AI call and marks its answer's link. Best effort: a call that went out is never
-/// failed because it could not be recorded (the answer then has no link).
+/// Records a call made by the running AI call and marks its answer's link. The record is written off the call's path
+/// (`writer`). Best effort: a call that went out is never failed because it could not be recorded (its link then
+/// opens as no longer kept).
 pub(crate) fn record(kind: &'static str, record: Value) -> Option<String> {
     let client = super::CALL.try_with(|c| c.client.clone()).unwrap_or_default();
-    let id = match store::open().and_then(|conn| insert(&conn, kind, &client, record)) {
-        Ok(id) => id,
-        Err(error) => {
-            eprintln!("ai bridge: recording the call failed: {}", super::redact::scrub_text(&error));
-            return None;
-        }
-    };
+    let id = uuid::Uuid::new_v4().to_string();
     let link = super::open_link::build(kind, &[("call".into(), id.clone())]).ok()?;
+    let row = id.clone();
+    let job: Job = Box::new(move || {
+        if let Err(error) = store::open().and_then(|conn| insert_as(&conn, &row, kind, &client, record)) {
+            eprintln!("ai bridge: recording the call failed: {}", super::redact::scrub_text(&error));
+        }
+    });
+    writer().send(job).ok()?;
     super::mark_open(&link);
     Some(id)
+}
+
+/// call_method's view handed in with the call itself (`client_call`'s `view`): kept with the record when the owner
+/// allows `app.open_view` without asking, as `client_call_record` would have (that one asks on Ask; this never asks).
+pub(crate) fn view_of(args: &Value) -> Option<Value> {
+    let mut view = args.get("view").filter(|v| v.is_object())?.clone();
+    let allowed = store::open().and_then(|conn| super::permissions::resolve(&conn, &super::open_link::OPEN_VIEW, None, None));
+    if !matches!(allowed, Ok(super::Perm::Allow)) {
+        return None;
+    }
+    view["recordedBy"] = json!("call_method");
+    Some(view)
+}
+
+/// The decoded request and answer of a Client call, as call_method gives it.
+pub(crate) fn view_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What call_method decoded",
+        "properties": {
+            "packageName": { "type": "string", "maxLength": 256, "description": "Installed package of the method" },
+            "serviceName": { "type": "string", "maxLength": 256, "description": "Service of the method" },
+            "methodName": { "type": "string", "maxLength": 256, "description": "Method name" },
+            "servicePath": { "type": "string", "maxLength": 512, "description": "Full service path, /pkg.Service/Method" },
+            "environmentName": { "type": "string", "maxLength": 128, "description": "Environment the call used" },
+            "site": { "type": "string", "maxLength": 64, "description": "Site of the environment" },
+            "body": { "type": "string", "maxLength": 1_048_576, "description": "The request body as JSON text" },
+            "response": { "type": ["object", "array", "string", "number", "boolean", "null"], "description": "The decoded answer as call_method returned it" }
+        }
+    })
 }
 
 /// The Client / REST page: one call to open in a new tab. App UI only; no bridge tool reads a record.
@@ -106,8 +165,7 @@ pub(crate) fn ai_call_get(id: String) -> Result<Option<AiCall>, String> {
     if super::CALL.try_with(|_| ()).is_ok() {
         return Err("a recorded call is shown in Penguin only".into());
     }
-    let conn = store::open()?;
-    get(&conn, &id)
+    in_order(move || store::open().and_then(|conn| get(&conn, &id)))?
 }
 
 async fn record_view(args: Value) -> Result<Value, BridgeError> {
@@ -124,7 +182,7 @@ async fn record_view(args: Value) -> Result<Value, BridgeError> {
         return Err(BridgeError::invalid("view must be an object"));
     }
     view["recordedBy"] = json!("call_method");
-    let added = store::open().and_then(|conn| add_view(&conn, &id, view)).map_err(BridgeError::failed)?;
+    let added = in_order(move || store::open().and_then(|conn| add_view(&conn, &id, view))).and_then(|r| r).map_err(BridgeError::failed)?;
     Ok(json!({ "recorded": added }))
 }
 
@@ -141,21 +199,7 @@ pub(crate) fn register() {
                     "additionalProperties": false,
                     "properties": {
                         "call": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$", "description": "The call id from the client_call answer's openInPenguin link" },
-                        "view": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "description": "What call_method decoded",
-                            "properties": {
-                                "packageName": { "type": "string", "maxLength": 256, "description": "Installed package of the method" },
-                                "serviceName": { "type": "string", "maxLength": 256, "description": "Service of the method" },
-                                "methodName": { "type": "string", "maxLength": 256, "description": "Method name" },
-                                "servicePath": { "type": "string", "maxLength": 512, "description": "Full service path, /pkg.Service/Method" },
-                                "environmentName": { "type": "string", "maxLength": 128, "description": "Environment the call used" },
-                                "site": { "type": "string", "maxLength": 64, "description": "Site of the environment" },
-                                "body": { "type": "string", "maxLength": 1_048_576, "description": "The request body as JSON text" },
-                                "response": { "type": ["object", "array", "string", "number", "boolean", "null"], "description": "The decoded answer as call_method returned it" }
-                            }
-                        }
+                        "view": view_schema()
                     }
                 })
             },

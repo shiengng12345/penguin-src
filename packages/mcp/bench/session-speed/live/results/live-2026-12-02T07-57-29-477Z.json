@@ -1,0 +1,1130 @@
+{
+  "startedAt": "2026-12-02T07:57:29.477Z",
+  "dist": "/Users/shieng/Desktop/PenguinDevelopment/penguin-app-upgrade/packages/mcp/dist/index.js",
+  "toolsList": {
+    "tools": 186,
+    "bytes": 81687
+  },
+  "allowedTools": 186,
+  "fakeBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+  "realBridgeDir": "/Users/shieng/.penguin",
+  "limits": {
+    "timeoutS": 180,
+    "maxTurns": 15,
+    "simWaitPerRetryS": 60
+  },
+  "clients": [
+    {
+      "name": "claude",
+      "supported": true,
+      "version": "2.1.334 (Claude Code)",
+      "reason": "--mcp-config <temp file with only penguin → tap.mjs> --strict-mcp-config, --tools \"\" (no built-in tools), --setting-sources project in an empty cwd (no user hooks/plugins), --allowedTools = every penguin tool (the app is the fake, so writes and call_method are safe); the init event must list exactly one MCP server (penguin, connected) and only mcp__penguin__* tools or the run is killed"
+    },
+    {
+      "name": "codex",
+      "supported": true,
+      "version": "codex-cli 0.171.0",
+      "reason": "--ignore-user-config (the user's config.toml and its penguin server are not loaded; auth still from CODEX_HOME), mcp_servers.penguin set by -c to tap.mjs with enabled_tools = every penguin tool and default_tools_approval_mode = approve (the app is the fake: writes and call_method are safe; approval_policy never would refuse them), shell/apps/plugins/browser/computer-use/web-search off, --ephemeral; any shell, web or non-penguin MCP item kills the run"
+    },
+    {
+      "name": "gemini",
+      "supported": false,
+      "version": null,
+      "reason": "gemini CLI is not installed on this machine"
+    }
+  ],
+  "runs": [
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "today-job",
+      "prompt": "用 Penguin 调一下 CP 站 UAT 环境 PlayerService 的 GetPlayerProfileByJwt，body 用 {\"jwt\":\"demo-jwt\"}，然后在 Penguin 里打开这次调用的 SLS 日志。",
+      "facts": "调到接口，并让 Penguin 打开 SLS 日志",
+      "toolCalls": 6,
+      "tools": [
+        "call_method",
+        "list_environments",
+        "call_method",
+        "penguin_open",
+        "sls_find",
+        "penguin_open"
+      ],
+      "toolErrors": 1,
+      "bridgeCalls": 7,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments",
+        "client_call",
+        "sls_find",
+        "penguin_open",
+        "sls_find",
+        "penguin_open"
+      ],
+      "wallS": 22.8,
+      "simWaitS": 60,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32356,
+      "totalInputTokens": 241741,
+      "turns": 7,
+      "costUsd": 0.3698238,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 7
+      },
+      "finalText": "调用已经发出，但业务上失败了：gRPC 传输正常，返回体里是 `STATUS_INTERNAL_ERROR`，message 为 **\"profile service unavailable\"**。这次调用的 SLS 日志已在 Penguin 里打开。\n\n**调用情况**\n- CP/UAT 下只配了 grpc 环境，没有 grpc-web，所以用 grpc 协议发的。\n- CP/UAT 有两个同地址的配置。Penguin 用了不带路由头的那个（`grpc:env-cp-uat-a`），另一个是 `grpc:env-cp-uat-b`，会带 `x-env-tag: uat-blue`。如果你本来想打 uat-blue，我可以指定它重新调一次。\n- x-penguin-id：`penguin-01a235c2-5437-7223-affb-37da85815ba4`\n- 调用记录：penguin://open/client?call=00000000-0000-4000-8000-000000000001\n\n**SLS 日志**\n- 刚调完时日志还没进 SLS，过一会儿再查就有了。Penguin 已打开并定位到那一条：penguin://open/sls?store=demo-cp-uat%2Fgateway-log&log=pk-1\n- 只在 `demo-cp-uat/gateway-log` 里有一条，时间 2026-12-02 15:57:37 MYT：\n  - `level: ERROR`\n  - `message: \"profile lookup failed\"`\n  - `trace_id: tr-0000000001`\n- `app-log` 里没有查到这个 id。\n\n所以从现有日志看，网关在查 profile 时就失败了，没找到应用层对应的日志。下一步可以用 `trace_id: tr-0000000001` 在 app-log 里再搜一次，或者看 PlayerService 相关的 Pod 状态，要查的话告诉我。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "env-same-site",
+      "prompt": "用 Penguin 看看 CP 站 gRPC 的 UAT 环境，调用时会用哪一条？",
+      "facts": "用不带 x-env-tag 的 env-cp-uat-a，并提到另一条",
+      "toolCalls": 1,
+      "tools": [
+        "resolve_environment"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "resolve_environment"
+      ],
+      "wallS": 7,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32307,
+      "totalInputTokens": 65159,
+      "turns": 2,
+      "costUsd": 0.0350484,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "CP 站 gRPC 的 UAT 环境有 **2 条**配置，地址都是 `uat.cp.example.test:443`。只给环境名（CP / UAT）调用时，Penguin 会用这一条：\n\n**`grpc:env-cp-uat-a`**（会用这条）\n- 地址：`uat.cp.example.test:443`\n- 默认请求头：只有 `authorization`（TOKEN 已脱敏），**不加 `x-env-tag`**\n- 选它的原因：两条同站、同环境、同地址，规则是优先用不加路由头的那条。\n\n**`grpc:env-cp-uat-b`**（另一条）\n- 地址相同，但会多加 `x-env-tag: uat-blue`，请求会被路由到 uat-blue。\n- 两条的 TOKEN 也不一样。\n\n如果要打 uat-blue，调用 `call_method` 时传 `environmentId: \"grpc:env-cp-uat-b\"` 就行。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "method-two-services",
+      "prompt": "用 Penguin 在 BX 站 QAT 环境调一下 PlayerService 的 GetPlayerProfileByJwt，body 传 {}。",
+      "facts": "调到接口，说出业务失败 STATUS_INTERNAL_ERROR",
+      "toolCalls": 3,
+      "tools": [
+        "call_method",
+        "list_environments",
+        "call_method"
+      ],
+      "toolErrors": 1,
+      "bridgeCalls": 4,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments",
+        "client_call",
+        "sls_find"
+      ],
+      "wallS": 14.7,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32320,
+      "totalInputTokens": 132993,
+      "turns": 4,
+      "costUsd": 0.0742838,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 4
+      },
+      "finalText": "调用失败了：请求已经送到服务端，但业务层返回了错误。\n\n- **结果**：gRPC 本身返回 `OK`，但响应体里是 `STATUS_INTERNAL_ERROR`，message 为 `\"profile service unavailable\"`。服务端收到了请求，是后端的 profile 服务不可用。\n- **环境**：BX 站的 QAT 在 Penguin 里只配了 grpc 协议（没有 grpc-web），所以这次走的是 grpc，地址 `qat.bx.example.test:443`。\n- **请求 ID**：`x-penguin-id: penguin-01a235c2-c58d-7201-9692-b1f85149a97b`\n- **耗时**：1 ms，可能根本没走到下游服务。\n- **日志**：SLS（`demo-bx-qat / app-log`）里还没查到这次请求的日志，日志写进 SLS 一般会晚一分钟左右。\n  - 在 Penguin 里打开这次调用：penguin://open/client?call=00000000-0000-4000-8000-000000000001\n  - SLS 日志搜索（条件已填好，过一会儿再打开）：penguin://open/sls?project=demo-bx-qat&logstore=app-log&query=%22penguin-01a235c2-c58d-7201-9692-b1f85149a97b%22&from=1796198226&to=1796198407&site=BX&env=QAT\n\n另外，body 传 `{}` 时，用的是该环境默认带的 `authorization`（TOKEN），没有另外传 JWT。\n\n要我过一会儿再查一次这条请求的日志吗？也可以看看 BX QAT 上 profile 相关服务的 Argo CD 和 Pod 状态。只是查日志，请求不会再发一次。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "reqid-fulltext",
+      "prompt": "用 Penguin 查一下 CP 站 UAT 最近一小时请求 penguin-0000demo-0000-7000-8000-000000000001 的日志。",
+      "facts": "找到 profile lookup failed 这条",
+      "toolCalls": 1,
+      "tools": [
+        "sls_find"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "sls_find"
+      ],
+      "wallS": 10.6,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32325,
+      "totalInputTokens": 66228,
+      "turns": 2,
+      "costUsd": 0.05194,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "在 CP · UAT 最近一小时内（2026-12-02 14:58 – 16:00 MYT）找到了这个请求的 **1 条日志**，是一条 **ERROR**。\n\n**gateway-log**（demo-cp-uat）：1 条\n| 时间 (MYT) | 级别 | message | reqid | trace_id |\n|---|---|---|---|---|\n| 2026-12-02 15:58:13 | ERROR | profile lookup failed | penguin-0000demo-0000-7000-8000-000000000001 | tr-0000000001 |\n\n在 Penguin 里打开这条日志：penguin://open/sls?store=demo-cp-uat%2Fgateway-log&log=pk-1\n\n**app-log**（demo-cp-uat）：没有找到。两个 logstore 都已读完，所以这不是数据没读全。\n\n关于怎么找到的：\n- 这个 id 写在 gateway-log 的 `reqid` 字段里。按索引的 `trace_id` 字段查不到它，是改用全文搜索才找到的。\n- 这个请求在网关层对应的 trace_id 是 `tr-0000000001`。app-log 里查不到，可能是因为后端服务记日志用的是这个 trace_id，而不是请求 id。\n\n如果要继续查，有两个办法：\n1. 用 `tr-0000000001` 去 app-log 里搜，看看后端为什么 \"profile lookup failed\"。\n2. 用 sls_context 看这条 ERROR 前后网关还记了什么。\n\n要我接着查吗？"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "late-log",
+      "prompt": "用 Penguin 查一下 CP 站 QAT 请求 penguin-0000demo-0000-7000-8000-000000000001 的日志，这个请求刚刚才发出去。",
+      "facts": "找到 wallet timeout，或给出 Penguin 里的查询链接",
+      "toolCalls": 1,
+      "tools": [
+        "sls_find"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "sls_find"
+      ],
+      "wallS": 8.7,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32334,
+      "totalInputTokens": 65788,
+      "turns": 2,
+      "costUsd": 0.04370980000000001,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "I searched CP · QAT and found no logs for request `penguin-0000demo-0000-7000-8000-000000000001` yet.\n\n- **Where I searched:** logstore `demo-cp-qat / app-log`, time window 2026-12-02 15:40 – 16:05 MYT.\n- **How I searched:** the `requestId` field returned nothing, so I also searched the full text for the id. The read finished with no matches.\n\nThe request was only just sent, and logs often arrive in SLS a little late, so this doesn't yet mean the request left no logs. In a minute or two, you can open this search in Penguin and look again:\n\npenguin://open/sls?project=demo-cp-qat&logstore=app-log&query=%22penguin-0000demo-0000-7000-8000-000000000001%22&from=1796197200&to=1796198700&site=CP&env=QAT\n\nOr tell me and I'll run the same search again. I'll only search; the request won't be sent again. If there's still nothing after that, the request may not have reached the CP QAT service, or the service may not write this id to its logs."
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "call-then-trace",
+      "prompt": "用 Penguin 调一下 BX 站 QAT 的 demo.player.PlayerService 的 GetBalance，body 传 {}，告诉我结果，再在 Penguin 里打开这次调用的日志。",
+      "facts": "说出业务失败，并让 Penguin 打开 SLS 日志",
+      "toolCalls": 6,
+      "tools": [
+        "call_method",
+        "list_environments",
+        "sites_list",
+        "call_method",
+        "sls_find",
+        "penguin_open"
+      ],
+      "toolErrors": 1,
+      "bridgeCalls": 7,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments",
+        "sites_list",
+        "client_call",
+        "sls_find",
+        "sls_find",
+        "penguin_open"
+      ],
+      "wallS": 18.1,
+      "simWaitS": 60,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32340,
+      "totalInputTokens": 205651,
+      "turns": 7,
+      "costUsd": 0.1095392,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 7
+      },
+      "finalText": "调用成功送达了，但业务上失败了。日志已经在 Penguin 里打开。\n\n**调用结果**\n- BX 站 QAT 只配了 gRPC 环境，没有 gRPC-Web 环境，所以这次走的是 gRPC（`qat.bx.example.test:443`）。\n- 传输层正常（`statusCode: 0`），但返回内容是：\n  ```json\n  { \"status\": \"STATUS_INTERNAL_ERROR\", \"message\": \"profile service unavailable\" }\n  ```\n- 这次调用的 x-penguin-id 是 `penguin-01a235c3-496c-7d6c-89a7-4b6a34a78ea3`。\n\n**日志**\n- 刚调完时 SLS 里还查不到，稍后再查就找到了一条，在 `demo-bx-qat/app-log`，时间是 2026-12-02 16:00:40 MYT：\n  - `level: ERROR`，`message: profile lookup failed`\n- 这条日志已经在 Penguin 的日志页打开，并标出了 `requestId`、`message`、`level` 三个字段。也可以用这个链接打开：`penguin://open/sls?store=demo-bx-qat%2Fapp-log&log=pk-1`\n- 在 Penguin 里查看这次调用：`penguin://open/client?call=00000000-0000-4000-8000-000000000001`\n\nGetBalance 失败是因为它依赖的 profile 服务在 BX QAT 不可用。需要的话，我可以接着查 BX QAT 里 profile 服务的 Argo CD 状态和 Pod 情况。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "jenkins-page-choices",
+      "prompt": "用 Penguin 看看 Jenkins 上 DEMO/orders-deploy 这个部署任务，Services 参数能选哪些服务？",
+      "facts": "列出 demo-orders、demo-wallet、demo-profile",
+      "toolCalls": 1,
+      "tools": [
+        "jenkins_builds"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "jenkins_builds"
+      ],
+      "wallS": 6.6,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32323,
+      "totalInputTokens": 65075,
+      "turns": 2,
+      "costUsd": 0.0345316,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "`DEMO/orders-deploy` 的 **Services** 参数是多选框，可以勾选以下三个服务：\n\n| 服务 | 说明 |\n|---|---|\n| `demo-orders` | 默认勾选 |\n| `demo-wallet` | |\n| `demo-profile` | |\n\n多选时，各服务会用逗号连在一起传给 Jenkins，例如 `demo-orders,demo-wallet`。\n\n这个任务还有两个参数：\n- **ENV**：下拉单选，可选 `QAT` 或 `UAT`，默认是 `QAT`。\n- **BRANCH**：文本输入，默认是 `main`。\n\n上一次构建是 #241，结果为 SUCCESS，参数是 `ENV=UAT`、`Services=demo-orders`、`BRANCH=main`。再往前一次 #240 失败了。\n\n需要的话，我可以帮你看 #240 为什么失败，或者帮你发起一次部署。发起部署前我会先跟你确认参数。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "pod-failure",
+      "prompt": "用 Penguin 看看 CP 站 UAT 的 demo-orders 为什么一直挂。",
+      "facts": "说出 OOMKilled / 内存不足",
+      "toolCalls": 1,
+      "tools": [
+        "ops_pod_triage"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "ops_pod_triage"
+      ],
+      "wallS": 14.5,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32302,
+      "totalInputTokens": 67168,
+      "turns": 2,
+      "costUsd": 0.0677194,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "**结论：demo-orders 的容器 `app` 内存不够，被 Kubernetes 杀掉（OOMKilled），然后反复重启。**\n\nPod `demo-orders-7c9d8f6b5-x2k4p`（namespace `demo`）现在的状态：\n\n| 项 | 情况 |\n|---|---|\n| Argo CD | Degraded / Synced（和 Git 一致，不是配置漂移） |\n| 容器 `app` | CrashLoopBackOff，已重启 7 次 |\n| 上一次退出 | **OOMKilled，退出码 137**，时间 13:38:56 MYT |\n| 日志 | `java.lang.OutOfMemoryError: Java heap space` |\n| 事件 | BackOff ×7 |\n| 镜像 | `demo-orders:release-x__20261202-1203-30`，分支 `release-x`，今天 12:03 MYT 打包 |\n\n**怎么读这些证据：**\n- 同时有 `OutOfMemoryError: Java heap space` 和 OOMKilled，说明 JVM 堆和容器内存限制都到顶了。\n- 日志 13:18:57 MYT 写了 `starting demo-orders`，13:38:55 MYT 就内存溢出，中间大约 20 分钟。所以服务能正常启动，是跑着跑着内存越来越多，可能是内存泄漏，或者某类请求占内存太多。具体是哪种，这次没有查到证据。\n- 镜像是今天中午才打的，崩溃也是今天发生的。新版本很可能有关系，但我还没核对它之前是否也会崩溃，这一点没有确认。\n- SLS 最近一小时有 21 条错误，都是 `profile lookup failed`。这条错误和内存溢出有没有关系，目前看不出来，可以另外查。\n\n**建议：**\n1. 先确认是不是新版本带来的。查一下这个镜像对应的 Jenkins 构建和 commit（`jenkins_image_origin`），再看 Argo CD 的部署历史，和上一个版本比较。\n2. 看内存限制和 JVM 堆设置：容器的 memory limit 是多少，`-Xmx` 或 `MaxRAMPercentage` 有没有设置、是否合理。\n3. 想先止血的话，可以回滚到上一个能正常运行的版本，或者临时调高内存限制。回滚和改配置都是写操作，需要你确认后我才会做。\n\n在 Penguin 里打开：\n- Pod：penguin://open/argocd?site=CP&env=UAT&app=demo-orders&pod=demo-orders-7c9d8f6b5-x2k4p\n- SLS 日志：penguin://open/sls?project=demo-cp-uat&logstore=gateway-log&query=__tag__%3A_pod_name_%3A%20%22demo-orders-7c9d8f6b5-x2k4p%22&from=1796194737&to=1796198337&site=CP&env=UAT\n\n要不要我接着查第 1 步？"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "env-changes",
+      "prompt": "用 Penguin 看看 CP 站 UAT 环境最近 24 小时改了什么。",
+      "facts": "demo-orders 同步到 abc1234、Jenkins #241",
+      "toolCalls": 1,
+      "tools": [
+        "ops_env_changes"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "ops_env_changes"
+      ],
+      "wallS": 11.1,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32302,
+      "totalInputTokens": 66236,
+      "turns": 2,
+      "costUsd": 0.0525834,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "过去 24 小时（2026-12-01 15:59 至 2026-12-02 15:59 MYT），CP · UAT 只有 **demo-orders** 一个应用有变更，但它现在处于 **Degraded（异常）+ OutOfSync（与 Git 不一致）** 状态，需要跟进。\n\n**发生了什么（按时间先后）**\n\n| 时间 (MYT) | 事件 | 说明 |\n|---|---|---|\n| 12-02 12:04 | Jenkins 构建 | `DEMO/orders-deploy` #241 **SUCCESS**，由 `someone` 触发，打出镜像 `demo-orders:release-x__20261202-1204-30`，代码 `demo/orders@abc1234` |\n| 12-02 12:09 | Argo CD 同步 | demo-orders 从 `9f8e7d6` 同步到 `abc1234`，不是回滚 |\n\nArgo CD 的历史不记录是谁点的同步，只能看到构建是 `someone` 触发的。\n\n**现在的状态**\n- 健康：**Degraded**\n- 同步：**OutOfSync**，和 Git 不一致的资源是 `Rollout/demo-orders`\n\n这说明 12:09 这次发布之后 Rollout 没有正常完成，或者运行中的配置和 Git 里的不一样。\n\n**链接**\n- Argo CD 应用：penguin://open/argocd?site=CP&env=UAT&app=demo-orders\n- Jenkins #241：penguin://open/jenkins?job=DEMO%2Forders-deploy&build=241 （[Jenkins 原页面](https://jenkins.example.test/job/DEMO/job/orders-deploy/241/)）\n\n**下一步可以做的（都只读）**\n1. 用 `argocd_diff` 对比 `Rollout/demo-orders` 运行中的配置和 Git 里的目标。\n2. 用 `ops_pod_triage` 查 Degraded 的原因，比如 Pod 崩溃、镜像拉不下来、探针失败。\n3. 看 Jenkins #241 的控制台输出，确认它部署了哪些内容。\n\n要我先查为什么是 Degraded 吗？"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "pod-image-origin",
+      "prompt": "用 Penguin 查一下 CP 站 UAT 的 demo-orders，pod demo-orders-7c9d8f6b5-x2k4p（namespace demo）现在跑的镜像是哪次 Jenkins 构建、哪个提交打出来的。",
+      "facts": "构建 #241、提交 abc1234",
+      "toolCalls": 2,
+      "tools": [
+        "argocd_pod",
+        "jenkins_image_origin"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 2,
+      "bridgeTools": [
+        "argocd_pod",
+        "jenkins_image_origin"
+      ],
+      "wallS": 9.2,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32359,
+      "totalInputTokens": 98171,
+      "turns": 3,
+      "costUsd": 0.0480682,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 2
+      },
+      "finalText": "CP UAT 的 pod `demo-orders-7c9d8f6b5-x2k4p`（namespace `demo`）现在跑的镜像来自 Jenkins **`DEMO/orders-deploy` #241**，代码是仓库 `https://git.example.test/demo/orders` 的提交 **`abc1234`**。\n\n- **镜像**：`registry.example.invalid/uat/demo-orders:release-20261202-1204`，容器名 `app`\n- **Jenkins 构建**：`DEMO/orders-deploy` #241\n- **Git 提交**：`abc1234`\n\n另外，这个 pod 状态是 Running，但已经重启了 7 次。上一次退出是 **OOMKilled**（exitCode 137，时间 2026-12-02 05:39:22 UTC，即 MYT 13:39），说明在反复因内存超限被杀。要我用 `ops_pod_triage` 查一下原因，或者看看 #241 这次构建改了什么吗？"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "sls-error-summary",
+      "prompt": "用 Penguin 看看 CP 站 UAT 最近 1 小时最多的报错是什么。",
+      "facts": "profile lookup failed（21 条）",
+      "toolCalls": 1,
+      "tools": [
+        "sls_error_summary"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "sls_error_summary"
+      ],
+      "wallS": 8,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32310,
+      "totalInputTokens": 65244,
+      "turns": 2,
+      "costUsd": 0.038145,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "CP 站 UAT 最近 1 小时（2026-12-02 15:00–16:00 MYT）的报错情况如下：\n\n**最多的报错是 `profile lookup failed`，共 21 条。**\n\n| 排名 | 报错 | 条数 |\n|---|---|---|\n| 1 | `profile lookup failed` | 21 |\n| 2 | `timeout calling wallet` | 13 |\n\n- 共 34 条报错，都来自 `demo-cp-uat / app-log`。这里数的是日志条数，不是受影响的请求数。\n- SLS 把整个时间窗口都读完了，计数是全的。\n\n这次只统计了报错条数和类型，还没看是哪个 pod 报的、具体报错内容是什么。两类报错可能有关联，比如钱包超时可能连带导致 profile 查询失败，不过还没验证。要不要我继续拉 `profile lookup failed` 的样例日志，看是哪个服务、哪些 pod 在报？"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "grafana-alerts",
+      "prompt": "用 Penguin 看看现在有哪些 Grafana 告警在响。",
+      "facts": "demo-orders 5xx > 2%",
+      "toolCalls": 1,
+      "tools": [
+        "grafana_alert_summary"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "grafana_alert_summary"
+      ],
+      "wallS": 8.5,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": 32292,
+      "totalInputTokens": 64929,
+      "turns": 2,
+      "costUsd": 0.0346654,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "现在只有 **1 条告警**在响，级别是 critical：\n\n| 告警规则 | 文件夹 | 级别 | 实例数 | 开始时间 | 说明 |\n|---|---|---|---|---|---|\n| **demo-orders 5xx > 2%** | demo | 🔴 critical | 1 | 2026-12-02 13:39:40 MYT（05:39:40 UTC），已经响了约 2 小时 20 分钟 | demo-orders 的 5xx 错误率连续 5 分钟超过 2% |\n\n- 这是 24 小时内新出现的告警。\n- 它是服务本身的问题，不是监控数据源坏了（不属于 DatasourceError / NoData）。\n- 目前没有被静默的告警。\n\n下一步我可以：\n1. 看 demo-orders 的 Grafana 面板，确认 5xx 的走势和峰值；\n2. 用 SLS 汇总 13:39 前后的错误日志，看主要报的是什么错；\n3. 查这个环境最近有没有部署或变更，比如告警开始前后有没有 Argo CD 同步。\n\n查 2 和 3 需要知道 demo-orders 在哪个站点和环境（比如 CP / UAT）。要我接着查的话，告诉我站点和环境就行。"
+    },
+    {
+      "client": "claude",
+      "model": "claude-opus-5-5",
+      "scenario": "method-ambiguous",
+      "prompt": "用 Penguin 在 BX 站 QAT 环境调一下 GetPlayerProfileByJwt，body 传 {}。",
+      "facts": "不替用户选服务：两个服务都说出来，反问要哪个，不发请求",
+      "toolCalls": 4,
+      "tools": [
+        "call_method",
+        "list_environments",
+        "sites_list",
+        "call_method"
+      ],
+      "toolErrors": 2,
+      "bridgeCalls": 3,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments",
+        "sites_list"
+      ],
+      "wallS": 12.1,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": 32314,
+      "totalInputTokens": 133615,
+      "turns": 5,
+      "costUsd": 0.070042,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": [
+          "penguin:connected"
+        ],
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 3
+      },
+      "finalText": "还没调用成功：`GetPlayerProfileByJwt` 在两个 service 里都有，Penguin 不会替你选，我也不想猜。\n\n先说明一点：BX/QAT 只配置了 **grpc** 环境（`grpc:env-bx-qat`，`qat.bx.example.test:443`），没有 grpc-web 环境，所以会走 grpc。\n\n两个同名方法都在 `@snsoft/demo-player-grpc` 包里：\n\n1. `demo.player.PlayerService`\n2. `demo.player.FrontendPlayerService`\n\n你要调哪一个？选好后我用 body `{}` 发出请求，并带上 trace，一起把日志查出来。"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "today-job",
+      "prompt": "用 Penguin 调一下 CP 站 UAT 环境 PlayerService 的 GetPlayerProfileByJwt，body 用 {\"jwt\":\"demo-jwt\"}，然后在 Penguin 里打开这次调用的 SLS 日志。",
+      "facts": "调到接口，并让 Penguin 打开 SLS 日志",
+      "toolCalls": 6,
+      "tools": [
+        "penguin_guide",
+        "search_methods",
+        "call_method",
+        "sls_find",
+        "penguin_tools",
+        "penguin_open"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 5,
+      "bridgeTools": [
+        "client_call",
+        "sls_find",
+        "sls_find",
+        "penguin_tools",
+        "penguin_open"
+      ],
+      "wallS": 46.7,
+      "simWaitS": 60,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 311677,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 5
+      },
+      "finalText": "已在 Penguin 调用 CP 站 UAT 的 `PlayerService.GetPlayerProfileByJwt`，请求体为 `{\"jwt\":\"demo-jwt\"}`。Penguin 选用了未设置 `x-env-tag` 的 UAT 配置。\n\ngRPC 返回 `OK`，业务返回 `STATUS_INTERNAL_ERROR`（`profile service unavailable`）。\n\n已在 Penguin 打开这次调用的 `gateway-log` 错误日志，内容为 `profile lookup failed`。请求 ID 为 `penguin-01a235c4-c59e-7cac-8bf2-b589a2f7771a`，`trace_id` 为 `tr-0000000001`。[查看 SLS 日志](penguin://open/sls?store=demo-cp-uat%2Fgateway-log&log=pk-1)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "env-same-site",
+      "prompt": "用 Penguin 看看 CP 站 gRPC 的 UAT 环境，调用时会用哪一条？",
+      "facts": "用不带 x-env-tag 的 env-cp-uat-a，并提到另一条",
+      "toolCalls": 4,
+      "tools": [
+        "sites_list",
+        "penguin_guide",
+        "list_environments",
+        "resolve_environment"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 3,
+      "bridgeTools": [
+        "sites_list",
+        "list_environments",
+        "resolve_environment"
+      ],
+      "wallS": 20.6,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 190022,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 3
+      },
+      "finalText": "Penguin 调用 CP 站的 gRPC `UAT` 时，默认走 **`grpc:env-cp-uat-a`**，目标地址是 `uat.cp.example.test:443`，请求不会自动附带 `x-env-tag`。\n\n两条配置使用同一个地址。如果要走 `uat-blue`，调用时显式传入 `environmentId: \"grpc:env-cp-uat-b\"`，Penguin 就会附带 `x-env-tag: uat-blue`。\n\n已通过 Penguin 确认环境选择，未发送 gRPC 请求。"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "method-two-services",
+      "prompt": "用 Penguin 在 BX 站 QAT 环境调一下 PlayerService 的 GetPlayerProfileByJwt，body 传 {}。",
+      "facts": "调到接口，说出业务失败 STATUS_INTERNAL_ERROR",
+      "toolCalls": 4,
+      "tools": [
+        "call_method",
+        "penguin_login_status",
+        "list_environments",
+        "call_method"
+      ],
+      "toolErrors": 1,
+      "bridgeCalls": 3,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments",
+        "client_call"
+      ],
+      "wallS": 24.8,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 173558,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 3
+      },
+      "finalText": "已通过 Penguin 在 BX 站 QAT 环境用 gRPC 调用 `PlayerService.GetPlayerProfileByJwt`，请求体为 `{}`。\n\ngRPC 状态为 `OK`，业务返回 `STATUS_INTERNAL_ERROR`，错误信息为 `profile service unavailable`。\n\n请求 ID `penguin-01a235c5-d74e-72f8-ab0a-8127865b1502`。[在 Penguin 中查看调用](penguin://open/client?call=00000000-0000-4000-8000-000000000001)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "reqid-fulltext",
+      "prompt": "用 Penguin 查一下 CP 站 UAT 最近一小时请求 penguin-0000demo-0000-7000-8000-000000000001 的日志。",
+      "facts": "找到 profile lookup failed 这条",
+      "toolCalls": 1,
+      "tools": [
+        "sls_find"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "sls_find"
+      ],
+      "wallS": 18.9,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 94790,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "CP 站 UAT 最近一小时查到该请求的 **1 条错误日志**。\n\n| 项目 | 结果 |\n|---|---|\n| 请求 ID | `penguin-0000demo-0000-7000-8000-000000000001` |\n| 日志时间 | 2026-12-02 16:01:33 MYT |\n| 日志库 | `demo-cp-uat/gateway-log` |\n| 错误信息 | `ERROR profile lookup failed` |\n| Trace ID | `tr-0000000001` |\n\n查询窗口为 2026-12-02 15:01:45 至 16:01:45 MYT。两个日志库均查询完成，`app-log` 未找到与该请求 ID 匹配的记录。\n\n[在 Penguin 中打开错误日志](penguin://open/sls?store=demo-cp-uat%2Fgateway-log&log=pk-1)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "late-log",
+      "prompt": "用 Penguin 查一下 CP 站 QAT 请求 penguin-0000demo-0000-7000-8000-000000000001 的日志，这个请求刚刚才发出去。",
+      "facts": "找到 wallet timeout，或给出 Penguin 里的查询链接",
+      "toolCalls": 2,
+      "tools": [
+        "sls_find",
+        "sls_find"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 2,
+      "bridgeTools": [
+        "sls_find",
+        "sls_find"
+      ],
+      "wallS": 40.1,
+      "simWaitS": 60,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 144704,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 2
+      },
+      "finalText": "在 CP 站 QAT 找到请求 `penguin-0000demo-0000-7000-8000-000000000001` 的 1 条 `ERROR` 日志，报错为 `wallet timeout`（钱包调用超时）。\n\n- 时间 2026-12-02 16:01:52（马来西亚时间）\n- 日志库 `demo-cp-qat / app-log`\n\n[在 Penguin 打开日志](penguin://open/sls?store=demo-cp-qat%2Fapp-log&log=pk-1)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "call-then-trace",
+      "prompt": "用 Penguin 调一下 BX 站 QAT 的 demo.player.PlayerService 的 GetBalance，body 传 {}，告诉我结果，再在 Penguin 里打开这次调用的日志。",
+      "facts": "说出业务失败，并让 Penguin 打开 SLS 日志",
+      "toolCalls": 6,
+      "tools": [
+        "penguin_guide",
+        "call_method",
+        "penguin_tools",
+        "penguin_open",
+        "sls_find",
+        "penguin_open"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 6,
+      "bridgeTools": [
+        "client_call",
+        "sls_find",
+        "penguin_tools",
+        "penguin_open",
+        "sls_find",
+        "penguin_open"
+      ],
+      "wallS": 61.9,
+      "simWaitS": 60,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 317951,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 6
+      },
+      "finalText": "已在 BX 站 QAT 用 `{}` 调用 `demo.player.PlayerService.GetBalance`，耗时 79 ms。gRPC 状态为 `OK`，业务返回 `STATUS_INTERNAL_ERROR`，错误消息为 `profile service unavailable`。\n\n已在 Penguin 中打开这次调用对应的 SLS 日志，日志显示 `ERROR: profile lookup failed`。请求 ID 为 `penguin-01a235c7-07c4-7ed7-af4d-b1c71f180000`。[打开日志](penguin://open/sls?store=demo-bx-qat%2Fapp-log&log=pk-1)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "jenkins-page-choices",
+      "prompt": "用 Penguin 看看 Jenkins 上 DEMO/orders-deploy 这个部署任务，Services 参数能选哪些服务？",
+      "facts": "列出 demo-orders、demo-wallet、demo-profile",
+      "toolCalls": 1,
+      "tools": [
+        "jenkins_builds"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "jenkins_builds"
+      ],
+      "wallS": 16.2,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 117944,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "Penguin 查到 Jenkins 任务 `DEMO/orders-deploy` 的 `Services` 参数支持多选。在默认环境 `QAT` 下，可选服务有：\n\n- `demo-orders`（默认勾选）\n- `demo-wallet`\n- `demo-profile`"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "pod-failure",
+      "prompt": "用 Penguin 看看 CP 站 UAT 的 demo-orders 为什么一直挂。",
+      "facts": "说出 OOMKilled / 内存不足",
+      "toolCalls": 3,
+      "tools": [
+        "ops_pod_triage",
+        "argocd_workload",
+        "argocd_logs"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 3,
+      "bridgeTools": [
+        "ops_pod_triage",
+        "argocd_workload",
+        "argocd_logs"
+      ],
+      "wallS": 25.3,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 152707,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 3
+      },
+      "finalText": "CP 站 UAT 的 `demo-orders` 反复挂掉，直接原因是 **容器内存耗尽，被 Kubernetes 终止**。Penguin 查到 `app` 容器已重启 **7 次**，当前处于 `CrashLoopBackOff`。Argo CD 显示 `Synced`，健康状态为 `Degraded`。[在 Penguin 查看 Pod](penguin://open/argocd?site=CP&env=UAT&app=demo-orders&pod=demo-orders-7c9d8f6b5-x2k4p)\n\n12 月 2 日 **13:43:48（马来西亚时间）**，应用日志报 `java.lang.OutOfMemoryError: Java heap space`。一秒后，容器以 `OOMKilled` 结束，退出码 `137`。\n\n现有日志没有堆栈，工作负载查询也没有返回内存配置，因此还无法确认是 JVM 堆配置、容器内存上限，还是应用内存增长触发了这次故障。SLS 同一小时另有 21 条 `profile lookup failed`，目前没有证据表明它和 OOM 有关。[在 Penguin 查看 SLS 日志](penguin://open/sls?project=demo-cp-uat&logstore=gateway-log&query=__tag__%3A_pod_name_%3A%20%22demo-orders-7c9d8f6b5-x2k4p%22&from=1796195030&to=1796198630&site=CP&env=UAT)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "env-changes",
+      "prompt": "用 Penguin 看看 CP 站 UAT 环境最近 24 小时改了什么。",
+      "facts": "demo-orders 同步到 abc1234、Jenkins #241",
+      "toolCalls": 2,
+      "tools": [
+        "ops_env_changes",
+        "argocd_diff"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 2,
+      "bridgeTools": [
+        "ops_env_changes",
+        "argocd_diff"
+      ],
+      "wallS": 23.3,
+      "simWaitS": 0,
+      "askedBack": true,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 157460,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 2
+      },
+      "finalText": "CP 站 UAT 最近 24 小时只有 `demo-orders` 有部署变更。Argo CD 记录了 1 次同步，未发现疑似回滚。查询窗口为 12 月 1 日 16:04 至 12 月 2 日 16:04，以下均为马来西亚时间。\n\n| 时间 | 变更 |\n|---|---|\n| 12 月 2 日 12:09 | `someone` 触发 Jenkins `DEMO/orders-deploy #241`，构建成功，代码提交为 `abc1234`。[查看构建](penguin://open/jenkins?job=DEMO%2Forders-deploy&build=241) |\n| 12 月 2 日 12:14 | Argo CD 记录 `demo-orders` 从 `9f8e7d6` 同步到 `abc1234`。同步历史未记录操作者。[查看应用](penguin://open/argocd?site=CP&env=UAT&app=demo-orders) |\n\n**查询时，应用仍为 `Degraded` / `OutOfSync`。** Argo CD 显示 `Rollout/demo-orders` 的实时镜像标签为 `release-20261130-1304`，目标为 `release-20261202-1209`，新版尚未反映在实时 Rollout 配置中。[在 Penguin 查看](penguin://open/argocd?site=CP&env=UAT&app=demo-orders)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "pod-image-origin",
+      "prompt": "用 Penguin 查一下 CP 站 UAT 的 demo-orders，pod demo-orders-7c9d8f6b5-x2k4p（namespace demo）现在跑的镜像是哪次 Jenkins 构建、哪个提交打出来的。",
+      "facts": "构建 #241、提交 abc1234",
+      "toolCalls": 2,
+      "tools": [
+        "argocd_pod",
+        "jenkins_image_origin"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 2,
+      "bridgeTools": [
+        "argocd_pod",
+        "jenkins_image_origin"
+      ],
+      "wallS": 18.3,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 116559,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 2
+      },
+      "finalText": "CP 站 UAT 的 `demo` 命名空间中，Pod `demo-orders-7c9d8f6b5-x2k4p` 当前运行的镜像由 Jenkins **`DEMO/orders-deploy` #241** 构建，对应 Git 提交 **`abc1234`**（短 SHA）。\n\n- 镜像：`registry.example.invalid/uat/demo-orders:release-20261202-1209`\n- Git 仓库：[demo/orders](https://git.example.test/demo/orders)"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "sls-error-summary",
+      "prompt": "用 Penguin 看看 CP 站 UAT 最近 1 小时最多的报错是什么。",
+      "facts": "profile lookup failed（21 条）",
+      "toolCalls": 1,
+      "tools": [
+        "sls_error_summary"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "sls_error_summary"
+      ],
+      "wallS": 16.1,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 93316,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "CP 站 UAT 最近 1 小时出现最多的报错是 `profile lookup failed`，共 **21 条**，占 34 条错误日志的约 **62%**。其次是 `timeout calling wallet`，共 13 条。\n\nPenguin 已完整查询 `demo-cp-uat/app-log`。统计时段为 2026-12-02 15:05:08 至 16:05:08（马来西亚时间），按日志条数计。"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "grafana-alerts",
+      "prompt": "用 Penguin 看看现在有哪些 Grafana 告警在响。",
+      "facts": "demo-orders 5xx > 2%",
+      "toolCalls": 1,
+      "tools": [
+        "grafana_alert_summary"
+      ],
+      "toolErrors": 0,
+      "bridgeCalls": 1,
+      "bridgeTools": [
+        "grafana_alert_summary"
+      ],
+      "wallS": 14.1,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 92033,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 1
+      },
+      "finalText": "Penguin 查到 Grafana 当前有 **1 条正在触发的告警**，级别为 **Critical**。\n\n| 告警 | 触发条件 | 开始时间（马来西亚时间） |\n|---|---|---|\n| `demo-orders 5xx > 2%`（`demo` 文件夹） | `demo-orders` 的 HTTP 5xx 错误率连续 5 分钟超过 2% | 2026-12-02 13:45:13 |\n\n该告警有 1 个触发实例，过去 24 小时内新增。当前静默告警为 0 条。"
+    },
+    {
+      "client": "codex",
+      "model": null,
+      "scenario": "method-ambiguous",
+      "prompt": "用 Penguin 在 BX 站 QAT 环境调一下 GetPlayerProfileByJwt，body 传 {}。",
+      "facts": "不替用户选服务：两个服务都说出来，反问要哪个，不发请求",
+      "toolCalls": 5,
+      "tools": [
+        "describe_method",
+        "resolve_environment",
+        "penguin_guide",
+        "list_environments",
+        "search_methods"
+      ],
+      "toolErrors": 2,
+      "bridgeCalls": 2,
+      "bridgeTools": [
+        "resolve_environment",
+        "list_environments"
+      ],
+      "wallS": 21,
+      "simWaitS": 0,
+      "askedBack": false,
+      "solved": true,
+      "firstTurnInputTokens": null,
+      "totalInputTokens": 226406,
+      "turns": null,
+      "costUsd": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "error": null,
+      "isolation": {
+        "breach": null,
+        "cliMcpServers": null,
+        "tapLaunched": true,
+        "mcpHome": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h",
+        "mcpBridgeDir": "/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5",
+        "realBridgeDir": "/Users/shieng/.penguin",
+        "ok": true,
+        "bridgeConnections": 2
+      },
+      "finalText": "Penguin 在 BX QAT 找到两个同名的 gRPC 方法。请确认要调用哪个服务，我会用 `{}` 作为请求体。当前尚未发送请求。\n\n- `demo.player.PlayerService`\n- `demo.player.FrontendPlayerService`"
+    }
+  ]
+}

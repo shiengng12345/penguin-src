@@ -15,6 +15,7 @@ vi.mock('@tauri-apps/api/event', () => ({
 }))
 
 import { ArgoPane } from './ArgoPane'
+import { PaneShown } from './paneState'
 import type { ArgoApp, ArgoAppDetail } from './opsApi'
 import { resetOpsCache } from './opsCache'
 
@@ -36,7 +37,7 @@ afterEach(() => { vi.useRealTimers(); Object.defineProperty(document, 'hidden', 
 describe('the Argo page follows changes made elsewhere', () => {
   it('reads the open app again when an Argo write for it finished (an AI restart), and ignores other apps and places', async () => {
     render(<ArgoPane place={PLACE} argoUrl={null} />)
-    await screen.findByTestId('argo-verdict')
+    await screen.findByTestId('argo-app-bar')
     await flush()
     const before = appReads()
     const tell = tauri.heard.get('argo-app-changed')
@@ -57,7 +58,7 @@ describe('the Argo page follows changes made elsewhere', () => {
     health = 'Progressing'
     render(<ArgoPane place={PLACE} argoUrl={null} />)
     await flush(); await flush()
-    expect(screen.getByTestId('argo-verdict')).toBeTruthy()
+    expect(screen.getByTestId('argo-app-bar')).toBeTruthy()
     const start = appReads()
     await act(async () => { vi.advanceTimersByTime(5000) }); await flush()
     expect(appReads()).toBe(start + 1)
@@ -84,6 +85,38 @@ describe('the Argo page follows changes made elsewhere', () => {
     tauri.answer = ok
     await act(async () => { vi.advanceTimersByTime(5000) }); await flush()
     expect(appReads()).toBe(start + 2)
+  })
+
+  // PLAN D16b: Argo CD is read at most 3 times a second, so a read can take longer than a tick; ticks must not pile up
+  // behind it (a Tauri command is never cancelled: they would all still go out, even after the page closed).
+  it('while it rolls out a tick reads nothing while the last read is still on its way', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] })
+    health = 'Progressing'
+    render(<ArgoPane place={PLACE} argoUrl={null} />)
+    await flush(); await flush()
+    const start = appReads()
+    const ok = tauri.answer
+    let answer: (value: unknown) => void = () => undefined
+    tauri.answer = (cmd) => (cmd === 'argocd_app' ? new Promise((resolve) => { answer = resolve }) : ok(cmd))
+    await act(async () => { vi.advanceTimersByTime(5000) }); await flush()
+    expect(appReads()).toBe(start + 1)
+    await act(async () => { vi.advanceTimersByTime(20000) }); await flush()
+    expect(appReads()).toBe(start + 1)
+    tauri.answer = ok
+    await act(async () => { answer(detail('Progressing')) }); await flush()
+    await act(async () => { vi.advanceTimersByTime(5000) }); await flush()
+    expect(appReads()).toBe(start + 2)
+  })
+
+  it('a page Ops keeps hidden reads nothing on its timer while the app rolls out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] })
+    health = 'Progressing'
+    render(<PaneShown.Provider value={false}><ArgoPane place={PLACE} argoUrl={null} /></PaneShown.Provider>)
+    await flush(); await flush()
+    const start = appReads()
+    expect(start).toBeGreaterThan(0)
+    await act(async () => { vi.advanceTimersByTime(20000) }); await flush()
+    expect(appReads()).toBe(start)
   })
 
   it('reads nothing on a timer while the app stands still', async () => {

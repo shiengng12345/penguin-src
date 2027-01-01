@@ -17,21 +17,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn, spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { build } from "esbuild";
 
 // The MCP package builds as a single esbuild bundle, so this module has no
-// standalone dist entry — transpile the source to a data: module.
-const source = await readFile(
-  new URL("../packages/mcp/src/generation-watch.ts", import.meta.url),
-  "utf8",
-);
-const { outputText } = ts.transpileModule(source, {
-  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+// standalone dist entry — bundle the source (and its owned-runtime import) to a data: module.
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL("../packages/mcp/src/generation-watch.ts", import.meta.url))],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  write: false,
+  logLevel: "silent",
 });
 const {
   checkGeneration,
@@ -42,7 +42,7 @@ const {
   acquireGenerationLease,
   releaseGenerationLease,
   readGenerationManifest,
-} = await import(`data:text/javascript;base64,${Buffer.from(outputText.replaceAll('"@penguin/knowledge-core"', JSON.stringify(new URL("../packages/knowledge-core/dist/index.js", import.meta.url).href))).toString("base64")}`);
+} = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`);
 
 // A stdio MCP server outlives the app update that replaces its code. These
 // tests pin the detection contract: the manifest is the READY marker, the
@@ -186,12 +186,6 @@ function writeVersionedRuntime(runtimeRoot, buildId, appVersion) {
   const generation = join(runtimeRoot, buildId);
   const mcpDist = join(generation, "mcp", "dist");
   mkdirSync(mcpDist, { recursive: true });
-  // The runtime manifest is a complete generation contract.  The MCP
-  // launcher validates the shared parser payload even for a health-only
-  // session, so keep this fixture honest instead of testing an impossible
-  // partially-installed generation.
-  mkdirSync(join(generation, "wasm"), { recursive: true });
-  writeFileSync(join(generation, "wasm", "tree-sitter.wasm"), "fixture-wasm");
   copyFileSync(new URL("../packages/mcp/dist/index.js", import.meta.url), join(mcpDist, "index.js"));
   writeFileSync(join(generation, "package.json"), JSON.stringify({ type: "module" }));
   // Keep the node entry physically inside the generation.  A symlink to the
@@ -202,17 +196,13 @@ function writeVersionedRuntime(runtimeRoot, buildId, appVersion) {
   writeFileSync(
     join(generation, "manifest.json"),
     JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       ready: true,
       buildId,
       appVersion,
       capabilityHash: "a".repeat(64),
-      contractSchemaVersion: 18,
-      contractVersion: "2",
-      modelHash: "b".repeat(64),
       nodePath: "node",
       mcpEntry: "mcp/dist/index.js",
-      wasmPath: "wasm",
     }),
   );
   return generation;
@@ -263,7 +253,7 @@ function waitForHealth(child, id) {
 
 test("real stable wrapper passes its temporary HOME runtime root to the MCP session", async () => {
   const home = mkdtempSync(join(tmpdir(), "pgv-launcher-e2e-"));
-  const launcher = new URL("../scripts/knowledge-mcp-launcher.mjs", import.meta.url);
+  const launcher = new URL("../scripts/penguin-mcp-launcher.mjs", import.meta.url);
   try {
     const runtimeRoot = join(home, ".penguin", "runtimes");
     const stableLauncher = installTemporaryStableLauncher(home, launcher);
@@ -317,7 +307,7 @@ test("upgrade replay report proves the fresh launcher moved to runtime B", () =>
   const dir = mkdtempSync(join(tmpdir(), "pgv-upgrade-report-"));
   const reportPath = join(dir, "upgrade-report.md");
   try {
-    const result = spawnSync(process.execPath, ["scripts/knowledge-install-upgrade-test.mjs"], {
+    const result = spawnSync(process.execPath, ["scripts/penguin-install-upgrade-test.mjs"], {
       cwd: process.cwd(),
       env: {
         ...process.env,
@@ -360,8 +350,8 @@ for (const attack of ['manifest-alias', 'lease-hardlink', 'build-traversal']) te
   const runtime = join(home, '.penguin', 'runtimes'); mkdirSync(runtime, { recursive: true, mode: 0o700 });
   const generation = join(runtime, 'build1'); mkdirSync(generation, { mode: 0o700 });
   const identity = p => { const st = lstatSync(p, { bigint: true }); return { dev: String(st.dev), ino: String(st.ino), uid: String(st.uid) }; };
-  const old = [process.env.PENGUIN_KNOWLEDGE_OWNED_MODE, process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT];
-  process.env.PENGUIN_KNOWLEDGE_OWNED_MODE = '1'; process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
+  const old = [process.env.PENGUIN_OWNED_MODE, process.env.PENGUIN_OWNED_CONTEXT];
+  process.env.PENGUIN_OWNED_MODE = '1'; process.env.PENGUIN_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
   const protectedPath = join(root, 'protected'); writeFileSync(protectedPath, '{"buildId":"outside"}', { mode: 0o600 });
   try {
     const manifest = join(runtime, 'manifest.json');
@@ -369,7 +359,7 @@ for (const attack of ['manifest-alias', 'lease-hardlink', 'build-traversal']) te
     if (attack === 'lease-hardlink') { mkdirSync(join(generation, '.leases'), { mode: 0o700 }); linkSync(protectedPath, join(generation, '.leases', `${process.pid}.lease`)); assert.throws(() => acquireGenerationLease(manifest, 'build1'), /OWNED/); }
     if (attack === 'build-traversal') assert.throws(() => acquireGenerationLease(manifest, '../../../protected'), /OWNED/);
     assert.equal(readFileSync(protectedPath, 'utf8'), '{"buildId":"outside"}');
-  } finally { for (const [key, value] of [['PENGUIN_KNOWLEDGE_OWNED_MODE', old[0]], ['PENGUIN_KNOWLEDGE_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
+  } finally { for (const [key, value] of [['PENGUIN_OWNED_MODE', old[0]], ['PENGUIN_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
 });
 
 test('owned generation lease is private, removed by its creator and never removes a substituted file', () => {
@@ -378,8 +368,8 @@ test('owned generation lease is private, removed by its creator and never remove
   const runtime = join(home, '.penguin', 'runtimes'); mkdirSync(runtime, { recursive: true, mode: 0o700 });
   const generation = join(runtime, 'build1'); mkdirSync(generation, { mode: 0o700 });
   const identity = p => { const st = lstatSync(p, { bigint: true }); return { dev: String(st.dev), ino: String(st.ino), uid: String(st.uid) }; };
-  const old = [process.env.PENGUIN_KNOWLEDGE_OWNED_MODE, process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT];
-  process.env.PENGUIN_KNOWLEDGE_OWNED_MODE = '1'; process.env.PENGUIN_KNOWLEDGE_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
+  const old = [process.env.PENGUIN_OWNED_MODE, process.env.PENGUIN_OWNED_CONTEXT];
+  process.env.PENGUIN_OWNED_MODE = '1'; process.env.PENGUIN_OWNED_CONTEXT = JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] });
   try {
     const manifest = join(runtime, 'manifest.json'); writeFileSync(manifest, JSON.stringify({ buildId: 'build1', appVersion: '1' }), { mode: 0o600 });
     assert.equal(createGenerationState(manifest).startupBuildId, 'build1');
@@ -387,5 +377,5 @@ test('owned generation lease is private, removed by its creator and never remove
     releaseGenerationLease(lease); assert.equal(existsSync(lease), false);
     const second = acquireGenerationLease(manifest, 'build1'); unlinkSync(second); writeFileSync(second, 'replacement', { mode: 0o600 });
     assert.throws(() => releaseGenerationLease(second), /OWNED_RUNTIME/); assert.equal(readFileSync(second, 'utf8'), 'replacement');
-  } finally { for (const [key, value] of [['PENGUIN_KNOWLEDGE_OWNED_MODE', old[0]], ['PENGUIN_KNOWLEDGE_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
+  } finally { for (const [key, value] of [['PENGUIN_OWNED_MODE', old[0]], ['PENGUIN_OWNED_CONTEXT', old[1]]]) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } rmSync(root, { recursive: true }); }
 });

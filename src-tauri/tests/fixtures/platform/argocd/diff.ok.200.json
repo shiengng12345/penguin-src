@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "resources": [
+    {
+      "diff": "--- target\n+++ live\n@@ -18,7 +18,7 @@\n     spec:\n       containers:\n       - name: shop-api\n-        image: registry.example.net/alpha/shop-api:1.4.2\n+        image: registry.example.net/alpha/shop-api:1.4.1\n         ports:\n         - containerPort: 8080\n           protocol: TCP\n",
+      "group": "apps",
+      "kind": "Deployment",
+      "name": "shop-api",
+      "namespace": "alpha-qat",
+      "state": "differs",
+      "status": "OutOfSync"
+    }
+  ],
+  "truncated": false
+}

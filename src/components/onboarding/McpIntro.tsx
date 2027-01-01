@@ -1,5 +1,5 @@
 // The first-run sheet's later pages (docs/upgrade/terms-and-mcp-intro-plan-2026-11-30.md, mock v8): 要先连 SASE and
-// MCP 能做什么; then (docs/upgrade/welcome-extra-pages-mock-2026-11-30.html, frame D) Penguin 只提供工具. The MCP page: 11 items on the left (the first, 打开页面, is penguin_open's 「在 Penguin 打开」 links), the
+// MCP 能做什么; then (docs/upgrade/welcome-extra-pages-mock-2026-11-30.html, frame D) Penguin 只提供工具. The MCP page: 10 items on the left (the first, 打开页面, is penguin_open's 「在 Penguin 打开」 links), the
 // picked one on the right: 3 capabilities (the ones that change things tagged), a small drawn Penguin window, and a
 // prompt that starts with 「用 Penguin」 with its <placeholders> as chips, to copy. Below 768 px: one column, the items a
 // row of chips. Illustrations use generic placeholder names only.
@@ -13,7 +13,7 @@ import { a } from "@/workbench/ai/ai.strings";
 import { copyTextToClipboard } from "@/workbench/lib/clipboard";
 
 type Group = "general" | "apis" | "messaging" | "ops" | "other";
-export type McpModuleId = "open" | "client" | "rest" | "broker" | "vault" | "argocd" | "jenkins" | "grafana" | "logs" | "bots" | "settings";
+export type McpModuleId = "open" | "client" | "rest" | "broker" | "vault" | "argocd" | "jenkins" | "grafana" | "logs" | "settings";
 
 /** The items, in order; `writes` lists the capabilities (1–3) that change things. */
 export const MCP_MODULES: ReadonlyArray<{ id: McpModuleId; group: Group; icon: LucideIcon; writes: readonly number[] }> = [
@@ -26,7 +26,6 @@ export const MCP_MODULES: ReadonlyArray<{ id: McpModuleId; group: Group; icon: L
   { id: "jenkins", group: "ops", icon: Wrench, writes: [3] },
   { id: "grafana", group: "ops", icon: ChartLine, writes: [] },
   { id: "logs", group: "ops", icon: List, writes: [] },
-  { id: "bots", group: "other", icon: Bot, writes: [3] },
   { id: "settings", group: "other", icon: SlidersHorizontal, writes: [2] },
 ];
 
@@ -128,16 +127,6 @@ function Illustration(props: { id: McpModuleId }): ReactElement {
       <Row><Pill tone="bad">ERROR</Pill><Mono>TimeoutError: upstream</Mono></Row>
       <Row hl><span>{w("most_common")}</span><Mono className="ml-auto">× 42</Mono></Row>
     </Win>;
-    case "bots": return <Win title={`${name} · ${w("card_preview")}`}>
-      <div className="overflow-hidden rounded-[9px] border border-border">
-        <div className="bg-[oklch(0.6_0.13_250)] px-[9px] py-[5px] font-bold text-white">{w("release")}</div>
-        <div className="grid gap-[3px] px-[9px] py-1.5">
-          <Sub>{w("service")} <b className="text-foreground">{w("service_a")}</b>　{w("version")} <b className="text-foreground">1.2.0</b></Sub>
-          <Pill tone="blue" className="justify-self-start px-2 py-0.5">{w("details")}</Pill>
-        </div>
-      </div>
-      <Row hl><span>{w("preview_only")}</span></Row>
-    </Win>;
     case "settings": return <Win title={`${name} · ${w("sites_envs")}`}>
       <Row><b>{w("site_a")}</b><Sub className="ml-auto">{w("two_envs")}</Sub></Row>
       <Row><span className="pl-2.5">QAT</span><span className="ml-auto"><Dot tone="ok" /></span></Row>
@@ -175,7 +164,7 @@ function McpStatusLine(props: { justChanged: boolean }): ReactElement {
   );
 }
 
-/** The MCP page's body: status, the 11 items, the picked one, the safety line. `seen` is kept by the sheet. */
+/** The MCP page's body: status, the 10 items, the picked one, the safety line. `seen` is kept by the sheet. */
 export function McpIntroBody(props: { justChanged: boolean; seen: ReadonlySet<McpModuleId>; onSeen(id: McpModuleId): void }): ReactElement {
   useLanguage();
   const [picked, setPicked] = useState<McpModuleId>("open");
@@ -299,18 +288,13 @@ export function SaseIntroBody(): ReactElement {
           <span className="ml-auto inline-flex items-center gap-2 rounded-full bg-success/15 py-[5px] pl-2.5 pr-3 text-[12.5px] font-medium text-success"><span className="h-[7px] w-[7px] rounded-full bg-success" />{t("saseIntro.connected")}</span>
         </div>
         <h3 className="mb-2.5 mt-[18px] text-[11.5px] font-semibold uppercase tracking-[0.06em] text-muted-foreground/80">{t("saseIntro.blocked_label")}</h3>
-        {/* A small copy of the real SASE gate (its own words). */}
+        {/* A small copy of the module card shown in place of a page whose service cannot be reached (its own words). */}
         <div className="mt-3 rounded-[14px] border border-border bg-gradient-to-br from-primary/5 to-primary/15 p-3.5 text-center text-[12.5px]">
           <ThemedMascotImg pose="umbrella" alt="" draggable={false} className="mx-auto h-11 w-11 object-contain" />
-          <div className="mb-0.5 mt-1.5 text-[14px] font-semibold">{a("gate.title")}</div>
+          <div className="mb-0.5 mt-1.5 text-[14px] font-semibold">{a("net.card_title_shared", { module: "Jenkins" })}</div>
           <div className="text-muted-foreground">{t("saseIntro.gate_hint")}</div>
-          <div className="mt-2 flex flex-wrap justify-center gap-3.5 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-[5px]"><span className="h-[7px] w-[7px] rounded-full bg-destructive" />{a("gate.sase_not_running")}</span>
-            <span className="inline-flex items-center gap-[5px]"><span className="h-[7px] w-[7px] rounded-full bg-destructive" />{a("gate.intranet_down")}</span>
-          </div>
           <div className="mt-2.5 flex justify-center gap-1.5">
-            <span className="rounded-full border border-border bg-card px-[11px] py-[5px] text-muted-foreground">{a("gate.open_sase")}</span>
-            <span className="rounded-full border border-border bg-card px-[11px] py-[5px] text-muted-foreground">{a("gate.recheck")}</span>
+            <span className="rounded-full border border-border bg-card px-[11px] py-[5px] text-muted-foreground">{a("net.card_retry")}</span>
           </div>
         </div>
       </div>

@@ -22,7 +22,7 @@ export interface AiAllow { module: string; op: string; site: string; env: string
  *  `denyDropped`: the owner's own 禁止 there goes, even when the default still refuses. */
 export interface AiLoosened extends AiAllow { now: Perm; after: Perm; denyDropped: boolean }
 
-export interface SaseChange { rangesAdded: string[]; rangesRemoved: string[]; targetsAdded: string[]; targetsRemoved: string[]; wide: boolean }
+export interface SaseChange { targetsAdded: string[]; targetsRemoved: string[] }
 
 export interface ImportPreview {
   version: number
@@ -35,8 +35,10 @@ export interface ImportPreview {
   aiAllows: AiAllow[]
   /** Every other place where the AI's limit gets looser (none of them ends in Allow: those are `aiAllows`). */
   aiLoosened: AiLoosened[]
-  /** How the file changes the SASE check (null: not at all); `wide`: its ranges are far larger than a company network. */
+  /** How the file changes the network check's extra addresses (null: not at all). */
   sase: SaseChange | null
+  /** The file has a bots section (an older build's bots and alert push settings): the import skips it. */
+  botsIgnored: boolean
   /** SHA-256 of the file as previewed: the import refuses the file if it changed since. */
   digest: string
   /** Each thing of the file next to the same thing here (Rust `settings_compare`); none for a v2 file, which merges. */
@@ -68,6 +70,7 @@ export type ImportWarning =
   | { kind: 'signingKeysNotMoved' }
   | { kind: 'addressKept'; system: 'vault' | 'argocd' | 'client'; site: string; env: string }
   | { kind: 'slsLogstoresLeft'; site: string; env: string; left: number }
+  | { kind: 'botsIgnored' }
 
 export interface ImportResult {
   counts: SettingsCounts
@@ -90,19 +93,19 @@ export function exportFileName(now: Date = new Date()): string {
 }
 
 /** The areas an export can carry (Rust `settings_transfer::CHOICES`). One left out, an import leaves as it is. */
-// `bots`: the bots with their credentials (App Secrets, signing secrets) and the message templates, one area.
-export const EXPORT_AREAS = ['sites', 'client', 'rest', 'broker', 'ai', 'sase', 'bots'] as const
+export const EXPORT_AREAS = ['sites', 'client', 'rest', 'broker', 'ai', 'sase'] as const
 export type ExportArea = (typeof EXPORT_AREAS)[number]
 
 /** The credentials, by system. `area`: it goes out with that area only (a Vault / Argo CD credential is kept by its
- *  site × environment, a Jenkins or Grafana one by its address, which is in 站点与环境). Left out, an import keeps the
- *  importer's own Vault / Argo CD / Jenkins / Grafana / SLS credentials (bound to their address); the importer enters the others again. */
+ *  site × environment, a Jenkins, Grafana or platform one by its address, which is in 站点与环境). Left out, an import keeps the
+ *  importer's own Vault / Argo CD / Jenkins / Grafana / SLS / platform credentials (bound to their address); the importer enters the others again. */
 export const EXPORT_CREDENTIALS = [
   { id: 'vault', area: 'sites' },
   { id: 'argocd', area: 'sites' },
   { id: 'jenkins', area: 'sites' },
   { id: 'grafana', area: 'sites' },
   { id: 'sls', area: 'sites' },
+  { id: 'platform', area: 'sites' },
   { id: 'pulsarTokens', area: 'broker' },
   { id: 'restSecrets', area: 'rest' },
   { id: 'signingKeys', area: 'client' },

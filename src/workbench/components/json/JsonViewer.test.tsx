@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { en as EN } from '../../lib/i18n/en'
+import { zh as ZH } from '../../lib/i18n/zh'
 import { setLanguage } from '../../lib/i18n'
 import { Notifications } from '../page/Notifications'
 import { JsonViewer } from './JsonViewer'
@@ -34,6 +35,31 @@ describe('JsonViewer', () => {
     expect(rowOf('CALLBACK_URL').dataset.wrap).toBe('on')
     fireEvent.click(screen.getByRole('button', { name: EN['json.wrap'] }))
     expect(rowOf('PORT').dataset.wrap).toBe('on')
+  })
+
+  it('a page that wants it starts with long lines wrapped, leaves the status line to its own status bar, and draws edge to edge with the key count', () => {
+    render(<JsonViewer value={DATA} label="admin" wrapStart statusBar={false} edge />)
+    expect(rowOf('CALLBACK_URL').dataset.wrap).toBe('on')
+    expect(screen.getByRole('button', { name: EN['json.wrap'] }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByTestId('json-status')).toBeNull()
+    expect(screen.getByTestId('json-key-count').textContent).toBe(EN['json.keys_other'].replace('{count}', '4'))
+    // No frame around the lines (RULES.md: no card on a data page).
+    expect(screen.getByTestId('json-lines').parentElement!.className).not.toMatch(/\b(rounded-card|border|shadow)/)
+  })
+
+  it('counts one key in the singular, and says 键 in Chinese (one language per string, REVIEW-1 #3)', () => {
+    render(<JsonViewer value={{ ONLY: 1 }} label="admin" statusBar={false} edge />)
+    expect(screen.getByTestId('json-key-count').textContent).toBe('1 key')
+    expect(ZH['json.keys_other']).toBe('{count} 个键')
+  })
+
+  it('elsewhere it keeps its frame (lines only, no shadow) and its status line', () => {
+    render(<JsonViewer value={DATA} label="admin" />)
+    expect(screen.getByTestId('json-status')).toBeInTheDocument()
+    expect(screen.queryByTestId('json-key-count')).toBeNull()
+    const frame = screen.getByTestId('json-lines').parentElement!.className
+    expect(frame).toContain('rounded-card')
+    expect(frame).not.toContain('shadow')
   })
 
   it('copies a row\'s value from its end button, and key, "key": value and path from its menu, saying 已复制', async () => {

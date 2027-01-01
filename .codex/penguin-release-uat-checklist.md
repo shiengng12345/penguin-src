@@ -137,7 +137,7 @@ penguin search closeAccount --json
 ## 5. Codex：canonical MCP 与 AGENTS.md
 
 - [ ] Codex 配置中只挂载 canonical `penguin` MCP，不挂载 `pengvi` duplicate。
-- [ ] managed `AGENTS.md` 中有 Penguin Knowledge 指引，且不覆盖用户已有指引。
+- [ ] 升级后 `AGENTS.md` / `CLAUDE.md` 中旧版 Penguin 写的带标记区块已移除，用户自己的内容不变。
 - [ ] 没有把 Claude Code 专属 hook 能力伪装成 Codex hook。
 - [ ] 重启 Codex 后，以与 4.5 相同的四项提示测试；结果与 CLI/Claude Code 语义一致。
 - [ ] Penguin MCP 不可用时，Codex 能看到明确错误/诊断，并可按指引退回 CLI；不会静默给出假链路。

@@ -1,0 +1,38 @@
+[
+ {
+  "file": "me-write-token.json",
+  "method": "GET",
+  "path": "/api/v1/me",
+  "query": {},
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "me-view-token.json",
+  "method": "GET",
+  "path": "/api/v1/me",
+  "query": {},
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "me-vault-only-token.json",
+  "method": "GET",
+  "path": "/api/v1/me",
+  "query": {},
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "me-extra-keys.json",
+  "method": "GET",
+  "path": "/api/v1/me",
+  "query": {},
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ }
+]

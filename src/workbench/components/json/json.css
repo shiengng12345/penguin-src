@@ -1,24 +1,26 @@
 /* Penguin's JSON editor look (the viewer and the Vault compare), after the owner's references (SemanticDiff side by
    side, JSONLint merged), approved 2026-11-29 (docs/upgrade/final/mockups/vault-compare-2026-11-29/notes.md):
    dark is a code editor's dark with deep red #5a1d1d / #f47067, deep green and a soft amber; light says the same with
-   light tints and a dark bar down the left. */
+   light tints and a dark bar down the left.
+   The new look (ui-premium/RULES.md, 12-30): the editor sits on the theme's main surface with its lines and inks, the
+   JSON colours are the rules table's (keys blue, strings teal, numbers and true/false violet), a selected line is the
+   grey block. The diff colours stay the approved ones. */
 .vc-ed {
-  --vc-bg: #1e1e1e; --vc-head: #252526; --vc-line: #3a3a3a; --vc-num: #6e7681; --vc-ink: #d4d4d4; --vc-muted: #9da5b0;
-  --vc-key: #9cdcfe; --vc-str: #ce9178; --vc-lit: #b5cea8; --vc-punct: #9da5b0;
+  --vc-bg: var(--pg-main); --vc-head: var(--pg-hover); --vc-line: var(--color-border); --vc-num: var(--pg-ink-3); --vc-ink: var(--color-foreground); --vc-muted: var(--color-muted-foreground);
+  --vc-key: #7AA7FF; --vc-str: #5FCFB4; --vc-lit: #C3A6FF; --vc-punct: #5F5F66;
   --vc-del-bg: #5a1d1d; --vc-del-bar: #f85149; --vc-del-ink: #f47067; --vc-del-mark: #8e2b2b;
   --vc-add-bg: #1d4428; --vc-add-bar: #3fb950; --vc-add-ink: #7ee787; --vc-add-mark: #2e6b3c;
   --vc-chg-bg: #3b3415; --vc-chg-mark: #75600f; --vc-chg-ink: #e3b341;
-  --vc-hatch: #3a3a3a; --vc-gap: #1a1a1a; --vc-sel: #264f78; --vc-sel-bar: #4fa3ff;
+  --vc-hatch: #3a3a3a; --vc-gap: #161617; --vc-sel: var(--pg-sel); --vc-sel-bar: transparent;
   background: var(--vc-bg); color: var(--vc-ink); border-color: var(--vc-line);
 }
 /* The light themes (light, penguin); every other theme is dark. */
 :is([data-theme="light"], [data-theme="penguin"]) .vc-ed {
-  --vc-bg: #ffffff; --vc-head: #f6f8fa; --vc-line: #d0d7de; --vc-num: #8c959f; --vc-ink: #1f2328; --vc-muted: #57606a;
-  --vc-key: #0550ae; --vc-str: #0a3069; --vc-lit: #116329; --vc-punct: #6e7781;
+  --vc-key: #2B59C3; --vc-str: #0A7D6C; --vc-lit: #8A3FFC; --vc-punct: #A1A1AA;
   --vc-del-bg: #ffebe9; --vc-del-bar: #cf222e; --vc-del-ink: #a40e26; --vc-del-mark: #ffcecb;
   --vc-add-bg: #dafbe1; --vc-add-bar: #1a7f37; --vc-add-ink: #116329; --vc-add-mark: #aceebb;
   --vc-chg-bg: #fff8c5; --vc-chg-mark: #f5d565; --vc-chg-ink: #7d4e00;
-  --vc-hatch: #d0d7de; --vc-gap: #f6f8fa; --vc-sel: #ddf4ff; --vc-sel-bar: #0969da;
+  --vc-hatch: #d0d7de; --vc-gap: #f6f8fa;
 }
 .vc-ed .vc-key { color: var(--vc-key); } .vc-ed .vc-str { color: var(--vc-str); } .vc-ed .vc-lit { color: var(--vc-lit); }
 .vc-ed .vc-p { color: var(--vc-punct); } .vc-ed .vc-num { color: var(--vc-num); } .vc-ed .vc-muted { color: var(--vc-muted); }
@@ -30,7 +32,9 @@
 .vc-ed .vc-chg { background: var(--vc-chg-bg); box-shadow: inset 3px 0 0 var(--vc-chg-mark); }
 .vc-ed .vc-sel, .vc-ed .vc-sel:hover { background: var(--vc-sel); box-shadow: inset 3px 0 0 var(--vc-sel-bar); }
 .vc-ed .vc-found { background: color-mix(in oklab, var(--vc-chg-mark) 45%, transparent); border-radius: var(--radius-tiny); }
-.vc-ed .vc-hatch { background-color: var(--vc-gap); background-image: repeating-linear-gradient(135deg, var(--vc-hatch) 0 1px, transparent 1px 7px); }
+.vc-ed .vc-found-current { outline: 1px solid var(--vc-chg-mark); background: color-mix(in oklab, var(--vc-chg-mark) 85%, transparent); }
+/* The striped gap: 6 px bands of two close tones, as the approved mock (vault-align B) draws them. */
+.vc-ed .vc-hatch { background-color: var(--vc-gap); background-image: repeating-linear-gradient(135deg, transparent 0 6px, color-mix(in oklab, var(--vc-hatch) 40%, transparent) 6px 12px); }
 .vc-ed .vc-mark-chg { background: var(--vc-chg-mark); color: inherit; border-radius: var(--radius-tiny); }
 .vc-ed .vc-mark-del { background: var(--vc-del-mark); color: inherit; border-radius: var(--radius-tiny); }
 .vc-ed .vc-mark-add { background: var(--vc-add-mark); color: inherit; border-radius: var(--radius-tiny); }
@@ -45,3 +49,7 @@
 /* Inside the editor a line stays one line tall at 728: its small buttons are exempt from the 44px touch rule, as a code
    editor's gutter is (the row itself is the target: a click selects, a right-click opens the menu). Owner, 11-29. */
 .pg-workbench .vc-ed :is(button, input, [role="button"], [role="option"]) { min-height: 0 !important; min-width: 0 !important; }
+/* A gap's blank look (the striped one is .vc-hatch): the owner picks with the toggle by 并排. */
+.vc-ed .vc-blank { background-color: var(--vc-gap); }
+/* Scrolled sideways (the compare): every row moves by the one amount the bar sets on the list (--vc-x, in pixels). */
+.vc-ed .vc-x { transform: translateX(calc(-1px * var(--vc-x, 0))); }

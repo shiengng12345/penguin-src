@@ -928,9 +928,26 @@ pub trait LabelSource: Send + Sync {
 static QUERY_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)^\s*query_result\s*\(\s*(.*?)\s*\)\s*$").expect("QUERY_RESULT"));
 
 /// One series as Grafana's `query_result` text: `name{a="x", b="y"} value time`.
-pub fn query_result_text(name: &str, labels: &BTreeMap<String, String>, value: f64, time_ms: f64) -> String {
+fn query_result_text(name: &str, labels: &BTreeMap<String, String>, value: f64, time_ms: f64) -> String {
     let labels = labels.iter().map(|(k, v)| format!("{k}=\"{v}\"")).collect::<Vec<_>>().join(", ");
     format!("{name}{{{labels}}} {} {}", js_number_text(value), js_number_text(time_ms))
+}
+
+/// Each series of an instant query's answer (`results.A`, as `grafana::query` gives it) as `query_result` text.
+pub fn query_result_texts(answer: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for frame in answer.pointer("/results/A/frames").and_then(Value::as_array).into_iter().flatten() {
+        let fields = frame.pointer("/schema/fields").and_then(Value::as_array).cloned().unwrap_or_default();
+        let columns = frame.pointer("/data/values").and_then(Value::as_array).cloned().unwrap_or_default();
+        let time = fields.iter().position(|f| f["type"] == "time").and_then(|i| columns.get(i)?.get(0)?.as_f64()).unwrap_or(0.0);
+        for (i, field) in fields.iter().enumerate().filter(|(_, f)| f["type"] == "number") {
+            let mut labels: BTreeMap<String, String> = field.get("labels").and_then(Value::as_object).into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_owned))).collect();
+            let name = labels.remove("__name__").unwrap_or_default();
+            let value = columns.get(i).and_then(|c| c.get(0)).and_then(Value::as_f64).unwrap_or(0.0);
+            out.push(query_result_text(&name, &labels, value, time));
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -961,9 +978,9 @@ pub async fn resolve_variables(
         let mut options: Option<Vec<VarOption>> = None;
         if cyclic.contains(&v.name) {
         } else if v.kind == "datasource" {
-            let named: Vec<VarOption> = sources.iter().filter(|s| s.kind == v.query).map(|s| VarOption::same(&s.name)).collect();
-            let names: BTreeSet<String> = apply_regex(&named, v.regex.as_deref()).into_iter().map(|o| o.value).collect();
-            options = Some(sources.iter().filter(|s| names.contains(&s.name)).map(|s| VarOption { text: s.name.clone(), value: s.uid.clone() }).collect());
+            // Grafana only tests each source's name with the regex (no group taken out), so a capturing one keeps whole names.
+            let pattern = v.regex.as_deref().and_then(js_regex);
+            options = Some(sources.iter().filter(|s| s.kind == v.query && pattern.as_ref().is_none_or(|p| p.is_match(&s.name))).map(|s| VarOption { text: s.name.clone(), value: s.uid.clone() }).collect());
         } else if v.kind == "query" {
             let parsed = parse_label_values(&v.query);
             let source = find_source(v.datasource_uid.as_ref().map(|u| json!(u)).as_ref(), &out.values, sources);

@@ -7,12 +7,12 @@ pub mod ca;
 pub mod coverage;
 pub mod insight;
 pub mod judge;
-pub mod push;
 pub mod read;
 pub mod termination;
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use reqwest::Method;
 use serde::Serialize;
@@ -79,7 +79,7 @@ pub fn allowed(method: &Method, segments: &[&str]) -> bool {
     *method == Method::GET || (*method == Method::POST && segments == ["api", "ds", "query"])
 }
 
-/// A send that failed before any answer, in the owner's words. `gate_open`: the SASE gate (tests pass it).
+/// A send that failed before any answer, in the owner's words. `gate_open`: the app gate (sign-in, terms; tests pass it).
 pub fn send_error(gate_open: bool, url: &Url, error: &reqwest::Error) -> BridgeError {
     if gate_open && untrusted_certificate(error) {
         return BridgeError::new(
@@ -98,7 +98,8 @@ pub fn send_error(gate_open: bool, url: &Url, error: &reqwest::Error) -> BridgeE
     http::send_error(SYSTEM, url, error)
 }
 
-fn untrusted_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
+/// A TLS failure because the certificate was not trusted (the platform says so in its own words too).
+pub(crate) fn untrusted_certificate(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut next: Option<&(dyn std::error::Error + 'static)> = Some(error);
     while let Some(e) = next {
         let text = e.to_string().to_ascii_lowercase();
@@ -127,7 +128,7 @@ async fn call(t: &Target, method: Method, segments: &[&str], query: &[(&str, Str
     if let Some(body) = body {
         builder = builder.json(body);
     }
-    http::send_on(builder, &t.fresh).await.map_err(|e| send_error(crate::sase_gate::is_open(), &url, &e))
+    http::send_on(builder, &t.fresh, async {}).await.map_err(|e| send_error(crate::sase_gate::is_open(), &url, &e))
 }
 
 async fn get(t: &Target, segments: &[&str], query: &[(&str, String)]) -> Result<Value, BridgeError> {
@@ -231,7 +232,7 @@ pub async fn alerts(t: &Target) -> Result<Vec<Alert>, BridgeError> {
     Ok(alerts_raw(t).await?.iter().map(alert_of).collect())
 }
 
-/// The same list as Grafana answers it (each alert's labels included: 告警推送 matches on them).
+/// The same list as Grafana answers it (each alert's labels included).
 pub async fn alerts_raw(t: &Target) -> Result<Vec<Value>, BridgeError> {
     let answer = get(t, &["api", "alertmanager", "grafana", "api", "v2", "alerts"], &[("active", "true".into())]).await?;
     answer.as_array().cloned().ok_or_else(|| http::bad_response(SYSTEM, "alerts"))
@@ -292,8 +293,55 @@ pub struct DataSource {
     pub is_default: bool,
 }
 
-/// Names and types only: never a data source's settings (passwords, basic auth, secure JSON).
+/// How long a data source list read is handed out again (`known_sources`).
+const SOURCES_KEPT: Duration = Duration::from_secs(45);
+
+/// One Grafana and credential's last data source list (or failure) with when it was read. The one reading holds its
+/// lock, so calls at the same time share one request; other Grafanas and credentials never wait for it.
+type Kept = std::sync::Arc<tokio::sync::Mutex<Option<(tokio::time::Instant, Result<Vec<DataSource>, BridgeError>)>>>;
+static SOURCES: Mutex<BTreeMap<String, Kept>> = Mutex::new(BTreeMap::new());
+
+fn kept_sources(t: &Target) -> Kept {
+    std::sync::Arc::clone(SOURCES.lock().unwrap_or_else(|e| e.into_inner()).entry(sources_key(t)).or_default())
+}
+
+/// The address and credential, digested as the AI's own cache does (`ai_bridge::cache::identity`): never the credential.
+fn sources_key(t: &Target) -> String {
+    crate::ai_bridge::cache::identity(&[t.base.as_str(), t.username.as_deref().unwrap_or_default(), &t.token])
+}
+
+/// Names and types only: never a data source's settings (passwords, basic auth, secure JSON). Always read anew, and
+/// kept for `known_sources` unless a `known_sources` read is in flight or answered after this one was sent: waiting
+/// for that read could take up to its timeout, and this list, asked for earlier, must not replace its newer one.
 pub async fn datasources(t: &Target) -> Result<Vec<DataSource>, BridgeError> {
+    let asked = tokio::time::Instant::now();
+    let list = read_datasources(t).await?;
+    if let Ok(mut kept) = kept_sources(t).try_lock() {
+        if kept.as_ref().is_none_or(|(at, answer)| *at <= asked || answer.is_err()) {
+            *kept = Some((tokio::time::Instant::now(), Ok(list.clone())));
+        }
+    }
+    Ok(list)
+}
+
+/// `datasources`, read again only once this Grafana and credential's list is `SOURCES_KEPT` old (every card, the
+/// whole-board read and the coverage check need it). Calls at the same time share one read, its failure too; a call
+/// after a failure reads again.
+pub async fn known_sources(t: &Target) -> Result<Vec<DataSource>, BridgeError> {
+    let (entry, asked) = (kept_sources(t), tokio::time::Instant::now());
+    let mut kept = entry.lock().await;
+    if let Some((at, answer)) = kept.as_ref() {
+        // Read while this call waited for it, or a list still young enough.
+        if *at >= asked || (answer.is_ok() && at.elapsed() < SOURCES_KEPT) {
+            return answer.clone();
+        }
+    }
+    let answer = read_datasources(t).await;
+    *kept = Some((tokio::time::Instant::now(), answer.clone()));
+    answer
+}
+
+async fn read_datasources(t: &Target) -> Result<Vec<DataSource>, BridgeError> {
     let answer = match get(t, &["api", "datasources"], &[]).await {
         Ok(answer) => answer,
         // A Viewer token may not list data sources; the frontend settings list every one it may query (uid and type).
@@ -507,7 +555,12 @@ pub async fn query(t: &Target, from: &str, to: &str, queries: &[Map<String, Valu
         return Err(BridgeError::invalid("queries holds 1 to 50 queries"));
     }
     let needs_sources = queries.iter().any(|q| q.get("datasource").and_then(|d| d.get("uid")).and_then(Value::as_str) != Some(EXPRESSION));
-    let sources = if needs_sources { datasources(t).await? } else { Vec::new() };
+    let mut sources = if needs_sources { known_sources(t).await? } else { Vec::new() };
+    // A uid the kept list lacks may be a data source added since it was read: read the list once more before refusing.
+    let uids = queries.iter().filter_map(|q| q.get("datasource")?.get("uid")?.as_str());
+    if uids.filter(|u| *u != EXPRESSION && !u.is_empty()).any(|u| !sources.iter().any(|s| s.uid == u)) {
+        sources = datasources(t).await?;
+    }
     // Seconds, milliseconds, ISO or now-relative, sent as the milliseconds they mean; the answer says what was queried.
     let now = insight::now_ms();
     let span = (insight::time_ms(from, now)?, insight::time_ms(to, now)?);
@@ -542,4 +595,4 @@ mod coverage_tests;
 #[cfg(test)]
 mod judge_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

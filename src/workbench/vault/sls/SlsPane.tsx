@@ -1,27 +1,30 @@
 // Ops › 日志: Alibaba Cloud SLS's raw logs in Penguin's own look, read only. One slim row on top: the project browsed (切换
-// opens a centred project picker; picking one switches to it), the investigation (排查) being looked into, its tabs, and
-// ＋ / ⌘K to find projects and every project's logstores. On the left the browsed project's logstores with favourites
+// opens a centred project picker; picking one switches to it), one row of tabs as a browser's, and ＋ / ⌘K to find
+// projects and every project's logstores. On the left the browsed project's logstores with favourites
 // (a narrow window has no side list: its 「Logstore」 button shows them in the picker), under 「站点与环境」: Settings'
 // sites and environments in its order, each environment's SLS 日志 (Settings › 站点与环境); each tab a `SlsView`,
-// drawn the first time it is shown and kept while its case is shown. Everything is kept on this computer: closing
-// and opening Penguin brings back every case, tab, query, page, find text and scroll.
+// drawn the first time it is shown and kept. Everything is kept on this computer: closing and opening Penguin brings
+// back every tab, query, page, find text and scroll.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, Database, Plus, Search, Star } from 'lucide-react'
 
-import { EmptyScene, Monogram, PRIMARY_BUTTON, QuickFind, KindBadge, notify, useThumb } from '../../components/page'
+import { EmptyScene, Monogram, PRIMARY_BUTTON, QuickFind, KindBadge, ROW_BUTTON, notify, useThumb } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { fuzzyFilter } from '../../lib/fuzzy'
 import { errorCode, errorText, grafanaArgoLink, setSlsDefaultProject, setSlsSettings, slsHistogram, slsLogstores, slsProjects, slsRegionsFind, type GrafanaArgoLink, type SlsProject, type SlsRegion, type SlsSettings } from '../opsApi'
-import { readLocal, slsLocal, writeSlsLocal, type SlsCase, type SlsLocal, type SlsSaved, type SlsTab, type SlsTime } from '../opsLocal'
+import { readLocal, slsLocal, writeSlsLocal, type SlsLocal, type SlsSaved, type SlsTab, type SlsTime } from '../opsLocal'
+import { tn } from '../../lib/i18n'
 import { o, useOpsLanguage } from '../ops.strings'
 import { ProblemNote, Quiet } from '../parts'
-import { activeTab, addCase, caseOf, casesOf, closeOthers, closeTab, duplicateTab, moveTab, newId, nthTab, openLinkTab, openTab, ordered, patchTab, removeCase, stampTabs, stepTab, tabName, withCase } from './slsCases'
+import { retryRefused } from '../autoRetry'
+import { activeTab, closeOthers, closeTab, duplicateTab, newId, nthTab, openLinkTab, openTab, ordered, patchTab, stampTabs, stepTab, tabName, tabsOf, type SlsTabs } from './slsCases'
 import { PRESETS } from './slsState'
 import type { TargetOf } from '../../openLink'
 import { splitQuery } from './slsState'
 import { GroupHead, dialogOpen, narrow, useArrive } from './slsParts'
-import { CaseMenu, MenuItem, PointMenu, SwitchPanel, TabChip, useLeavingTabs } from './SlsTabs'
+import { MenuItem, PointMenu, SwitchPanel, TabChip, useLeavingTabs } from './SlsTabs'
 import { SlsView } from './SlsView'
+import { pairOf } from './SlsTarget'
 import { sameKey, useSites, type Site, type SiteSlsLogstore } from '../../sites/sitesApi'
 import { useEnvironmentLists } from '../../client/siteLists'
 import { listedEnvironments, storedEnvironments } from '../../client/penguinEnvironments'
@@ -30,10 +33,11 @@ import { settingsRouteHash } from '../../settings/settingsRoute'
 import { cached, keep } from '../opsCache'
 import { useLeave, useListMotion } from '../motion'
 import { PaneShown, usePaneShown, useStaleSignal } from '../paneState'
-import { IDAAS_LOGIN_REQUIRED, IDAAS_ROLE_REQUIRED, useIdaas } from '../../settings/idaasApi'
-import { IdaasRoleChip, useIdaasLogin } from '../../settings/IdaasLogin'
+import { IDAAS_LOGIN_REQUIRED, IDAAS_ROLE_REQUIRED, isIdaasRefusal, useIdaas } from '../../settings/idaasApi'
+import { AdminCopy, IdaasRoleChip, useIdaasLogin } from '../../settings/IdaasLogin'
 
-type Loaded<T> = { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; error: unknown }
+/** `retrying`: SLS refused it and it is read again quietly (autoRetry's retryRefused). */
+type Loaded<T> = { state: 'loading'; retrying?: boolean } | { state: 'ok'; value: T } | { state: 'error'; error: unknown }
 /** A link to a logstore (not Settings' 打开日志, which names a site · environment only). */
 type SlsLink = Exclude<TargetOf<'sls'>, { logstore?: undefined }>
 /** A site × environment's id in the tree (`CP/QAT`). */
@@ -43,10 +47,12 @@ const placeId = (site: string, env: string): string => `${site}/${env}`.toUpperC
 export const WATCH_MS = 60_000
 
 /** A link's window as a tab's time: from / to as they are, a console preset as itself, any other `15m` / `2h` / `7d` the
- *  fixed range ending now. */
+ *  fixed range ending now. A log with neither: the half hour around it, as an sls_context link (the last 15 minutes
+ *  would miss an older log). */
 export function linkTime(link: SlsLink, now: number = Date.now()): SlsTime | undefined {
   if (link.from !== undefined && link.to !== undefined) return { from: link.from, to: link.to }
-  if (!link.preset) return undefined
+  const at = link.log ? pairOf(link.log)?.time : undefined
+  if (!link.preset) return at === undefined ? undefined : { from: Math.max(0, at - 900), to: at + 900 }
   const preset = link.preset === '7d' ? '1w' : link.preset
   if ((PRESETS as readonly string[]).includes(preset)) return { preset }
   const n = Number(preset.slice(0, -1))
@@ -57,8 +63,24 @@ export function linkTime(link: SlsLink, now: number = Date.now()): SlsTime | und
 
 export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSettings?(next: SlsSettings | null): void; open?: TargetOf<'sls'> | null }): ReactElement {
   useOpsLanguage()
-  const first = o('sls.case.first')
-  const [local, setLocal] = useState<SlsLocal>(slsLocal)
+  // An "open in Penguin" link: its tab, shown (it then runs its query as any tab does). Built in the pane's first state,
+  // before any view mounts, so the tab shown before it never reads (plan sls-open-in-place D13). An old link's `case`
+  // (the 排查 it named, before 2026-12-24) is left aside: the tab opens in the one row.
+  const withLink = (current: SlsLocal, link: SlsLink): SlsLocal => {
+    const project = link.project ?? props.settings.defaultProject ?? current.project ?? ''
+    const time = linkTime(link)
+    // A log link opens at its log's own page: a page it carries is ignored.
+    const tab: SlsTab = { id: newId('t'), project, endpoint: props.settings.endpoint, ...(props.settings.region ? { region: props.settings.region } : {}), logstore: link.logstore, ...(link.query ? { query: link.query } : {}), ...(time ? { time } : {}), ...(link.find ? { find: link.find } : {}), ...(link.order ? { order: link.order } : {}), ...(link.page && !link.log ? { page: link.page } : {}), ...(link.size ? { size: link.size } : {}), ...(link.log ? { log: link.log, mark: link.mark, logAt: newId('l') } : {}), ...(link.site && link.env ? { place: { site: link.site, env: link.env } } : {}) }
+    // The side list follows the link's project.
+    return { ...openLinkTab(current, tab), project, projectBy: { ...current.projectBy, [props.settings.endpoint]: project } }
+  }
+  const linked = useRef<TargetOf<'sls'> | null>(null)
+  const [local, setLocal] = useState<SlsLocal>(() => {
+    const link = props.open
+    if (link?.logstore === undefined) return slsLocal()
+    linked.current = link
+    return writeSlsLocal((current) => withLink(current, link))
+  })
   const write = useCallback((change: (current: SlsLocal) => SlsLocal) => setLocal(writeSlsLocal(change)), [])
   // Tabs kept from before each tab knew its region belong to the region in use now.
   useEffect(() => {
@@ -74,19 +96,14 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
     const at = props.open?.logstore === undefined && props.open ? props.open : readLocal().place
     return new Set(at ? [placeId(at.site, at.env)] : [])
   })
-  // An "open in Penguin" link: its tab, in its 排查, shown (it then runs its query as any tab does).
+  // A link given to the pane already drawn (each link mounts the pane afresh; this is for one that does not).
   useEffect(() => {
     const link = props.open
-    if (!link) return
+    if (!link || link === linked.current) return
     // Settings' 打开日志: that site · environment unfolded in the tree, and only it; no tab opened.
     if (link.logstore === undefined) { setOpenEnvs(new Set([placeId(link.site, link.env)])); return }
-    write((current) => {
-      const project = link.project ?? props.settings.defaultProject ?? current.project ?? ''
-      const time = linkTime(link)
-      const tab: SlsTab = { id: newId('t'), project, endpoint: props.settings.endpoint, ...(props.settings.region ? { region: props.settings.region } : {}), logstore: link.logstore, ...(link.query ? { query: link.query } : {}), ...(time ? { time } : {}), ...(link.find ? { find: link.find } : {}), ...(link.order ? { order: link.order } : {}), ...(link.page ? { page: link.page } : {}), ...(link.size ? { size: link.size } : {}), ...(link.log ? { log: link.log, mark: link.mark, logAt: newId('l') } : {}), ...(link.site && link.env ? { place: { site: link.site, env: link.env } } : {}) }
-      // The side list follows the link's project.
-      return { ...openLinkTab(current, first, tab, link.case, newId('c')), project, projectBy: { ...current.projectBy, [props.settings.endpoint]: project } }
-    })
+    linked.current = link
+    write((current) => withLink(current, link))
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per link
   }, [props.open])
   // Projects and logstores as last read for this endpoint, at once; read again behind them. Logs are always read afresh.
@@ -111,6 +128,15 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   // Signed in through IDaaS: the role in use, switched from the top bar; a sign-in that ran out is done again from here.
   const idaas = useIdaas()
   const relogin = useIdaasLogin(() => setTick((n) => n + 1))
+  // Another role, wherever it was picked (the chip, a refusal's 切换角色, Settings): everything is read again, as 重试
+  // does, the project list and the index too, never only the search that was refused.
+  const roleArn = idaas?.selectedRole?.arn
+  const roleWas = useRef(roleArn)
+  useEffect(() => {
+    if (!roleArn) return
+    if (roleWas.current && roleWas.current !== roleArn) setTick((n) => n + 1)
+    roleWas.current = roleArn
+  }, [roleArn])
 
   // The region the projects shown belong to, changed while drawing: no drawing ever works with another region's list (so
   // never shows it, nor asks its logstores) under this one.
@@ -135,6 +161,8 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   // slot, so a slow answer for a project left behind never lands on the one shown now.
   const round = useRef(0)
   useEffect(() => { round.current += 1; asked.current.clear(); setStores({}) }, [tick, props.settings.endpoint])
+  // Gone: a refused list being read again quietly stops.
+  useEffect(() => () => { round.current += 1 }, [])
   useEffect(() => { if (props.grafana) grafanaArgoLink().then(setLink).catch(() => setLink(null)) }, [props.grafana])
   /** Reads a project's logstores once (again after an error). */
   const loadStores = useCallback((project: string): void => {
@@ -143,7 +171,11 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
     const mine = round.current
     const last = cached<string[]>(`sls:stores:${where}:${project}`)
     setStores((now) => ({ ...now, [project]: last ? { state: 'ok', value: last.value } : { state: 'loading' } }))
-    slsLogstores(project)
+    retryRefused(() => slsLogstores(project), {
+      stale: () => mine !== round.current,
+      // A list kept from before stays shown while it is read again; only "reading" turns into "retrying".
+      waiting: (retrying) => setStores((now) => (now[project]?.state === 'loading' ? { ...now, [project]: { state: 'loading', retrying } } : now)),
+    })
       .then((found) => { if (mine !== round.current) return; setStores((now) => ({ ...now, [project]: { state: 'ok', value: found.logstores } })); keep(`sls:stores:${where}:${project}`, found.logstores) })
       .catch((error: unknown) => { if (mine !== round.current) return; asked.current.delete(project); setStores((now) => ({ ...now, [project]: { state: 'error', error } })) })
   }, [where])
@@ -158,8 +190,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   // Before the list is read, a name is trusted (its logstores asked at once) only in the region the page opened in: one
   // remembered from before a switch may be another region's.
   const known = (name: string | null | undefined): name is string => Boolean(name) && (projects.state === 'ok' ? names.includes(name!) : where === openedIn)
-  const cases = casesOf(local, first)
-  const here = caseOf(local, first)
+  const here = tabsOf(local)
   const tabs = ordered(here.tabs)
   const active = activeTab(here)
   // The shown tab's project, else the one browsed last, the default one, the first. The default as the page opened: one
@@ -177,7 +208,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
     setFresh((now) => (now[active.id] ? { ...now, [active.id]: 0 } : now))
   }, [active, seen])
 
-  const change = useCallback((fn: (one: SlsCase) => SlsCase) => write((current) => withCase(current, first, caseOf(current, first).id, fn)), [write, first])
+  const change = useCallback((fn: (one: SlsTabs) => SlsTabs) => write((current) => ({ ...current, ...fn(tabsOf(current)) })), [write])
   /** The side list shows `target`'s logstores (remembered for this region). */
   const browse = (target: string): void => write((current) => ({ ...current, project: target, projectBy: { ...current.projectBy, [where]: target } }))
   /** A tab opened under another region: that region's name. */
@@ -200,10 +231,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   const [ask, setAsk] = useState<{ step: string | null; n: number }>({ step: null, n: 0 })
   const askStores = (target: string): void => setAsk((now) => ({ step: target, n: now.n + 1 }))
   const close = (id: string): void => change((one) => closeTab(one, id))
-  const remember = useCallback((id: string, patch: Partial<SlsTab>) => write((current) => {
-    const owner = casesOf(current, first).find((one) => one.tabs.some((tab) => tab.id === id))
-    return owner ? withCase(current, first, owner.id, (one) => patchTab(one, id, patch)) : current
-  }), [write, first])
+  const remember = useCallback((id: string, patch: Partial<SlsTab>) => change((one) => patchTab(one, id, patch)), [change])
   const star = (logstore: string): void => {
     const key = `${project}/${logstore}`
     write((current) => { const list = current.favourites ?? []; return { ...current, favourites: list.includes(key) ? list.filter((one) => one !== key) : [...list, key] } })
@@ -259,7 +287,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
         const to = Math.floor(Date.now() / 1000)
         if (to <= from) continue
         slsHistogram({ project: tab.project, logstore: tab.logstore, from, to, query: splitQuery(tab.query ?? '').search })
-          .then((found) => setFresh((current) => ({ ...current, [tab.id]: found.total })))
+          .then(({ total }) => { if (total !== null) setFresh((current) => ({ ...current, [tab.id]: total })) })
           .catch(() => undefined)
       }
     }
@@ -285,10 +313,10 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   const storesId = shownStores?.state === 'error' ? `sls-stores:${project}:problem` : `sls-stores:${project ?? ''}` // i18n-ignore: a list's id, not words
   const storeMotion = useListMotion(storesId, [...starred.map(favKey), ...matching.map((name) => `all-${name}`)], undefined,
     [...storeNames.filter((name) => favourites.has(`${project}/${name}`)).map(favKey), ...storeNames.map((name) => `all-${name}`)])
-  // The tabs: one just opened pops in, one just closed fades out, another case's tabs rise; a count of new logs that
-  // changed pulses once. One mark slides to the tab shown.
-  const chips = useLeavingTabs(here.id, tabs)
-  const tabMotion = useListMotion(`sls-tabs:${here.id}`, tabs.map((tab) => tab.id), (id) => String(fresh[id] ?? 0))
+  // The tabs: one just opened pops in, one just closed fades out; a count of new logs that changed pulses once. One mark
+  // slides to the tab shown.
+  const chips = useLeavingTabs(tabs)
+  const tabMotion = useListMotion('sls-tabs', tabs.map((tab) => tab.id), (id) => String(fresh[id] ?? 0))
   const strip = useRef<HTMLDivElement>(null)
   // The tab shown is in sight in the row (a narrow window shows only a few). Its layout box, not its drawn one: a tab
   // just opened is still popping in (scaled down) here.
@@ -385,8 +413,8 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
 
   if (projects.state === 'error' && errorCode(projects.error) === IDAAS_ROLE_REQUIRED) {
     return (
-      <main className="pg-ly-canvas flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', problemArrive)}>
-        <EmptyScene title={o('sls.idaas_role.title')} lead={o('sls.idaas_role.lead')} testId="sls-idaas-role" pose="umbrella">
+      <main className="flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', problemArrive)}>
+        <EmptyScene title={o('sls.idaas_role.title')} lead={o('sls.idaas_role.lead')} testId="sls-idaas-role" mascot={false}>
           <button type="button" className={PRIMARY_BUTTON} onClick={relogin.changeRole} data-testid="sls-idaas-pick-role">{o('sls.idaas_role.button')}</button>
         </EmptyScene>
         {relogin.popups}
@@ -395,38 +423,52 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
   }
   if (projects.state === 'error' && errorCode(projects.error) === IDAAS_LOGIN_REQUIRED) {
     return (
-      <main className="pg-ly-canvas flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', problemArrive)}>
-        <EmptyScene title={o('sls.idaas_expired.title')} lead={o('sls.idaas_expired.lead')} testId="sls-idaas-expired" pose="umbrella">
+      <main className="flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', problemArrive)}>
+        <EmptyScene title={o('sls.idaas_expired.title')} lead={o('sls.idaas_expired.lead')} testId="sls-idaas-expired" mascot={false}>
           <button type="button" className={PRIMARY_BUTTON} onClick={() => void relogin.begin(true)} data-testid="sls-idaas-relogin">{o('sls.idaas_expired.button')}</button>
         </EmptyScene>
         {relogin.popups}
       </div></main>
     )
   }
-  if (projects.state === 'error') return <main className="pg-ly-canvas flex min-h-0 flex-1 items-start p-6"><div className={cn('w-full max-w-[720px]', problemArrive)}><ProblemNote error={projects.error} onRetry={() => setTick((n) => n + 1)} testId="sls-projects-problem" /></div></main>
-  if (projects.state === 'loading') return <main className="pg-ly-canvas flex min-h-0 flex-1"><Quiet>{o('common.loading')}</Quiet></main>
-  if (!project) return <main className="pg-ly-canvas flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', noProjectsArrive)}><EmptyScene title={o('sls.no_projects_title')} lead={o('sls.no_projects')} testId="sls-no-projects" pose="explorer" /></div></main>
+  // IDaaS refused the role's temporary key (not the sign-in): its own words, another role, or read again.
+  if (projects.state === 'error' && isIdaasRefusal(errorCode(projects.error))) {
+    return (
+      <main className="flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', problemArrive)}>
+        <EmptyScene title={o('sls.idaas_refused.title')} lead={errorText(projects.error)} testId="sls-idaas-refused" mascot={false}>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" className={PRIMARY_BUTTON} onClick={relogin.changeRole} data-testid="sls-idaas-other-role">{o('sls.idaas_refused.button')}</button>
+            <button type="button" className={cn(ROW_BUTTON, 'h-9 px-3.5')} onClick={() => setTick((n) => n + 1)} data-testid="sls-idaas-retry">{o('common.retry')}</button>
+            <AdminCopy error={projects.error} className={cn(ROW_BUTTON, 'h-9 gap-1 px-3.5')} testId="sls-idaas-copy-admin" />
+          </div>
+        </EmptyScene>
+        {relogin.popups}
+      </div></main>
+    )
+  }
+  if (projects.state === 'error') return <main className="flex min-h-0 flex-1 items-start p-6"><div className={cn('w-full max-w-[720px]', problemArrive)}><ProblemNote error={projects.error} onRetry={() => setTick((n) => n + 1)} testId="sls-projects-problem" /></div></main>
+  if (projects.state === 'loading') return <main className="flex min-h-0 flex-1"><Quiet>{o('common.loading')}</Quiet></main>
+  if (!project) return <main className="flex min-h-0 flex-1 overflow-y-auto"><div className={cn('m-auto', noProjectsArrive)}><EmptyScene title={o('sls.no_projects_title')} lead={o('sls.no_projects')} testId="sls-no-projects" pose="explorer" /></div></main>
 
   // The menu's tab; fading out after 关闭, the tab it was for.
   const menuTab = openMenuTab ?? (menuLeave.leaving ? lastMenuTab.current : undefined)
   const pick = (action: () => void) => (): void => { action(); setMenu(null) }
   return (
-    <div className={cn('pg-ly-canvas flex min-h-0 min-w-0 flex-1 flex-col', pageArrive)} data-testid="sls-pane">
+    <div className={cn('flex min-h-0 min-w-0 flex-1 flex-col', pageArrive)} data-testid="sls-pane">
       <div className="flex h-[34px] shrink-0 items-stretch border-b border-[var(--pg-ly-line-soft)]" data-testid="sls-topbar">
-        <div className={cn('flex shrink-0 items-center gap-1.5 border-r border-[var(--pg-ly-line-soft)] px-2.5 max-md:w-auto', side)} data-testid="sls-project">
+        {/* From 728 px (the narrowest the owner supports) to 767 px the project name gives way (it truncates; the title
+            has it whole), so the tabs row keeps its 190 px; below its buttons it never goes. Narrower is as before. */}
+        <div className={cn('flex shrink-0 items-center gap-1.5 border-r border-[var(--pg-ly-line-soft)] px-2.5 max-md:w-auto min-[728px]:max-md:min-w-0 min-[728px]:max-md:shrink', side)} data-testid="sls-project">
           <Database className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-semibold" title={`${project} · ${regionOf(project) ?? ''}`} data-testid="sls-project-name">{project}</span>
           <SwitchPanel projects={all} current={project} stores={(name) => stores[name]} onLoad={loadStores} favourites={favourites} regions={regions} endpoint={props.settings.endpoint} onRegions={loadRegions} onRegion={switchRegion} onOpen={(p, logstore) => open(p, logstore)} onPick={browse}
             defaultProject={props.settings.defaultProject ?? null} defaultBusy={savingDefault} onDefault={saveDefault} ask={ask} />
           <button type="button" className="shrink-0 rounded-control px-1.5 py-0.5 text-[12px] font-semibold text-primary hover:bg-[var(--pg-ly-well)] md:hidden" onClick={() => askStores(project)} title={o('sls.switch.stores', { project })} data-testid="sls-stores-open">{o('sls.stores.title')}</button>
         </div>
-        {idaas?.slsAuthMode === 'idaas' && idaas.signedIn && idaas.selectedRole && <IdaasRoleChip current={idaas.selectedRole} onSwitched={() => setTick((n) => n + 1)} />}
-        <CaseMenu cases={cases} current={here} onPick={(id) => write((current) => ({ ...current, caseId: id }))}
-          onAdd={() => write((current) => addCase(current, first, newId('c'), o('sls.case.new_name', { n: casesOf(current, first).length + 1 })))}
-          onRename={(id, name) => write((current) => withCase(current, first, id, (one) => ({ ...one, name })))}
-          onEnd={(id) => write((current) => removeCase(current, first, id))} />
+        {idaas?.slsAuthMode === 'idaas' && idaas.signedIn && idaas.selectedRole && <IdaasRoleChip current={idaas.selectedRole} />}
         {/* Never scrolls up and down: a chip rising or popping in does not make it scrollable for a moment. */}
-        <div ref={strip} className="relative flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden" role="tablist" aria-label={o('sls.tabs')} data-testid="sls-tabs">
+        {/* 190 px: a tab and ⌘K, whatever the names before it (the role chip is capped). */}
+        <div ref={strip} className="relative flex min-w-0 flex-1 items-stretch overflow-x-auto overflow-y-hidden min-[728px]:max-md:min-w-[190px]" role="tablist" aria-label={o('sls.tabs')} data-testid="sls-tabs">
           {/* The shown tab's mark slides from the last one to it (a transform only: it is one pixel wide, stretched). */}
           {mark && <span aria-hidden="true" data-testid="sls-tab-mark" className={cn(lastMark.current.slide && 'pg-ly-slide', 'pointer-events-none absolute left-0 top-0 z-[1] h-[2px] w-px origin-left bg-primary')} style={{ transform: `translateX(${mark.left}px) scaleX(${mark.width})` }} />}
           {chips.map(({ tab, leaving }) => (
@@ -449,7 +491,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
               className="h-[26px] w-full rounded-control border border-[var(--pg-ly-line,var(--color-border))] bg-card pl-7 pr-2 text-[12px] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
           </label>
           <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-3">
-            {(shownStores === undefined || shownStores.state === 'loading') && <div data-testid="sls-logstores-loading"><Quiet>{o('sls.stores.reading', { project })}</Quiet></div>}
+            {(shownStores === undefined || shownStores.state === 'loading') && <div data-testid="sls-logstores-loading"><Quiet>{shownStores?.retrying ? o('common.retrying') : o('sls.stores.reading', { project })}</Quiet></div>}
             {shownStores?.state === 'error' && <div className={cn('p-1', storesProblemArrive)}><ProblemNote error={shownStores.error} onRetry={() => loadStores(project)} testId="sls-logstores-problem" /></div>}
             {tree && (
               <>
@@ -475,7 +517,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
           </div>
         </aside>
         {tabs.length === 0 && (
-          <main className="flex min-h-0 flex-1 overflow-y-auto px-6"><div className={cn('m-auto w-full', noTabsArrive)}><EmptyScene title={o('sls.pick_title')} lead={o(shownStores?.state === 'ok' ? 'sls.pick' : 'sls.pick_reading', { project, n: storeNames.length })} testId="sls-pick" pose="explorer"
+          <main className="flex min-h-0 flex-1 overflow-y-auto px-6"><div className={cn('m-auto w-full', noTabsArrive)}><EmptyScene title={o('sls.pick_title')} lead={shownStores?.state === 'ok' ? tn('ops.sls.pick', storeNames.length, { project }) : o('sls.pick_reading', { project, n: storeNames.length })} testId="sls-pick" pose="explorer"
             steps={[{ title: o('sls.pick_step1'), text: o('sls.pick_step1_text') }, { title: o('sls.pick_step2'), text: o('sls.pick_step2_text') }, { title: o('sls.pick_step3'), text: o('sls.pick_step3_text') }]}
             aside={
               <div className="flex max-h-[440px] flex-col overflow-hidden rounded-card border border-border bg-card" data-testid="sls-pick-list">
@@ -487,7 +529,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
                 <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
                   <p className="truncate px-2.5 pb-0.5 pt-1 text-[11.5px] font-medium text-muted-foreground">{o('sls.pick_list', { project })}</p>
                   {shownStores?.state === 'error' ? <ProblemNote error={shownStores.error} onRetry={() => loadStores(project)} />
-                    : shownStores?.state !== 'ok' ? <Quiet>{o('sls.stores.reading', { project })}</Quiet>
+                    : shownStores?.state !== 'ok' ? <Quiet>{shownStores?.retrying ? o('common.retrying') : o('sls.stores.reading', { project })}</Quiet>
                       : storeNames.length === 0 ? <Quiet>{o('sls.stores.empty')}</Quiet>
                         : pickMatching.length === 0 ? <Quiet>{o('sls.stores.none')}</Quiet>
                           : <ul>{pickMatching.map((name) => (
@@ -501,7 +543,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
               </div>} /></div></main>
         )}
         {active && away(active) && (
-          <main className="flex min-h-0 flex-1 overflow-y-auto"><div className="m-auto"><EmptyScene title={o('sls.away.title', { region: away(active)! })} lead={o('sls.away.lead', { project: active.project, logstore: active.logstore, region: away(active)!, now: props.settings.region ?? where })} testId="sls-tab-away" pose="umbrella">
+          <main className="flex min-h-0 flex-1 overflow-y-auto"><div className="m-auto"><EmptyScene title={o('sls.away.title', { region: away(active)! })} lead={o('sls.away.lead', { project: active.project, logstore: active.logstore, region: away(active)!, now: props.settings.region ?? where })} testId="sls-tab-away" mascot={false}>
             <button type="button" className="rounded-control bg-primary px-3 py-1.5 text-[13px] font-semibold text-primary-foreground" data-testid="sls-tab-away-back"
               onClick={() => { if (active.endpoint) switchRegion({ endpoint: active.endpoint, region: active.region ?? null }) }}>{o('sls.away.back', { region: away(active)! })}</button>
           </EmptyScene></div></main>
@@ -509,9 +551,10 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
         {here.tabs.filter((tab) => !away(tab) && (seen.has(tab.id) || tab.id === active?.id)).map((tab) => (
           // A tab kept out of sight is a page out of sight: it marks nothing to move (motion.ts), and stops its timers.
           <PaneShown.Provider key={tab.id} value={paneShown && tab.id === active?.id}>
-            {/* A link to one log starts the view again (its query, its card), on screen or not. */}
+            {/* A link to one log starts the view again (its search, the log placed in it), on screen or not. A new tab
+                with a log (B's 只看同一次请求的日志) is a 分页 of its own, named so, the log placed in it. */}
             <SlsView key={tab.logAt ?? ''} tab={tab} region={regionOf(tab.project)} active={tab.id === active?.id} grafanaLink={link} onRemember={remember} arrive={viewsDrawn.current}
-              onNewTab={(query: string, time: SlsTime) => open(tab.project, tab.logstore, { query, time }, true)} onOpenSaved={openSaved} />
+              onNewTab={(query: string, time: SlsTime, log?: string) => open(tab.project, tab.logstore, { query, time, ...(log ? { log, mark: tab.mark, logAt: newId('l'), name: o('sls.target.related_tab') } : {}) }, true)} onOpenSaved={openSaved} />
           </PaneShown.Provider>
         ))}
       </div>
@@ -525,7 +568,7 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
               ...envHits.map((it) => ({ key: `env:${it.place}/${it.project}/${it.logstore}`, badge: <KindBadge>{it.place}</KindBadge>, subtitle: it.project, title: it.logstore, detail: it.region ?? regionOf(it.project) ?? '' })),
               ...projectHits.map((p) => ({ key: `project:${p.name}`, badge: <KindBadge>{o('sls.palette.project')}</KindBadge>, subtitle: p.region, title: p.name, detail: o(p.name === project ? 'sls.palette.project_now' : 'sls.palette.project_switch') })),
               ...results.map((one) => ({ key: `${one.project}/${one.logstore}`, badge: <KindBadge>{one.fav ? o('sls.palette.star') : o('sls.palette.store')}</KindBadge>, subtitle: one.project, title: one.logstore, detail: one.region })),
-              ...(reading > 0 ? [{ key: '…', badge: <KindBadge>…</KindBadge>, subtitle: '', title: o('sls.palette.loading', { n: reading }) }] : []),
+              ...(reading > 0 ? [{ key: '…', badge: <KindBadge>…</KindBadge>, subtitle: '', title: tn('ops.sls.palette.loading', reading) }] : []),
             ]}
             onPick={(index) => { if (missing && index === 0) { setPalette(null); window.location.hash = settingsRouteHash({ section: 'sites', ...(missing.site ? { site: missing.site } : {}) }); return } index -= missingRow.length; const mine = envHits[index]; if (mine) { openListed(mine, mine); setPalette(null); return } index -= envHits.length; const hit = projectHits[index]; if (hit) { browse(hit.name); setPalette(null); if (narrow()) askStores(hit.name); return } const one = results[index - projectHits.length]; if (one) { open(one.project, one.logstore); setPalette(null) } }} />
         </div>
@@ -536,11 +579,6 @@ export function SlsPane(props: { settings: SlsSettings; grafana: boolean; onSett
           <MenuItem onPick={pick(() => change((one) => duplicateTab(one, menuTab.id, newId('t'))))} testId="sls-tab-menu-duplicate">{o('sls.tab.duplicate')}</MenuItem>
           <MenuItem onPick={pick(() => change((one) => patchTab(one, menuTab.id, { pinned: !menuTab.pinned })))} testId="sls-tab-menu-pin">{menuTab.pinned ? o('sls.tab.unpin') : o('sls.tab.pin')}</MenuItem>
           <MenuItem checked={Boolean(menuTab.notify)} onPick={pick(() => change((one) => patchTab(one, menuTab.id, { notify: !menuTab.notify })))} testId="sls-tab-menu-notify">{o('sls.tab.notify')}</MenuItem>
-          <GroupHead className="pt-1.5">{o('sls.tab.move')}</GroupHead>
-          {cases.filter((one) => one.id !== here.id).map((one) => (
-            <MenuItem key={one.id} onPick={pick(() => write((current) => moveTab(current, first, here.id, menuTab.id, one.id)))} testId="sls-tab-menu-move">{one.name}</MenuItem>
-          ))}
-          <MenuItem onPick={pick(() => write((current) => { const id = newId('c'); const added = addCase(current, first, id, o('sls.case.new_name', { n: casesOf(current, first).length + 1 })); return { ...moveTab(added, first, here.id, menuTab.id, id), caseId: here.id } }))} testId="sls-tab-menu-move-new">＋ {o('sls.tab.move_new')}</MenuItem>
           <div className="my-1 border-t border-[var(--pg-ly-line-soft)]" />
           <MenuItem onPick={pick(() => change((one) => closeOthers(one, menuTab.id)))} testId="sls-tab-menu-close-others">{o('sls.tab.close_others')}</MenuItem>
           {!menuTab.pinned && <MenuItem danger onPick={pick(() => close(menuTab.id))} testId="sls-tab-menu-close">{o('sls.tab.close')}</MenuItem>}
@@ -613,7 +651,7 @@ function PlaceTree(props: { sites: readonly Site[]; find: string; openEnvs: Read
                             <span aria-hidden="true" className="w-3 shrink-0" />{dot}<span className="truncate">{one.env}</span>
                           </span>
                         ) : (
-                          <button type="button" aria-expanded={unfolded} onClick={() => props.onFlip(one.id)} data-testid="sls-tree-env" title={o('sls.tree.count', { n: one.list.length })}
+                          <button type="button" aria-expanded={unfolded} onClick={() => props.onFlip(one.id)} data-testid="sls-tree-env" title={tn('ops.sls.tree.count', one.list.length)}
                             className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-control px-1.5 text-left text-[12.5px] hover:bg-card/50">
                             <ChevronDown aria-hidden="true" className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', !unfolded && '-rotate-90')} />
                             {dot}

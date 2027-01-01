@@ -3,13 +3,15 @@
     "ai_permission_set",
     "ai_permission_reset",
     "ai_confirm_respond",
-    "sase_gate_override",
     "sase_gate_config_set",
+    "sase_gate_open_anyway",
     "settings_export_all",
     "settings_import_preview",
     "settings_import_apply",
     "settings_import_undo",
     "settings_import_backup_latest",
+    "vault_patch_preview",
+    "vault_patch_apply",
     "lark_login_status",
     "lark_login_begin",
     "lark_login_open_browser",
@@ -31,7 +33,10 @@
     "aliyun_idaas_select_role",
     "aliyun_idaas_set_domain",
     "aliyun_idaas_sign_out",
-    "sls_set_auth_mode"
+    "sls_set_auth_mode",
+    "platform_url_set",
+    "platform_state",
+    "ops_check"
   ],
   "capabilities": [
     {
@@ -78,6 +83,13 @@
     },
     {
       "default": "ask",
+      "id": "sites.platform_edit",
+      "module": "sites",
+      "needsSite": true,
+      "op": "platform_edit"
+    },
+    {
+      "default": "ask",
       "id": "sites.edit_shared",
       "module": "sites",
       "needsSite": false,
@@ -103,6 +115,13 @@
       "module": "vault",
       "needsSite": true,
       "op": "read_value"
+    },
+    {
+      "default": "ask",
+      "id": "vault.reveal_values",
+      "module": "vault",
+      "needsSite": true,
+      "op": "reveal_values"
     },
     {
       "default": "deny",
@@ -180,34 +199,6 @@
       "module": "ops",
       "needsSite": false,
       "op": "investigate"
-    },
-    {
-      "default": "allow",
-      "id": "bot.list",
-      "module": "bot",
-      "needsSite": false,
-      "op": "list"
-    },
-    {
-      "default": "allow",
-      "id": "bot.history",
-      "module": "bot",
-      "needsSite": false,
-      "op": "history"
-    },
-    {
-      "default": "ask",
-      "id": "bot.send",
-      "module": "bot",
-      "needsSite": false,
-      "op": "send"
-    },
-    {
-      "default": "ask",
-      "id": "bot.template_edit",
-      "module": "bot",
-      "needsSite": false,
-      "op": "template_edit"
     },
     {
       "default": "allow",
@@ -453,6 +444,13 @@
       "module": "settings",
       "needsSite": false,
       "op": "prevent_sleep_edit"
+    },
+    {
+      "default": "allow",
+      "id": "settings.network_read",
+      "module": "settings",
+      "needsSite": false,
+      "op": "network_read"
     }
   ],
   "modules": [
@@ -474,7 +472,7 @@
     {
       "environment": "local",
       "module": "sites",
-      "purpose": "Sites and their environments (Vault / Argo CD addresses, the Vault default mount, Pulsar bindings, SLS logstores per environment, the Jenkins address)."
+      "purpose": "Sites and their environments (Vault / Argo CD addresses, the Vault default mount, Pulsar bindings, SLS logstores per environment, the Jenkins address), the platform (平台) connection's state, and each environment's link to a 平台环境 with 直连 / 经过平台 for its Vault and Argo CD."
     },
     {
       "environment": "remote",
@@ -507,11 +505,6 @@
       "purpose": "One bounded investigation that combines the Grafana, SLS, Argo CD and Jenkins read tools on any configured site and environment."
     },
     {
-      "environment": "local",
-      "module": "bot",
-      "purpose": "The owner's Lark / Feishu bots: list bots and chats, read send history, send a message or card."
-    },
-    {
       "environment": "remote",
       "module": "rest",
       "purpose": "The REST page: projects, collections and requests; send HTTP requests, cookies and history."
@@ -529,7 +522,7 @@
     {
       "environment": "local",
       "module": "settings",
-      "purpose": "Penguin settings: appearance, request defaults, client environment variables, signing keys, broker defaults, log display, prevent sleep."
+      "purpose": "Penguin settings: appearance, request defaults, client environment variables, signing keys, broker defaults, log display, prevent sleep, network check (which intranet services answer now)."
     }
   ],
   "tools": [
@@ -544,7 +537,7 @@
         "additionalProperties": false,
         "properties": {
           "module": {
-            "description": "Only this module, e.g. sls, grafana, argocd, vault, jenkins, broker, client, rest, bot, sites, settings, ops, ai. All modules when omitted.",
+            "description": "Only this module, e.g. sls, grafana, argocd, vault, jenkins, broker, client, rest, sites, settings, ops, ai. All modules when omitted.",
             "maxLength": 32,
             "type": "string"
           },
@@ -601,7 +594,7 @@
             "type": "integer"
           },
           "outcome": {
-            "description": "ok: ran and finished; refused: stopped before it ran (deny, owner rejected, no answer, SASE); failed: ran or was called wrongly and failed; cancelled; pending: still running.",
+            "description": "ok: ran and finished; refused: stopped before it ran (deny, owner rejected, no answer, a gate or a down service); failed: ran or was called wrongly and failed; cancelled; pending: still running.",
             "enum": [
               "ok",
               "refused",
@@ -666,6 +659,10 @@
             "maxLength": 1048576,
             "minLength": 2,
             "type": "string"
+          },
+          "refuseEmptyHeaders": {
+            "description": "Refuse, before sending, a header the environment declares but whose variable is empty (call_method with trace)",
+            "type": "boolean"
           },
           "service": {
             "description": "Requester id to sign as; default: the environment's HMAC_<NAME>_SERVICE value",
@@ -779,11 +776,28 @@
       "uiCommand": "jenkins_url_get"
     },
     {
+      "access": "read",
+      "capability": "sites.list",
+      "description": "The platform (平台) connection as Penguin keeps it; no call is made. Whether an address and a 平台令牌 are saved, the address's host, the token's state now (token: none, unread, valid, expiring = 7 days or less, expired, or rejected by the platform) with says: what it means and what to tell the user (expired or rejected: nothing goes through the platform until the user replaces the token in Penguin, 换令牌), and the last /me read (checkedAt): token name, expiry (state, daysLeft, hoursLeft), whether it may change things (canWrite), what it may view or change per system, and each 平台环境 (site, project, env) with its features and whether it is usable. Never the token or the address. Adding, testing or replacing the token is the owner's, in Settings › 连接与凭据 › 平台.",
+      "exampleArgs": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "mcpName": "platform_status",
+      "name": "platform_status",
+      "tier": 2,
+      "timeoutSeconds": 20,
+      "uiCommand": "platform_status"
+    },
+    {
       "access": "write",
       "capability": "sites.edit",
       "description": "Add a site, or rename one (previous_key): its environments, bindings, Client and REST variables and Vault / Argo CD credentials follow.",
       "exampleArgs": {
-        "key": "CP"
+        "key": "SA"
       },
       "inputSchema": {
         "additionalProperties": false,
@@ -815,8 +829,8 @@
       "capability": "sites.edit",
       "description": "Add or change a site environment and its Vault / Argo CD addresses; previous_env renames it, and the Client and REST environments, AI overrides and Vault / Argo CD credentials on it follow. An address left out is kept; null clears it.",
       "exampleArgs": {
-        "env": "QAT",
-        "site": "CP",
+        "env": "ENV1",
+        "site": "SA",
         "vault_url": "http://vault.example.invalid"
       },
       "inputSchema": {
@@ -871,9 +885,9 @@
       "capability": "sites.edit",
       "description": "Set the Vault mount the Vault page opens on at a site and environment (its default; sites_list shows it as vaultMount). Only where the page starts: every Vault tool still takes mount explicitly. Clearing it is the owner's, on the page.",
       "exampleArgs": {
-        "env": "UAT",
+        "env": "ENV1",
         "mount": "secret",
-        "site": "CP"
+        "site": "SA"
       },
       "inputSchema": {
         "additionalProperties": false,
@@ -913,7 +927,7 @@
       "capability": "sites.edit",
       "description": "Add SLS logstores (each a project and logstore, as sls_projects / sls_logstores list them) to the end of a site and environment's SLS 日志 (sites_list shows them as slsLogstores). Penguin finds each project's region itself when none is given (a project no SLS region holds is refused, with why). One already there is not added twice. Only adds: reordering and removing are the owner's, on the page.",
       "exampleArgs": {
-        "env": "QAT",
+        "env": "ENV1",
         "logstores": [
           {
             "logstore": "app-log",
@@ -921,7 +935,7 @@
             "region": "ap-southeast-1"
           }
         ],
-        "site": "CP"
+        "site": "SA"
       },
       "inputSchema": {
         "additionalProperties": false,
@@ -988,14 +1002,14 @@
       "capability": "sites.edit",
       "description": "Add Grafana labels (name = value, exact) to a site and environment: the labels that mean this place in Grafana's data, all of which must hold (sites_list shows them as grafanaLabels; grafana_coverage and grafana_dashboard_read use them to tell an empty panel's data source does not cover the place from truly no data). The same pair again is nothing; a name already there with another value is refused. Only adds: changing and removing are the owner's, on the page.",
       "exampleArgs": {
-        "env": "QAT",
+        "env": "ENV1",
         "labels": [
           {
             "name": "Env",
-            "value": "QAT"
+            "value": "ENV1"
           }
         ],
-        "site": "CP"
+        "site": "SA"
       },
       "inputSchema": {
         "additionalProperties": false,
@@ -1051,12 +1065,90 @@
     },
     {
       "access": "write",
+      "capability": "sites.platform_edit",
+      "description": "Link a site environment to a 平台环境 and set 直连 or 经过平台 for its Vault and Argo CD. The 平台环境 must be one platform_status lists; 经过平台 needs it. What the platform does not do still goes direct. Always asks; unlinking is the owner's, in Settings.",
+      "exampleArgs": {
+        "argo_route": "direct",
+        "env": "ENV1",
+        "platform_env": "qat",
+        "platform_project": "alpha-shop",
+        "platform_site": "alpha",
+        "site": "SA",
+        "vault_route": "platform"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "argo_route": {
+            "description": "Argo CD: direct (直连) or platform (经过平台)",
+            "enum": [
+              "direct",
+              "platform"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "description": "Environment name of that site, as sites_list lists it",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "type": "string"
+          },
+          "platform_env": {
+            "description": "env of that 平台环境",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "platform_project": {
+            "description": "project of that 平台环境",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "platform_site": {
+            "description": "site of a 平台环境 platform_status lists",
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "site": {
+            "description": "Site key from sites_list",
+            "pattern": "^[A-Za-z0-9_-]{1,32}$",
+            "type": "string"
+          },
+          "vault_route": {
+            "description": "Vault: direct (直连) or platform (经过平台)",
+            "enum": [
+              "direct",
+              "platform"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "env",
+          "platform_site",
+          "platform_project",
+          "platform_env",
+          "vault_route",
+          "argo_route"
+        ],
+        "type": "object"
+      },
+      "mcpName": "platform_route_set",
+      "name": "platform_route_set",
+      "tier": 3,
+      "timeoutSeconds": 20,
+      "uiCommand": "platform_route_set"
+    },
+    {
+      "access": "write",
       "capability": "sites.edit_shared",
       "description": "Bind a Pulsar connection to a site and environment (connection_id, site, env), or unbind it (site and env omitted).",
       "exampleArgs": {
         "connection_id": "c-1",
-        "env": "QAT",
-        "site": "CP"
+        "env": "ENV1",
+        "site": "SA"
       },
       "inputSchema": {
         "additionalProperties": false,
@@ -1253,9 +1345,8 @@
     {
       "access": "read",
       "capability": "app.open_view",
-      "description": "Open a page in the owner's Penguin window so they can see what you found: SLS logs (in a 排查 named by case), a Grafana dashboard, a Jenkins build, a Vault path, an Argo CD app or pod, a Broker topic or message, a bot's history or send studio, or a Client / REST call you made (by its call id). For SLS, log + mark open one exact log expanded on top, its key fields marked (e.g. mark [\"operation\", \"httpStatus\"]). Only navigates and pre-fills: nothing is sent, triggered, written or deleted, and no secret goes into the link. Answers {opened, link}; the link (penguin://open/...) can also be given to the owner to click. Many answers already carry one in meta.openInPenguin.",
+      "description": "Open a page in the owner's Penguin window so they can see what you found: SLS logs, a Grafana dashboard, a Jenkins build, a Vault path, an Argo CD app or pod, a Broker topic or message, or a Client / REST call you made (by its call id). For SLS, log + mark open the search at one exact log, in its place (its own page, marked among the logs around it), its key fields ringed (e.g. mark [\"operation\", \"httpStatus\"]). Only navigates and pre-fills: nothing is sent, triggered, written or deleted, and no secret goes into the link. Answers {opened, link}; the link (penguin://open/...) can also be given to the owner to click. Many answers already carry one in meta.openInPenguin.",
       "exampleArgs": {
-        "case": "checkout errors",
         "logstore": "app-log",
         "module": "sls",
         "preset": "1h",
@@ -1270,11 +1361,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "bot": {
-            "description": "bots: bot id from bot_list",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
           "build": {
             "description": "jenkins: build number (opens its console)",
             "minimum": 1,
@@ -1286,14 +1372,10 @@
             "type": "string"
           },
           "case": {
-            "description": "sls: the investigation (排查) to open the tab in, by name; made when missing. Use one name for every link of one investigation",
+            "description": "sls: no longer used; an older caller's value is accepted and ignored",
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
-          },
-          "compose": {
-            "description": "bots: open the send studio pre-filled (never sends; the owner sends)",
-            "type": "boolean"
           },
           "connection": {
             "description": "broker: connection id from broker_list_connections",
@@ -1306,11 +1388,6 @@
             "maxLength": 256,
             "minLength": 1,
             "type": "string"
-          },
-          "entry": {
-            "description": "bots: history line id to show",
-            "minimum": 1,
-            "type": "integer"
           },
           "env": {
             "description": "vault / argocd: environment of the site; sls: with site",
@@ -1325,7 +1402,7 @@
             "type": "string"
           },
           "from": {
-            "description": "sls: window start, unix seconds. grafana: now-6h style or epoch milliseconds. broker: earliest or latest (with position)",
+            "description": "sls: window start, unix seconds, epoch ms or ISO 8601. grafana: now-6h style or epoch milliseconds. broker: earliest or latest (with position)",
             "type": [
               "string",
               "integer"
@@ -1345,7 +1422,7 @@
           },
           "log": {
             "additionalProperties": false,
-            "description": "sls: open Penguin at this one log, shown expanded on top of the results (its time, packId and packMeta from sls_logs / sls_find; their openInPenguin links already carry it). Not with find",
+            "description": "sls: open Penguin at this one log in its place: the page runs this query over from / to in this order (reverse), opens the page holding the log and marks it, open, in its own row among the logs before and after it (its time, packId and packMeta from sls_logs / sls_find; their openInPenguin links already carry it). Give the query, from / to and reverse it was read with: its time must be inside from / to (none given: the half hour around it). A query with a | part cannot place it. Not with find",
             "properties": {
               "pack_id": {
                 "description": "the log's packId",
@@ -1379,7 +1456,7 @@
             "type": "string"
           },
           "mark": {
-            "description": "sls with log: field names to mark in that log and show on its first line, found at any depth (JSON inside text included), e.g. [\"operation\", \"httpStatus\"]",
+            "description": "sls with log: field names to mark (ringed) in that log's row, found at any depth (JSON inside text included), e.g. [\"operation\", \"httpStatus\"]",
             "items": {
               "description": "a field name in that log",
               "pattern": "^[A-Za-z0-9_.@:-]{1,64}$",
@@ -1394,7 +1471,7 @@
             "type": "string"
           },
           "module": {
-            "description": "Which page: sls (logs), grafana, jenkins, vault, argocd, broker, bots, client or rest",
+            "description": "Which page: sls (logs), grafana, jenkins, vault, argocd, broker, client or rest",
             "enum": [
               "sls",
               "grafana",
@@ -1402,7 +1479,6 @@
               "vault",
               "argocd",
               "broker",
-              "bots",
               "client",
               "rest"
             ],
@@ -1424,15 +1500,6 @@
             "description": "grafana: panel id to scroll to and highlight",
             "minimum": 0,
             "type": "integer"
-          },
-          "params": {
-            "additionalProperties": {
-              "description": "The variable's value",
-              "maxLength": 2048,
-              "type": "string"
-            },
-            "description": "bots: the template's {{variables}}, name to value",
-            "type": "object"
           },
           "path": {
             "description": "vault: path inside the mount (the page shows the values; the link never carries one)",
@@ -1479,13 +1546,8 @@
             "minLength": 1,
             "type": "string"
           },
-          "template": {
-            "description": "bots: template id for compose",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
           "to": {
-            "description": "sls: window end, unix seconds. grafana: now or epoch milliseconds",
+            "description": "sls: window end, unix seconds, epoch ms or ISO 8601. grafana: now or epoch milliseconds",
             "type": [
               "string",
               "integer"
@@ -1702,7 +1764,7 @@
     {
       "access": "read",
       "capability": "vault.read_value",
-      "description": "Read one Vault secret's key names and version (never its values), latest or a given version, of a site and environment, e.g. path 'auth/uat'. The values stay on the owner's Vault page.",
+      "description": "Read one Vault secret's key names and version (never its values), latest or a given version, of a site and environment, e.g. path 'auth/uat'. For the values of chosen keys: vault_read_values, when the owner allows it; masked: true means the platform shows the values only as *******, so vault_read_values gives none (PLATFORM_MASKED).",
       "exampleArgs": {
         "env": "UAT",
         "mount": "secret",
@@ -1751,6 +1813,75 @@
       "mcpName": "vault_read",
       "name": "vault_read",
       "tier": 2,
+      "timeoutSeconds": 30,
+      "uiCommand": "vault_read"
+    },
+    {
+      "access": "write",
+      "capability": "vault.reveal_values",
+      "description": "Read the values of chosen keys of one Vault secret, when the owner allows it for that site. Penguin may ask the owner first, every time. `keys`: 1 to 50 different top-level key names (vault_read lists them); `missing` lists the asked keys the secret does not hold; a deleted or destroyed version gives no values; null: no such secret or version (through the platform, also a deleted or destroyed one); a secret vault_read shows as masked gives no values (PLATFORM_MASKED). The answer holds real secret values: ask only for the keys the task needs, use them for that task only, and never put one in a reply, a file, a commit, a ticket, a log or another tool's arguments unless the user asks for exactly that. TOO_LARGE: nothing was returned; send details.retry (fewer keys).",
+      "exampleArgs": {
+        "env": "UAT",
+        "keys": [
+          "DB_HOST"
+        ],
+        "mount": "secret",
+        "path": "auth/uat",
+        "site": "CP"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "environment of that site, as sites_list lists it (e.g. UAT)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "keys": {
+            "description": "1 to 50 top-level key names of the secret, exactly as vault_read lists them",
+            "items": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "mount": {
+            "description": "KV v2 mount, as vault_mounts lists it",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "description": "secret path under the mount, e.g. auth/uat (vault_list lists them)",
+            "maxLength": 1024,
+            "minLength": 1,
+            "type": "string"
+          },
+          "site": {
+            "description": "site key, as sites_list lists it (e.g. CP)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "version": {
+            "description": "secret version number from vault_versions (latest when omitted)",
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "site",
+          "env",
+          "mount",
+          "path",
+          "keys"
+        ],
+        "type": "object"
+      },
+      "mcpName": "vault_read_values",
+      "name": "vault_read_values",
+      "tier": 3,
       "timeoutSeconds": 30,
       "uiCommand": "vault_read"
     },
@@ -1807,27 +1938,27 @@
     {
       "access": "write",
       "capability": "vault.write_value",
-      "description": "Write a new version of a Vault secret: `data` is the WHOLE secret (every field), `cas` the version it was based on (0 to create). Someone else's newer version is never overwritten. The owner sees a side-by-side diff.",
+      "description": "Create a NEW Vault secret (cas 0): `data` is the whole secret. An AI may not overwrite an existing secret with it: change fields of an existing secret with vault_patch, which keeps everything else. The owner sees the values before it is written. Through the platform it needs `reason` (5 to 500 characters, kept in the platform's audit log).",
       "exampleArgs": {
-        "cas": 12,
+        "cas": 0,
         "data": {
           "PASSKEY_ORIGIN": "https://cp-uat.example.invalid"
         },
         "env": "UAT",
         "mount": "secret",
-        "path": "auth/uat",
+        "path": "auth/uat-new",
         "site": "CP"
       },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
           "cas": {
-            "description": "version this change is based on (vault_read gives it); 0 creates a new secret",
+            "description": "0: create only (an existing secret is never overwritten; change one with vault_patch)",
             "minimum": 0,
             "type": "integer"
           },
           "data": {
-            "description": "the WHOLE new secret: field name to value; fields left out are removed",
+            "description": "the whole new secret: field name to value",
             "type": "object"
           },
           "env": {
@@ -1870,9 +2001,246 @@
       "uiCommand": "vault_write"
     },
     {
+      "access": "write",
+      "capability": "vault.write_value",
+      "description": "Add or change single fields inside existing Vault secrets without replacing them: nothing else changes and nothing can be removed. A field holding JSON as text is edited inside, keeping its layout. New secret values come from `sources` (generated by Penguin, or copied from another Vault field) and never pass through the AI. Up to 2 secrets under one confirmation, written in the order given: put the side that verifies or receives first. Based on the version Penguin reads; a change before the first write writes nothing. Returns paths, shapes and versions, never values.",
+      "exampleArgs": {
+        "env": "UAT",
+        "mount": "secret",
+        "site": "CP",
+        "sources": [
+          {
+            "generate": {
+              "bytes": 32,
+              "encoding": "hex"
+            },
+            "id": "new_key"
+          }
+        ],
+        "targets": [
+          {
+            "ops": [
+              {
+                "createParents": true,
+                "op": "append",
+                "path": "REQUEST_SIGNING.verify.requesters.ccms.keys",
+                "source": "new_key"
+              }
+            ],
+            "path": "auth/uat-signing"
+          },
+          {
+            "ops": [
+              {
+                "op": "append",
+                "path": "REQUEST_SIGNING.sign.receivers.player.keys",
+                "source": "new_key"
+              }
+            ],
+            "path": "ccms/uat-signing"
+          }
+        ]
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "env": {
+            "description": "environment of that site, as sites_list lists it (e.g. UAT)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "mount": {
+            "description": "KV v2 mount, as vault_mounts lists it; the default for every target and copy source",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "site": {
+            "description": "site key, as sites_list lists it (e.g. CP)",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
+            "type": "string"
+          },
+          "sources": {
+            "description": "secret values Penguin makes or reads itself; ops use them by id and the AI never sees them",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "copyFrom": {
+                  "additionalProperties": false,
+                  "description": "a text, number or true/false value already in Vault at this same site and environment",
+                  "properties": {
+                    "field": {
+                      "description": "field path in that secret, e.g. A.b.keys[0]",
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "mount": {
+                      "description": "source mount (default: mount)",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "path": {
+                      "description": "source secret path, as vault_list lists it",
+                      "maxLength": 1024,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "version": {
+                      "description": "read this version of the source instead of the latest (Penguin fills it in a repair call)",
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "field"
+                  ],
+                  "type": "object"
+                },
+                "generate": {
+                  "additionalProperties": false,
+                  "description": "a new random value made by Penguin",
+                  "properties": {
+                    "bytes": {
+                      "description": "random bytes before encoding (default 32)",
+                      "maximum": 64,
+                      "minimum": 16,
+                      "type": "integer"
+                    },
+                    "encoding": {
+                      "description": "hex = lowercase (32 bytes -> 64 chars, the signing-key format); base64 padded; base64url unpadded (default hex)",
+                      "enum": [
+                        "hex",
+                        "base64",
+                        "base64url"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "id": {
+                  "description": "name ops use in `source`",
+                  "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "maxItems": 4,
+            "type": "array"
+          },
+          "targets": {
+            "description": "1 or 2 existing secrets, written in this order under one confirmation",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "expectedVersion": {
+                  "description": "optional: refuse before asking if the latest version is not this one",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "mount": {
+                  "description": "this target's mount (default: mount)",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "ops": {
+                  "description": "applied in order; none removes anything",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "createParents": {
+                        "description": "add/append: create missing objects on the way, and the list itself for append (default false)",
+                        "type": "boolean"
+                      },
+                      "op": {
+                        "description": "add: new key in an object; set: change an existing text/number/true-false value (not text that holds JSON); append: new item at the end of a list; test: require the path to exist",
+                        "enum": [
+                          "add",
+                          "set",
+                          "append",
+                          "test"
+                        ],
+                        "type": "string"
+                      },
+                      "path": {
+                        "description": "field path: A.b.c, list items as [n], keys with dots as [\"a.b\"]",
+                        "maxLength": 512,
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "source": {
+                        "description": "id from sources, instead of value",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "test only: the type the existing value must have (values are never compared)",
+                        "enum": [
+                          "object",
+                          "array",
+                          "string",
+                          "number",
+                          "boolean"
+                        ],
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "a literal non-null value for add/set/append; never a secret (use source)"
+                      }
+                    },
+                    "required": [
+                      "op",
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 32,
+                  "type": "array"
+                },
+                "path": {
+                  "description": "existing secret path under the mount",
+                  "maxLength": 1024,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "ops"
+              ],
+              "type": "object"
+            },
+            "maxItems": 2,
+            "type": "array"
+          }
+        },
+        "required": [
+          "site",
+          "env",
+          "mount",
+          "targets"
+        ],
+        "type": "object"
+      },
+      "mcpName": "vault_patch",
+      "name": "vault_patch",
+      "tier": 3,
+      "timeoutSeconds": 60,
+      "uiCommand": "vault_patch"
+    },
+    {
       "access": "read",
       "capability": "vault.list",
-      "description": "Compare two Vault secrets by field NAME only: left at `mount`/`path`, right at its own site x environment and `right_mount`/`right_path` (each defaults to the left's). `fields` gives every nested field path (A.b.c[0], aligned by name, lists by position) with its status: same, different, left_only or right_only. Values are never returned.",
+      "description": "Compare two Vault secrets by field NAME only: left at `mount`/`path`, right at its own site x environment and `right_mount`/`right_path` (each defaults to the left's). `fields` gives every nested field path (A.b.c[0], aligned by name, lists by position) with its status: same, different, left_only or right_only. Values are never returned; a side the platform masks cannot be compared.",
       "exampleArgs": {
         "left": {
           "env": "UAT",
@@ -1972,7 +2340,7 @@
     {
       "access": "read",
       "capability": "argocd.read",
-      "description": "List the Argo CD apps of a site and environment, problems first, each with health, sync (as Argo CD gives it; empty = not fetched, never synced), namespace, revision (short sha; an Argo CD that does not list it has it read from each app, a few at once, kept 2 minutes; may be null when that read did not finish), and a one-sentence verdict; an app whose last sync failed is read in full so its verdict and operationMessage say why.",
+      "description": "List the Argo CD apps of a site and environment, problems first, each with health, sync (as Argo CD gives it; empty = not fetched, never synced), namespace, revision (short sha; an Argo CD that does not list it has it read from each app, a few at once, kept 2 minutes; may be null when that read did not finish), and a one-sentence verdict; an app whose last sync failed is read in full so its verdict and operationMessage say why. Argo CD is read at most 3 times a second, so an older Argo CD or many failed apps can take 20 s.",
       "exampleArgs": {
         "env": "QAT",
         "site": "CP"
@@ -2000,7 +2368,7 @@
       "mcpName": "argocd_list_apps",
       "name": "argocd_list_apps",
       "tier": 1,
-      "timeoutSeconds": 30,
+      "timeoutSeconds": 60,
       "uiCommand": "argocd_list_apps"
     },
     {
@@ -2368,7 +2736,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "Kubernetes kind of the resource (Pod, Rollout, Service…), to tell same-named ones apart (optional)",
+            "description": "Kubernetes kind of the resource (Pod, Rollout, Service…), to tell same-named ones apart (optional; needed where Argo CD is read through the platform: give it when known)",
             "maxLength": 63,
             "minLength": 1,
             "type": "string"
@@ -2535,7 +2903,7 @@
     {
       "access": "write",
       "capability": "argocd.restart",
-      "description": "Rolling restart of one workload of an Argo CD app (Deployment, StatefulSet, DaemonSet or Rollout): its pods are replaced one by one; settings and version stay.",
+      "description": "Rolling restart of one workload of an Argo CD app (Deployment, StatefulSet, DaemonSet or Rollout): its pods are replaced one by one; settings and version stay. Through the platform only a Deployment, and it needs `reason` (5 to 500 characters, kept in the platform's audit log).",
       "exampleArgs": {
         "app": "fpms-nt",
         "env": "QAT",
@@ -2838,6 +3206,11 @@
           "page_choices": {
             "description": "true: also read Active Choices parameters' choices from the build page (slower; default false)",
             "type": "boolean"
+          },
+          "rerun_of": {
+            "description": "a build number: also answer rerun (jenkins_trigger from_build)",
+            "minimum": 1,
+            "type": "integer"
           }
         },
         "required": [
@@ -2921,7 +3294,7 @@
     {
       "access": "write",
       "capability": "jenkins.trigger",
-      "description": "Start a Jenkins build of a job (full path), with parameters (name to value; omitted ones take the job's defaults). Returns the queue id. With idempotency_key, the same key within 10 minutes answers the first trigger's receipt (replayed: true) instead of building again; the same key for another job or parameters is refused. A trigger that failed frees its key; one that got no answer may still have queued a build, so check jenkins_queue / jenkins_builds before retrying.",
+      "description": "Start a Jenkins build of a job (full path), with parameters (name to value; omitted ones take the job's defaults). Returns the queue id. With from_build (a build number of this job) it reruns that build: Penguin copies its values itself (never copy them yourself), and parameters then change single names. Passwords are left out (Jenkins uses the job's default password), parameters added since take their defaults, removed ones are dropped, hidden ones are worked out again; a choice no longer offered, a file parameter, an empty required value or a value over 64 KiB refuses with RERUN_BLOCKED and triggers nothing. The answer lists notCopied, changed and unchecked; the new build is the one in jenkins_builds whose queueId matches (each build there has queueId, and rerunOf when it reran another build). To show first what would be sent: jenkins_builds with rerun_of (that build's number, no choice_values), which reads the Active Choices lists with that build's values and answers rerun {fromBuild, blocked, rows: name, state, old, send (when it differs from old), why, gone}. With idempotency_key, the same key within 10 minutes answers the first trigger's receipt (replayed: true) instead of building again; the same key for another job or parameters is refused. A trigger that failed frees its key; one that got no answer may still have queued a build, so check jenkins_queue / jenkins_builds before retrying.",
       "exampleArgs": {
         "job": "FPMS_NT/player-service-deploy",
         "parameters": {
@@ -2933,6 +3306,11 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "from_build": {
+            "description": "rerun: copy the values build N of this job ran with (jenkins_builds rerun_of shows them first); parameters then change single names",
+            "minimum": 1,
+            "type": "integer"
+          },
           "idempotency_key": {
             "description": "your key for this one trigger (letters, digits, . _ : -): a retry with it within 10 minutes returns the first receipt instead of a second build",
             "pattern": "^[A-Za-z0-9._:-]{1,128}$",
@@ -2957,7 +3335,7 @@
       "mcpName": "jenkins_trigger",
       "name": "jenkins_trigger",
       "tier": 3,
-      "timeoutSeconds": 30,
+      "timeoutSeconds": 60,
       "uiCommand": "jenkins_trigger"
     },
     {
@@ -4129,7 +4507,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "How many SLS logs match a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): counts per time bucket, their total, and whether SLS read everything (complete; otherwise ask again). Counts are log lines, not requests: without a request-id field to dedupe by, say 只能报告日志条数，受影响请求数未知. A total of 0 for a query naming a `_name_` field (e.g. _container_name_) that is empty on this logstore carries emptyHint: the same search on the tag (__tag__:_name_), its count and query, and zh / en text to tell the owner. Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+      "description": "How many SLS logs match a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): counts per time bucket, their total, and whether SLS read everything (complete; otherwise ask again). Counts are log lines, not requests: without a request-id field to dedupe by, say 只能报告日志条数，受影响请求数未知. A total of 0 for a query naming a `_name_` field (e.g. _container_name_) that is empty on this logstore carries emptyHint: the same search on the tag (__tag__:_name_), its count and query, and zh / en text to tell the owner. Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env. In IDaaS mode, a role that may read the logs but not the chart (GetLogStoreHistogram refused) still gets an answer: chartDenied is that refusal (the role, and in details.candidates the owner's other roles found able to read; only the owner switches), buckets is empty, and total is counted through GetLogs (null with complete false when that count could not be read).",
       "exampleArgs": {
         "from": 1700000000,
         "logstore": "app-log",
@@ -4210,7 +4588,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "Read SLS logs matching a query over a time range (from / to: unix seconds, epoch ms or ISO 8601, any length): up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin opened at that log; to mark its key fields, call penguin_open with log + mark). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env.",
+      "description": "Read SLS logs matching a query over a time range: up to 100 per page (line, offset), newest first when reverse. Each log has time, source, topic, tags, fields (ANSI colours removed) and packId/packMeta for sls_context; a log with them also carries openInPenguin (Penguin at that log, placed in this search; to mark its key fields, call penguin_open with log + mark). Logs carry appLogs and unpacked as sls_find says. A full page answers nextCursor: pass it back alone as cursor for the next page of the same search (same project, logstore, query, fixed window and order), so pages never drift. An empty first page for a query naming a `_name_` field that is empty on this logstore carries emptyHint (as sls_histogram). Asked about a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it reads the first SLS logstore the owner set there (sites_list's slsLogstores), in its own region, or the one named by logstore (and project) when it is set there; the answer's place says which (site, env, project, logstore, region, others: the place's other logstores). A logstore or project the place does not set is refused, naming what is set; to read it, give project and logstore without site and env. With at: the page of line logs holding that log in this search, and located: {found: true, offset (0-based, in the search), page (1-based), row (0-based)}, or {found: false, why} with page 1; why: gone (no longer in SLS), not_in_search (query or window leaves it out), not_found (SLS could not say which), outside_window, analytic, too_many (more than read logs share its minute), too_deep (before logs come first), incomplete (ask again shortly) or timeout.",
       "exampleArgs": {
         "from": 1700000000,
         "line": 20,
@@ -4223,6 +4601,33 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "at": {
+            "additionalProperties": false,
+            "description": "A log to find, from sls_logs / sls_find. Not with offset or cursor; give its logstore",
+            "properties": {
+              "pack_id": {
+                "description": "its packId",
+                "maxLength": 512,
+                "type": "string"
+              },
+              "pack_meta": {
+                "description": "its packMeta",
+                "maxLength": 512,
+                "type": "string"
+              },
+              "time": {
+                "description": "unix seconds",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "time",
+              "pack_id",
+              "pack_meta"
+            ],
+            "type": "object"
+          },
           "cursor": {
             "description": "nextCursor of the previous page: the whole search to read on (logstore, from and to are then not needed; any other argument given must match it)",
             "maxLength": 12288,
@@ -4306,7 +4711,7 @@
     {
       "access": "read",
       "capability": "sls.read",
-      "description": "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin opened at that log; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
+      "description": "Use first to look up one request or trace id in SLS: the logs carrying it over a time range (from / to: unix seconds, epoch ms or ISO 8601), newest first (limit, default 20, up to 100). It searches the id fields this logstore really indexes (fields when given, else any of requestId, request_id, traceId, trace_id, x-penguin-id, reqId / reqid, spanId found in sls_index), or full text when it indexes none. When those id fields find nothing and the logstore has full text, it searches the quoted id in full text in the same window: fallback: \"full_text\", field_query (what was tried first), query (the full-text search). The answer's top-level openInPenguin opens the newest log found (over every logstore read): pass it on as is. Nothing found: it opens the search itself (logs can reach SLS late: open it later, or call sls_find again with the same arguments; nothing is sent again). Each log has packId/packMeta for sls_context, and openInPenguin (Penguin at that log, placed among this id's logs; penguin_open with log + mark marks its key fields). A log whose field holds a pm2 batch (several application-log JSON lines in one SLS log, e.g. `HH:mm:ss N|app | {\"message\":\"<lines>\"}`) also carries appLogs, one per line: { field, line, timeMyt, level (as written), levelName (30 INFO, 40 WARN, 50 ERROR; 35 stays 35), traceId, spanId, text (msg, message or context), fields (the line's object) }; the fields stay as they were. appLogsLeftOut: N says they did not fit the answer's size (the fields still hold every line). `unpacked` holds fields whose strings were JSON or Node `util.inspect` text, read as JSON: { from (json or inspect), label (the text before it, when any), value }; values Node did not print (`[Object]`, `[Array]`, `... N more items`, `[Circular *1]`, `Symbol(x)`, `<Buffer …>`, dates) appear as that text; `undefined` is null; NaN/Infinity/bigint are strings; the fields keep the original text, and unpackedLeftOut: true says it did not fit. Also searched_fields and query say what was searched. Asked to find an id in a site and environment (e.g. CP QAT) without a logstore: give site and env instead, and it searches the logstores the owner set there (sites_list's slsLogstores), in the owner's order, at most 3, each in its own region: { site, env, place, window (UTC and MYT), outcome (found | none: read in full, nothing matched, not an error | incomplete: SLS did not finish reading the logstores listed in incomplete, ask again or shorten the window | failed: failed logstores, each error prefixed with place · logstore), message, failed, complete, incomplete, logstores: [{ project, logstore, region, result | error }], skipped }; when every logstore fails the call fails with each reason. An unknown site or environment, or a place with no SLS logstores set, is NOT_FOUND listing what exists.",
       "exampleArgs": {
         "from": 1700000000,
         "id": "9f1c2e7a-req-42",
@@ -4612,7 +5017,7 @@
     {
       "access": "read",
       "capability": "ops.investigate",
-      "description": "Use first when asked why a service misbehaved in a time window (unix seconds): one bounded evidence bundle from the read tools, each called (and permission-checked and audited) on its own. Name any of the sources, together or alone, on any configured site and environment: grafana (grafana_dashboard_read of grafana_uid: its panels worth a look first), sls (sls_error_summary: without site and env, of the logstore named; with site and env, of the SLS logstores the owner set for that place, sites_list's slsLogstores: sls {} for them all, at most 3, or one of them by logstore; each item marked with its project/logstore), argocd (argo_app on site and env: deployments and unhealthy pods' events within the window) and jenkins (jenkins_job's builds within the window). The bundle has a section per source named, with its environment when it was read at a site and env; each section is ok (items, at most 10, truncated, links) or error (why). Read only; at most 60 s and 2 MB.",
+      "description": "Use first when asked why a service misbehaved in a time window (unix seconds, epoch ms or ISO 8601): one bounded evidence bundle from the read tools, each called (and permission-checked and audited) on its own. Name any of the sources, together or alone, on any configured site and environment: grafana (grafana_dashboard_read of grafana_uid: its panels worth a look first), sls (sls_error_summary: without site and env, of the logstore named; with site and env, of the SLS logstores the owner set for that place, sites_list's slsLogstores: sls {} for them all, at most 3, or one of them by logstore; each item marked with its project/logstore), argocd (argo_app on site and env: deployments and unhealthy pods' events within the window) and jenkins (jenkins_job's builds within the window). The bundle has a section per source named, with its environment when it was read at a site and env; each section is ok (items, at most 10, truncated, links) or error (why). Read only; at most 60 s and 2 MB.",
       "exampleArgs": {
         "from": 1700000000,
         "grafana_uid": "abc123",
@@ -4638,9 +5043,14 @@
             "type": "string"
           },
           "from": {
-            "description": "window start, unix seconds",
+            "description": "window start: unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+            "maxLength": 40,
+            "minLength": 1,
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "grafana_uid": {
             "description": "the Grafana dashboard uid to read (grafana_search finds it)",
@@ -4698,9 +5108,14 @@
             "type": "object"
           },
           "to": {
-            "description": "window end, unix seconds, after from (any length)",
-            "minimum": 1,
-            "type": "integer"
+            "description": "window end, after from (any length): unix seconds (a number below 1e11), epoch milliseconds or ISO 8601 with a zone; the answer's window gives the range read in UTC and MYT",
+            "maxLength": 40,
+            "minLength": 1,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "string"
+            ]
           }
         },
         "required": [
@@ -4789,7 +5204,7 @@
     {
       "access": "read",
       "capability": "ops.investigate",
-      "description": "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Read only; at most 80 s.",
+      "description": "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Argo CD is read at most 3 times a second, so many apps take long. Read only; at most 150 s.",
       "exampleArgs": {
         "env": "QAT",
         "since": "24h",
@@ -4825,13 +5240,13 @@
       "mcpName": "ops_env_changes",
       "name": "ops_env_changes",
       "tier": 2,
-      "timeoutSeconds": 120,
+      "timeoutSeconds": 190,
       "uiCommand": "ops_env_changes"
     },
     {
       "access": "read",
       "capability": "ops.investigate",
-      "description": "Use when asked what config keys a site is missing compared with another site, from an SRE keys-only medusa export (配置结构对比 / 补齐): reads the folder or .zip given (<SITE>/<NAMESPACE>/<service>.json; .git and hidden folders never opened) and compares every site against base. Per namespace: siteReports, one per non-base site: missing (by service, most keys first; wholeService; items with wholeBlock folding a whole top-level key and keyCount; fill = the service's 补齐 JSON with empty values), ignoredTotal (不用补 marks), extra (keys only that site has), idKeyed (numeric platform-id keys, apart); nearDuplicates (case / underscore / one letter; numbered series excluded), shapeDifferences (string vs list vs object), keyCounts and totals. renameHints: a folder that looks like a short name of a site (A beside AP); ask the owner, never assume. Key names and shapes only: a file holding any value is refused whole (NOT_KEYS_ONLY) without showing it. Limits: 2000 files, 5 MB each, 50 MB in all. Read only: nothing is saved or written. The owner's base, aliases and 不用补 marks: settings_structure_report_get.",
+      "description": "Use when asked what config keys a site is missing compared with another site, from an SRE medusa export (配置结构对比 / 补齐): reads the folder or .zip given (<SITE>/<NAMESPACE>/<service>.json; .git and hidden folders never opened) and compares every site against base. Per namespace: siteReports, one per non-base site: missing (by service, most keys first; wholeService; items with wholeBlock folding a whole top-level key and keyCount; fill = the service's 补齐 JSON with empty values), ignoredTotal (不用补 marks), extra (keys only that site has), idKeyed (numeric platform-id keys, apart); nearDuplicates (case / underscore / one letter; numbered series excluded), shapeDifferences (string vs list vs object), keyCounts and totals. renameHints: a folder that looks like a short name of a site (A beside AP); ask the owner, never assume. Key names and shapes only: values are never checked, kept or shown. Limits: 2000 files, 5 MB each, 50 MB in all. Read only: nothing is saved or written. The owner's base, aliases and 不用补 marks: settings_structure_report_get.",
       "exampleArgs": {
         "aliases": {
           "A": "AP"
@@ -4903,7 +5318,7 @@
             "type": "array"
           },
           "path": {
-            "description": "absolute path of the export folder or .zip (<SITE>/<NAMESPACE>/<service>.json, or one site or one namespace folder); must hold keys only",
+            "description": "absolute path of the export folder or .zip (<SITE>/<NAMESPACE>/<service>.json, or one site or one namespace folder)",
             "maxLength": 4096,
             "minLength": 2,
             "type": "string"
@@ -4919,678 +5334,6 @@
       "tier": 2,
       "timeoutSeconds": 60,
       "uiCommand": "config_structure_report"
-    },
-    {
-      "access": "read",
-      "capability": "grafana.read",
-      "description": "Read Penguin's Grafana alert push rules (Ops › Grafana › 告警推送) to explain what will be pushed to Lark: each rule's name, whether it is on, which alerts (which: new = only alerts that start while Penguin runs; ongoing = also reminds about ones already firing), severities (critical / warning / info / other; empty: all), folders (empty: all), label matchers, whether Grafana's own DatasourceError / DatasourceNoData alerts are included, the bot by name and the chat, quiet hours (local time), the reminder interval, whether resolutions are sent, today's sends and the newest delivery log lines (sent / failed / unknown / held). Pushes happen only while Penguin is running. Read only: rules are the owner's to change in Penguin.",
-      "exampleArgs": {
-        "log_lines": 5
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "log_lines": {
-            "description": "newest delivery log lines per rule (default 10)",
-            "maximum": 50,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "mcpName": "grafana_push_rules_read",
-      "name": "grafana_push_rules_read",
-      "tier": 2,
-      "timeoutSeconds": 20,
-      "uiCommand": "grafana_push_rules_read"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "List the owner's Lark/Feishu bots: id, name, kind (webhook: one group only; app: any chat it is in, or a person), platform, the last test, today: {sent, failed, unknown} (messages it sent since midnight Malaysia time, UTC+8, over all kept history) and lastSent: {at, summary, title, status} (its newest sent message, or null). No credentials.",
-      "exampleArgs": {},
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "mcpName": "bot_list",
-      "name": "bot_list",
-      "tier": 1,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_list"
-    },
-    {
-      "access": "read",
-      "capability": "bot.history",
-      "description": "A bot's timeline, newest first: messages Penguin's bots sent (direction out: where to (webhook, chat:<chat_id>, user:<open_id>), a one-line summary, the message as the group saw it (title and color of a card, body: its body or a text's words, at most 2000 characters; null on older lines), and sent, failed, or unknown: no answer came, it may have arrived), @commands people sent an app bot in a chat (direction in: the command as typed, actor = who asked (open_id), status waiting/running/done/failed/unknown/refused/cancelled/expired, and steps such as received, confirm_asked, confirmed, executed, replied), and times its long connection was down (direction gap: @s then were never heard). Every line says who caused it: source owner (the owner sent it on Penguin's page), retry (the owner sent a line again with 重试), ai (an AI client through Penguin MCP, approved by the owner; sourceDetail = the client's name), grafana (a Grafana push rule; sourceDetail = the rule's name), command (an @command and its reply), listen (a gap), or null (a line saved before sources were kept). Filters, all optional and combined, over every kept line (not just one page): id (bot), direction, status, problem (true: failed or unknown only), destination, since / until (ms, until exclusive), source (unknown: null-source lines) and query (words in the summary, card title or body, who asked, or sourceDetail). No credentials. Answers {entries, nextCursor}: pass nextCursor back as cursor for older lines (none: no more).",
-      "exampleArgs": {
-        "limit": 20
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "before": {
-            "description": "History line id of the oldest line already seen; returns older lines (cursor does the same)",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "cursor": {
-            "description": "nextCursor of the previous page; returns older lines",
-            "pattern": "^[0-9]{1,18}$",
-            "type": "string"
-          },
-          "destination": {
-            "description": "Only lines to this destination: webhook, chat:<chat_id> or user:<open_id>",
-            "pattern": "^[A-Za-z0-9_:-]{1,140}$",
-            "type": "string"
-          },
-          "direction": {
-            "description": "Only sent messages (out), inbound @commands (in) or connection gaps (gap)",
-            "enum": [
-              "out",
-              "in",
-              "gap"
-            ],
-            "type": "string"
-          },
-          "id": {
-            "description": "Bot id from bot_list; omit for every bot's timeline",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "limit": {
-            "description": "Lines per page, newest first (default 50, max 200)",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "problem": {
-            "description": "true: only lines that failed or whose result is unknown",
-            "type": "boolean"
-          },
-          "query": {
-            "description": "Only lines with these words in the summary, card title or body, who asked, or sourceDetail (case ignored)",
-            "maxLength": 200,
-            "type": "string"
-          },
-          "since": {
-            "description": "Only lines at or after this time (ms since the epoch)",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "source": {
-            "description": "Only lines caused by: owner, retry, ai, grafana, command, listen, or unknown (saved before sources were kept)",
-            "enum": [
-              "owner",
-              "retry",
-              "ai",
-              "grafana",
-              "command",
-              "listen",
-              "unknown"
-            ],
-            "type": "string"
-          },
-          "status": {
-            "description": "Only lines in this status, e.g. sent, failed, unknown, done, refused",
-            "pattern": "^[a-z_]{1,32}$",
-            "type": "string"
-          },
-          "until": {
-            "description": "Only lines before this time (ms since the epoch)",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "mcpName": "bot_history",
-      "name": "bot_history",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_history"
-    },
-    {
-      "access": "write",
-      "capability": "bot.send",
-      "description": "Send one message with one of the owner's Lark/Feishu bots; the owner approves every send in Penguin, seeing the fully rendered message. A webhook bot sends to its own group (no target); an app bot needs a target: {kind: chat, id: chat_id from bot_list_chats} or {kind: user, id: open_id}. Either message: {kind: text, text} | {kind: card, title, color (blue/green/orange/red/grey), body (Lark markdown), buttons: [{text, url}]} | {kind: raw_card, card}, or template_id (from bot_list_templates) with vars: every {{variable}} it takes, filled in by Penguin. Never retried: status unknown means it may have arrived; check bot_history before sending again.",
-      "exampleArgs": {
-        "id": "bot_example",
-        "message": {
-          "kind": "text",
-          "text": "Hello from Penguin"
-        },
-        "target": {
-          "id": "oc_example",
-          "kind": "chat"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "a bot id, as bot_list lists it",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "message": {
-            "additionalProperties": false,
-            "description": "The message written out; give this or template_id, not both",
-            "properties": {
-              "body": {
-                "description": "Card body in Lark markdown, for kind card",
-                "maxLength": 10000,
-                "type": "string"
-              },
-              "buttons": {
-                "description": "Up to 5 link buttons, for kind card",
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "text": {
-                      "description": "Button label (max 40 characters)",
-                      "maxLength": 40,
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "url": {
-                      "description": "Link the button opens (http/https URL)",
-                      "maxLength": 2048,
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "text",
-                    "url"
-                  ],
-                  "type": "object"
-                },
-                "maxItems": 5,
-                "type": "array"
-              },
-              "card": {
-                "description": "Lark interactive card JSON as the Lark API takes it, for kind raw_card",
-                "type": "object"
-              },
-              "color": {
-                "description": "Card header color, for kind card",
-                "enum": [
-                  "blue",
-                  "green",
-                  "orange",
-                  "red",
-                  "grey"
-                ],
-                "type": "string"
-              },
-              "doc": {
-                "description": "A card made of blocks (for kind blocks, and the bot_card_* tools): {header: {title, subtitle?, color: one of HEADER (blue wathet turquoise green yellow orange red carmine violet purple indigo grey default), tags?: [{text (max 20), color: neutral blue turquoise lime orange violet indigo wathet green yellow red purple carmine}] (max 3)}, blocks: [block] (max 50 in all), wide?: bool (default true), atAll?: bool (@所有人 at the top; or write <at id=all></at> in a markdown text)}. A block is {type, id (unique, [A-Za-z0-9_-], max 32), ...}: markdown {text (Lark markdown; <font color='green|red|grey'>), align?: left|center|right}; columns {columns: [{weight, blocks: [block, no columns]}] (2-4; two columns weigh 1:1, 1:2 or 2:1, three or four all 1)}; fields {fields: [{key, value}] (1-10), short?: bool (two to a row, default true)}; buttons {buttons: [{text (max 40), url (https:// or a {{variable}}), style?: primary|default|danger}] (1-5)}; divider {}; note {text}. Any text may hold {{variable}} names (letters, digits, _ . -).",
-                "type": "object"
-              },
-              "kind": {
-                "description": "text: plain text; card: title/body/buttons; raw_card: a full Lark card JSON; blocks: a 卡片积木 card (doc) with its values",
-                "enum": [
-                  "text",
-                  "card",
-                  "raw_card",
-                  "blocks"
-                ],
-                "type": "string"
-              },
-              "text": {
-                "description": "Message text, for kind text",
-                "maxLength": 20000,
-                "minLength": 1,
-                "type": "string"
-              },
-              "title": {
-                "description": "Card header title, for kind card",
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              "values": {
-                "additionalProperties": {
-                  "maxLength": 4000,
-                  "type": "string"
-                },
-                "description": "{{variable}} name → its text (max 4000 chars each, no {{, no <at …>; an empty value counts as missing)",
-                "type": "object"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          "target": {
-            "additionalProperties": false,
-            "description": "Where an app bot sends; omit for a webhook bot (it sends to its own group)",
-            "properties": {
-              "id": {
-                "description": "chat_id from bot_list_chats, or a person's open_id",
-                "pattern": "^[A-Za-z0-9_-]{1,128}$",
-                "type": "string"
-              },
-              "kind": {
-                "description": "chat: a group chat; user: one person",
-                "enum": [
-                  "chat",
-                  "user"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "id"
-            ],
-            "type": "object"
-          },
-          "template_id": {
-            "description": "Template id from bot_list_templates; give this or message",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "vars": {
-            "additionalProperties": {
-              "maxLength": 4000,
-              "type": "string"
-            },
-            "description": "With template_id: every {{variable}} name it takes mapped to its text (max 4000 chars each)",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_send",
-      "name": "bot_send",
-      "tier": 3,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_send"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "Render a message exactly as bot_send would send it, without sending and without asking the owner: the bot, where to, the one-line summary, and the request body Lark would get (a template filled with its vars; a webhook bot's timestamp / sign are added only at send time). The same checks as bot_send run (target, keyword, size, template variables), so a preview that fails names what bot_send would refuse. Takes bot_send's arguments.",
-      "exampleArgs": {
-        "id": "bot_example",
-        "message": {
-          "kind": "text",
-          "text": "Hello from Penguin"
-        },
-        "target": {
-          "id": "oc_example",
-          "kind": "chat"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "a bot id, as bot_list lists it",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "message": {
-            "additionalProperties": false,
-            "description": "The message written out; give this or template_id, not both",
-            "properties": {
-              "body": {
-                "description": "Card body in Lark markdown, for kind card",
-                "maxLength": 10000,
-                "type": "string"
-              },
-              "buttons": {
-                "description": "Up to 5 link buttons, for kind card",
-                "items": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "text": {
-                      "description": "Button label (max 40 characters)",
-                      "maxLength": 40,
-                      "minLength": 1,
-                      "type": "string"
-                    },
-                    "url": {
-                      "description": "Link the button opens (http/https URL)",
-                      "maxLength": 2048,
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "text",
-                    "url"
-                  ],
-                  "type": "object"
-                },
-                "maxItems": 5,
-                "type": "array"
-              },
-              "card": {
-                "description": "Lark interactive card JSON as the Lark API takes it, for kind raw_card",
-                "type": "object"
-              },
-              "color": {
-                "description": "Card header color, for kind card",
-                "enum": [
-                  "blue",
-                  "green",
-                  "orange",
-                  "red",
-                  "grey"
-                ],
-                "type": "string"
-              },
-              "doc": {
-                "description": "A card made of blocks (for kind blocks, and the bot_card_* tools): {header: {title, subtitle?, color: one of HEADER (blue wathet turquoise green yellow orange red carmine violet purple indigo grey default), tags?: [{text (max 20), color: neutral blue turquoise lime orange violet indigo wathet green yellow red purple carmine}] (max 3)}, blocks: [block] (max 50 in all), wide?: bool (default true), atAll?: bool (@所有人 at the top; or write <at id=all></at> in a markdown text)}. A block is {type, id (unique, [A-Za-z0-9_-], max 32), ...}: markdown {text (Lark markdown; <font color='green|red|grey'>), align?: left|center|right}; columns {columns: [{weight, blocks: [block, no columns]}] (2-4; two columns weigh 1:1, 1:2 or 2:1, three or four all 1)}; fields {fields: [{key, value}] (1-10), short?: bool (two to a row, default true)}; buttons {buttons: [{text (max 40), url (https:// or a {{variable}}), style?: primary|default|danger}] (1-5)}; divider {}; note {text}. Any text may hold {{variable}} names (letters, digits, _ . -).",
-                "type": "object"
-              },
-              "kind": {
-                "description": "text: plain text; card: title/body/buttons; raw_card: a full Lark card JSON; blocks: a 卡片积木 card (doc) with its values",
-                "enum": [
-                  "text",
-                  "card",
-                  "raw_card",
-                  "blocks"
-                ],
-                "type": "string"
-              },
-              "text": {
-                "description": "Message text, for kind text",
-                "maxLength": 20000,
-                "minLength": 1,
-                "type": "string"
-              },
-              "title": {
-                "description": "Card header title, for kind card",
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              "values": {
-                "additionalProperties": {
-                  "maxLength": 4000,
-                  "type": "string"
-                },
-                "description": "{{variable}} name → its text (max 4000 chars each, no {{, no <at …>; an empty value counts as missing)",
-                "type": "object"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "type": "object"
-          },
-          "target": {
-            "additionalProperties": false,
-            "description": "Where an app bot sends; omit for a webhook bot (it sends to its own group)",
-            "properties": {
-              "id": {
-                "description": "chat_id from bot_list_chats, or a person's open_id",
-                "pattern": "^[A-Za-z0-9_-]{1,128}$",
-                "type": "string"
-              },
-              "kind": {
-                "description": "chat: a group chat; user: one person",
-                "enum": [
-                  "chat",
-                  "user"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "id"
-            ],
-            "type": "object"
-          },
-          "template_id": {
-            "description": "Template id from bot_list_templates; give this or message",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "vars": {
-            "additionalProperties": {
-              "maxLength": 4000,
-              "type": "string"
-            },
-            "description": "With template_id: every {{variable}} name it takes mapped to its text (max 4000 chars each)",
-            "type": "object"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_preview",
-      "name": "bot_preview",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_preview"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "The Lark/Feishu group chats an app bot (id from bot_list) is in, 20 or so a page: chat_id and name, the target bot_send takes. Pass next_cursor back as cursor. A webhook bot has only its own group: it takes no target. A page is read from Lark at most once every 5 minutes per bot (read_seconds_ago says how old it is); a chat the bot joined since may be missing until then.",
-      "exampleArgs": {
-        "id": "bot_example"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "description": "next_cursor from the previous bot_list_chats page; omit for the first page",
-            "maxLength": 512,
-            "minLength": 1,
-            "type": "string"
-          },
-          "id": {
-            "description": "a bot id, as bot_list lists it",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_list_chats",
-      "name": "bot_list_chats",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_list_chats"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "The owner's message templates: id, name, kind (text, card, or blocks: a 卡片积木 card) and the {{variables}} each takes, then the four starters (starter: true; ids starter_alert, starter_release, starter_daily, starter_incident: 告警, 发布通知, 值班日报, 故障通告). bot_card_template_read shows one as blocks; bot_send sends one with template_id and vars.",
-      "exampleArgs": {},
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "mcpName": "bot_list_templates",
-      "name": "bot_list_templates",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_list_templates"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "One template (id from bot_list_templates, a starter too) as 卡片积木 blocks: {id, name, kind, starter, variables, doc, examples (a test value per variable), converted (an old title/body/buttons card shown as blocks), dropped (parts blocks cannot hold)}; a text template gives its text. Edit the doc and save it with bot_card_template_save; check it first with bot_card_preview.",
-      "exampleArgs": {
-        "id": "starter_release"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "Template id from bot_list_templates",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_card_template_read",
-      "name": "bot_card_template_read",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_card_template_read"
-    },
-    {
-      "access": "read",
-      "capability": "bot.history",
-      "description": "A card a bot sent (a bot_history line id, direction out) back as 卡片积木 blocks to reuse: {doc, values (what each {{variable}} was filled with), templateId (the template it came from, or null), exact (false: an old line, rebuilt from its title and body only; its buttons and layout were not kept)}; null for a text line or an unknown id. Change it and check it with bot_card_preview, save it with bot_card_template_save, or send it with bot_send (kind blocks).",
-      "exampleArgs": {
-        "history_id": 1
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "history_id": {
-            "description": "History line id from bot_history",
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "history_id"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_card_from_history",
-      "name": "bot_card_from_history",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_card_from_history"
-    },
-    {
-      "access": "read",
-      "capability": "bot.list",
-      "description": "Check a 卡片积木 card without sending and without asking the owner: the card filled with values, compiled to Lark card JSON 1.0 (exactly what bot_send posts), its size in bytes against the limit (group bot 20 KB with signature, app bot 30 KB; give bot_id), the variables and which are still missing, a plain-words summary, and warnings: missing_vars, bad_url, keyword_missing (a group bot's keyword not in the visible text), too_large, secret_like (a password, key, bot address or card number), unfilled_braces ({{ that is not a variable), invalid (what bot_send would refuse). Give doc, or template_id (its doc; values are NOT taken from its examples).",
-      "exampleArgs": {
-        "template_id": "starter_release",
-        "values": {
-          "service": "demo"
-        }
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "bot_id": {
-            "description": "The bot it would go through (sets the size limit, checks the keyword); optional",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "doc": {
-            "description": "A card made of blocks (for kind blocks, and the bot_card_* tools): {header: {title, subtitle?, color: one of HEADER (blue wathet turquoise green yellow orange red carmine violet purple indigo grey default), tags?: [{text (max 20), color: neutral blue turquoise lime orange violet indigo wathet green yellow red purple carmine}] (max 3)}, blocks: [block] (max 50 in all), wide?: bool (default true), atAll?: bool (@所有人 at the top; or write <at id=all></at> in a markdown text)}. A block is {type, id (unique, [A-Za-z0-9_-], max 32), ...}: markdown {text (Lark markdown; <font color='green|red|grey'>), align?: left|center|right}; columns {columns: [{weight, blocks: [block, no columns]}] (2-4; two columns weigh 1:1, 1:2 or 2:1, three or four all 1)}; fields {fields: [{key, value}] (1-10), short?: bool (two to a row, default true)}; buttons {buttons: [{text (max 40), url (https:// or a {{variable}}), style?: primary|default|danger}] (1-5)}; divider {}; note {text}. Any text may hold {{variable}} names (letters, digits, _ . -).",
-            "type": "object"
-          },
-          "template_id": {
-            "description": "Template id from bot_list_templates; give this or doc",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "values": {
-            "additionalProperties": {
-              "maxLength": 4000,
-              "type": "string"
-            },
-            "description": "{{variable}} name → its text (max 4000 chars each, no {{, no <at …>; an empty value counts as missing)",
-            "type": "object"
-          }
-        },
-        "required": [],
-        "type": "object"
-      },
-      "mcpName": "bot_card_preview",
-      "name": "bot_card_preview",
-      "tier": 2,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_card_preview"
-    },
-    {
-      "access": "write",
-      "capability": "bot.template_edit",
-      "description": "Create a 卡片积木 template (no id) or change one (id from bot_list_templates; an old card or text template becomes a blocks one). The owner approves each save in Penguin, seeing the card; nothing is sent. Same checks as the builder (bot_card_preview first). Starters cannot be changed: save a copy without id. Templates are never deleted by AI. examples: a test value for each {{variable}}. Answers {id, name, variables}.",
-      "exampleArgs": {
-        "doc": {
-          "blocks": [
-            {
-              "id": "m1",
-              "text": "{{service}} 已发布",
-              "type": "markdown"
-            }
-          ],
-          "header": {
-            "color": "green",
-            "title": "发布 · {{service}}"
-          }
-        },
-        "examples": {
-          "service": "demo"
-        },
-        "name": "发布通知"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "doc": {
-            "description": "A card made of blocks (for kind blocks, and the bot_card_* tools): {header: {title, subtitle?, color: one of HEADER (blue wathet turquoise green yellow orange red carmine violet purple indigo grey default), tags?: [{text (max 20), color: neutral blue turquoise lime orange violet indigo wathet green yellow red purple carmine}] (max 3)}, blocks: [block] (max 50 in all), wide?: bool (default true), atAll?: bool (@所有人 at the top; or write <at id=all></at> in a markdown text)}. A block is {type, id (unique, [A-Za-z0-9_-], max 32), ...}: markdown {text (Lark markdown; <font color='green|red|grey'>), align?: left|center|right}; columns {columns: [{weight, blocks: [block, no columns]}] (2-4; two columns weigh 1:1, 1:2 or 2:1, three or four all 1)}; fields {fields: [{key, value}] (1-10), short?: bool (two to a row, default true)}; buttons {buttons: [{text (max 40), url (https:// or a {{variable}}), style?: primary|default|danger}] (1-5)}; divider {}; note {text}. Any text may hold {{variable}} names (letters, digits, _ . -).",
-            "type": "object"
-          },
-          "examples": {
-            "additionalProperties": {
-              "maxLength": 4000,
-              "type": "string"
-            },
-            "description": "{{variable}} name → its text (max 4000 chars each, no {{, no <at …>; an empty value counts as missing)",
-            "type": "object"
-          },
-          "id": {
-            "description": "The template to change; omit to create",
-            "pattern": "^[A-Za-z0-9_-]{1,64}$",
-            "type": "string"
-          },
-          "name": {
-            "description": "Template name (max 64)",
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "doc"
-        ],
-        "type": "object"
-      },
-      "mcpName": "bot_card_template_save",
-      "name": "bot_card_template_save",
-      "tier": 3,
-      "timeoutSeconds": 60,
-      "uiCommand": "bot_card_template_save"
     },
     {
       "access": "read",
@@ -6192,7 +5935,7 @@
             "type": "string"
           },
           "input": {
-            "description": "grpc/sdk: the sidecar input as JSON text (url, servicePath or methodName, body, metadata); max 1 MiB",
+            "description": "grpc/sdk: the sidecar input as JSON text (url, servicePath or methodName, body, metadata); max 1 MiB. An empty url with an environment named: the app uses that environment's address and the answer carries it as environment",
             "maxLength": 1048576,
             "minLength": 2,
             "type": "string"
@@ -6205,6 +5948,10 @@
               "sdk"
             ],
             "type": "string"
+          },
+          "refuseEmptyHeaders": {
+            "description": "Refuse, before sending, a header the environment declares but whose variable is empty (call_method with trace)",
+            "type": "boolean"
           },
           "request": {
             "additionalProperties": false,
@@ -6260,6 +6007,59 @@
             "maximum": 3600000,
             "minimum": 1,
             "type": "integer"
+          },
+          "view": {
+            "additionalProperties": false,
+            "description": "What call_method decoded",
+            "properties": {
+              "body": {
+                "description": "The request body as JSON text",
+                "maxLength": 1048576,
+                "type": "string"
+              },
+              "environmentName": {
+                "description": "Environment the call used",
+                "maxLength": 128,
+                "type": "string"
+              },
+              "methodName": {
+                "description": "Method name",
+                "maxLength": 256,
+                "type": "string"
+              },
+              "packageName": {
+                "description": "Installed package of the method",
+                "maxLength": 256,
+                "type": "string"
+              },
+              "response": {
+                "description": "The decoded answer as call_method returned it",
+                "type": [
+                  "object",
+                  "array",
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "serviceName": {
+                "description": "Service of the method",
+                "maxLength": 256,
+                "type": "string"
+              },
+              "servicePath": {
+                "description": "Full service path, /pkg.Service/Method",
+                "maxLength": 512,
+                "type": "string"
+              },
+              "site": {
+                "description": "Site of the environment",
+                "maxLength": 64,
+                "type": "string"
+              }
+            },
+            "type": "object"
           }
         },
         "required": [
@@ -9911,7 +9711,7 @@
     {
       "access": "read",
       "capability": "settings.appearance_read",
-      "description": "Settings › 外观: Penguin's theme, the owner's display name and the workbench language (zh / en).",
+      "description": "Settings › 外观: Penguin's theme, layout (tako: icon rail + site column, the default; avren: one wide sidebar), the owner's display name and the workbench language (zh / en).",
       "exampleArgs": {},
       "inputSchema": {
         "additionalProperties": false,
@@ -9928,7 +9728,7 @@
     {
       "access": "write",
       "capability": "settings.appearance_edit",
-      "description": "Change Settings › 外观: theme, display name and/or language. Penguin's window applies it as Settings does.",
+      "description": "Change Settings › 外观: theme, layout, display name and/or language. Penguin's window applies it as Settings does (a layout change shows at once).",
       "exampleArgs": {
         "language": "zh"
       },
@@ -9940,6 +9740,14 @@
             "enum": [
               "zh",
               "en"
+            ],
+            "type": "string"
+          },
+          "layout": {
+            "description": "Left-side layout: tako (icon rail + site column, default) or avren (one wide sidebar); omit to keep",
+            "enum": [
+              "tako",
+              "avren"
             ],
             "type": "string"
           },
@@ -10204,7 +10012,7 @@
     {
       "access": "write",
       "capability": "vault.copy_to_keychain",
-      "description": "Copy one value from Vault into Penguin's own store without it passing through the AI: Penguin reads mount/path with the site × environment's stored Vault credential, takes `field` (a dot path with [index], e.g. REQUEST_SIGNING.verify.requesters.payment.keys[0]), and saves it as the target. Target kind client_signing: the Client request signing key of a signing identity (service) for target site × env (the source's when omitted). Returns only saved, or the reason it failed.",
+      "description": "Copy one value from Vault into Penguin's own store without it passing through the AI: Penguin reads mount/path itself, the way Vault is read at that site × environment (direct or through the platform), takes `field` (a dot path with [index], e.g. REQUEST_SIGNING.verify.requesters.payment.keys[0]), and saves it as the target. Target kind client_signing: the Client request signing key of a signing identity (service) for target site × env (the source's when omitted). Returns only saved, or the reason it failed.",
       "exampleArgs": {
         "env": "QAT",
         "field": "REQUEST_SIGNING.verify.requesters.payment.keys[0]",
@@ -10243,7 +10051,7 @@
             "type": "string"
           },
           "site": {
-            "description": "Source site key from sites_list (its Vault credential is used)",
+            "description": "Source site key from sites_list (its Vault is read)",
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$",
             "type": "string"
           },
@@ -10554,6 +10362,28 @@
       "tier": 3,
       "timeoutSeconds": 20,
       "uiCommand": "runtime_set_prevent_sleep"
+    },
+    {
+      "access": "read",
+      "capability": "settings.network_read",
+      "description": "网络检查 (network check): which intranet services Penguin can reach now — each Vault and Argo CD address per site × environment, Jenkins, Grafana, the platform (平台, module platform) and the owner's extra addresses — up, down or checking, why (DNS, timeout, refused) and how fast. A service is down only after 3 failed checks in a row (every 5 s). A Vault / Argo CD / Jenkins / Grafana tool is refused with NETWORK_DOWN only while its own service (the platform, at a site × environment whose Vault / Argo CD goes through it) is down and the user has not pressed 仍然打开 in Penguin for that outage (openedAnyway: true); every other tool works. SLS logs and Pulsar are not checked here. recheck: true makes Penguin check now.",
+      "exampleArgs": {},
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "recheck": {
+            "description": "true: Penguin checks every address now (takes up to about 5 s) and answers with that round; omit or false: the latest automatic round (every 5 s)",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "mcpName": "network_status",
+      "name": "network_status",
+      "tier": 2,
+      "timeoutSeconds": 20,
+      "uiCommand": "sase_gate_status"
     }
   ],
   "version": 1

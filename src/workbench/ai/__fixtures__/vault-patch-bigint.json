@@ -1,0 +1,108 @@
+{
+  "title": "局部修改 Vault 的值",
+  "target": "CP × UAT · Vault · FPMS-NT-V2/ids/uat",
+  "operation": "patch v1: add NEXT_ID [literal]",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"mount\": \"FPMS-NT-V2\",\n  \"site\": \"CP\",\n  \"targets\": [\n    {\n      \"ops\": [\n        {\n          \"op\": \"add\",\n          \"path\": \"NEXT_ID\",\n          \"value\": 9007199254740993\n        }\n      ],\n      \"path\": \"ids/uat\"\n    }\n  ]\n}",
+  "diff": [
+    "# 1 FPMS-NT-V2/ids/uat (v1)\n{\n  \"MAX_ID\": 9007199254740992,\n  \"NAME\": \"ids\"\n}\n",
+    "# 1 FPMS-NT-V2/ids/uat (v1)\n{\n  \"MAX_ID\": 9007199254740992,\n  \"NAME\": \"ids\",\n  \"NEXT_ID\": 9007199254740992\n}\n"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 改 1 个 Vault secret：新增 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret on CP UAT: add 1 value, remove nothing"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "只增改，不删除",
+      "en": "Adds and changes only"
+    },
+    "sections": [],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "NEXT_ID 的数字 9007199254740993 太大，Vault 会存成 9007199254740992",
+          "en": "NEXT_ID: the number 9007199254740993 is too big for Vault, which keeps it as 9007199254740992"
+        }
+      }
+    ],
+    "cards": [
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "ids/uat",
+        "base": 1,
+        "writes": true,
+        "before": {
+          "MAX_ID": 9007199254740992,
+          "NAME": "ids"
+        },
+        "after": {
+          "MAX_ID": 9007199254740992,
+          "NAME": "ids",
+          "NEXT_ID": 9007199254740993
+        },
+        "notes": []
+      }
+    ],
+    "note": {
+      "zh": "这个值是 AI 给的，请核对。键的顺序就是写入后 Vault 里的顺序（Vault 按字母排，大写在前）",
+      "en": "This value comes from the AI: check it. Keys are in the order Vault keeps them after the write (sorted A to Z, capitals first)"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "改 1 个 Vault secret：新增 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret: add 1 value, remove nothing"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "FPMS-NT-V2/ids/uat",
+        "en": "FPMS-NT-V2/ids/uat"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改 Vault 的值",
+        "en": "Change Vault values"
+      },
+      "sub": {
+        "zh": "只增改，不删除",
+        "en": "Adds and changes only"
+      },
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

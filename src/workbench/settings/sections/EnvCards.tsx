@@ -228,7 +228,7 @@ function AddressesCard(props: ClientProps & { missing: boolean }): ReactElement 
   }
   const web = valueOf('URL')
   return (
-    <Card icon={<ArrowUpRight />} tone="accent" title={s('client.addresses')} sub={s('client.addresses_sub')} testId="client-addresses"
+    <Card icon={<ArrowUpRight />} tone="neutral" title={s('client.addresses')} sub={s('client.addresses_sub')} testId="client-addresses"
       action={seen === undefined && <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('common.edit')}</button>}>
       {seen !== undefined ? (
         <form ref={form} className="pg-ly-open bg-[var(--pg-ly-well)]" onSubmit={(event) => event.preventDefault()} onKeyDown={escapes(close)} data-testid="client-addresses-form">
@@ -308,7 +308,7 @@ function SigningCard(props: ClientProps): ReactElement {
     if (await saving.save(next)) setRows(null)
   }
   return (
-    <Card icon={<PenLine />} tone="warn" title={s('client.signing')} sub={identities.length > 0 ? s('client.signing_sub', { count: identities.length }) : undefined} testId="client-signing"
+    <Card icon={<PenLine />} tone="neutral" title={s('client.signing')} sub={identities.length > 0 ? s('client.signing_sub', { count: identities.length }) : undefined} testId="client-signing"
       action={rows === null && (identities.length > 0
         ? <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('common.edit')}</button>
         : <button type="button" className={ROW_BUTTON} onClick={() => edit(true)}>{s('client.signing_add')}</button>)}>
@@ -409,7 +409,7 @@ export function RestCard(props: { site: string; env: string; projects: RestProje
     else setChoosing(true)
   }
   return (
-    <Card icon={<Link2 />} tone="info" title={s('rest.title')} sub={shown.length > 0 ? s('rest.sub') : undefined} testId="rest-block"
+    <Card icon={<Link2 />} tone="neutral" title={s('rest.title')} sub={shown.length > 0 ? s('rest.sub') : undefined} testId="rest-block"
       action={empty.length > 0 && editing === null && !choosing && <button type="button" className={ROW_BUTTON} onClick={add} data-testid="rest-add">{s('common.add_vars')}</button>}>
       {choosing && (
         <div className={cn(FORM, 'flex-row flex-wrap items-center')} data-testid="rest-choose">
@@ -460,7 +460,7 @@ export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly 
   }
   const offered = props.pulsars.filter((one) => !props.env.pulsars.includes(one.id))
   return (
-    <Card icon={<RadioTower />} tone="ok" title={s('pulsar.title')} sub={bound.length > 0 ? s('pulsar.count', { count: bound.length }) : undefined} testId="pulsar-block"
+    <Card icon={<RadioTower />} tone="neutral" title={s('pulsar.title')} sub={bound.length > 0 ? s('pulsar.count', { count: bound.length }) : undefined} testId="pulsar-block"
       action={!choosing && <button type="button" className={props.missing ? ROW_PRIMARY_BUTTON : ROW_BUTTON} onClick={() => setChoosing(true)}>{s('pulsar.bind')}</button>}>
       {choosing && (
         <div className={cn(FORM, 'flex-row flex-wrap items-center')}>

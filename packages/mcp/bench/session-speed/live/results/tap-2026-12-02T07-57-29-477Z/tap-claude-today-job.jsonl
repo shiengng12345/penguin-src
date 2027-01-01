@@ -1,0 +1,14 @@
+{"at":1796198249788,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198249896,"t":"list","tools":186,"bytes":81687}
+{"at":1796198253198,"t":"call","id":2,"name":"call_method","args":{"protocol":"grpc-web","methodName":"GetPlayerProfileByJwt","serviceName":"PlayerService","environmentName":"UAT","site":"CP","body":"{\"jwt\":\"demo-jwt\"}","trace":true}}
+{"at":1796198253204,"t":"result","id":2,"name":"call_method","isError":true,"bytes":707}
+{"at":1796198254601,"t":"call","id":3,"name":"list_environments","args":{}}
+{"at":1796198254603,"t":"result","id":3,"name":"list_environments","isError":false,"bytes":3049}
+{"at":1796198257714,"t":"call","id":4,"name":"call_method","args":{"protocol":"grpc","methodName":"GetPlayerProfileByJwt","serviceName":"PlayerService","environmentName":"UAT","site":"CP","body":"{\"jwt\":\"demo-jwt\"}","trace":true}}
+{"at":1796198257722,"t":"result","id":4,"name":"call_method","isError":false,"bytes":4986}
+{"at":1796198259955,"t":"call","id":5,"name":"penguin_open","args":{"module":"sls","url":"penguin://open/sls?project=demo-cp-uat&logstore=gateway-log&query=%22penguin-01a235c2-5437-7223-affb-37da85815ba4%22&from=1796198197&to=1796198378&site=CP&env=UAT"}}
+{"at":1796198259956,"t":"result","id":5,"name":"penguin_open","isError":false,"bytes":256}
+{"at":1796198262617,"t":"call","id":6,"name":"sls_find","args":{"site":"CP","env":"UAT","id":"penguin-01a235c2-5437-7223-affb-37da85815ba4","from":1796198197,"to":1796198378}}
+{"at":1796198262621,"t":"result","id":6,"name":"sls_find","isError":false,"bytes":5246}
+{"at":1796198264839,"t":"call","id":7,"name":"penguin_open","args":{"module":"sls","url":"penguin://open/sls?store=demo-cp-uat%2Fgateway-log&log=pk-1"}}
+{"at":1796198264841,"t":"result","id":7,"name":"penguin_open","isError":false,"bytes":256}

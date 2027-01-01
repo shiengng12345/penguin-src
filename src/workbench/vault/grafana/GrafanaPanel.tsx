@@ -1,21 +1,28 @@
 // One Grafana panel as a card, every card the same size (the owner's rule): its title, what it measures, a status
 // tag, one plain sentence, then the chart (or a compact table) and its legend. A panel Penguin cannot draw, or whose
 // data source it cannot read, keeps the same card with the reason and a way to open it in the browser. The query
-// runs once the card scrolls into view, through the page's limiter, and again whenever the range or a variable
-// changes (an answer that arrives for an old range or old values is dropped).
+// runs once the card comes within a screen of the view (the next screen is read ahead), through the page's limiter,
+// again whenever the range or a variable changes, and on every beat once it is in view (an answer that arrives for an
+// old range or old values is dropped).
 // Motion (../motion.ts): a card whose query for what the owner asked is running carries a moving light (not while it
 // waits its turn); what it then shows (a chart, a table, why not) comes in once, and the answer to a new question (a
 // range, a value of a variable it uses) fades in over the old one. An answer read again on the 30-second beat moves
 // nothing, and each entrance comes off once it has played.
+// Last time's answer (F6, plan 2026-12-07): a card put up again on a question it answered under an hour ago in this
+// Penguin session shows that answer at once, as answered (no moving light), with 「x 分钟前」 in its corner once it is a
+// minute old; its new answer fades in over it (pg-route-a/b). The answers are held in memory only (opsCache sharedRead).
 import { useEffect, useRef, useState, type ReactElement } from 'react'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, History } from 'lucide-react'
 
-import { askToLeave, StatusPill, type LayerTone } from '../../components/page'
+import { askToLeave, BELOW_PINS, StatusPill, Tag, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
-import { useEntrance, type RowMotion } from '../motion'
+import { useEntrance, useLeave, type RowMotion } from '../motion'
 import { errorText, grafanaQuery, type GrafanaJudged } from '../opsApi'
+import { lastRead, sharedRead } from '../opsCache'
+import { tn } from '../../lib/i18n'
 import { o, type OpsKey } from '../ops.strings'
-import { Tick } from '../parts'
+import { ago, Tick } from '../parts'
+import { Rolling } from './grafanaMotion'
 import { GrafanaChart } from './GrafanaChart'
 import { panelSources, useCoverage, worstOf } from './GrafanaCoverage'
 import { formatValue, isStatePanel, limitOf, readFrames, readPanel, stateOf, type PanelData, type Series, type Verdict } from './grafanaRead'
@@ -27,6 +34,29 @@ export type ReadKind = Verdict | 'error' | 'table' | 'unsupported' | 'state_ok' 
 const TONE: Record<ReadKind | 'loading', LayerTone> = { steady: 'ok', spike: 'warn', rising: 'warn', near: 'warn', over: 'bad', state_ok: 'ok', state_bad: 'bad', state_recovered: 'warn', nodata: 'neutral', error: 'bad', table: 'neutral', unsupported: 'neutral', loading: 'neutral' }
 const TABLE_TYPES = new Set(['stat', 'gauge', 'bargauge', 'table'])
 const SHOWN_ROWS = 6
+/** An answer younger than the page's beat (REFRESH_SECONDS) is not asked again as its card comes into view. */
+const FRESH_MS = 30_000
+/** F6: a good answer is held an hour and shared for 5 seconds; under a minute old it is not labelled. */
+export const KEEP_MS = 3_600_000
+export const SHARE_MS = 5_000
+export const MINUTE = 60_000
+/** What a table cell or a name takes in memory: a text by its length (2 bytes a letter), anything else 40 bytes. */
+const cellSize = (c: unknown): number => (typeof c === 'string' ? 2 * c.length + 40 : 40)
+/** What an answer takes in memory, for sharedRead's size cap: 40 bytes a point (a time and a value; a value array with
+ *  nulls in it holds boxed numbers), each table cell and series name by its length. */
+export const sizeOf = (data: PanelData): number =>
+  data.series.reduce((n, s) => n + cellSize(s.name) + 40 * s.values.length, 0) + data.tables.reduce((n, t) => n + t.columns.reduce((m, c) => m + cellSize(c), 0) + t.rows.reduce((m, r) => m + r.reduce<number>((k, c) => k + cellSize(c), 0), 0), 0)
+/** What a card asks, without the interval a growing range changes on every beat. */
+export const askOf = (plan: PanelPlan): string => (plan.kind === 'query' ? JSON.stringify(plan.queries, (key, value: unknown) => (key === 'intervalMs' || key === 'maxDataPoints' ? undefined : value)) : plan.kind)
+
+/** Calls `mark` once, the first time `el` comes within `margin` of the page that scrolls it (its <main>; the window
+ *  when there is none): a margin around the window would be cut away by the page, which clips its cards. */
+function watchOnce(el: HTMLElement | null, margin: string, mark: () => void): (() => void) | undefined {
+  if (!el) return undefined
+  const watcher = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) { watcher.disconnect(); mark() } }, { root: el.closest('main'), rootMargin: margin })
+  watcher.observe(el)
+  return () => watcher.disconnect()
+}
 
 const whatWord = (key: string): string => o(`grafana.what.${key}` as OpsKey) // i18n-ignore: a catalog key
 const tagWord = (kind: ReadKind | 'loading'): string => o(`grafana.tag.${kind}`) // i18n-ignore: a catalog key
@@ -34,16 +64,37 @@ const readWord = (verdict: Verdict, words: Record<string, string>): string => o(
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
 const lastOf = (s: Series): number | null => { for (let i = s.values.length - 1; i >= 0; i -= 1) if (s.values[i] !== null) return s.values[i]; return null }
 
-type Answer = { state: 'loading' } | { state: 'ok'; data: PanelData } | { state: 'error'; error: unknown }
+/** `at`: when it was read; `kept`: last time's, from memory. */
+type Answer = { state: 'loading' } | { state: 'ok'; data: PanelData; at: number; kept?: true } | { state: 'error'; error: unknown; at: number }
+
+/** 「3 分钟前」 (F6): what it sits by was read that long ago. It pops in, and fades out as the new answer replaces it. */
+export function AgeTag(props: { text: string | null; /** The part a clock moves (never rolled). */ still?: string; testId: string }): ReactElement | null {
+  const { shown, leaving } = useLeave(props.text !== null)
+  // Its words stay while it fades out.
+  const [said, setSaid] = useState(props.text)
+  if (props.text !== null && props.text !== said) setSaid(props.text)
+  const popped = useEntrance(shown, true)
+  // Words of another shape (「1 分钟前」 to 「其余 7 张是 1 分钟前的」) swap in, as the mock's; the same shape rolls its number.
+  const shape = said?.replace(/\d+/g, '#') ?? ''
+  const reshaped = useEntrance(shape)
+  if (!shown || said === null) return null
+  return (
+    <span className={cn('inline-flex shrink-0', leaving ? 'pg-leave' : popped && 'pg-item-new')} data-testid={props.testId} aria-hidden={leaving || undefined}>
+      <Tag tone="info" className="gap-1 [&>svg]:h-3 [&>svg]:w-3"><History aria-hidden="true" /><span key={shape} className={reshaped && !popped ? 'pg-swap-in' : undefined}><Rolling text={said} still={props.still ?? said} /></span></Tag>
+    </span>
+  )
+}
 
 export function PanelCard(props: {
   panel: Record<string, unknown>
   plan: PanelPlan
   span: { from: number; to: number }
-  limiter: (task: () => Promise<unknown>) => () => void
+  /** `first`: the card is in view, so its ask goes before the queued read-ahead ones. */
+  limiter: (task: () => Promise<unknown>, first: () => boolean) => () => void
   /** The panel alone in Grafana, for "open in the browser". */
   href: string
-  onRead(kind: ReadKind): void
+  /** What it reads (loading again: not counted), and whether that is from before (F6: the top line counts those). */
+  onRead(kind: ReadKind | 'loading', old: boolean): void
   testId: string
   /** The panel a link named: scrolled to and ringed. */
   focused?: boolean
@@ -53,45 +104,74 @@ export function PanelCard(props: {
   motion?: RowMotion
   /** This panel as Rust's grafana_dashboard_read judged it (what the AI reads): its verdict and words win. */
   judged?: GrafanaJudged
+  /** F6: where its answers are held (Grafana's address and the dashboard); the question completes the key. */
+  share: string
+  /** F6: since when the page shows what it held (last time's, or from before a minute or more away); null once the new
+   *  whole read landed. Until then a remembered verdict (`judgedAt` before it) yields to the card's own new answer. */
+  held: number | null
+  judgedAt: number | null
+  /** The page's clock, for 「x 分钟前」; null for a fixed window, whose answer does not age. */
+  now: number | null
 }): ReactElement {
   const { panel, plan } = props
   const card = useRef<HTMLElement>(null)
   useEffect(() => { if (props.focused) card.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' }) }, [props.focused])
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === 'undefined')
-  useEffect(() => {
-    if (seen || !card.current) return
-    const watcher = new IntersectionObserver((entries) => { if (entries.some((entry) => entry.isIntersecting)) { setSeen(true); watcher.disconnect() } }, { rootMargin: '200px' })
-    watcher.observe(card.current)
-    return () => watcher.disconnect()
-  }, [seen])
+  // Near (within a screen above or below the view) a card asks once, so the next screen is read ahead of a scroll; in
+  // view (`seen`: since when, and whether it had asked under 30 seconds before) it follows every beat.
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined')
+  const [seen, setSeen] = useState<{ at: number; fresh: boolean } | null>(() => (typeof IntersectionObserver === 'undefined' ? { at: 0, fresh: false } : null))
+  const askedAt = useRef<number | null>(null)
+  // Read by the limiter when a turn comes free: a card that came into view while its ask waits moves up.
+  const inView = useRef(false)
+  useEffect(() => { inView.current = seen !== null }, [seen])
+  useEffect(() => (near ? undefined : watchOnce(card.current, '100% 0px', () => setNear(true))), [near])
+  useEffect(() => (seen ? undefined : watchOnce(card.current, '0px', () => { const at = Date.now(); setSeen({ at, fresh: askedAt.current !== null && at - askedAt.current < FRESH_MS }) })), [seen])
 
   const [answer, setAnswer] = useState<Answer>({ state: 'loading' })
   // What the owner asks of this card: the range, and its queries as the variables make them. The interval a growing
   // range changes on every beat is no new question, and a variable these queries do not use leaves the card alone.
-  const asked = `${props.range}\u0000${plan.kind === 'query' ? JSON.stringify(plan.queries, (key, value: unknown) => (key === 'intervalMs' || key === 'maxDataPoints' ? undefined : value)) : plan.kind}`
+  const asked = `${props.range}\u0000${askOf(plan)}`
+  const shared = `${props.share}\u0000${asked}`
   // The question the answer on the card is for, and how many questions it has answered: until it is the one asked,
-  // the card is being worked on, from when its query starts (it may wait its turn behind six others).
-  const [answered, setAnswered] = useState<{ asked: string; n: number } | null>(null)
+  // the card is being worked on, from when its query starts (it may wait its turn behind six others). One `kept`
+  // (last time's) counts as answered, and the new answer still comes in over it.
+  const [answered, setAnswered] = useState<{ asked: string; n: number; kept?: PanelData } | null>(null)
+  // A question answered under an hour ago in this session: that answer at once (put up, or asked anew). Last time's
+  // answer to another question is not kept up (a panel changed in Grafana reads anew, empty).
+  const [peeked, setPeeked] = useState<string | null>(null)
+  if (peeked !== shared) {
+    setPeeked(shared)
+    const last = plan.kind === 'query' ? lastRead<PanelData>(shared, KEEP_MS) : undefined
+    if (last) { setAnswer({ state: 'ok', data: last.value, at: last.at, kept: true }); setAnswered((was) => ({ asked, n: was ? was.n + 1 : 0, kept: last.value })) }
+    else if (answer.state === 'ok' && answer.kept) setAnswer({ state: 'loading' })
+  }
   const [started, setStarted] = useState<string | null>(null)
   const planKey = plan.kind === 'query' ? JSON.stringify(plan.queries) : plan.kind
+  // The window a card follows: the page's once in view; none while only near (it keeps the answer it read ahead). Come
+  // into view under 30 seconds after it asked, it keeps that answer until the page's window next moves.
+  const follows = seen && !(seen.fresh && props.span.to <= seen.at) ? `${props.span.from}:${props.span.to}` : ''
+  const asks = near || seen !== null
   useEffect(() => {
-    if (!seen || plan.kind !== 'query') return
+    if (!asks || plan.kind !== 'query') return
     let live = true
     const asking = asked
+    askedAt.current = Date.now()
     const landed = (next: Answer): void => {
       if (!live) return
       setAnswer(next)
-      setAnswered((was) => (was?.asked === asking ? was : { asked: asking, n: was ? was.n + 1 : 0 }))
+      // The very answer it kept (shared within 5 seconds) is no new one: nothing fades.
+      setAnswered((was) => (was?.asked === asking && !was.kept ? was : was?.asked === asking && next.state === 'ok' && next.data === was.kept ? { asked: asking, n: was.n } : { asked: asking, n: was ? was.n + 1 : 0 }))
     }
     const cancel = props.limiter(() => {
       if (live) setStarted(asking)
-      return grafanaQuery(String(props.span.from), String(props.span.to), plan.queries)
-        .then((result) => landed({ state: 'ok', data: readFrames(result.results as never) }), (error: unknown) => landed({ state: 'error', error }))
-    })
+      // The same question within 5 seconds shares one answer; a good one is held an hour (a partial one is not).
+      return sharedRead(shared, SHARE_MS, KEEP_MS, () => grafanaQuery(String(props.span.from), String(props.span.to), plan.queries).then((result) => readFrames(result.results as never)), (data) => !data.error, false, sizeOf).read
+        .then((data) => landed({ state: 'ok', data, at: Date.now() }), (error: unknown) => landed({ state: 'error', error, at: Date.now() }))
+    }, () => inView.current)
     return () => { live = false; cancel() }
-  // planKey stands for the plan's queries.
-  }, [seen, planKey, props.span.from, props.span.to, asked]) // eslint-disable-line react-hooks/exhaustive-deps
-  const working = seen && plan.kind === 'query' && started === asked && answered?.asked !== asked
+  // planKey stands for the plan's queries, `follows` for the window, `asked` for `shared`.
+  }, [asks, planKey, follows, asked]) // eslint-disable-line react-hooks/exhaustive-deps
+  const working = asks && plan.kind === 'query' && started === asked && answered?.asked !== asked
 
   const title = String(panel.title ?? '')
   const type = String(panel.type ?? '')
@@ -112,7 +192,7 @@ export function PanelCard(props: {
   else if (answer.state === 'ok') {
     data = answer.data
     if (data.error && data.series.length === 0 && data.tables.length === 0) { kind = 'error'; sentence = o('grafana.read.error', { error: data.error }) }
-    else if (data.series.length === 0 && data.tables.length > 0) { kind = 'table'; sentence = o('grafana.read.table', { n: data.tables[0].rows.length }) }
+    else if (data.series.length === 0 && data.tables.length > 0) { kind = 'table'; sentence = tn('ops.grafana.read.table', data.tables[0].rows.length) }
     else if (isStatePanel(panel) && data.series.some((s) => s.values.some((v) => v !== null))) {
       // A state panel (1 = Ready, 0 = Not Ready): its mapping says the state, never a number over a limit.
       const ends = data.series.flatMap((s) => { let i = s.values.length - 1; while (i >= 0 && s.values[i] === null) i--; return i < 0 ? [] : [{ v: s.values[i] as number, t: s.times[i] }] })
@@ -133,7 +213,11 @@ export function PanelCard(props: {
   // the page's words for Rust's verdict and numbers followed by Rust's Chinese notes (stale, end only…).
   // A table Rust read (state ok, verdict nodata) stays the card's table; a verdict the page cannot word stays the card's.
   const j = props.judged
-  if (j && plan.kind === 'query' && (j.state === 'ok' || j.state === 'nodata') && typeof j.verdict === 'string' && j.verdict in TONE && !(j.state === 'ok' && j.verdict === 'nodata')) {
+  // F6: a remembered verdict (read before the page showed what it held) yields to the card's own new answer.
+  const judgedHeld = props.held !== null && props.judgedAt !== null && props.judgedAt < props.held
+  const ownNew = props.held !== null && answer.state !== 'loading' && answer.at >= props.held
+  let fromJudged = false
+  if (j && plan.kind === 'query' && !(judgedHeld && ownNew) && (j.state === 'ok' || j.state === 'nodata') && typeof j.verdict === 'string' && j.verdict in TONE && !(j.state === 'ok' && j.verdict === 'nodata')) {
     const verdict = j.verdict as ReadKind
     const whole = `${j.title}：`
     let said: string | null = null
@@ -146,8 +230,10 @@ export function PanelCard(props: {
       if ((verdict === 'steady' || verdict === 'spike') && j.limit != null && j.peak < j.limit * 0.5) said += o('grafana.read.far', words)
       if (j.notes?.length) said = [said, ...j.notes].join(' ')
     }
-    if (said !== null) { kind = verdict; sentence = said }
+    if (said !== null) { kind = verdict; sentence = said; fromJudged = true }
   }
+  // For the page's top line: what this card's word stands on is from before (last time's, or from before a minute away).
+  const old = props.held !== null && (fromJudged ? judgedHeld : answer.state !== 'loading' && answer.at < props.held)
   // P3: an empty card says which empty it is, when the page knows its place.
   const coverage = useCoverage()
   const covered = kind === 'nodata' && coverage ? worstOf(panelSources(coverage, plan)) : null
@@ -155,7 +241,10 @@ export function PanelCard(props: {
   else if (covered?.state === 'covered') sentence = o('grafana.cov.panel_covered', { place: coverage!.place })
   else if (covered?.state === 'down') sentence = o('grafana.cov.panel_down', { name: covered.name })
   const { onRead } = props
-  useEffect(() => { if (kind !== 'loading') onRead(kind) }, [kind, onRead])
+  useEffect(() => { onRead(kind, old) }, [kind, old, onRead])
+  // Its chart read a minute or more ago (last time's, read ahead before it came into view, or from before the page was
+  // away): its corner says how long ago, until the new answer replaces it.
+  const age = answer.state === 'ok' && props.now !== null && props.now - answer.at >= MINUTE ? ago(answer.at, props.now) : null
 
   const series = data?.series ?? []
   const asTable = TABLE_TYPES.has(type) || (series.length === 0 && (data?.tables.length ?? 0) > 0)
@@ -170,13 +259,14 @@ export function PanelCard(props: {
   return (
     // The sheet's look as classes (the kit's `pg-ly-sheet` rule outranks them): the moving light's border and the
     // ring of a panel a link named are then drawn.
-    <article ref={card} style={props.motion?.style} data-testid={props.testId} data-kind={kind} data-focused={props.focused ? 'true' : undefined} data-working={working ? 'true' : undefined} aria-label={title} aria-busy={working || undefined}
-      className={cn(props.motion?.className, 'flex h-[300px] min-w-0 flex-col rounded-card border bg-card px-3.5 pb-2 pt-2.5 shadow-[var(--pg-ly-shadow)]', props.focused && 'ring-2 ring-primary', working && 'pg-working relative overflow-hidden')}>
+    <article ref={card} style={props.motion?.style} data-testid={props.testId} data-kind={kind} data-focused={props.focused ? 'true' : undefined} data-working={working ? 'true' : undefined} data-kept={answer.state === 'ok' && answer.kept ? 'true' : undefined} aria-label={title} aria-busy={working || undefined}
+      className={cn(props.motion?.className, BELOW_PINS, 'flex h-[300px] min-w-0 flex-col rounded-card border bg-card px-3.5 pb-2 pt-2.5 shadow-[var(--pg-ly-shadow)]', props.focused && 'ring-2 ring-primary', working && 'pg-working relative overflow-hidden')}>
       <header className="flex min-w-0 items-center gap-2">
         <h3 className="shrink-0 truncate text-sm font-bold" title={title}>{title}</h3>
         <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={[description, limitWords].filter(Boolean).join(' · ')} data-testid={`${props.testId}-what`}>
           {[description, limitWords].filter(Boolean).join(' · ')}
         </span>
+        <AgeTag text={age} testId={`${props.testId}-age`} />
         {/* The tag's word rolls when what the card reads changes (never when the same answer is read again). */}
         <StatusPill tone={TONE[kind]} testId={`${props.testId}-tag`}><Tick value={tagWord(kind)} /></StatusPill>
       </header>

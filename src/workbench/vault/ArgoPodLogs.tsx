@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowDownToLine, Braces, Copy, Download, Search, TriangleAlert, WrapText } from 'lucide-react'
 
-import { notify } from '../components/page'
+import { notify, usePinned } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { levelTone, readLine } from './argoLogs'
 import { isErrorLine } from './jenkinsConsole'
 import { useEntrance } from './motion'
 import { argoLogs, errorText, type ArgoLogLine, type ArgoPod, type Place } from './opsApi'
+import { tn } from '../lib/i18n'
 import { o } from './ops.strings'
 import { usePaneShown } from './paneState'
-import { ArrivingProblem, RefreshButton } from './parts'
+import { ArrivingProblem, RefreshButton, SlowRead, useSlowRead } from './parts'
 
 const FOLLOW_MS = 3000
 const TONE: Record<string, string> = { bad: 'text-[#ff8f80]', warn: 'text-[#f5c86b]', info: 'text-[#7fb6ff]', quiet: 'text-[#8a909a]' }
@@ -33,7 +34,7 @@ function marked(text: string, query: string): ReactNode {
 function Toggle(props: { on: boolean; onChange(on: boolean): void; icon: ReactNode; label: string; testId: string }): ReactElement {
   return (
     <button type="button" aria-pressed={props.on} aria-label={props.label} title={props.label} onClick={() => props.onChange(!props.on)} data-testid={props.testId}
-      className={cn('grid h-7 w-7 place-items-center rounded-tip transition-colors [&>svg]:h-3.5 [&>svg]:w-3.5', props.on ? 'bg-card text-foreground shadow-[0_1px_2px_rgb(0_0_0_/_18%)]' : 'text-muted-foreground hover:text-foreground')}>
+      className={cn('grid h-7 w-7 place-items-center rounded-tip transition-colors [&>svg]:h-3.5 [&>svg]:w-3.5', props.on ? 'bg-[var(--pg-sel)] text-foreground' : 'text-muted-foreground hover:text-foreground')}>
       {props.icon}
     </button>
   )
@@ -43,7 +44,7 @@ const ICON_ACTION = 'grid h-7 w-7 place-items-center rounded-tip text-muted-fore
 
 /** `fill`: in a popup, the log box takes the height left under the toolbar and only it scrolls; elsewhere (a page that
  * scrolls) the window's height bounds it. */
-export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fill?: boolean; /** A link's container (the pod's default when none). */ container?: string }): ReactElement {
+export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fill?: boolean; podPicker?: ReactNode; /** A link's container (the pod's default when none). */ container?: string }): ReactElement {
   const [lines, setLines] = useState<ArgoLogLine[] | null>(null)
   // Older lines past the size cap: how many, and the cursor that reads them.
   const [older, setOlder] = useState<{ cursor: string; omitted: number } | null>(null)
@@ -57,14 +58,19 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
   // Lines opened in full by a click (error lines always are).
   const [opened, setOpened] = useState<ReadonlySet<number>>(new Set())
   const box = useRef<HTMLDivElement>(null)
+  // Pinned in the Logs tab (it has the pod picker): the page keeps what it scrolls to below it, and sizes the lines.
+  const tools = usePinned<HTMLDivElement>()
   const atBottom = useRef(true)
   const { place, app, pod, container } = props
-  // Gives whether the log was read: a press of the refresh button settles or shakes on it.
+  // Gives whether the log was read: a press of the refresh button settles or shakes on it. `reading` counts the reads on
+  // their way: following never adds one to them.
+  const reading = useRef(0)
   const load = useCallback((): Promise<boolean> => {
     setBusy(true)
+    reading.current += 1
     return argoLogs(place, app, pod, 500, undefined, container).then((page) => {
       setLines(page.lines); setOlder(page.olderCursor ? { cursor: page.olderCursor, omitted: page.olderOmitted } : null); setError(null); return true
-    }, (failure: unknown) => { setError(failure); return false }).finally(() => setBusy(false))
+    }, (failure: unknown) => { setError(failure); return false }).finally(() => { reading.current -= 1; setBusy(false) })
   }, [place, app, pod, container])
   // Older lines go in front; following stops, so its next read does not put the newest page back in their place.
   const loadOlder = (): void => {
@@ -74,12 +80,17 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
       setLines((now) => [...page.lines, ...(now ?? [])]); setOlder(page.olderCursor ? { cursor: page.olderCursor, omitted: page.olderOmitted } : null)
     }, (failure: unknown) => setError(failure))
   }
-  useEffect(() => { void load() }, [load])
-  // Following stops while the page is hidden; it reads again on its next beat once shown.
+  // A read with no lines yet to show that waits long behind the shared pace (PLAN D16b) says so above the box; the
+  // follow's reads are not tracked (the lines stay in place, and a tracked read ticks the page every second).
+  const [slow, track] = useSlowRead()
+  const first = useCallback((): Promise<boolean> => track(load()), [load, track])
+  useEffect(() => { void first() }, [first])
+  // Following stops while the page is hidden; it reads again on its next beat once shown, if no read is on its way
+  // (Argo CD is read slowly, PLAN D16b: beats would only pile up behind it).
   const paneShown = usePaneShown()
   useEffect(() => {
     if (!follow || !paneShown) return
-    const timer = window.setInterval(load, FOLLOW_MS)
+    const timer = window.setInterval(() => { if (reading.current === 0) void load() }, FOLLOW_MS)
     return () => window.clearInterval(timer)
   }, [follow, load, paneShown])
   const rows = useMemo(() => (lines ?? []).map((line) => ({ raw: line.content, read: readLine(line.content) })), [lines])
@@ -105,11 +116,13 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
   }
   return (
     <div className={cn('flex min-h-0 flex-col gap-2.5', props.fill && 'flex-1')} data-testid="argo-pod-logs">
-      <div className="flex items-center gap-2">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
+      <div ref={tools} className={cn(props.podPicker && 'pg-argo-tools flex flex-col gap-2.5')} data-testid="argo-logs-tools">
+        {props.podPicker}
+        <div className="flex flex-wrap items-center gap-2">
+        <label className="flex h-8 min-w-[120px] flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={o('argo.logs.find')} className="min-w-0 flex-1 bg-transparent text-xs outline-none" data-testid="argo-logs-find" />
-          {q && <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground" data-testid="argo-logs-count">{o('argo.logs.hits', { n: hits })}</span>}
+          {q && <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground" data-testid="argo-logs-count">{tn('ops.argo.logs.hits', hits)}</span>}
         </label>
         <div className="flex items-center gap-0.5 rounded-control bg-[var(--pg-ly-well)] p-0.5" role="group" aria-label={o('argo.logs.view')}>
           <Toggle on={follow} onChange={setFollow} icon={<ArrowDownToLine />} label={o('argo.logs.follow')} testId="argo-logs-follow" />
@@ -121,18 +134,20 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
           <button type="button" className={ICON_ACTION} aria-label={o('argo.logs.copy')} title={o('argo.logs.copy')} disabled={shown.length === 0} onClick={copy}><Copy /></button>
           <button type="button" className={ICON_ACTION} aria-label={o('argo.logs.download')} title={o('argo.logs.download')} disabled={shown.length === 0} onClick={download} data-testid="argo-logs-download"><Download /></button>
           {/* Only the first read turns it: following reads every few seconds, and the follow button already says so. */}
-          <RefreshButton onClick={load} busy={busy && lines === null} />
+          <RefreshButton onClick={lines === null ? first : load} busy={busy && lines === null} />
         </span>
+        </div>
       </div>
       {/* It swaps in, and its 重试 shows its read: the refresh button turns only for the first one. */}
-      {error !== null && <ArrivingProblem error={error} place={place} onRetry={load} />}
+      {error !== null && <ArrivingProblem error={error} place={place} onRetry={lines === null ? first : load} />}
+      {lines === null && <SlowRead seconds={slow} />}
       {older && <p className="flex items-center gap-2 text-xs text-muted-foreground" data-testid="argo-logs-older">
         <span>{o('argo.logs.older_cut', { n: older.omitted })}</span>
         <button type="button" className="text-primary hover:underline" onClick={loadOlder}>{o('argo.logs.load_older')}</button>
       </p>}
       {/* Nothing read and the read failed: the problem alone, no empty box under it. */}
       {!(error !== null && lines === null) && <div ref={box} onScroll={(event) => { const el = event.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 }}
-        className={cn(props.fill ? 'min-h-[160px] flex-1' : 'max-h-[calc(100vh-280px)] min-h-[240px]', 'overflow-auto rounded-card bg-[#121317] py-2 font-mono text-[12px] leading-[1.7] text-[#d7dae0] [scrollbar-width:thin]')} data-testid="argo-logs-lines">
+        className={cn(props.fill ? 'min-h-[160px] flex-1' : 'pg-argo-lines', 'overflow-auto rounded-card bg-[#121317] py-2 font-mono text-[12px] leading-[1.7] text-[#d7dae0] [scrollbar-width:thin]')} data-testid="argo-logs-lines">
         {lines === null ? <p className="px-3 text-[#8a909a]">{o('common.loading')}</p>
           : shown.length === 0 ? <p className="px-3 text-[#8a909a]">{errorsOnly ? o('argo.logs.no_errors') : o('argo.empty_log')}</p>
             // The first lines read swap in for the loading line (inside the scroll box, not the box itself).

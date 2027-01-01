@@ -53,8 +53,8 @@ pengvi@*
 src-tauri/icons/ios/
 src-tauri/icons/android/
 
-# Generated self-contained knowledge CLI runtime (node binary + native + wasm)
-packages/knowledge-cli/bundle/
+# Generated self-contained CLI runtime (bundled node + penguin.mjs)
+packages/cli/bundle/
 
 # Generated self-contained MCP server runtime (node binary + native closure)
 packages/mcp/bundle/

@@ -1,0 +1,4 @@
+{"at":1796198493844,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198493955,"t":"list","tools":186,"bytes":81687}
+{"at":1796198505006,"t":"call","id":2,"name":"sls_find","args":{"site":"CP","env":"UAT","id":"penguin-0000demo-0000-7000-8000-000000000001","from":1796194905000,"to":1796198505000}}
+{"at":1796198505011,"t":"result","id":2,"name":"sls_find","isError":false,"bytes":5520}

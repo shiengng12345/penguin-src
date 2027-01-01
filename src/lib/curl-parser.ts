@@ -1,6 +1,5 @@
 // Pure curl parser shared by:
 // - src/components/rest/RestCurlImportDialog.tsx and rest-curl-apply.ts (REST — request pre-fill)
-// - src/components/docs/ApiDocsPage.tsx (Knowledge Base — endpoint pre-fill)
 //
 // Returns a flat record of what the curl asked for. Callers decide what to do
 // with it (create env, fill form, etc.). No environment-detection lives here.

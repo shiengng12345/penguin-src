@@ -1,0 +1,14 @@
+{"at":1796198401929,"t":"env","env":{"HOME":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5/h","PENGUIN_BRIDGE_DIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","TMPDIR":"/var/folders/x4/x9xp0jgd7j16klqg_z3h25wc0000gp/T/pgs-j2SvT5","LANG":"en_US.UTF-8"}}
+{"at":1796198402185,"t":"list","tools":186,"bytes":81687}
+{"at":1796198414412,"t":"call","id":2,"name":"penguin_guide","args":{}}
+{"at":1796198414412,"t":"call","id":3,"name":"search_methods","args":{"query":"GetPlayerProfileByJwt"}}
+{"at":1796198414420,"t":"result","id":2,"name":"penguin_guide","isError":false,"bytes":5385}
+{"at":1796198414441,"t":"result","id":3,"name":"search_methods","isError":false,"bytes":549}
+{"at":1796198417817,"t":"call","id":4,"name":"call_method","args":{"site":"CP","environmentName":"UAT","protocol":"grpc","packageName":"@snsoft/demo-player-grpc","serviceName":"demo.player.PlayerService","methodName":"GetPlayerProfileByJwt","body":"{\"jwt\":\"demo-jwt\"}","trace":true}}
+{"at":1796198417830,"t":"result","id":4,"name":"call_method","isError":false,"bytes":4986}
+{"at":1796198422016,"t":"call","id":5,"name":"sls_find","args":{"site":"CP","env":"UAT","id":"penguin-01a235c4-c59e-7cac-8bf2-b589a2f7771a","from":1796198357,"to":1796198538}}
+{"at":1796198422021,"t":"result","id":5,"name":"sls_find","isError":false,"bytes":5246}
+{"at":1796198432713,"t":"call","id":6,"name":"penguin_tools","args":{"query":"penguin_open"}}
+{"at":1796198432717,"t":"result","id":6,"name":"penguin_tools","isError":false,"bytes":15522}
+{"at":1796198440899,"t":"call","id":7,"name":"penguin_open","args":{"module":"sls","site":"CP","env":"UAT","project":"demo-cp-uat","logstore":"gateway-log","query":"\"penguin-01a235c4-c59e-7cac-8bf2-b589a2f7771a\"","from":1796198357,"to":1796198538,"log":{"time":1796198417,"pack_id":"pk-1","pack_meta":"0|pm-1|1|0"}}}
+{"at":1796198440901,"t":"result","id":7,"name":"penguin_open","isError":false,"bytes":256}

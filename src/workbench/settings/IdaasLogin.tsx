@@ -1,30 +1,33 @@
 // Alibaba Cloud through the company IDaaS: Settings' 「阿里云账号（IDaaS）」 card, the sign-in popup (motion B, as the
-// Lark and SASE gates) and the role picker. Owner-approved mock: docs/upgrade/idaas-aliyun-login-mock-2026-11-30.html.
+// Lark login and terms gates) and the role picker. Owner-approved mock: docs/upgrade/idaas-aliyun-login-mock-2026-11-30.html.
 // Every popup is centred, never a side drawer. Rust opens the browser and keeps the tokens; the page shows its state.
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ChevronDown, Copy, ExternalLink, RefreshCw } from 'lucide-react'
 
 import { ConfirmDialog, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, Sheet, SheetHead, SheetRow, SheetRows, StatusPill, TEXT_BUTTON, notify, useModalFocus } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { copyTextToClipboard } from '../lib/clipboard'
-import { errorText } from '../vault/opsApi'
+import { getLanguage } from '../lib/i18n'
+import { errorCode, errorText, isOpsError } from '../vault/opsApi'
 import { o, useOpsLanguage } from '../vault/ops.strings'
 import { motionWanted } from '../vault/motion'
 import { CHOICE, Pop, arrows } from '../vault/sls/slsParts'
-import { cancelIdaasLogin, listIdaasRoles, maskAccount, reopenIdaasLink, selectIdaasRole, setIdaasDomain, signOutIdaas, startIdaasLogin, toMs, useIdaas, type IdaasRole, type IdaasStatus } from './idaasApi'
+import { cancelIdaasLogin, isIdaasRefusal, listIdaasRoles, maskAccount, reopenIdaasLink, selectIdaasRole, setIdaasDomain, signOutIdaas, startIdaasLogin, toMs, useIdaas, type IdaasRole, type IdaasStatus } from './idaasApi'
 
-type Flow = null | 'login' | 'roles' | 'change'
+type Flow = null | 'login' | 'roles' | 'change' | 'switch'
 
-/** The popup's frame: a scrim, the sheet springing in (motion B), Escape closes. */
+/** The popup's frame: a scrim, the sheet springing in (motion B), Escape closes. Centred in a narrow window too
+ *  (`data-pg-popup`: page.css would otherwise fill the screen under 768 px, and takes the sheet's own padding). */
 function Popup(props: { label: string; onClose(): void; children: ReactNode; testId: string }): ReactElement {
   const panel = useRef<HTMLElement>(null)
   useModalFocus(panel, props.onClose)
   const [moving] = useState(motionWanted)
   return (
-    <div className={cn('fixed inset-0 z-50 grid place-items-center overflow-auto bg-black/40 p-4', moving && 'pg-gate-in')}>
-      <section ref={panel} role="dialog" aria-modal="true" aria-label={props.label} data-testid={props.testId}
-        className="pg-gate-sheet relative w-full max-w-[520px] rounded-card bg-card px-[26px] pb-5 pt-[26px] text-left shadow-[0_30px_70px_rgb(0_0_0_/_25%)]">
-        {props.children}
+    <div className={cn('fixed inset-0 z-50 grid place-items-center overflow-auto bg-[var(--pg-scrim)] p-4', moving && 'pg-gate-in')}>
+      <section ref={panel} role="dialog" aria-modal="true" data-pg-popup="" aria-label={props.label} data-testid={props.testId}
+        className="pg-gate-sheet relative flex w-full max-w-[520px] flex-col overflow-hidden rounded-popup border border-border bg-card text-left shadow-[var(--pg-shadow-popup)]">
+        <div className="min-h-0 overflow-y-auto px-[26px] pb-5 pt-[26px]">{props.children}</div>
       </section>
     </div>
   )
@@ -77,24 +80,30 @@ function LoginPopup(props: { status: IdaasStatus; onCancel(): void; onRetry(open
   )
 }
 
-/** The roles this person really has: none picked but the one in use. */
-function RolePicker(props: { fresh: boolean; current: string | null; onClose(picked: boolean): void }): ReactElement {
+/** The roles this person really has: none picked but the one in use. `refused`: opened from a refusal's 切换角色, the
+ *  role in use (named, not picked: using it again changes nothing). */
+function RolePicker(props: { fresh: boolean; current: string | null; refused?: string; onClose(picked: boolean): void }): ReactElement {
   const [roles, setRoles] = useState<IdaasRole[] | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
-  const [choice, setChoice] = useState<string | null>(props.current)
+  const switching = props.refused !== undefined
+  const [choice, setChoice] = useState<string | null>(switching ? null : props.current)
   const [busy, setBusy] = useState(false)
+  const [refusal, setRefusal] = useState<unknown>(null)
   const [moving] = useState(motionWanted)
   useEffect(() => { listIdaasRoles().then(setRoles).catch((failure: unknown) => setFailed(errorText(failure))) }, [])
+  // Rust tries the role's temporary key at once: a refusal stays here, in IDaaS's words, and another role can be picked.
   const use = (): void => {
     if (!choice) return
     setBusy(true)
-    selectIdaasRole(choice).then(() => props.onClose(true)).catch((failure: unknown) => { setFailed(errorText(failure)); setBusy(false) })
+    setFailed(null)
+    setRefusal(null)
+    selectIdaasRole(choice).then(() => props.onClose(true)).catch((failure: unknown) => { setFailed(errorText(failure)); setRefusal(isIdaasRefusal(errorCode(failure)) ? failure : null); setBusy(false) })
   }
-  const title = props.fresh ? o('idaas.roles.title_done') : o('idaas.roles.title')
+  const title = switching ? o('sls.role.switch') : props.fresh ? o('idaas.roles.title_done') : o('idaas.roles.title')
   return (
     <Popup label={title} onClose={() => props.onClose(false)} testId="idaas-roles">
       <h3 className={cn('mb-1 text-[19px] font-semibold', props.fresh && moving && 'pg-gate-hop')}>{title}</h3>
-      <p className="text-[13px] text-muted-foreground">{o('idaas.roles.lead')}</p>
+      <p className="text-[13px] text-muted-foreground" data-testid="idaas-roles-lead">{props.refused !== undefined ? o('sls.role.refused_lead', { role: props.refused }) : o('idaas.roles.lead')}</p>
       <div role="radiogroup" aria-label={title} className="mt-1">
         {roles === null && failed === null && <p className="mt-3 text-[13px] text-muted-foreground">{o('idaas.roles.loading')}</p>}
         {roles?.length === 0 && <p className="mt-3 text-[13px] text-muted-foreground" data-testid="idaas-roles-none">{o('idaas.roles.none')}</p>}
@@ -113,20 +122,36 @@ function RolePicker(props: { fresh: boolean; current: string | null; onClose(pic
         })}
       </div>
       {failed !== null && <p role="alert" className="pg-message-in mt-3 text-[13px] text-destructive" data-testid="idaas-roles-error">{failed}</p>}
+      {refusal !== null && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <AdminCopy error={refusal} className={cn(ROW_BUTTON, 'gap-1')} testId="idaas-roles-copy-admin" />
+          <button type="button" className={cn(ROW_BUTTON, 'gap-1')} disabled={busy} onClick={use} data-testid="idaas-roles-retry"><RefreshCw className="h-3.5 w-3.5" />{o('common.retry')}</button>
+        </div>
+      )}
       <div className="mt-3.5 flex justify-end gap-2">
-        <button type="button" className={TEXT_BUTTON} onClick={() => props.onClose(false)} data-testid="idaas-roles-later">{o('idaas.roles.later')}</button>
-        <button type="button" className={PRIMARY_BUTTON} disabled={!choice || busy} onClick={use} data-testid="idaas-roles-use">{o('idaas.roles.use')}</button>
+        <button type="button" className={TEXT_BUTTON} onClick={() => props.onClose(false)} data-testid="idaas-roles-later">{o(switching ? 'common.cancel' : 'idaas.roles.later')}</button>
+        <button type="button" className={PRIMARY_BUTTON} disabled={!choice || busy || (switching && choice === props.current)} onClick={use} data-testid="idaas-roles-use">{o(busy ? 'idaas.roles.verifying' : 'idaas.roles.use')}</button>
       </div>
     </Popup>
   )
 }
 
+/** 复制给管理员: the text Rust wrote for the admin with a refusal (`details.forAdmin`: what failed, the account and role,
+ *  IDaaS's words, the request id, the time; never a token), in the window's language. Nothing when there is none. */
+export function AdminCopy(props: { error: unknown; className?: string; testId: string }): ReactElement | null {
+  const note = isOpsError(props.error) ? (props.error.details as { forAdmin?: { zh?: string; en?: string } } | undefined)?.forAdmin : undefined
+  const text = getLanguage() === 'en' ? note?.en : note?.zh
+  if (!text) return null
+  const copy = (): void => { void copyTextToClipboard(text).then(() => notify('success', o('idaas.admin_copied')), (failure: unknown) => notify('error', errorText(failure))) }
+  return <button type="button" className={props.className} onClick={copy} data-testid={props.testId}><Copy className="h-3.5 w-3.5" aria-hidden="true" />{o('idaas.copy_admin')}</button>
+}
+
 /**
  * The sign-in and the role picker, from anywhere (the card, the logs page): `begin` starts a sign-in (with the browser,
- * or copying the link), `changeRole` opens the picker, `popups` is drawn by the caller. `onDone`: signed in (and a role
- * picked or put off), or the role changed.
+ * or copying the link), `changeRole` opens the picker, `switchRole` opens it for a role SLS refused, `popups` is drawn
+ * by the caller. `onDone`: signed in (and a role picked or put off), or the role changed.
  */
-export function useIdaasLogin(onDone?: () => void): { begin(openBrowser: boolean): Promise<void>; changeRole(): void; popups: ReactElement | null } {
+export function useIdaasLogin(onDone?: () => void): { begin(openBrowser: boolean): Promise<void>; changeRole(): void; switchRole(): void; popups: ReactElement | null } {
   const status = useIdaas()
   const [flow, setFlow] = useState<Flow>(null)
   const state = status?.login?.state
@@ -147,24 +172,94 @@ export function useIdaasLogin(onDone?: () => void): { begin(openBrowser: boolean
   const cancel = (): void => { setFlow(null); void cancelIdaasLogin().catch(() => undefined) }
   let popups: ReactElement | null = null
   if (flow === 'login' && status) popups = <LoginPopup status={status} onCancel={cancel} onRetry={(openBrowser) => void begin(openBrowser)} onReopen={() => void reopenIdaasLink().catch((failure) => notify('error', errorText(failure)))} />
-  else if (flow === 'roles' || flow === 'change') {
-    popups = <RolePicker fresh={flow === 'roles'} current={status?.selectedRole?.arn ?? null} onClose={(picked) => { setFlow(null); if (picked || flow === 'roles') onDone?.() }} />
+  else if (flow === 'roles' || flow === 'change' || flow === 'switch') {
+    const current = status?.selectedRole
+    popups = <RolePicker fresh={flow === 'roles'} current={current?.arn ?? null} refused={flow === 'switch' && current ? `${current.accountName} · ${current.templateName}` : undefined}
+      onClose={(picked) => { setFlow(null); if (picked || flow === 'roles') onDone?.() }} />
   }
-  return { begin, changeRole: () => setFlow('change'), popups }
+  return { begin, changeRole: () => setFlow('change'), switchRole: () => setFlow('switch'), popups }
 }
 
-/** An SLS problem that is an IDaaS one, fixed where it shows: 重新登录 IDaaS (the sign-in popup) or 选一个角色 (the picker).
- *  `onDone`: signed in again / a role picked, e.g. the search runs again with the same query. */
+/** An SLS problem that is an IDaaS one, fixed where it shows: 重新登录 IDaaS (the sign-in popup), 选一个角色 (the picker),
+ *  SLS having refused the role with no reason (ROLE_REFUSED), 切换角色 (the same picker, saying so; no role is
+ *  verified for it), or IDaaS having refused the role's temporary key (`isIdaasRefusal`: the note says why), 换一个角色.
+ *  `onDone`: signed in again / a role picked, e.g. the search runs again with the same query. A switch needs none: the
+ *  logs page reads everything again when the role changes (SlsPane). */
 export function IdaasFix(props: { code: string; className?: string; onDone?(): void }): ReactElement | null {
-  const login = useIdaasLogin(props.onDone)
-  const role = props.code === 'IDAAS_ROLE_REQUIRED'
+  const refused = props.code === 'ROLE_REFUSED'
+  const other = isIdaasRefusal(props.code)
+  const login = useIdaasLogin(refused ? undefined : props.onDone)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const role = refused || other || props.code === 'IDAAS_ROLE_REQUIRED'
   if (!role && props.code !== 'IDAAS_LOGIN_REQUIRED') return null
   return (
     <>
-      <button type="button" className={props.className} onClick={() => (role ? login.changeRole() : void login.begin(true))} data-testid={role ? 'ops-idaas-pick-role' : 'ops-idaas-relogin'}>
-        {o(role ? 'sls.idaas_role.button' : 'sls.idaas_expired.button')}
+      <button ref={trigger} type="button" className={props.className} onClick={() => (refused ? login.switchRole() : role ? login.changeRole() : void login.begin(true))} data-testid={refused ? 'ops-idaas-switch-role' : other ? 'ops-idaas-other-role' : role ? 'ops-idaas-pick-role' : 'ops-idaas-relogin'}>
+        {o(refused ? 'sls.role.switch' : other ? 'sls.idaas_refused.button' : role ? 'sls.idaas_role.button' : 'sls.idaas_expired.button')}
       </button>
-      {login.popups}
+      {/* As RoleSwitch's dialog: over whatever holds the note (a popover, a sheet), inside the page's own scope. */}
+      {login.popups && createPortal(login.popups, trigger.current?.closest<HTMLElement>('.pg-layered, .pg-workbench') ?? document.body)}
+    </>
+  )
+}
+
+/** Present only the roles verified for this SLS action. The selection is made explicitly by the owner; the logs page
+ *  reads everything again when the role changes (SlsPane), so nothing is retried from here. `chart`: opened from the
+ *  chart's note (the role reads the logs, only their chart is refused), which its lead says. */
+export function RoleSwitch(props: { error: unknown; className?: string; chart?: boolean }): ReactElement | null {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const details = isOpsError(props.error) && props.error.code === 'ROLE_DENIED' ? props.error.details as { candidates?: unknown; role?: unknown } | undefined : undefined
+  if (!Array.isArray(details?.candidates)) return null
+  const roles = details.candidates.filter((c): c is { arn: string; label: string } => typeof c === 'object' && c !== null && typeof c.arn === 'string' && typeof c.label === 'string')
+  if (roles.length === 0) return null
+
+  const title = o('sls.role.switch')
+  const close = (): void => {
+    if (busy) return
+    setOpen(false)
+    setFailed(null)
+  }
+  const pick = async (arn: string): Promise<void> => {
+    setBusy(true)
+    setFailed(null)
+    try {
+      await selectIdaasRole(arn)
+    } catch (failure: unknown) {
+      setFailed(errorText(failure))
+      return
+    } finally {
+      setBusy(false)
+    }
+    setOpen(false)
+  }
+
+  return (
+    <>
+      <button ref={trigger} type="button" className={props.className} aria-haspopup="dialog" onClick={() => setOpen(true)} data-testid="ops-role-switch">{title}</button>
+      {/* Out of whatever clips or moves around the button (a popover, a note sliding in), yet inside the page's own
+          scope: its colours and its narrow-window rules (page.css) are the page's, in every theme. */}
+      {open && createPortal(
+        <Popup label={title} onClose={close} testId="ops-role-switch-dialog">
+          <h3 className="mb-1 text-[19px] font-semibold">{title}</h3>
+          {typeof details.role === 'string' && <p className="text-[13px] text-muted-foreground" data-testid="ops-role-switch-lead">{o(props.chart ? 'sls.role.switch_lead_chart' : 'sls.role.switch_lead', { role: details.role })}</p>}
+          <div className="mt-3 flex max-h-[45vh] flex-col gap-2 overflow-auto">
+            {roles.map((role) => (
+              <button key={role.arn} type="button" className={cn(ROW_BUTTON, 'min-h-8 justify-start whitespace-normal text-left')} disabled={busy}
+                onClick={() => void pick(role.arn)} data-testid="ops-role-switch-option">
+                {o('sls.role.switch_to', { name: role.label })}
+              </button>
+            ))}
+          </div>
+          {failed && <p role="alert" className="mt-3 text-[13px] text-destructive">{failed}</p>}
+          <div className="mt-4 flex justify-end">
+            <button type="button" className={TEXT_BUTTON} data-pg-close disabled={busy} onClick={close}>{o('common.cancel')}</button>
+          </div>
+        </Popup>,
+        trigger.current?.closest<HTMLElement>('.pg-layered, .pg-workbench') ?? document.body,
+      )}
     </>
   )
 }
@@ -196,7 +291,7 @@ export function IdaasCard(): ReactElement | null {
   const role = status.selectedRole
   return (
     <Sheet label={o('idaas.title')} testId="idaas-card">
-      <SheetHead icon={<b className="text-[12px] font-extrabold">ID</b>} tone="info" title={o('idaas.title')} sub={status.signedIn ? status.domain : o('idaas.sub')}>
+      <SheetHead icon={<b className="text-[12px] font-extrabold">ID</b>} tone="neutral" title={o('idaas.title')} sub={status.signedIn ? status.domain : o('idaas.sub')}>
         {status.signedIn
           ? <StatusPill tone="ok" live testId="idaas-badge">{o('idaas.badge_ok')}</StatusPill>
           : <StatusPill tone={expired ? 'warn' : 'neutral'} dot={expired} testId="idaas-badge">{expired ? o('idaas.badge_expired') : o('idaas.badge_none')}</StatusPill>}
@@ -210,6 +305,11 @@ export function IdaasCard(): ReactElement | null {
               <button type="button" className={cn(TEXT_BUTTON, 'h-7')} onClick={changeRole} data-testid="idaas-change-role">{o('idaas.change_role')}</button>
             </SheetRow>
             <SheetRow label={o('idaas.sts')} testId="idaas-sts">{status.stsExpiresAt ? o('idaas.sts_left', { n: minutesLeft(status.stsExpiresAt, now) }) : o('idaas.sts_none')}</SheetRow>
+            {status.lastExchangeError && (
+              <SheetRow label={o('idaas.exchange')} testId="idaas-exchange-error">
+                <span className="min-w-0 flex-1 truncate text-destructive" title={errorText(status.lastExchangeError)}>{errorText(status.lastExchangeError)}</span>
+              </SheetRow>
+            )}
           </>
         ) : (
           <SheetRow label={o('idaas.domain')} testId="idaas-domain">
@@ -250,8 +350,10 @@ export function IdaasCard(): ReactElement | null {
   )
 }
 
-/** The logs page's 「角色：Monitoring ▾」: the role SLS uses now; picking another switches to it for every search. */
-export function IdaasRoleChip(props: { current: { arn: string; accountName: string }; onSwitched(): void }): ReactElement {
+/** The logs page's 「角色：Monitoring · SNSoft-Dev ▾」: the role SLS uses now, named as the refusal and the picker name
+ *  it; picking another switches to it for every search (the page reads again when the role changes). Narrower under
+ *  768 px, so the tabs beside it keep room for a tab and ⌘K (the full name is its title). */
+export function IdaasRoleChip(props: { current: { arn: string; accountName: string; templateName: string } }): ReactElement {
   const [open, setOpen] = useState(false)
   const [roles, setRoles] = useState<IdaasRole[] | null>(null)
   const change = (next: boolean): void => {
@@ -261,12 +363,13 @@ export function IdaasRoleChip(props: { current: { arn: string; accountName: stri
   const pick = (arn: string): void => {
     setOpen(false)
     if (arn === props.current.arn) return
-    selectIdaasRole(arn).then(props.onSwitched).catch((failure: unknown) => notify('error', errorText(failure)))
+    selectIdaasRole(arn).catch((failure: unknown) => notify('error', errorText(failure)))
   }
+  const name = `${props.current.accountName} · ${props.current.templateName}`
   return (
     <Pop open={open} onOpenChange={change} testId="sls-role" label={o('sls.role.pick')} title={o('sls.role.auto')} panelClassName="w-[300px] max-w-[90vw]"
       className="flex h-full shrink-0 items-center border-r border-[var(--pg-ly-line-soft)] px-2 hover:bg-card/40"
-      trigger={<span className="inline-flex max-w-[200px] items-center gap-1 rounded-round border border-primary bg-[var(--pg-ly-accent-soft)] px-2.5 py-px text-[12px] font-semibold text-[var(--pg-ly-accent-ink)]"><span className="truncate" data-testid="sls-role-name">{o('sls.role.chip', { name: props.current.accountName })}</span><ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" /></span>}>
+      trigger={<span className="inline-flex max-w-[200px] items-center gap-1 rounded-round border border-primary bg-[var(--pg-ly-accent-soft)] px-2.5 py-px text-[12px] font-semibold text-[var(--pg-ly-accent-ink)] max-md:max-w-[140px]"><span className="truncate" title={name} data-testid="sls-role-name">{o('sls.role.chip', { name })}</span><ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" /></span>}>
       {roles === null ? <p className="px-2.5 py-1.5 text-[12.5px] text-muted-foreground">{o('idaas.roles.loading')}</p> : roles.map((role) => (
         <button key={role.arn} type="button" data-choice onKeyDown={arrows} aria-current={role.arn === props.current.arn ? 'true' : undefined} onClick={() => pick(role.arn)} data-testid="sls-role-option"
           className={cn(CHOICE, role.arn === props.current.arn && 'bg-[var(--pg-ly-accent-soft)]')}>

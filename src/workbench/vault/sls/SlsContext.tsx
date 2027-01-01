@@ -70,6 +70,8 @@ export function SlsContextSheet(props: { project: string; logstore: string; log:
     setMore(end)
     setLines((now) => { const was = from ?? now; return { ...was, [end]: Math.min(MAX, was[end] + STEP) } })
   }
+  // 重试: the same lines asked again (the ones that failed).
+  const again = (): void => setLines((now) => ({ ...now }))
   const problem = answer.state === 'error' ? answer.error : answer.state === 'ok' ? answer.failed : undefined
   const failed = problem !== undefined
   const earlierLook = useSettle(more === 'back', failed)
@@ -84,9 +86,9 @@ export function SlsContextSheet(props: { project: string; logstore: string; log:
   return (
     // Leaving: the whole frame takes no click (one on the page under it would be lost on it) and no focus.
     <div className="fixed inset-0 z-50 grid place-items-center p-6 max-md:p-3" inert={leaving}>
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', leaving && 'pg-leave')} onClick={close} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={title} data-testid="sls-context"
-        className={cn('pg-sheet-in relative flex h-[min(760px,88vh)] w-[min(820px,100%)] flex-col gap-2.5 rounded-card border border-[var(--pg-ly-line)] bg-card px-4 py-3.5 shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex h-[min(760px,88vh)] w-[min(820px,100%)] flex-col gap-2.5 rounded-popup border border-[var(--pg-ly-line)] bg-card px-4 py-3.5 shadow-[var(--pg-shadow-popup)]', leaving && 'pg-leave')}>
         <div className="flex items-center gap-2">
           <b className="min-w-0 flex-1 truncate text-[15px]">{title}</b>
           {/* What SLS gave, not what was asked: lines that did not come are not counted. */}
@@ -95,10 +97,10 @@ export function SlsContextSheet(props: { project: string; logstore: string; log:
         </div>
         <button type="button" className={cn(BAR, 'self-center', earlierLook)} disabled={asked.back >= MAX || answer.state !== 'ok'} onClick={() => read('back')} data-testid="sls-context-earlier">{o('sls.ctx.earlier', { n: STEP })}</button>
         {/* Out of the lines' scroll, so it is seen whichever end was read. */}
-        {answer.state === 'ok' && answer.failed !== undefined && <div className={problemIn || undefined}><ProblemNote error={answer.failed} /></div>}
+        {answer.state === 'ok' && answer.failed !== undefined && <div className={problemIn || undefined}><ProblemNote error={answer.failed} onRetry={again} /></div>}
         <div ref={box} className="min-h-0 flex-1 overflow-y-auto font-mono text-[12px]" data-testid="sls-context-lines">
           {answer.state === 'loading' && <Quiet>{o('common.loading')}</Quiet>}
-          {answer.state === 'error' && <div className={problemIn || undefined}><ProblemNote error={answer.error} /></div>}
+          {answer.state === 'error' && <div className={problemIn || undefined}><ProblemNote error={answer.error} onRetry={again} /></div>}
           {logs.map((log, i) => {
             const row = motion.row(keyOf(log, i))
             return (

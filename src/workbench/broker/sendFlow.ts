@@ -20,7 +20,7 @@ export interface SendFlow {
   request: BrokerSendInput | null
   /** A person's decision on an UNKNOWN, by ledger row. */
   decided: Readonly<Record<string, BrokerSendRow>>
-  /** No answer it can use: not knowledge of what happened. */
+  /** No answer it can use: we do not know what happened. */
   failure: string | null
   /** A refusal that leaves the open UNKNOWN panel where it is. */
   note: Refusal | null
@@ -178,7 +178,7 @@ export function sendFlowReducer(flow: SendFlow, event: SendEvent): SendFlow {
         ...flow, busy: null, answer: event.answer, request: event.request, decided: {}, failure: null,
         idempotencyKey: keepsKey(event.answer) ? flow.idempotencyKey : event.nextKey,
       }
-    // No answer is no knowledge: the key stays, so sending again cannot send twice.
+    // No answer means we do not know: the key stays, so sending again cannot send twice.
     case 'no_answer': return { ...flow, busy: null, answer: null, request: null, decided: {}, failure: event.message }
     // This press sent nothing, so whatever an earlier one was told, a receipt above all, stays on screen.
     case 'validation_busy': return { ...flow, busy: null, note: { reason: event.message, code: 'VALIDATION_BUSY' } }

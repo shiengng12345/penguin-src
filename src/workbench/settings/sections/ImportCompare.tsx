@@ -2,7 +2,7 @@
 // Rust works out the items and builds the import from the picks (src-tauri/src/settings_compare.rs).
 import { useState, type ReactElement } from 'react'
 
-import { ROW_BUTTON, Segmented } from '../../components/page'
+import { ROW_BUTTON, Segmented, usePinned } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { tOr } from '../../lib/i18n'
 import { s } from '../settings.strings'
@@ -24,8 +24,7 @@ export function pickSummary(items: readonly CompareItem[], picks: Readonly<Recor
   return sum
 }
 
-// A bot (`bot:<id>`) is named by its name (Rust's label); a message template says it is one.
-const itemLabel = (item: CompareItem): string => (item.id.startsWith('botTemplate:') ? s('data.cmp.template', { name: item.label }) : tOr(`settingsPage.data.cmp.item.${item.id}`, item.label))
+const itemLabel = (item: CompareItem): string => tOr(`settingsPage.data.cmp.item.${item.id}`, item.label)
 const fieldWord = (key: string): string => tOr(`settingsPage.data.cmp.field.${key}`, key)
 
 function Side(props: { item: CompareItem; side: CompareSide; picked: boolean; other: CompareLine[] | null; open: boolean; onPick(): void }): ReactElement {
@@ -69,6 +68,7 @@ function StateTag(props: { item: CompareItem }): ReactElement {
 export function ImportCompare(props: { items: readonly CompareItem[]; picks: Readonly<Record<string, CompareSide>>; onPick(id: string, side: CompareSide): void; onPickAll(side: CompareSide): void }): ReactElement {
   const todo = props.items.filter((item) => item.state !== 'same')
   const [filter, setFilter] = useState<Filter>(todo.length > 0 ? 'todo' : 'all')
+  const tools = usePinned<HTMLDivElement>(filter)
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set())
   const shown = props.items.filter((item) => filter === 'all' || (filter === 'same') === (item.state === 'same'))
   const areas = [...EXPORT_AREAS, 'other'].filter((area) => shown.some((item) => (EXPORT_AREAS.includes(item.area as never) ? item.area : 'other') === area))
@@ -76,7 +76,7 @@ export function ImportCompare(props: { items: readonly CompareItem[]; picks: Rea
   return (
     <div className="flex flex-col gap-3" data-testid="settings-import-compare">
       <p className="text-xs text-muted-foreground">{s('data.cmp.sub')}</p>
-      <div className="flex flex-wrap items-center gap-2">
+      <div ref={tools} className="sticky top-0 z-10 -mx-4 -my-2 flex flex-wrap items-center gap-2 bg-[var(--pg-ly-well)] px-4 py-2" data-testid="settings-import-compare-tools">
         <Segmented<Filter> label={s('data.cmp.title')} value={filter} onChange={setFilter} testId="settings-import-compare-filter" options={[
           { value: 'todo', label: s('data.cmp.filter_todo', { count: todo.length }) },
           { value: 'all', label: s('data.cmp.filter_all', { count: props.items.length }) },

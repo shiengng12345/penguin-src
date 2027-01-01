@@ -1,9 +1,9 @@
 // 强制更新's gate (docs/upgrade/force-update-plan-2026-11-30.md; mock approved 2026-11-30: update-gate-mock.html).
-// The outermost wrapper of the window (main.tsx, before the Lark sign-in and SASE): on a cold start that is gated the
+// The outermost wrapper of the window (main.tsx, before the Lark sign-in): on a cold start that is gated the
 // app is never mounted; found mid-use, the app stays mounted, inert, under the gate, so what it already sent goes on.
 // It depends on nothing of the business: the controller (src/lib/update-gate), the updater plugin, the page kit's
 // buttons and its own CSS (update-gate.css); its own error boundary keeps a broken page from hiding the way out.
-// Same family as the SASE and Lark sign-in gates: 560 px column, 150 px penguin, 32 px title, 17 px lead, 15 px card,
+// Same family as the Lark sign-in and terms gates: 560 px column, 150 px penguin, 32 px title, 17 px lead, 15 px card,
 // 44 px buttons, motion B「活泼」(components/page/motion.css; reduced motion: nothing moves).
 import { Component, useEffect, useState, type ErrorInfo, type ReactElement, type ReactNode } from 'react'
 import { ArrowRight, Check, ChevronDown, Copy, Download, Hourglass, Pause, RefreshCw, RotateCw, TriangleAlert, X } from 'lucide-react'

@@ -17,7 +17,7 @@ export const LANGUAGE_STORAGE_KEY = 'penguin.workbench.language'
 // `{name}` in the English text is a required parameter of that key.
 type Slots<S extends string> = S extends `${string}{${infer Name}}${infer Rest}` ? Name | Slots<Rest> : never
 type Params<K extends MessageKey> = [Slots<(typeof en)[K]>] extends [never] ? [] : [Record<Slots<(typeof en)[K]>, string | number>]
-type PluralKey = { [K in MessageKey]: K extends `${infer Base}_other` ? Base : never }[MessageKey]
+export type PluralKey = { [K in MessageKey]: K extends `${infer Base}_other` ? Base : never }[MessageKey]
 
 const CATALOGS: Record<Language, Record<MessageKey, string>> = { en, zh }
 

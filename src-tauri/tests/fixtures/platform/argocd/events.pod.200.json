@@ -1,0 +1,45 @@
+{
+  "events": [
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:11Z",
+      "last_ts": "2026-12-22T06:17:11Z",
+      "message": "Successfully pulled image \"registry.example.net/alpha/shop-api:1.4.2\" in 615ms (615ms including waiting). Image size: 25361649 bytes.",
+      "reason": "Pulled",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:11Z",
+      "last_ts": "2026-12-22T06:17:11Z",
+      "message": "Container created",
+      "reason": "Created",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:11Z",
+      "last_ts": "2026-12-22T06:17:11Z",
+      "message": "Container started",
+      "reason": "Started",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:10Z",
+      "last_ts": "2026-12-22T06:17:10Z",
+      "message": "Pulling image \"registry.example.net/alpha/shop-api:1.4.2\"",
+      "reason": "Pulling",
+      "type": "Normal"
+    },
+    {
+      "count": 1,
+      "first_ts": "2026-12-22T06:17:09Z",
+      "last_ts": "2026-12-22T06:17:09Z",
+      "message": "Successfully assigned alpha-qat/shop-api-6d5f7c9b8d-x2k4q to node-a.example.net",
+      "reason": "Scheduled",
+      "type": "Normal"
+    }
+  ],
+  "ok": true
+}

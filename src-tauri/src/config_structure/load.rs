@@ -1,7 +1,7 @@
-//! Reads a keys-only export: a folder or a .zip of `<SITE>/<NAMESPACE>/<service>.json` (or one site, or one
+//! Reads an export's key structure: a folder or a .zip of `<SITE>/<NAMESPACE>/<service>.json` (or one site, or one
 //! namespace). Never follows a link, never opens a dot-folder (`.git` included), never keeps a value: the JSON is
-//! walked with a visitor that records key paths and stops on the first value that is not "" or []. A ZIP is read in
-//! memory and never unpacked.
+//! walked with a visitor that records key paths and skips every value (owner 2026-12-10: compare keys, never check
+//! values). A ZIP is read in memory and never unpacked.
 
 use serde::de::{self, DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub(crate) const MAX_TOTAL_BYTES: u64 = 50 << 20;
 pub(crate) const MAX_DEPTH: usize = 64;
 pub(crate) const MAX_KEYS: usize = 500_000;
 
-/// What sits at a key path: "" (string), [] (list) or {} (object with no keys).
+/// What sits at a key path: a single value (string, number, ...), a list, or {} (object with no keys).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -320,7 +320,6 @@ fn read_capped(reader: impl std::io::Read, rel: &str) -> Result<zeroize::Zeroizi
 /// Why reading one file stopped. Never carries a value, only what kind of problem it was.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Stop {
-    NotKeysOnly,
     NotObject,
     TooDeep,
     TooManyKeys,
@@ -331,7 +330,6 @@ pub(crate) enum Stop {
 impl Stop {
     fn message(&self, file: &str) -> String {
         match self {
-            Stop::NotKeysOnly => format!("NOT_KEYS_ONLY: {file} holds a value, not only key names (every value must be \"\" or []); stopped without showing it. Ask SRE for a keys-only export"),
             Stop::NotObject => format!("NOT_OBJECT: {file} is not a JSON object of keys"),
             Stop::TooDeep => format!("TOO_DEEP: {file} nests keys more than {MAX_DEPTH} levels deep"),
             Stop::TooManyKeys => format!("TOO_MANY_KEYS: the export has more than {MAX_KEYS} keys"),
@@ -391,34 +389,32 @@ impl<'de> Visitor<'de> for Node<'_> {
     type Value = ();
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("an object of keys whose values are \"\" or []")
+        f.write_str("an object of keys")
     }
 
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<(), E> {
-        if value.is_empty() { self.leaf(Kind::String) } else { Err(self.fail(Stop::NotKeysOnly)) }
+    // Every single value counts the same: only that the key is there matters.
+    fn visit_str<E: de::Error>(self, _: &str) -> Result<(), E> {
+        self.leaf(Kind::String)
     }
     fn visit_bool<E: de::Error>(self, _: bool) -> Result<(), E> {
-        Err(self.fail(Stop::NotKeysOnly))
+        self.leaf(Kind::String)
     }
     fn visit_i64<E: de::Error>(self, _: i64) -> Result<(), E> {
-        Err(self.fail(Stop::NotKeysOnly))
+        self.leaf(Kind::String)
     }
     fn visit_u64<E: de::Error>(self, _: u64) -> Result<(), E> {
-        Err(self.fail(Stop::NotKeysOnly))
+        self.leaf(Kind::String)
     }
     fn visit_f64<E: de::Error>(self, _: f64) -> Result<(), E> {
-        Err(self.fail(Stop::NotKeysOnly))
+        self.leaf(Kind::String)
     }
-    // null is a value too (the prototype refused it the same way).
     fn visit_unit<E: de::Error>(self) -> Result<(), E> {
-        Err(self.fail(Stop::NotKeysOnly))
+        self.leaf(Kind::String)
     }
 
+    // A list is one key whatever it holds; its items are skipped unread.
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
-        // The first item is parsed into nothing and dropped; the list is refused either way.
-        if seq.next_element::<IgnoredAny>()?.is_some() {
-            return Err(self.fail(Stop::NotKeysOnly));
-        }
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
         self.leaf(Kind::List)
     }
 

@@ -8,6 +8,10 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "sites_list",
     "list_environments",
     "resolve_environment",
+    // The platform connection as kept (no call): so a platform error (token expired, rejected) can be explained
+    "platform_status",
+    // 网络检查: which intranet services answer now, so a NETWORK_DOWN can be explained
+    "network_status",
     // One bounded investigation (its children are argocd_app, grafana_dashboard_read, sls_error_summary)
     "ops_investigate",
     // One call each for "why did this pod fail" and "what changed in this environment" (ops/composite.rs)

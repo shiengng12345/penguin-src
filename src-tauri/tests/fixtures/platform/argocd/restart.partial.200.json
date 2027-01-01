@@ -1,0 +1,23 @@
+{
+  "audit_id": "00000000000000000000000000000004",
+  "ok": true,
+  "results": [
+    {
+      "app": "alpha-shop-api",
+      "kind": "Deployment",
+      "name": "shop-worker",
+      "namespace": "alpha-qat",
+      "ok": true
+    },
+    {
+      "app": "alpha-shop-api",
+      "error": "failed",
+      "kind": "Deployment",
+      "name": "does-not-exist",
+      "namespace": "alpha-qat",
+      "ok": false,
+      "reason": "not_in_app"
+    }
+  ],
+  "status": "partial"
+}

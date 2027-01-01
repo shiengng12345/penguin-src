@@ -115,6 +115,11 @@ fn patterns() -> &'static [Regex] {
             r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@",
             // Cloud access key IDs (Aliyun LTAI…, AWS AKIA… / ASIA…): too short for the runs above.
             r"\b(LTAI|AKIA|ASIA)[0-9A-Za-z]{12,40}\b",
+            // The platform's tokens (平台令牌, `pa_…`) on their own: too short or too varied for the runs above. An ASCII
+            // word boundary: Unicode `\b` sees none between a Chinese character and `p` (令牌pa_… would stay).
+            // Its characters are any a bearer token may have (RFC 6750 b64token): a `.`, `+`, `/` or `=` in it does not
+            // end it.
+            r"(?-u:\b)pa_[A-Za-z0-9._~+/=\-]{8,}",
         ]
         .iter()
         .map(|p| Regex::new(p).expect("redaction pattern"))
@@ -142,7 +147,21 @@ fn scrub_pairs(text: &str) -> String {
 /// runs `scrub_all` also hides are left out: a trace id is not a secret, and an "open in Penguin" link keeps it.
 pub(crate) fn secret_like(text: &str) -> bool {
     let p = patterns();
-    p[1].captures_iter(text).any(|c| !prose(&c, text)) || [0, 2, 3, 6].iter().any(|&i| p[i].is_match(text))
+    p[1].captures_iter(text).any(|c| !prose(&c, text)) || [0, 2, 3, 6, 8].iter().any(|&i| p[i].is_match(text))
+}
+
+/// `secret_like` of prose a person writes (a change's reason, kept in the platform's audit log): an authorization
+/// scheme's word counts only when the word after it reads as a credential (a digit in it, small and capital letters
+/// mixed after its first, or 16 characters and more), so "token rotation finished" or "basic configuration" is prose;
+/// so are plain words joined by `/`, `-` or `.` ("token refresh/rotation done", "basic re-deploy-after-update"), each
+/// of them under 16 small letters. The price: one run of 8 to 15 small letters alone ("token abcdefgh") passes.
+pub(crate) fn secret_in_prose(text: &str) -> bool {
+    let p = patterns();
+    let mixed = |word: &str| word.bytes().skip(1).any(|b| b.is_ascii_uppercase()) && word.bytes().any(|b| b.is_ascii_lowercase());
+    let words = |word: &str| word.trim_end_matches('.').split(['/', '-', '.']).all(|part| (1..16).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_lowercase()));
+    let credential = |word: &str| !words(word) && (word.len() >= 16 || word.bytes().any(|b| b.is_ascii_digit()) || mixed(word));
+    let scheme = p[0].captures_iter(text).any(|c| credential(c[0][c[1].len()..].trim_start()));
+    scheme || p[1].captures_iter(text).any(|c| !prose(&c, text)) || [2, 3, 6, 8].iter().any(|&i| p[i].is_match(text))
 }
 
 /// Free text with secret-looking runs replaced, at most 4 KiB.
@@ -156,7 +175,7 @@ pub(crate) fn scrub_credentials(text: &str) -> String {
     let p = patterns();
     let mut out = p[0].replace_all(text, |c: &regex::Captures| format!("{} {REDACTED}", &c[1])).into_owned();
     out = scrub_pairs(&out);
-    for re in [&p[2], &p[3], &p[7]] {
+    for re in [&p[2], &p[3], &p[7], &p[8]] {
         out = re.replace_all(&out, REDACTED).into_owned();
     }
     p[6].replace_all(&out, |c: &regex::Captures| format!("{}{REDACTED}@", &c[1])).into_owned()
@@ -167,7 +186,7 @@ pub(crate) fn scrub_all(text: &str) -> String {
     let p = patterns();
     let mut out = p[0].replace_all(text, |c: &regex::Captures| format!("{} {REDACTED}", &c[1])).into_owned();
     out = scrub_pairs(&out);
-    for re in [&p[2], &p[3], &p[4], &p[7]] {
+    for re in [&p[2], &p[3], &p[4], &p[7], &p[8]] {
         out = re.replace_all(&out, REDACTED).into_owned();
     }
     // A long base64 run only when it has a digit, `+` or `=`: a word path such as an rpc method
@@ -198,6 +217,36 @@ pub(crate) fn known_secrets<'a>(values: impl IntoIterator<Item = &'a str>) -> Ve
     // Longest first: a value that contains another is replaced whole.
     out.sort_by_key(|v| std::cmp::Reverse(v.len()));
     out
+}
+
+/// `secrets` and, for each, what its bytes look like in base64 and base64url wherever they start in a longer encoded
+/// text (a Basic header, a body the platform encoded): at each of the three alignments, the characters that come from
+/// its bytes alone. Longest first, as `known_secrets`.
+pub(crate) fn with_base64(mut secrets: Vec<String>) -> Vec<String> {
+    use base64::Engine;
+    let engines = [base64::engine::general_purpose::STANDARD_NO_PAD, base64::engine::general_purpose::URL_SAFE_NO_PAD];
+    let mut forms = Vec::new();
+    for secret in &secrets {
+        for lead in 0..3 {
+            let mut bytes = vec![0u8; lead];
+            bytes.extend_from_slice(secret.as_bytes());
+            // Whole groups of three bytes only, the leading bytes' group left out.
+            let (from, to) = (if lead == 0 { 0 } else { 4 }, bytes.len() / 3 * 4);
+            for engine in &engines {
+                let encoded = engine.encode(&bytes);
+                if let Some(core) = encoded.get(from..to).filter(|core| core.len() >= 8) {
+                    forms.push(core.to_owned());
+                }
+            }
+        }
+    }
+    for form in forms {
+        if !secrets.contains(&form) {
+            secrets.push(form);
+        }
+    }
+    secrets.sort_by_key(|v| std::cmp::Reverse(v.len()));
+    secrets
 }
 
 /// Every string (object keys too) in `value` with each known secret replaced by the marker: an upstream that echoes
@@ -293,6 +342,24 @@ mod tests {
         assert_eq!(v["headers"][0]["value"], REDACTED);
     }
 
+    #[test]
+    fn a_known_secret_is_removed_from_any_base64_text_it_was_encoded_in() {
+        let secrets = with_base64(known_secrets(["pa_test_0000"]));
+        assert_eq!(secrets[0].len(), 16, "the token's own base64 is the longest form: {secrets:?}");
+        for engine in [base64::engine::general_purpose::STANDARD, base64::engine::general_purpose::URL_SAFE_NO_PAD] {
+            // At every alignment, inside a longer encoded text and inside text around it.
+            for before in ["", "u:", "user:", "a?b>c~d"] {
+                let encoded = engine.encode(format!("{before}pa_test_0000 and more"));
+                let cleaned = remove_known_text(&format!("Authorization: Basic {encoded} (echoed)"), &secrets);
+                let left = cleaned.trim_start_matches("Authorization: Basic ").trim_end_matches(" (echoed)");
+                assert!(cleaned.contains(REDACTED) && !engine.decode(left).is_ok_and(|b| String::from_utf8_lossy(&b).contains("test_0000")), "{before}: {cleaned}");
+            }
+        }
+        // Text that holds none of it stays as it is.
+        let plain = base64::engine::general_purpose::STANDARD.encode("nothing secret in here at all");
+        assert_eq!(remove_known_text(&plain, &secrets), plain);
+    }
+
     /// UAT 2026-11-29: "Not opened in this session: open persistent://…" came back "…session: [redacted] persistent://…".
     #[test]
     fn a_sentence_about_a_session_is_not_a_session_credential() {
@@ -317,5 +384,26 @@ mod tests {
         assert_eq!(scrub_all(rpc), rpc, "a long word path with no digit is not a key");
         let key = "Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1ub3A=";
         assert!(!scrub_all(&format!("key {key}")).contains(key), "a base64 run with digits is still hidden");
+    }
+
+    #[test]
+    fn a_platform_token_is_hidden_bare_in_a_header_and_in_an_address() {
+        let token = "pa_test_0000";
+        // Chinese is the default language: a token written right against Chinese text (no space) is hidden too.
+        for text in [format!("token was {token}."), format!("Authorization: Bearer {token}"), format!("https://platform.example.net/api/v1/me?token={token}&x=1"), format!("{{\"detail\":\"{token} is unknown\"}}"), format!("令牌{token}无效"), format!("令牌是{token}。")] {
+            for out in [scrub_all(&text), scrub_credentials(&text), scrub_text(&text)] {
+                assert!(!out.contains(token) && !out.contains("test_0000"), "{text} -> {out}");
+            }
+            assert!(secret_like(&text), "{text}");
+        }
+        // All of a token is hidden, whatever bearer-token character is in it.
+        for token in ["pa_test.0000+a/b=", "pa_test~0000.x"] {
+            assert_eq!(scrub_all(&format!("got {token} back")), format!("got {REDACTED} back"));
+        }
+        // A word that only starts like one stays.
+        for plain in ["pa_short", "the papa_bear", "spa_resort_booking"] {
+            assert_eq!(scrub_all(plain), plain);
+            assert!(!secret_like(plain), "{plain}");
+        }
     }
 }

@@ -5,6 +5,7 @@ export const APP_VALUE_KEYS = {
   brokerConsoleWorkspace: "broker.console.v2",
   theme: "penguin-theme",
   themeDefaultOnboarded: "penguin-theme-default-onboarded",
+  layout: "penguin-layout",
   userName: "penguin-username",
   tabs: "penguin-tabs",
   activeTab: "penguin-active-tab",

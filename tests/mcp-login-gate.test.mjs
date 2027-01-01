@@ -82,11 +82,12 @@ test("penguin_login_status_never_names_the_person: exactly state, validUntil and
   for (const word of ["张三", "ou_1", "KQ7M", "http"]) assert.ok(!text.includes(word), word);
 }));
 
-test("login_is_refused_before_sase: the server asks the sign-in first, and lists the tool as local read-only", () => {
+test("login_is_asked_first: the server asks the sign-in first, has no network gate, and lists the tool as local read-only", () => {
   const index = readFileSync(join(root, "packages/mcp/src/index.ts"), "utf8");
   const login = index.indexOf("await waitForLogin()");
-  const sase = index.indexOf("await waitForGate()");
-  assert.ok(login > 0 && sase > login, "waitForLogin runs before waitForGate");
+  const terms = index.indexOf("termsRefusal(name)");
+  assert.ok(login > 0 && terms > login, "waitForLogin runs before the terms");
+  assert.ok(!index.includes("waitForGate"), "no SASE gate on the MCP side");
   assert.match(index, /LOCAL_READ_ONLY_TOOLS = \[[^\]]*"penguin_login_status"/);
   assert.match(index, /login: checkLogin\(\)\.state/, "mcp_health carries the state only");
   const tool = index.slice(index.indexOf('name: "penguin_login_status"'), index.indexOf('name: "mcp_health"'));

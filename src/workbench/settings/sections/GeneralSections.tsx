@@ -3,15 +3,14 @@
 import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type CSSProperties, type ReactElement, type RefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
-import { ArrowDownToLine, ArrowUpFromLine, Check, FileCheck2, Coffee, Copy, FileJson, History, Info, Keyboard, Languages, ListPlus, Palette, Plug, Plus, RefreshCw, Search, ShieldCheck, Orbit, SlidersHorizontal, Sparkle, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Check, FileCheck2, Coffee, Copy, FileJson, History, Info, Keyboard, Languages, Laptop, ListPlus, Palette, PanelLeft, Plug, Plus, RefreshCw, Search, ShieldCheck, Orbit, SlidersHorizontal, Sparkle, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react'
 
 import { useAppStore, type MetadataEntry, type VisibleProtocolTab } from '@/lib/store'
-import { THEMES } from '@/lib/theme'
-import { mascotSrc } from '@/components/common/ThemedMascotImg'
+import { LAYOUTS, THEMES, type AppLayout, type AppTheme } from '@/lib/theme'
 import { useAppUpdate } from '../../update/updateApi'
 import { REST_HISTORY_SIZES, loadHistory as loadRestHistory, restHistoryMax, setRestHistoryMax } from '@/components/rest/rest-history'
 import { deriveMcpStatusView, type McpHealthSnapshot, type McpStatusSnapshot } from '@/components/settings/mcp-status'
-import { CodeSlab, ICON_BUTTON, INPUT, PageHead, PRIMARY_BUTTON, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, SectionCard, Segmented, Sheet, SheetHead, StatusPill, Switch, TEXT_BUTTON, Tile, DANGER_BUTTON, Wire, notify, type LayerTone } from '../../components/page'
+import { CodeSlab, ICON_BUTTON, INPUT, PageHead, PRIMARY_BUTTON, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, SectionCard, Segmented, Sheet, SheetHead, StatusPill, Switch, TEXT_BUTTON, Tile, DANGER_BUTTON, Wire, notify, usePinned, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { JsonEditor } from '@/components/ui/json-editor'
 import { currentPlatform, isMacPlatform, shortcutSections } from '../../client/clientShortcuts'
@@ -35,13 +34,14 @@ const THEME_WORDS = {
   dark: 'theme.app.dark', light: 'theme.app.light', penguin: 'theme.app.penguin',
 } as const
 
-// A theme's picture is drawn in that theme's own colours: its menu, canvas and card (the surfaces of
-// components/page/layered.css) and its ink and accent (src/index.css). Written out here because the dark palette is
-// the page's default and cannot be asked for on an element inside another theme.
-const THEME_LOOK: Record<(typeof THEMES)[number]['id'], { nav: string; canvas: string; sheet: string; line: string; ink: string; accent: string }> = {
-  dark: { nav: '#0d0d0f', canvas: '#151517', sheet: '#1f1f23', line: '#34343a', ink: 'oklch(0.985 0 0)', accent: 'oklch(0.7 0.15 220)' },
-  light: { nav: '#e4e7ec', canvas: '#eef0f3', sheet: '#ffffff', line: '#dde1e7', ink: 'oklch(0.145 0 0)', accent: 'oklch(0.55 0.18 220)' },
-  penguin: { nav: '#e8dac6', canvas: '#f0e5d6', sheet: '#fffdfa', line: '#e4d8c7', ink: 'oklch(0.3 0.012 280)', accent: 'oklch(0.72 0.15 65)' },
+// A theme's picture is drawn in that theme's own colours (the new look, ui-premium/RULES.md): its side surface with
+// the selected grey block, its main surface split by 1 px lines, its ink, and the primary (ink in every theme).
+// Written out here because the dark palette is the page's default and cannot be asked for on an element inside another
+// theme.
+const THEME_LOOK: Record<(typeof THEMES)[number]['id'], { nav: string; canvas: string; sheet: string; sel: string; line: string; ink: string; accent: string }> = {
+  dark: { nav: '#262626', canvas: '#0E0E0F', sheet: '#0E0E0F', sel: '#393939', line: '#2E2E2E', ink: '#F2F2F2', accent: '#F2F2F2' },
+  light: { nav: '#F7F7F8', canvas: '#FFFFFF', sheet: '#FFFFFF', sel: '#E9E9EB', line: '#E4E4E7', ink: '#18181B', accent: '#18181B' },
+  penguin: { nav: '#f0e5d6', canvas: '#fffdfa', sheet: '#fffdfa', sel: '#e8dac6', line: '#e4d8c7', ink: 'oklch(0.3 0.012 280)', accent: 'oklch(0.3 0.012 280)' },
 }
 
 /** A theme as a small picture of the app in it: the menu with its chosen item, a card, the accent. */
@@ -50,11 +50,11 @@ function ThemeCard(props: { id: (typeof THEMES)[number]['id']; on: boolean; onPi
   const ink = (share: number): CSSProperties => ({ background: `color-mix(in oklab, ${look.ink} ${share}%, transparent)` })
   return (
     <button type="button" role="radio" aria-checked={props.on} onClick={props.onPick} data-testid={`theme-${props.id}`}
-      className={cn('pg-ly-lift pg-ly-press flex flex-col gap-2 rounded-control border bg-card p-2 text-left', props.on ? 'border-primary ring-2 ring-primary/25' : 'border-[var(--pg-ly-line-soft)]')}>
+      className={cn('pg-ly-lift pg-ly-press flex flex-col gap-2 rounded-control border p-2 text-left', props.on ? 'border-transparent bg-[var(--pg-sel)]' : 'border-[var(--pg-ly-line-soft)] bg-card hover:bg-[var(--pg-hover)]')}>
       <span aria-hidden="true" className="flex h-[112px] overflow-hidden rounded-tip border" style={{ background: look.canvas, borderColor: look.line }}>
-        <span className="flex w-[30%] flex-col gap-[7px] p-2" style={{ background: look.nav }}>
+        <span className="flex w-[30%] flex-col gap-[7px] border-r p-2" style={{ background: look.nav, borderColor: look.line }}>
           <i className="h-1.5 w-8 rounded-round" style={ink(70)} />
-          <i className="h-3.5 rounded-tiny shadow-sm" style={{ background: look.sheet }} />
+          <i className="h-3.5 rounded-tiny" style={{ background: look.sel }} />
           <i className="h-1.5 w-10 rounded-round" style={ink(25)} />
           <i className="h-1.5 w-7 rounded-round" style={ink(25)} />
         </span>
@@ -72,9 +72,75 @@ function ThemeCard(props: { id: (typeof THEMES)[number]['id']; on: boolean; onPi
   )
 }
 
+const LAYOUT_NAMES: Record<AppLayout, string> = { tako: '2 · Tako', avren: '3 · Avren' } // i18n-ignore: layout names
+
+/** A layout as a small picture of the window in the theme now: only the left side differs, as in the app. */
+function LayoutCard(props: { id: AppLayout; theme: AppTheme; on: boolean; onPick(): void }): ReactElement {
+  const look = THEME_LOOK[props.theme]
+  const ink = (share: number): CSSProperties => ({ background: `color-mix(in oklab, ${look.ink} ${share}%, transparent)` })
+  const env = (name: 'qat' | 'uat' | 'stress', on = false): ReactElement => (
+    <span className="flex items-center gap-1 rounded-tiny px-1 py-[3px]" style={on ? { background: look.sel } : undefined}>
+      <i className="h-1 w-1 shrink-0 rounded-round" style={{ background: `var(--pg-env-${name})` }} /><i className="h-1 w-6 rounded-round" style={ink(on ? 55 : 25)} />
+    </span>
+  )
+  const side = { background: look.nav, borderColor: look.line }
+  return (
+    <button type="button" role="radio" aria-checked={props.on} onClick={props.onPick} data-testid={`layout-${props.id}`}
+      className={cn('pg-ly-press flex flex-col gap-2 rounded-control border p-2 text-left', props.on ? 'border-transparent bg-[var(--pg-sel)]' : 'border-[var(--pg-ly-line-soft)] bg-card hover:bg-[var(--pg-hover)]')}>
+      <span aria-hidden="true" className="flex h-[112px] overflow-hidden rounded-tip border" style={{ background: look.canvas, borderColor: look.line }}>
+        {props.id === 'tako' ? (
+          <>
+            <span className="flex w-[9%] min-w-[22px] flex-col items-center gap-[7px] border-r py-2" style={side}>
+              <i className="h-3 w-3 rounded-tiny" style={ink(80)} />
+              <i className="h-3 w-3 rounded-tiny" style={ink(22)} />
+              <i className="h-3 w-3 rounded-tiny" style={ink(22)} />
+              <i className="h-3 w-3 rounded-tiny" style={{ background: look.sel }} />
+            </span>
+            <span className="flex w-[25%] flex-col gap-[3px] border-r p-1.5" style={side}>
+              <i className="mb-0.5 h-1.5 w-8 rounded-round" style={ink(70)} />
+              {env('qat', true)}{env('uat')}{env('stress')}
+              <i className="mb-0.5 mt-1 h-1.5 w-7 rounded-round" style={ink(70)} />
+              {env('qat')}{env('uat')}
+            </span>
+          </>
+        ) : (
+          <span className="flex w-[34%] flex-col gap-[3px] border-r p-1.5" style={side}>
+            <span className="mb-0.5 flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-tiny" style={ink(80)} /><i className="h-1.5 w-9 rounded-round" style={ink(70)} /></span>
+            <i className="h-1 w-10 rounded-round" style={ink(25)} />
+            <span className="rounded-tiny px-1 py-[3px]" style={{ background: look.sel }}><i className="block h-1 w-8 rounded-round" style={ink(55)} /></span>
+            <i className="ml-2 h-1 w-9 rounded-round" style={ink(25)} />
+            <i className="ml-2 h-1 w-7 rounded-round" style={ink(25)} />
+            <i className="mb-0.5 mt-1 h-1.5 w-7 rounded-round" style={ink(70)} />
+            {env('qat')}{env('uat')}
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-h-0 flex-1">
+            <span className="flex w-[38%] min-w-0 flex-col gap-[5px] overflow-hidden border-r p-1.5" style={{ borderColor: look.line }}>
+              <i className="h-1.5 w-3/4 max-w-10 rounded-round" style={ink(70)} />
+              <i className="h-1 rounded-round" style={ink(20)} />
+              <i className="h-1 w-3/4 rounded-round" style={ink(20)} />
+              <i className="h-1 w-5/6 rounded-round" style={ink(20)} />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col gap-[5px] overflow-hidden p-1.5">
+              <i className="h-2 w-1/2 max-w-12 rounded-round" style={ink(75)} />
+              <i className="h-1 rounded-round" style={ink(20)} />
+              <i className="h-1 w-2/3 rounded-round" style={ink(20)} />
+            </span>
+          </span>
+          <i className="h-2.5 shrink-0 border-t" style={{ borderColor: look.line, background: look.nav }} />
+        </span>
+      </span>
+      <span className="flex items-center gap-2 px-1 pb-0.5 text-sm font-medium">{LAYOUT_NAMES[props.id]}{props.on && <Check aria-hidden="true" className="pg-ly-chip ml-auto h-4 w-4 text-primary" />}</span>
+    </button>
+  )
+}
+
 export function AppearanceSection(): ReactElement {
   const theme = useAppStore((state) => state.theme)
   const setTheme = useAppStore((state) => state.setTheme)
+  const layout = useAppStore((state) => state.layout)
+  const setLayout = useAppStore((state) => state.setLayout)
   const userName = useAppStore((state) => state.userName)
   const setUserName = useAppStore((state) => state.setUserName)
   const [name, setName] = useState(userName)
@@ -92,22 +158,29 @@ export function AppearanceSection(): ReactElement {
   return (
     <div data-testid="settings-appearance">
       <Sheet label={s('appearance.theme')} testId="settings-themes">
-        <SheetHead icon={<Palette />} tone="accent" title={s('appearance.theme')} sub={s('appearance.theme_help')} />
+        <SheetHead icon={<Palette />} tone="neutral" title={s('appearance.theme')} sub={s('appearance.theme_help')} />
         <div role="radiogroup" aria-label={s('appearance.theme')} className="grid grid-cols-3 gap-3 px-4 pb-4 max-md:grid-cols-1">
           {THEMES.map((option) => <ThemeCard key={option.id} id={option.id} on={theme === option.id} onPick={() => setTheme(option.id)} />)}
         </div>
       </Sheet>
 
+      <Sheet label={s('appearance.layout')} testId="settings-layout">
+        <SheetHead icon={<PanelLeft />} tone="neutral" title={s('appearance.layout')} sub={s('appearance.layout_help')} />
+        <div role="radiogroup" aria-label={s('appearance.layout')} className="grid grid-cols-3 gap-3 px-4 pb-4 max-md:grid-cols-1">
+          {LAYOUTS.map((id) => <LayoutCard key={id} id={id} theme={theme} on={layout === id} onPick={() => setLayout(id)} />)}
+        </div>
+      </Sheet>
+
       <div className="grid grid-cols-2 gap-x-3.5 max-md:grid-cols-1">
         <Sheet label={s('appearance.language')} testId="settings-language">
-          <SheetHead icon={<Languages />} tone="info" title={s('appearance.language')} sub={s('appearance.language_help')} />
+          <SheetHead icon={<Languages />} tone="neutral" title={s('appearance.language')} sub={s('appearance.language_help')} />
           <div className="px-4 pb-4">
             <Segmented<'zh' | 'en'> label={s('appearance.language')} value={language} onChange={(next) => setLanguage(next)}
               options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} />
           </div>
         </Sheet>
         <Sheet label={s('appearance.name')} testId="settings-name">
-          <SheetHead icon={<UserRound />} tone="violet" title={s('appearance.name')} sub={s('appearance.name_help')} />
+          <SheetHead icon={<UserRound />} tone="neutral" title={s('appearance.name')} sub={s('appearance.name_help')} />
           <form className="flex gap-2 px-4 pb-4" onSubmit={(event) => { event.preventDefault(); if (name.trim()) { setUserName(name.trim()); notify('success', s('common.saved')) } }}>
             <input className={cn(INPUT, 'h-8 min-w-0 flex-1 bg-card')} aria-label={s('appearance.name')} autoComplete="off" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
             <button type="submit" className={ROW_PRIMARY_BUTTON} disabled={!name.trim() || name.trim() === userName}>{s('common.save')}</button>
@@ -116,7 +189,7 @@ export function AppearanceSection(): ReactElement {
       </div>
 
       <Sheet label={s('updates.title')} testId="settings-updates-card">
-        <SheetHead icon={<RefreshCw />} tone="ok" title={s('updates.title')} sub={version ? s('updates.version', { version }) : undefined}>
+        <SheetHead icon={<RefreshCw />} tone="neutral" title={s('updates.title')} sub={version ? s('updates.version', { version }) : undefined}>
           {state && <StatusPill tone={state.tone} dot live={update.checking} testId="settings-update-state">{state.word}</StatusPill>}
           {update.enabled && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={update.checking} onClick={() => void update.checkNow()} data-testid="settings-update-check">{s('updates.check')}</button>}
         </SheetHead>
@@ -178,7 +251,7 @@ export function RequestsSection(): ReactElement {
   return (
     <div data-testid="settings-requests">
       <Sheet label={s('requests.headers')} testId="settings-headers">
-        <SheetHead icon={<ListPlus />} tone="accent" title={s('requests.headers')} sub={s('requests.headers_help')}>
+        <SheetHead icon={<ListPlus />} tone="neutral" title={s('requests.headers')} sub={s('requests.headers_help')}>
           {/* Each protocol keeps its own list; the number says how many it has without opening it. */}
           <Segmented<VisibleProtocolTab> label={s('requests.headers_of')} value={protocol} onChange={setProtocol} testId="settings-headers-protocol"
             options={PROTOCOLS.map((one) => ({ value: one.id, label: <>{one.label}{(defaultHeaders[one.id]?.length ?? 0) > 0 && <span className="ml-1.5 text-muted-foreground">{defaultHeaders[one.id]!.length}</span>}</> }))} />
@@ -198,7 +271,7 @@ export function RequestsSection(): ReactElement {
       </Sheet>
 
       <Sheet label={s('requests.history')} testId="settings-history">
-        <SheetHead icon={<History />} tone="info" title={s('requests.history')} sub={s('requests.history_help')} />
+        <SheetHead icon={<History />} tone="neutral" title={s('requests.history')} sub={s('requests.history_help')} />
         <HistoryRow testId="settings-history-client" label={s('requests.client_history')} help={s('requests.client_history_help')} count={historyCount} max={maxHistorySize} sizes={CLIENT_HISTORY_SIZES} onPick={setMaxHistorySize} />
         <HistoryRow testId="settings-history-rest" label={s('requests.rest_history')} help={s('requests.rest_history_help')} count={Math.min(restCount, restMax)} max={restMax} sizes={REST_HISTORY_SIZES} onPick={(size) => { setRestHistoryMax(size); setRestMax(size) }} />
       </Sheet>
@@ -313,14 +386,15 @@ export function AiSection(): ReactElement {
       <PageHead icon={<Sparkles />} title={s('nav.ai')} lead={s('ai.help')}>
         {/* Penguin and the tools it is wired to: the line flows while MCP answers. */}
         <div className="flex shrink-0 items-center max-md:hidden" data-testid="ai-scene">
-          <img src={mascotSrc(tone === 'ok' ? 'cheer' : tone === 'problem' ? 'umbrella' : 'explorer')} alt="" draggable={false} className="h-12 w-12 object-contain" />
+          {/* This computer, in the colour of how MCP stands (RULES.md: no penguin on a page with content). */}
+          <span aria-hidden="true" data-testid="ai-scene-computer" data-tone={tone} className={cn('grid h-11 w-11 shrink-0 place-items-center rounded-card border border-solid border-border', tone === 'ok' ? 'text-[var(--pg-ok)]' : tone === 'problem' ? 'text-[var(--pg-err)]' : 'text-muted-foreground')}><Laptop className="h-[22px] w-[22px]" /></span>
           <Wire live={tone === 'ok'} className="w-16 flex-none" />
           <span className="flex">{AI_TOOLS.map((tool, index) => <ToolMark key={tool.id} logo={tool.logo} dim={status?.[tool.id] !== true} className={cn('ring-2 ring-[var(--pg-ly-canvas)]', index > 0 && '-ml-1')} />)}</span>
         </div>
       </PageHead>
 
       <Sheet label={s('ai.tools')} testId="ai-tools">
-        <SheetHead icon={<Plug />} tone={pill === 'neutral' ? 'accent' : pill} title={s('ai.tools')} sub={status ? s('ai.tools_ready', { count: set }) : undefined}>
+        <SheetHead icon={<Plug />} tone={pill} title={s('ai.tools')} sub={status ? s('ai.tools_ready', { count: set }) : undefined}>
           <StatusPill tone={pill} live={tone === 'ok'} dot testId="mcp-state">{s(tone === 'ok' ? 'ai.state_ok' : tone === 'problem' ? 'ai.state_problem' : health === 'checking' || status === null ? 'ai.state_checking' : 'ai.state_todo')}</StatusPill>
           <button type="button" className={cn(allSet && tone === 'ok' ? ROW_BUTTON : ROW_PRIMARY_BUTTON, 'pg-ly-press')} disabled={installing} onClick={() => void install()}>{installing ? s('ai.installing') : s(allSet && set > 0 ? 'ai.reinstall' : 'ai.install')}</button>
         </SheetHead>
@@ -472,6 +546,7 @@ const warningSentence = (warning: ImportWarning): string => {
     case 'signingKeysNotMoved': return s('data.warning.signingKeysNotMoved')
     case 'addressKept': return s('data.warning.addressKept', { system: SYSTEM_NAMES[warning.system] ?? warning.system, site: warning.site, env: warning.env })
     case 'slsLogstoresLeft': return s('data.warning.slsLogstoresLeft', { site: warning.site, env: warning.env, n: warning.left })
+    case 'botsIgnored': return s('data.warning.bots_ignored')
   }
 }
 
@@ -483,17 +558,15 @@ const importErrorSentence = (error: unknown, undo: boolean): string => {
     : code === 'IMPORT_FAILED' ? s('data.failed_unrestored') : code === 'UNDO_GONE' ? s('data.undo_gone') : s('error.generic')
 }
 
-/** What an import changes in the SASE check, each list in one line; a range far larger than a company network said
- *  plainly, as it lets the AI run off the company network. */
+/** What an import changes in the network check's extra addresses, each list in one line. */
 function SaseChangeNote(props: { change: SaseChange }): ReactElement {
   const { change } = props
-  const lines = ([['data.sase_ranges_added', change.rangesAdded], ['data.sase_ranges_removed', change.rangesRemoved], ['data.sase_targets_added', change.targetsAdded], ['data.sase_targets_removed', change.targetsRemoved]] as const)
+  const lines = ([['data.sase_targets_added', change.targetsAdded], ['data.sase_targets_removed', change.targetsRemoved]] as const)
     .filter(([, list]) => list.length > 0)
   return (
     <div className="rounded-control bg-warning/10 px-3 py-2 text-sm" data-testid="settings-import-sase">
       <p className="font-medium">{s('data.sase_change')}</p>
       <ul className="list-disc pl-5 text-xs">{lines.map(([key, list]) => <li key={key} className="break-all">{s(key, { list: list.join(', ') })}</li>)}</ul>
-      {change.wide && <p className="mt-1 text-xs font-medium text-destructive" data-testid="settings-import-sase-wide">{s('data.sase_wide')}</p>}
     </div>
   )
 }
@@ -665,7 +738,7 @@ export function DataSection(): ReactElement {
           flows while that is happening. */}
       <div role="img" aria-label={s('data.scene')} className="pg-ly-sheet mb-3.5 grid grid-cols-[auto_minmax(24px,1fr)_auto_minmax(24px,1fr)_auto] items-center px-[18px] py-4 max-md:hidden" data-testid="settings-data-scene">
         <div className="flex items-center gap-2.5">
-          <img src={mascotSrc('backpack')} alt="" draggable={false} className="h-12 w-12 shrink-0 object-contain" />
+          <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-card border border-solid border-border text-muted-foreground"><Laptop className="h-[22px] w-[22px]" /></span>
           <div><div className="text-sm font-semibold">{s('data.scene_here')}</div><div className="text-xs text-muted-foreground">{s('data.scene_here_sub')}</div></div>
         </div>
         <Wire live={exportStep === 'busy'} still={exportStep !== 'busy'} />
@@ -680,7 +753,8 @@ export function DataSection(): ReactElement {
         <div className="flex items-center gap-2.5">
           <div className="text-right"><div className="text-sm font-semibold">{s('data.scene_there')}</div><div className="text-xs text-muted-foreground">{s('data.scene_there_sub')}</div></div>
           <span className="relative shrink-0">
-            <img src={mascotSrc(landed ? 'cheer' : 'wave')} alt="" draggable={false} className={cn('h-12 w-12 -scale-x-100 object-contain', landed && 'pg-ly-gulp')} />
+            {/* The other Penguin: green once the file has landed (a state colour). */}
+            <span aria-hidden="true" data-testid="settings-data-there" className={cn('grid h-11 w-11 place-items-center rounded-card border border-solid border-border', landed ? 'text-[var(--pg-ok)]' : 'text-muted-foreground')}><Laptop className="h-[22px] w-[22px]" /></span>
             {landed && [['-left-2 -top-1', '1.45s'], ['-right-2 top-0', '1.55s'], ['-right-1 bottom-1', '1.65s']].map(([at, delay]) => (
               <Sparkle key={at} aria-hidden="true" style={{ animationDelay: delay }} className={cn('pg-ly-spark pointer-events-none absolute h-3.5 w-3.5 fill-current text-[var(--pg-ly-gold)] opacity-0', at)} />
             ))}
@@ -689,7 +763,7 @@ export function DataSection(): ReactElement {
       </div>
 
       <Sheet label={s('data.export')} testId="settings-export-card">
-        <SheetHead icon={<ArrowUpFromLine />} tone="accent" title={s('data.export')} sub={s('data.export_sub')}>
+        <SheetHead icon={<ArrowUpFromLine />} tone="neutral" title={s('data.export')} sub={s('data.export_sub')}>
           {/* Never while an import or undo is writing: the file would hold settings only half replaced. */}
           {exportStep === 'idle' && <button ref={exportTrigger} type="button" className={cn(ROW_PRIMARY_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => { setLeftOut(new Set()); setCopied(null); setExportStep('confirm') }}>{s('data.export_button')}</button>}
         </SheetHead>
@@ -724,8 +798,8 @@ export function DataSection(): ReactElement {
         {exportError !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={exportError} /></div>}
       </Sheet>
 
-      <Sheet label={s('data.import')} testId="settings-import-card">
-        <SheetHead icon={<ArrowDownToLine />} tone="info" title={s('data.import')} sub={s('data.import_sub')}>
+      <Sheet label={s('data.import')} testId="settings-import-card" className="overflow-clip">
+        <SheetHead icon={<ArrowDownToLine />} tone="neutral" title={s('data.import')} sub={s('data.import_sub')}>
           {!picked && !pasting && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => { setPasted(''); setPasting(true) }} data-testid="settings-import-paste">{s('data.paste_json')}</button>}
           {!picked && <button ref={importTrigger} type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => void pick()}>{s('data.import_button')}</button>}
         </SheetHead>
@@ -773,6 +847,7 @@ export function DataSection(): ReactElement {
               ))}</ul></div>
             )}
             {picked.preview.sase && <SaseChangeNote change={picked.preview.sase} />}
+            {picked.preview.botsIgnored && <p className="text-sm text-muted-foreground" data-testid="settings-import-bots-ignored">{s('data.warning.bots_ignored')}</p>}
             {summary
               ? <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--pg-ly-line-soft)] pt-3 text-sm" role="status" data-testid="settings-import-summary">
                   {nothingChanges
@@ -897,7 +972,7 @@ function SleepShortcutCard(props: { mac: boolean; combo: string | null; onChange
   const clear = (): void => { setPersistedValue(PREVENT_SLEEP_SHORTCUT_KEY, ''); onChange(null) }
   return (
     <Sheet label={s('sleep.title')} testId="sleep-shortcut">
-      <SheetHead icon={<Coffee />} tone="ok" title={s('sleep.title')} sub={s('sleep.sub')} />
+      <SheetHead icon={<Coffee />} tone="neutral" title={s('sleep.title')} sub={s('sleep.sub')} />
       <div className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-sm">
         <span className="min-w-0 flex-1">{s('sleep.toggle')}</span>
         {recording
@@ -916,6 +991,7 @@ export function ShortcutsSection(): ReactElement {
   const mac = isMacPlatform(currentPlatform())
   const mod = mac ? '⌘' : 'Ctrl' // i18n-ignore: key names
   const [text, setText] = useState('')
+  const searchBar = usePinned<HTMLDivElement>(text)
   // The last combination pressed while this page is open: it finds its own row.
   const [pressed, setPressed] = useState<string | null>(null)
   const [sleepCombo, setSleepCombo] = useState(() => preventSleepShortcut(mac))
@@ -958,12 +1034,15 @@ export function ShortcutsSection(): ReactElement {
         </div>
       </PageHead>
       <SleepShortcutCard mac={mac} combo={sleepCombo} onChange={setSleepCombo} others={others} />
-      <label className="relative mb-3.5 block">
+      {/* Pinned at the top of the page as the list scrolls under it (owner 2026-12-06). */}
+      <div ref={searchBar} className="sticky top-0 z-10 -mx-7 -mt-2 mb-1.5 bg-[var(--pg-ly-canvas)] px-7 py-2 max-md:-mx-4 max-md:px-4" data-testid="shortcut-search-bar">
+      <label className="relative block">
         <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
         {/* No hint text inside the field: the magnifier says what it is, its name is for a screen reader. */}
         <input type="search" value={text} aria-label={s('shortcuts.search')} onChange={(event) => setText(event.target.value)} data-testid="shortcut-search"
           className="h-[34px] w-full rounded-control border border-[var(--pg-ly-line)] bg-card pl-9 pr-3 text-sm shadow-[var(--pg-ly-shadow)] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
       </label>
+      </div>
       <Sheet label={s('nav.shortcuts')} testId="shortcut-list">
         <header className="flex items-center gap-2 px-4 py-3">
           <h3 className="flex-1 text-[14.5px] font-semibold">{s('shortcuts.all')}</h3>

@@ -156,7 +156,7 @@ describe('切换', () => {
     // Opened again: its tab is shown, not a second one.
     await openStore('gw-error')
     expect(screen.getAllByTestId('sls-tab')).toHaveLength(1)
-    expect(readLocal().sls?.cases?.[0]?.tabs[0]).toMatchObject({ project: 'gateway-uat-logs', logstore: 'gw-error', endpoint: A, region: 'ap-southeast-1' })
+    expect(readLocal().sls?.tabs?.[0]).toMatchObject({ project: 'gateway-uat-logs', logstore: 'gw-error', endpoint: A, region: 'ap-southeast-1' })
   })
 
   it('env tabs filter; it opens on 全部 again every time; Enter picks the first; a search hidden by the tab says how many 全部 has', async () => {
@@ -408,22 +408,21 @@ describe('kept on this computer', () => {
     render(<OpsModule active />)
     // The browsed project from before (kept without a region) is still the one shown, not the tab's.
     await waitFor(() => expect(header()).toBe('ai-qat-logs'))
-    await waitFor(() => expect(readLocal().sls?.cases?.[0]?.tabs[0]).toMatchObject({ id: 'ta', endpoint: A, region: 'ap-southeast-1' }))
+    await waitFor(() => expect(readLocal().sls?.tabs?.[0]).toMatchObject({ id: 'ta', endpoint: A, region: 'ap-southeast-1' }))
     await waitFor(() => expect(calls('sls_logs').at(-1)).toMatchObject({ project: 'pay-prod-logs', logstore: 'app-log' }))
     expect(screen.getAllByTestId('sls-tab')[0]!.getAttribute('data-away')).toBeNull()
   })
 
-  it('stampTabs: only tabs without an address, in cases and the tabs from before cases; nothing to do is null', () => {
-    const local: SlsLocal = { tabs: [{ id: 'a', project: 'p', logstore: 'l' }], cases: [{ id: 'c1', name: 'x', tabs: [{ id: 'b', project: 'p', logstore: 'l', endpoint: B, region: 'cn-hongkong' }, { id: 'c', project: 'p', logstore: 'm' }] }] }
+  it('stampTabs: only tabs without an address; nothing to do is null', () => {
+    const local: SlsLocal = { tabs: [{ id: 'a', project: 'p', logstore: 'l' }, { id: 'b', project: 'p', logstore: 'l', endpoint: B, region: 'cn-hongkong' }] }
     const stamped = stampTabs(local, A, 'ap-southeast-1')!
-    expect(stamped.tabs).toEqual([{ id: 'a', project: 'p', logstore: 'l', endpoint: A, region: 'ap-southeast-1' }])
-    expect(stamped.cases![0]!.tabs.map((tab) => [tab.id, tab.endpoint])).toEqual([['b', B], ['c', A]])
+    expect(stamped.tabs).toEqual([{ id: 'a', project: 'p', logstore: 'l', endpoint: A, region: 'ap-southeast-1' }, local.tabs![1]])
     expect(stampTabs(stamped, A, 'ap-southeast-1')).toBeNull()
     expect(stampTabs(local, '', undefined)).toBeNull()
   })
 
   it('a logstore open in another region is a new tab, not that one', () => {
-    const one = { id: 'c1', name: 'x', tabs: [{ id: 'a', project: 'p', logstore: 'l', endpoint: B }], active: 'a' }
+    const one = { tabs: [{ id: 'a', project: 'p', logstore: 'l', endpoint: B }], active: 'a' }
     expect(openTab(one, { id: 'n', project: 'p', logstore: 'l', endpoint: A }, true).tabs.map((tab) => tab.id)).toEqual(['a', 'n'])
     expect(openTab(one, { id: 'n', project: 'p', logstore: 'l', endpoint: B }, true).active).toBe('a')
   })
@@ -435,7 +434,7 @@ describe('a penguin://open/sls link', () => {
     openTarget({ module: 'sls', project: 'ai-qat-logs', logstore: 'ai-b-qat', preset: '1h' }, 'ai')
     await waitFor(() => expect(header()).toBe('ai-qat-logs'))
     await waitFor(() => expect(calls('sls_logs').at(-1)).toMatchObject({ project: 'ai-qat-logs', logstore: 'ai-b-qat' }))
-    expect(readLocal().sls?.cases?.[0]?.tabs[0]).toMatchObject({ project: 'ai-qat-logs', logstore: 'ai-b-qat', endpoint: A })
+    expect(readLocal().sls?.tabs?.[0]).toMatchObject({ project: 'ai-qat-logs', logstore: 'ai-b-qat', endpoint: A })
     expect(readLocal().sls?.projectBy?.[A]).toBe('ai-qat-logs')
     // Without a project: the default one, as before.
     openTarget({ module: 'sls', logstore: 'nginx-access' }, 'ai')

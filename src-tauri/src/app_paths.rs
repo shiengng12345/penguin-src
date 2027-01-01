@@ -66,9 +66,9 @@ pub(crate) fn launcher_wrapper(home: &std::path::Path, kind: LauncherKind, owned
 pub(crate) fn checked_launcher_wrapper(home: &std::path::Path, kind: LauncherKind) -> Result<String, String> {
     let Some(context) = owned_child::application_child_context(None)? else { return Ok(launcher_wrapper(home, kind, false)); };
     if home != std::path::Path::new(&context.home) { return Err("owned launcher home differs from checked context".into()); }
-    let manager = crate::runtime::knowledge_runtime::KnowledgeRuntimeManager::new(home.join(".penguin/runtimes"));
-    let generation = manager.active_knowledge_runtime_dir()?;
-    let manifest = manager.active_knowledge_runtime()?;
+    let manager = crate::runtime::penguin_runtime::RuntimeManager::new(home.join(".penguin/runtimes"));
+    let generation = manager.active_runtime_dir()?;
+    let manifest = manager.active_runtime()?;
     let node = generation.join(manifest.node_path);
     let quote = |value: &str| format!("'{}'", value.replace('\'', "'\\''"));
     let environment = context.env.iter().map(|(key, value)| format!("{key}={}", quote(value))).collect::<Vec<_>>().join(" ");

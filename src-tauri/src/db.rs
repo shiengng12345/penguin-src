@@ -394,8 +394,6 @@ pub fn apply_schema(conn: &rusqlite::Connection) -> Result<(), String> {
     conn.execute_batch(SCHEMA).map_err(|e| e.to_string())?;
     crate::sites::apply_schema(conn)?;
     crate::sites::retire_default(conn)?;
-    crate::bots::store::apply_schema(conn)?;
-    crate::ops::grafana::push::store::apply_schema(conn)?;
     migrate_broker_connection_columns(conn)?;
     // Once per launch, before any command reads a row: a token-less Broker-pages Pulsar saved under the old rule sends.
     crate::broker::connection_extras::fix_token_less_read_only(conn).map_err(|e| e.message)?;

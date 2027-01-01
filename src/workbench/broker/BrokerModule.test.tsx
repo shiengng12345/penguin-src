@@ -29,6 +29,7 @@ import type { BrokerConnection } from './brokerApi'
 import { BrokerModule, BrokerPages } from './BrokerModule'
 import { openLink, openTarget, resetOpenTargets } from '../openLink'
 import { noticesNow } from '../components/page'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
 import { groupBySite, sceneRows } from './BrokerPulsars'
 import { forgetQueueViews } from './queue/BrokerQueue'
 import { forgetPulsarChecks } from './pulsarListCheck'
@@ -100,8 +101,12 @@ const choosePlace = async (testId: string, site: string, environment: string): P
 describe('the Pulsars', () => {
   it('lists every Pulsar under the owner\'s own sites, the rest under no site, from what is stored: no site or environment of Penguin\'s own', async () => {
     withSites()
+    pinLook()
     render(<BrokerPages path={[]} />)
     const list = await screen.findByTestId('broker-pulsar-list')
+    // The card's head (the search, the show switch) stays at the page's top while the list scrolls (owner 2026-12-06):
+    // the card clips its overflow, it is no scroll box of its own.
+    expectPinnedIn(list.querySelector('header')!, screen.getByTestId('broker-pulsars'))
     const bound = within(await screen.findByTestId('broker-site-CP'))
     // Under its site, with the environment it is bound to; its address in full.
     expect(bound.getByTestId('broker-pulsar-c2').textContent).toContain('UAT')
@@ -245,9 +250,8 @@ describe('the Pulsars', () => {
       ['NP', ['n1']], ['CP', ['a', 'b', 'p']], [null, ['free2', 'free']],
     ])
     const tested = [one('x', 'X', { last_status: 'ok' }), one('y', 'Y', { last_status: 'unreachable' }), one('z', 'Z', { last_status: 'ok' }), one('w', 'W')]
-    expect(sceneRows(tested, 'open').map((row) => [row.key, row.state.word, row.state.live])).toEqual([['ok', '2', true], ['bad', '1', false], ['unchecked', '1', false]])
-    // SASE off: nothing is drawn as live, whatever the last test said.
-    expect(sceneRows(tested, 'blocked').every((row) => !row.state.live)).toBe(true)
+    // Pulsar is not probed by the network check: the rows follow the Pulsars' own tests only.
+    expect(sceneRows(tested).map((row) => [row.key, row.state.word, row.state.live])).toEqual([['ok', '2', true], ['bad', '1', false], ['unchecked', '1', false]])
   })
 })
 

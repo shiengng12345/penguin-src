@@ -1,0 +1,402 @@
+[
+ {
+  "file": "401-invalid_token.json",
+  "method": "GET",
+  "path": "/api/v1/me (any endpoint)",
+  "query": {},
+  "status": 401,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "403-no_access.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/apps, /vault/mounts, /vault/list ...",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 403,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "403-write_not_allowed.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write (any POST)",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 403,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "403-prod_read_only.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write (any POST)",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "ext"
+  },
+  "status": 403,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "403-not_enabled_here.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart (changes)",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 403,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "400-scope_required.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/apps (any endpoint but /me)",
+  "query": {},
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "400-bad_request-detail.json",
+  "method": "GET",
+  "path": "/api/v1/vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "400-bad_request-kv-engine.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read, /vault/list",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat",
+   "mount": "kv-main",
+   "version": 1,
+   "path": "team/app-config"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "400-bad_request-plain.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/logs, .../resource, .../events",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "400-reason_required.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write, /argocd/restart (any POST)",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "400-write-bad_request.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 400,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "404-not_found.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read, /argocd/logs",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 404,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "404-unknown-endpoint.html",
+  "method": "GET",
+  "path": "/api/v1/zzz",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 404,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "405-method_not_allowed.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 405,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "409-conflict.json",
+  "method": "POST",
+  "path": "/api/v1/vault/write, /vault/patch",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "409-version_deleted.json",
+  "method": "POST",
+  "path": "/api/v1/vault/restore",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "409-idempotency_conflict.json",
+  "method": "POST",
+  "path": "any POST",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "409-in_progress.json",
+  "method": "POST",
+  "path": "any POST",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 409,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "429-rate_limited.json",
+  "method": "GET",
+  "path": "any GET",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 429,
+  "headers": {
+   "Retry-After": "20"
+  },
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "429-vault_quota_exceeded.json",
+  "method": "GET",
+  "path": "/api/v1/vault/read",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 429,
+  "headers": {
+   "Retry-After": "1800"
+  },
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "429-write_rate_limited.json",
+  "method": "POST",
+  "path": "any POST",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 429,
+  "headers": {
+   "Retry-After": "20"
+  },
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "502-upstream_error.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/apps/<app>/resource, .../diff",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 502,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "502-argocd_unavailable.json",
+  "method": "GET",
+  "path": "/api/v1/argocd/apps/<app>/resource-tree, /argocd/workload",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 502,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "503-api_tokens_disabled.json",
+  "method": "GET",
+  "path": "any endpoint",
+  "query": {},
+  "status": 503,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "503-unavailable.json",
+  "method": "POST",
+  "path": "any POST",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 503,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ },
+ {
+  "file": "envelope-restart.request.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": null,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "envelope-restart-done.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "envelope-restart-failed.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "envelope-restart-failed-unavailable.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "envelope-restart-partial.json",
+  "method": "POST",
+  "path": "/api/v1/argocd/restart",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "EXACT"
+ },
+ {
+  "file": "envelope-status-unknown.json",
+  "method": "POST",
+  "path": "any POST",
+  "query": {
+   "site": "alpha",
+   "project": "alpha-shop",
+   "env": "qat"
+  },
+  "status": 200,
+  "headers": null,
+  "kind": "RECONSTRUCTED"
+ }
+]

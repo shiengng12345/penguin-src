@@ -11,6 +11,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import { deletePersistedValue } from '@/lib/app-persistence'
+import { expectPinnedIn, pinLook } from '@/test/pinned'
 import { en as EN } from '../../lib/i18n/en'
 import { setLanguage } from '../../lib/i18n'
 import { resetOpsCache } from '../opsCache'
@@ -167,7 +168,10 @@ describe('结构对比', () => {
   })
 
   it('filters every layout on service or key path', async () => {
+    pinLook({ css: ['workbench/vault/structure/structure.css'] })
     await loaded()
+    // The filter and the look switch stay at the page's top while the report scrolls under them (owner 2026-12-06).
+    expectPinnedIn(screen.getByTestId('structure-filter').closest<HTMLElement>('.st-toolband')!, screen.getByTestId('structure-page').parentElement)
     fireEvent.change(screen.getByTestId('structure-filter'), { target: { value: 'backoff' } })
     expect(screen.getAllByTestId('structure-service').map((one) => one.dataset.service)).toEqual(['orders'])
     expect(screen.getAllByTestId('structure-key').map((one) => one.dataset.path)).toEqual(['RETRY.BACKOFF.FACTOR', 'RETRY.BACKOFF.MAX'])
@@ -318,11 +322,11 @@ describe('结构对比', () => {
   })
 
   it('an engine error shows its translated sentence', async () => {
-    tauri.answer = (cmd, args) => (cmd === 'config_structure_report' ? Promise.reject('NOT_KEYS_ONLY: orders.json holds a value') : engine(cmd, args))
+    tauri.answer = (cmd, args) => (cmd === 'config_structure_report' ? Promise.reject('NOT_OBJECT: orders.json is not a JSON object of keys') : engine(cmd, args))
     render(<StructurePage />)
     fireEvent.click(screen.getByTestId('structure-pick-folder'))
     const error = await screen.findByTestId('structure-error')
-    expect(error.textContent).toContain(EN['ops.structure.err_not_keys_only'])
+    expect(error.textContent).toContain(EN['ops.structure.err_not_object'])
     expect(error.textContent).not.toContain('orders.json')
     expect(screen.queryByTestId('structure-report')).toBeNull()
   })

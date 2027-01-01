@@ -1,0 +1,170 @@
+{
+  "title": "读取 Vault 的值",
+  "target": "CP × UAT · Vault · secret/auth/uat",
+  "operation": "read values of 3 key(s) (version 12): DB_HOST, DB_PASSWORD, SECRET_TOKEN",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"keys\": [\n    \"DB_HOST\",\n    \"DB_PASSWORD\",\n    \"SECRET_TOKEN\"\n  ],\n  \"mount\": \"secret\",\n  \"path\": \"auth/uat\",\n  \"site\": \"CP\",\n  \"version\": 12\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 读取 Vault 里 secret/auth/uat 的 3 个值",
+      "en": "Read 3 values of Vault secret/auth/uat on CP UAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "要读的内容",
+          "en": "What will be read"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "挂载点",
+              "en": "Mount"
+            },
+            "rawKey": "mount",
+            "value": {
+              "kind": "text",
+              "text": "secret"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "路径",
+              "en": "Path"
+            },
+            "rawKey": "path",
+            "value": {
+              "kind": "text",
+              "text": "auth/uat"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "版本",
+              "en": "Version"
+            },
+            "rawKey": "version",
+            "value": {
+              "kind": "text",
+              "text": "12"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "键",
+              "en": "Keys"
+            },
+            "rawKey": "keys",
+            "value": {
+              "kind": "list",
+              "items": [
+                "DB_HOST",
+                "DB_PASSWORD",
+                "SECRET_TOKEN"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "你同意后，AI 会看到这些键的值",
+          "en": "If you approve, the AI will see the values of these keys"
+        }
+      },
+      {
+        "level": "warn",
+        "text": {
+          "zh": "用 CP UAT 保存的 Vault 登录来读；挂载点和路径是 AI 指定的",
+          "en": "Read with the Vault login saved for CP UAT; the mount and path are the AI's choice"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "读取 Vault 里 secret/auth/uat 的 3 个值",
+      "en": "Read 3 values of Vault secret/auth/uat"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "secret/auth/uat",
+        "en": "secret/auth/uat"
+      },
+      "sub": {
+        "zh": "第 12 版",
+        "en": "version 12"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "读取 Vault 的值",
+        "en": "Read Vault values"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "键",
+          "en": "Keys"
+        },
+        "rawKey": "keys",
+        "value": {
+          "kind": "list",
+          "items": [
+            "DB_HOST",
+            "DB_PASSWORD",
+            "SECRET_TOKEN"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "text": "previous terminated container \"shop-api\" in pod \"shop-api-6d5f7c9b8d-x2k4q\" not found",
+      "time": "0001-01-01T00:00:00Z"
+    }
+  ],
+  "lines": [
+    "previous terminated container \"shop-api\" in pod \"shop-api-6d5f7c9b8d-x2k4q\" not found"
+  ],
+  "ok": true,
+  "previous": true
+}

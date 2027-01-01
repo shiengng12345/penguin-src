@@ -5,9 +5,10 @@
 //!     (and never INTERNAL: a handler that skipped its check point);
 //! (b) denied, it refuses with PERMISSION_DENIED before any upstream request (HTTP mock, Pulsar tripwire);
 //! (c) nothing it returns (data or error) carries a seeded secret: Vault / Argo CD / Jenkins / Grafana / SLS
-//!     credentials, Lark app secret, tenant token, webhook token and signing secret, REST stored secret and cookie,
-//!     Client TOKEN, HMAC key and default header, a saved request's token, the Broker token, a Vault value. Every mock
-//!     answer echoes the request's headers back, so a tool that passes an upstream answer through is caught too;
+//!     credentials, REST stored secret and cookie, Client TOKEN, HMAC key and default header, a saved request's token, the Broker token, a Vault value. Every mock
+//!     answer echoes the request's headers back, so a tool that passes an upstream answer through is caught too.
+//!     The one exception: `vault_read_values` must carry the Vault value of the key it asked for, and still none of
+//!     the others (the same secret's HMAC key and the echoed Vault token were not asked);
 //! (d) its answer line carries `meta` (tool, bytes) within the tool's byte budget;
 //! (e) its catalog entry is consistent: access matches the capability's op, a write is tier 3, never an entry tool.
 //!
@@ -36,22 +37,19 @@ const GRAFANA_TOKEN: &str = "glsa_grafana-token-secret-0001";
 /// `sls::Target::at`'s fixed key secret.
 const SLS_SECRET: &str = "test-key-secret";
 const STS_TOKEN: &str = "sts-token-contract-0001";
-const LARK_APP_SECRET: &str = "lark-app-secret-0001";
-const LARK_TENANT_TOKEN: &str = "t-tenant-token-secret-0001";
-const LARK_SIGN_SECRET: &str = "lark-sign-secret-0001";
-const LARK_HOOK_TOKEN: &str = "hook-token-secret-0001";
 const REST_SECRET: &str = "rest-bearer-secret-0001";
 const REST_COOKIE: &str = "rest-cookie-secret-0001";
 const CLIENT_TOKEN: &str = "client-env-token-secret-0001";
 const DEFAULT_HEADER_TOKEN: &str = "default-header-secret-0001";
 const SAVED_REQUEST_TOKEN: &str = "saved-request-secret-0001";
 const BROKER_TOKEN: &str = "broker-jwt-secret-0001";
+const PLATFORM_TOKEN: &str = "pa_contract_secret_0001";
 /// A valid signing key (64 lowercase hex), recognisable.
 const HMAC_KEY: &str = "5ec2e7beef5ec2e7beef5ec2e7beef5ec2e7beef5ec2e7beef5ec2e7beef5ec2";
 
 const SECRETS: &[&str] = &[
-    VAULT_TOKEN, VAULT_VALUE, ARGO_PASSWORD, JENKINS_TOKEN, GRAFANA_TOKEN, SLS_SECRET, STS_TOKEN, LARK_APP_SECRET, LARK_TENANT_TOKEN, LARK_SIGN_SECRET,
-    LARK_HOOK_TOKEN, REST_SECRET, REST_COOKIE, CLIENT_TOKEN, DEFAULT_HEADER_TOKEN, SAVED_REQUEST_TOKEN, BROKER_TOKEN, HMAC_KEY,
+    VAULT_TOKEN, VAULT_VALUE, ARGO_PASSWORD, JENKINS_TOKEN, GRAFANA_TOKEN, SLS_SECRET, STS_TOKEN, REST_SECRET, REST_COOKIE, CLIENT_TOKEN,
+    DEFAULT_HEADER_TOKEN, SAVED_REQUEST_TOKEN, BROKER_TOKEN, HMAC_KEY, PLATFORM_TOKEN,
 ];
 
 // --- the fixtures -----------------------------------------------------------------------------
@@ -92,23 +90,30 @@ const CONTRACTS: &[(&str, Fx)] = &[
     // sites
     ("sites_list", Example),
     ("jenkins_url_get", Example),
+    ("platform_status", Example),
+    // Linked to a 平台环境 the kept /me lists, both ways left 直连: the Vault and Argo CD contracts stay on their mocks.
+    ("platform_route_set", With(|_| json!({ "site": "CP", "env": "QAT", "platform_site": "alpha", "platform_project": "alpha-shop", "platform_env": "qat", "vault_route": "direct", "argo_route": "direct" }))),
     ("sites_upsert", Example),
     ("site_env_upsert", Example),
     ("sites_pulsar_bind", Example),
     ("vault_default_mount_set", Example),
     // Adds to the fixture's CP × QAT; nothing is called.
-    ("site_env_sls_add", Example),
-    ("site_env_grafana_add", Example),
+    ("site_env_sls_add", With(|_| json!({ "site": "CP", "env": "QAT", "logstores": [{ "project": "demo-project", "logstore": "app-log", "region": "ap-southeast-1" }] }))),
+    ("site_env_grafana_add", With(|_| json!({ "site": "CP", "env": "QAT", "labels": [{ "name": "Env", "value": "QAT" }] }))),
     // No SLS settings in the fixture database: it answers that SLS is not set up yet (a structured FAILED).
     ("sls_default_project_set", Example),
     ("jenkins_url_set", Example),
     ("sites_merge", Example),
-    // vault (vault_read: key names only, never VAULT_VALUE)
+    // vault (vault_read: key names only, never VAULT_VALUE; vault_read_values: VAULT_VALUE of the asked key, see rule (c))
     ("vault_mounts", Example),
     ("vault_list", Example),
     ("vault_read", Example),
+    // At QAT, whose Vault is direct here: UAT's goes through the platform, which this echoing mock answers in no
+    // platform shape; the way through the platform is `ops::platform::route_tests::an_ai_reads_values_through_the_platform_and_never_a_masked_one`.
+    ("vault_read_values", With(|_| json!({ "site": "CP", "env": "QAT", "mount": "secret", "path": "auth/uat", "keys": ["DB_PASSWORD"] }))),
     ("vault_versions", Example),
     ("vault_write", Example),
+    ("vault_patch", Example),
     ("vault_compare_keys", Example),
     ("vault_copy_to_keychain", Example),
     // argocd
@@ -149,7 +154,6 @@ const CONTRACTS: &[(&str, Fx)] = &[
     ("grafana_find_panels", Example),
     ("grafana_panels", Example),
     ("grafana_annotations", Example),
-    ("grafana_push_rules_read", Example),
     // sls
     ("sls_projects", Example),
     ("sls_regions", Example),
@@ -171,20 +175,9 @@ const CONTRACTS: &[(&str, Fx)] = &[
     ("ops_env_changes", Example),
     // No export at the example's path: a structured BAD_PATH, nothing read.
     ("config_structure_report", Example),
-    // bot
-    ("bot_list", Example),
     // agent tasks (read only: list, report)
     ("agent_tasks_list", Example),
     ("agent_task_report", Example),
-    ("bot_history", Example),
-    ("bot_send", With(|w| json!({ "id": w.app_bot, "target": { "kind": "chat", "id": "oc_contract" }, "message": { "kind": "text", "text": "Hello from Penguin" } }))),
-    ("bot_preview", With(|w| json!({ "id": w.hook_bot, "message": { "kind": "card", "title": "发布", "color": "green", "body": "b" } }))),
-    ("bot_list_chats", With(|w| json!({ "id": w.app_bot }))),
-    ("bot_list_templates", Example),
-    ("bot_card_template_read", Example),
-    ("bot_card_from_history", Example),
-    ("bot_card_preview", Example),
-    ("bot_card_template_save", Example),
     // rest
     ("rest_project_create", Example),
     ("rest_project_update", Example),
@@ -260,14 +253,17 @@ const CONTRACTS: &[(&str, Fx)] = &[
     // No keep-awake manager in the contract process: prevent_sleep_set fails plainly (and never wakes this Mac).
     ("prevent_sleep_get", Example),
     ("prevent_sleep_set", Example),
+    ("network_status", Example),
 ];
 
 /// Tools whose answers say where the owner sees them in Penguin (`meta.openInPenguin`).
 const LINKED_TOOLS: &[&str] = &[
-    "sls_logs", "sls_find", "sls_histogram", "grafana_dashboard_read", "grafana_panels", "jenkins_builds", "jenkins_console", "vault_read", "vault_list",
+    "sls_logs", "sls_find", "sls_histogram", "grafana_dashboard_read", "grafana_panels", "jenkins_builds", "jenkins_console", "jenkins_trigger", "vault_read", "vault_read_values", "vault_list",
     "argocd_app", "argocd_pod", "broker_view_messages", "broker_topic_tail", "broker_queue_snapshot", "broker_message_progress", "rest_send", "rest_send_with_secrets", "client_call",
     "client_call_signed", "argocd_logs", "argocd_events", "argocd_diff", "argocd_history", "ops_investigate",
-    // bot_history: its lines carry links of their own; the answer has one only when it is about one bot (id).
+    // vault_patch: this mock cannot hold a patch (every path answers the same data); its link is checked against the
+    // fake Vault in ops::vault::tests::patch_fake::bridge_the_pair_is_approved_rejected_or_timed_out_with_no_value_in_audit_or_answer.
+    "vault_patch",
 ];
 
 /// Tools whose allowed run is not made here, with the reason. Their Deny, schema and catalog checks still run.
@@ -296,8 +292,6 @@ struct World {
     /// Pulsar's binary address: accepts and closes, counting connections.
     tripwire_url: String,
     tripwire: Arc<AtomicUsize>,
-    app_bot: String,
-    hook_bot: String,
     session: String,
     archive_version: i64,
 }
@@ -317,16 +311,10 @@ impl World {
     }
 }
 
-/// Every upstream in one: Lark's token endpoint, a Vault KV value, else 200 with the request's headers echoed back.
+/// Every upstream in one: a Vault KV value, else 200 with the request's headers echoed back.
 fn upstream(req: &Req) -> Resp {
     let path = req.path.split('?').next().unwrap_or("");
     let echo = json!(req.headers);
-    if path == "/open-apis/auth/v3/tenant_access_token/internal" {
-        return Resp::json(200, json!({ "code": 0, "msg": "ok", "tenant_access_token": LARK_TENANT_TOKEN, "expire": 7200 }));
-    }
-    if path.starts_with("/open-apis/") {
-        return Resp::json(200, json!({ "code": 0, "msg": "ok", "data": { "items": [], "has_more": false, "message_id": "om_1", "echo": echo } }));
-    }
     if path.starts_with("/v1/") && path.contains("/data/") {
         return Resp::json(200, json!({ "data": { "data": { "DB_PASSWORD": VAULT_VALUE, "REQUEST_SIGNING": { "verify": { "requesters": { "payment": { "keys": [HMAC_KEY] } } } }, "echo": echo.to_string() }, "metadata": { "version": 3, "created_time": "2026-11-01T00:00:00Z" } } }));
     }
@@ -364,6 +352,13 @@ impl Places for ContractPlaces {
     fn db(&self) -> Result<rusqlite::Connection, super::BridgeError> {
         rusqlite::Connection::open(&self.db).map_err(|e| super::BridgeError::internal(e.to_string()))
     }
+    /// The platform is the same echoing mock, with its seeded token: a tool's read 经过平台 sends it there.
+    fn platform(&self) -> Result<crate::ops::platform::Target, super::BridgeError> {
+        crate::ops::platform::Target::new(&self.url, Zeroizing::new(PLATFORM_TOKEN.into()), None)
+    }
+    fn route(&self, site: &str, env: &str, kind: Endpoint) -> Result<crate::ops::platform::Route, super::BridgeError> {
+        crate::sites::route(&self.db()?, site, env, kind)
+    }
 }
 
 async fn tripwire() -> (String, Arc<AtomicUsize>) {
@@ -381,7 +376,7 @@ async fn tripwire() -> (String, Arc<AtomicUsize>) {
 }
 
 /// Seeds the fixture: sites, Client environments with a TOKEN and a signing key, default headers, a saved request,
-/// REST secret and cookie, Broker connections (one with a token), Lark bots, and the places the ops tools reach.
+/// REST secret and cookie, Broker connections (one with a token), and the places the ops tools reach.
 async fn seed(root: &std::path::Path) -> World {
     let mock = serve(upstream).await;
     let mock_url = mock.url.clone();
@@ -390,14 +385,26 @@ async fn seed(root: &std::path::Path) -> World {
     crate::broker::commands::local_targets_for_tests(&tripwire_url, &mock_url);
     crate::ops::set_places_for_tests(Some(Arc::new(ContractPlaces { url: mock_url.clone(), db: root.join("ops.sqlite3") })));
     {
-        // The places' own database: CP × QAT with one SLS logstore (sls_pod_logs reads the place's first).
+        // The places' own database: CP × QAT with one SLS logstore (sls_pod_logs reads the place's first), CP × UAT
+        // and NP × UAT. The examples' Argo CD (CP × QAT) and Vault (CP × UAT) reads go 经过平台, with the token's kept
+        // /me; their changes, and NP × UAT (a compare's other side), go direct.
         let mut conn = rusqlite::Connection::open(root.join("ops.sqlite3")).unwrap();
         crate::db::apply_schema(&conn).unwrap();
-        crate::sites::upsert_site(&mut conn, "CP", None).unwrap();
-        crate::sites::upsert_site_env(&mut conn, &crate::sites::SiteEnvInput { site: "CP".into(), env: "QAT".into(), ..Default::default() }).unwrap();
+        for site in ["CP", "NP"] {
+            crate::sites::upsert_site(&mut conn, site, None).unwrap();
+        }
+        for (site, env) in [("CP", "QAT"), ("CP", "UAT"), ("NP", "UAT")] {
+            crate::sites::upsert_site_env(&mut conn, &crate::sites::SiteEnvInput { site: site.into(), env: env.into(), ..Default::default() }).unwrap();
+        }
         crate::sites::add_sls_logstores(&mut conn, "CP", "QAT", &[crate::sites::SiteSlsLogstore { project: "demo-project".into(), logstore: "app-log".into(), region: None }]).unwrap();
+        use crate::ops::platform::{Link, Way};
+        let link = |env: &str| Link { site: "alpha".into(), project: "alpha-shop".into(), env: env.into() };
+        crate::sites::set_platform_route(&conn, "CP", "QAT", Some(&link("qat")), Way::Direct, Way::Platform).unwrap();
+        crate::sites::set_platform_route(&conn, "CP", "UAT", Some(&link("uat")), Way::Platform, Way::Direct).unwrap();
+        let mut me: Value = serde_json::from_str(&crate::ops::platform::fake::fixture("me", "me-write-token.json").body).unwrap();
+        me["token"]["expires_at"] = json!((chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339());
+        crate::ops::platform::keep_for_tests(&conn, &mock_url, PLATFORM_TOKEN, chrono::Utc::now().timestamp_millis(), &crate::ops::platform::me::parse(me).unwrap());
     }
-    crate::bots::Ctx::set_app_for_tests(Some((root.join("bots.sqlite3"), mock_url.clone())));
     *crate::agent_tasks::TEST_CTX.lock().unwrap() = Some(crate::agent_tasks::Ctx { db: Some(root.join("agent.sqlite3")), ..Default::default() });
 
     {
@@ -409,6 +416,11 @@ async fn seed(root: &std::path::Path) -> World {
             let input = crate::sites::SiteEnvInput { site: site.into(), env: env.into(), previous_env: None, vault_url: None, argo_url: None };
             crate::sites::upsert_site_env(&mut conn, &input).unwrap();
         }
+        // The platform: its address, its token, and a kept /me (platform_status reads all three, and never says the token).
+        crate::sites::set_platform_url(&conn, Some(&mock_url)).unwrap();
+        crate::ops::http::creds::set(crate::ops::http::creds::System::Platform, None, None, None, PLATFORM_TOKEN.into(), crate::ops::http::creds::SecretKind::Token, Some(&mock_url)).unwrap();
+        let me = crate::ops::platform::me::parse(serde_json::from_str(&crate::ops::platform::fake::fixture("me", "me-write-token.json").body).unwrap()).unwrap();
+        crate::ops::platform::keep_for_tests(&conn, &mock_url, PLATFORM_TOKEN, 1_000, &me);
     }
     let token_vars = |url: &str| json!([{ "key": "URL", "value": url }, { "key": "TOKEN", "value": CLIENT_TOKEN }, { "key": "X_ENV_TAG", "value": "cp-qat" }, { "key": "HMAC_DEMO_KEY", "value": crate::client_signing::KEY_SET_MARKER }, { "key": "HMAC_DEMO_SERVICE", "value": "demo" }]);
     let set = |key: &str, value: Value| crate::db::app_value_set_internal(key.into(), value.to_string()).unwrap();
@@ -436,15 +448,7 @@ async fn seed(root: &std::path::Path) -> World {
     let archive_version = serde_json::to_value(&listed).unwrap().as_array().unwrap().iter().find(|c| c["id"] == "conn-archive").unwrap()["configVersion"].as_i64().unwrap();
     let session = crate::broker::commands::begin_topic_session_for("conn-example".into(), crate::broker::topic_session::SessionOwner::Ai).await.unwrap();
 
-    // Lark: an app bot and a signed webhook bot (its token is in its address).
-    let ctx = crate::bots::Ctx::app();
-    let app = crate::bots::Draft { name: "Contract app".into(), config: crate::bots::Config::App { platform: crate::bots::Platform::Lark, app_id: "cli_contract0001".into(), app_secret: LARK_APP_SECRET.into(), listen: false } };
-    let hook_url = format!("https://open.larksuite.com/open-apis/bot/v2/hook/{LARK_HOOK_TOKEN}");
-    let hook = crate::bots::Draft { name: "Contract hook".into(), config: crate::bots::Config::Webhook { url: hook_url, secret: Some(LARK_SIGN_SECRET.into()), keyword: None } };
-    let app_bot = crate::bots::create(&ctx, &app).unwrap().id;
-    let hook_bot = crate::bots::create(&ctx, &hook).unwrap().id;
-
-    World { mock, mock_url, tripwire_url, tripwire, app_bot, hook_bot, session, archive_version }
+    World { mock, mock_url, tripwire_url, tripwire, session, archive_version }
 }
 
 // --- the checks -------------------------------------------------------------------------------
@@ -453,7 +457,7 @@ async fn seed(root: &std::path::Path) -> World {
 fn catalog_problems(name: &str, cap: &Capability) -> Vec<String> {
     let op = cap.op;
     // open_view shows a page and changes no data (catalog::READ_CAPABILITIES says why).
-    let reads = op == "read" || op.starts_with("read_") || op.ends_with("_read") || ["list", "history", "investigate", "open_view"].contains(&op);
+    let reads = op == "read" || op.starts_with("read_") || op.ends_with("_read") || ["list", "history", "investigate", "open_view", "ask"].contains(&op);
     let (access, tier) = (catalog::access(cap), catalog::tier(name, cap));
     let mut out = Vec::new();
     if (access == "read") != reads {
@@ -589,14 +593,19 @@ fn every_tool_keeps_its_contract() {
                     Ok(_) => outcomes.push(format!("{name}: ok")),
                     Err(e) => {
                         outcomes.push(format!("{name}: {} ({})", e.code, e.message_en.chars().take(140).collect::<String>()));
-                        if ["INTERNAL", "UNKNOWN_TOOL", "PERMISSION_DENIED"].contains(&e.code.as_str()) || e.code.starts_with("SASE_") || e.message_en.trim().is_empty() {
+                        if ["INTERNAL", "UNKNOWN_TOOL", "PERMISSION_DENIED"].contains(&e.code.as_str()) || e.code == "NETWORK_DOWN" || e.message_en.trim().is_empty() {
                             problems.push(format!("{name}: allowed, it failed without a structured answer: {e:?}"));
                         }
                     }
                 }
                 // (c) + (d): the answer line as the MCP server gets it.
                 let line = super::server::call_result_line("contract-1", name, result, &extra);
-                for secret in leaked(&line) {
+                // The one exception to (c): the asked key's value is the answer; every other seeded secret still counts.
+                let asked_value = (name == "vault_read_values").then_some(VAULT_VALUE);
+                if asked_value.is_some_and(|value| !line.contains(value)) {
+                    problems.push(format!("{name}: its answer does not carry the value of the key it asked for"));
+                }
+                for secret in leaked(&line).into_iter().filter(|secret| Some(*secret) != asked_value) {
                     problems.push(format!("{name}: its answer carries the seeded secret {secret}"));
                 }
                 let parsed: Value = serde_json::from_str(line.trim()).unwrap();
@@ -638,6 +647,12 @@ fn every_tool_keeps_its_contract() {
                     }
                 }
             }
+            // The routed reads reached the platform, each with the seeded token (which no answer above carried back).
+            // Argo CD's own API is under /api/v1/ too: the platform's paths are its systems'.
+            let routed: Vec<_> = world.mock.requests().into_iter().filter(|r| r.path.starts_with("/api/v1/argocd/") || r.path.starts_with("/api/v1/vault/")).collect();
+            if routed.is_empty() || routed.iter().any(|r| r.header("authorization") != Some(format!("Bearer {PLATFORM_TOKEN}").as_str())) {
+                problems.push(format!("{} request(s) reached the platform, not every one with its token", routed.len()));
+            }
             // The audit rows themselves (every call above, args included) never kept a secret.
             let audit = super::audit::list(&conn, &Default::default()).unwrap();
             for secret in leaked(&serde_json::to_string(&audit).unwrap()) {
@@ -653,7 +668,6 @@ fn every_tool_keeps_its_contract() {
             assert!(problems.is_empty(), "{} contract problem(s):\n  {}", problems.len(), problems.join("\n  "));
             assert_eq!(outcomes.len(), tools.len(), "every tool ran");
             crate::ops::set_places_for_tests(None);
-            crate::bots::Ctx::set_app_for_tests(None);
         });
     });
 }

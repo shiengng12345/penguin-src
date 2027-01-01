@@ -6,8 +6,8 @@
 //! The rule (`lets_in`): signed in and `now < min(last successful check + 24 h, refresh token expiry)`. A check runs at
 //! start and every 4 h; a transient failure keeps the session within that grace. While closed, every app command but
 //! `ALLOWED_WHILE_LOCKED` is refused (lib.rs; plugin permissions bypass that filter and are reviewed in
-//! `PLUGIN_PERMISSIONS_WHILE_LOCKED`), every bridge and MCP call answers LOGIN_REQUIRED (the SASE gate's
-//! `is_open` / `ensure_open` ask this first), so Grafana push and the bots' @ commands pause too. The state is written
+//! `PLUGIN_PERMISSIONS_WHILE_LOCKED`), every bridge and MCP call answers LOGIN_REQUIRED (the app gate's
+//! `is_open` / `ensure_open` ask this first). The state is written
 //! to `~/.penguin/login-state.json` for the MCP (no identity, no link). Boundary: the OS user (design §3.3).
 //! Fixture builds (`owned-fixture-db`, packaged e2e) and unit tests keep the gate off; a product build never does.
 mod app;
@@ -65,7 +65,6 @@ pub(crate) const ALLOWED_WHILE_LOCKED: &[(&str, &str)] = &[
     ("broker_close_topic", "only ends work already running; starts nothing and reads nothing"),
     ("http_proxy_abort", "only ends work already running; starts nothing and reads nothing"),
     ("node_sidecar_cancel", "only ends work already running; starts nothing and reads nothing"),
-    ("knowledge_query_cancel", "only ends work already running; starts nothing and reads nothing"),
 ];
 
 pub(crate) fn allowed_while_locked(command: &str) -> bool {
@@ -292,7 +291,7 @@ fn decisions() -> &'static tokio::sync::watch::Sender<()> {
     D.get_or_init(|| tokio::sync::watch::channel(()).0)
 }
 
-/// For the SASE gate's `ensure_open`: while a check runs, wait for it (at most 15 s), then answer.
+/// For the app gate's `ensure_open`: while a check runs, wait for it (at most 15 s), then answer.
 pub(crate) async fn ensure_in() -> bool {
     if lets_in() {
         return true;
@@ -342,6 +341,10 @@ pub(crate) struct Status {
     pub reason: Option<Reason>,
     pub transient_code: Option<i64>,
     pub flow: Option<FlowView>,
+    /// A 重新登录 while the session stays open: its link and code, and why it ended (`flow` and `reason` stay empty
+    /// while open, so the gate reads as before).
+    pub reauth_flow: Option<FlowView>,
+    pub reauth_reason: Option<Reason>,
     pub requested_scopes: &'static [&'static str],
     pub added_by_lark: &'static str,
 }
@@ -369,6 +372,7 @@ fn status_of(s: &State, now: i64) -> Status {
         i.tenant_key = String::new();
         i
     });
+    let flow = s.flow.as_ref().map(|f| FlowView { user_code: f.user_code.clone(), verification_url: f.url.clone(), expires_at: f.expires_at, interval: f.interval });
     Status {
         phase,
         tenant_tail: s.identity.as_ref().map(|i| i.tenant_key.chars().rev().take(5).collect::<Vec<_>>().into_iter().rev().collect()),
@@ -377,7 +381,9 @@ fn status_of(s: &State, now: i64) -> Status {
         next_check_at: s.identity.as_ref().map(|_| s.next_check_at),
         reason: if open { None } else { s.reason.clone() },
         transient_code: s.transient.flatten(),
-        flow: s.flow.as_ref().filter(|_| !open).map(|f| FlowView { user_code: f.user_code.clone(), verification_url: f.url.clone(), expires_at: f.expires_at, interval: f.interval }),
+        flow: if open { None } else { flow.clone() },
+        reauth_flow: if open { flow } else { None },
+        reauth_reason: if open { s.reason.clone() } else { None },
         requested_scopes: &lark::REQUESTED_SCOPES,
         added_by_lark: lark::ADDED_BY_LARK,
     }

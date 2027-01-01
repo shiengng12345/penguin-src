@@ -1,0 +1,111 @@
+{
+  "title": "中止 Jenkins 构建",
+  "target": "Jenkins · team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folde…",
+  "operation": "abort build #42",
+  "payloadPreview": "",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "中止 Jenkins 任务 abort-me 的第 42 次构建",
+      "en": "Abort build #42 of Jenkins job abort-me"
+    },
+    "place": null,
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "任务",
+              "en": "Job"
+            },
+            "rawKey": "job",
+            "value": {
+              "kind": "text",
+              "text": "team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/abort-me"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "构建编号",
+              "en": "Build"
+            },
+            "rawKey": "build",
+            "value": {
+              "kind": "text",
+              "text": "#42"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "中止后，这次构建做到一半的部署不会再继续",
+          "en": "A deployment this build has started stops half way"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "中止 Jenkins 任务 abort-me 的第 42 次构建",
+      "en": "Abort build #42 of Jenkins job abort-me"
+    },
+    "chips": [],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "看不出",
+        "en": "Not known"
+      },
+      "sub": {
+        "zh": "Penguin 没认出站点和环境",
+        "en": "Penguin found no site or environment"
+      },
+      "source": "nobody"
+    },
+    "object": {
+      "label": {
+        "zh": "任务",
+        "en": "Job"
+      },
+      "value": {
+        "zh": "team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/abort-me",
+        "en": "team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/team-folder.example/abort-me"
+      },
+      "sub": {
+        "zh": "构建 #42",
+        "en": "build #42"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "停止构建",
+        "en": "Stop the build"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

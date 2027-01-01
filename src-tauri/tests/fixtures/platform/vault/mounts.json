@@ -1,0 +1,18 @@
+{
+  "mounts": [
+    {
+      "mount": "kv-main/",
+      "version": 2
+    },
+    {
+      "mount": "kv-old/",
+      "version": 1
+    },
+    {
+      "mount": "kv-team/",
+      "version": 2
+    }
+  ],
+  "ok": true,
+  "prefixes": []
+}

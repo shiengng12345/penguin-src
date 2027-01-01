@@ -35,7 +35,9 @@ pub const CHILDREN: &[&str] = &[
 ];
 
 const TRIAGE_DEADLINE: Duration = Duration::from_secs(60);
-const CHANGES_DEADLINE: Duration = Duration::from_secs(80);
+/// Argo CD is read at most 3 times in 1.1 s (PLAN D16b): 200 apps' histories alone take about 73 s, the list up to
+/// 15 s, the 10 changed apps read in full and diffed up to 80 reads, about 29 s.
+const CHANGES_DEADLINE: Duration = Duration::from_secs(150);
 /// Apps read to find a pod or workload when no app is named.
 const MAX_SEARCH: usize = 6;
 /// Log lines read from the pod, error lines kept, and newest lines kept.
@@ -47,6 +49,8 @@ const MAX_EVENTS: usize = 10;
 const MAX_EVIDENCE: usize = 15;
 /// Apps whose history is read, how many at once; changed apps read in full; images looked up in Jenkins.
 const MAX_APPS: usize = 200;
+/// Apps whose history is read where Argo CD is read through the platform: its reads are slow on purpose (PLAN D9, D10).
+const MAX_PLATFORM_HISTORIES: usize = 20;
 const AT_ONCE: usize = 6;
 const MAX_DETAIL: usize = 10;
 const MAX_ORIGIN_IMAGES: usize = 16;
@@ -100,10 +104,10 @@ pub const TOOLS: &[Spec] = &[
     Spec {
         name: ENV_CHANGES,
         cap: OPS_INVESTIGATE,
-        description: "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Read only; at most 80 s.",
+        description: "Use first when asked what changed in a site and environment recently (since: default 24h): ONE timeline, newest first, of Argo CD syncs (from each app's history; kind argo_rollback when the revision is an older one again; argo_sync_failed for a failed last sync in the window) and the Jenkins builds that made the images the changed apps run now (jenkins_image_origin: job, number, result, started, who started it, the app commit; inWindow says whether the build started in the window). Each item: at (RFC 3339) and atMyt, kind, app, who (Jenkins builds; Argo CD's history does not record who synced), what (zh / en), links (Penguin, Jenkins, GitHub commit / compare). apps: each changed app with its sync now and, when still OutOfSync, its diff summary (argocd_diff: resource kinds and names, never values). verdict (zh / en) says it in one sentence. parts say which reads failed or were skipped (one failing app never fails the answer); many apps: histories read 6 at once, at most 200 apps, 10 changed apps read in full, 16 images looked up. Every read is its own permission-checked, audited call. Argo CD is read at most 3 times a second, so many apps take long. Read only; at most 150 s.",
         schema: changes_schema,
         example: || json!({ "site": "CP", "env": "QAT", "since": "24h" }),
-        timeout_secs: 120,
+        timeout_secs: 190,
     },
 ];
 
@@ -167,7 +171,7 @@ fn summary(name: &str, args: &Value) -> ConfirmSummary {
     } else {
         ("环境最近变更".to_owned(), place, "read Argo CD history and diffs, Jenkins builds (each checked on its own)".to_owned())
     };
-    ConfirmSummary { title, target, operation, payload_preview: serde_json::to_string_pretty(args).unwrap_or_default(), diff: None, ai_reason: None, never_remember: false }
+    ConfirmSummary { title, target, operation, payload_preview: serde_json::to_string_pretty(args).unwrap_or_default(), diff: None, ai_reason: None, never_remember: false, readable: None, facts: None }
 }
 
 /// An AI call: the composite's own check (ops.investigate, audited), then each child through `children`.
@@ -197,12 +201,25 @@ fn failed(e: &BridgeError) -> Value {
     json!({ "status": "error", "error": { "code": e.code, "zh": e.message_zh, "en": e.message_en, "retryable": e.retryable } })
 }
 
-/// A part within the call's time: its value, or the part's error.
+/// A part within the call's time: its value, or the part's error (and why, when a pace held the call's reads back:
+/// the part is an Argo CD read, or ran after them).
 async fn within<T>(deadline: tokio::time::Instant, f: impl std::future::Future<Output = Result<T, BridgeError>>) -> Result<T, Value> {
+    cut_at(deadline, f, true).await
+}
+
+/// `within`; a cut says the pace only when `says_pace` (a part beside the Argo CD reads, not after them, blames it only
+/// when it held a read back before the part started).
+async fn cut_at<T>(deadline: tokio::time::Instant, f: impl std::future::Future<Output = Result<T, BridgeError>>, says_pace: bool) -> Result<T, Value> {
     match tokio::time::timeout_at(deadline, f).await {
         Ok(Ok(v)) => Ok(v),
         Ok(Err(e)) => Err(failed(&e)),
-        Err(_) => Err(failed(&BridgeError::new("TIMEOUT", "这部分没在本次调用的时限内读完", "this part did not finish within the call's time", true))),
+        Err(_) => {
+            let (zh, en) = ("这部分没在本次调用的时限内读完", "this part did not finish within the call's time");
+            Err(failed(&match crate::ai_bridge::paced().filter(|_| says_pace) {
+                Some((why_zh, why_en)) => BridgeError::new("TIMEOUT", format!("{zh}。{why_zh}"), format!("{en}. {why_en}"), true),
+                None => BridgeError::new("TIMEOUT", zh, en, true),
+            }))
+        }
     }
 }
 
@@ -329,11 +346,16 @@ async fn locate(c: &dyn Children, deadline: tokio::time::Instant, (site, env): (
         .collect();
     apps.sort();
     let candidates: Vec<String> = apps.iter().take(MAX_SEARCH).map(|(_, n)| n.clone()).collect();
-    let reads = futures::future::join_all(candidates.iter().map(|app| within(deadline, c.call("argocd_app", json!({ "site": site, "env": env, "app": app }))))).await;
-    for (app, read) in candidates.iter().zip(reads) {
-        match read {
-            Ok(detail) if has_pod(&detail, pod, workload) => return Ok((app.clone(), detail)),
-            _ => {}
+    // The apps named in the pod's name first: the others are read only when none of those has it (each read costs Argo
+    // CD several, PLAN D16b).
+    let named = apps.iter().take(MAX_SEARCH).filter(|(rank, _)| *rank == 0).count();
+    for group in [&candidates[..named], &candidates[named..]] {
+        let reads = futures::future::join_all(group.iter().map(|app| within(deadline, c.call("argocd_app", json!({ "site": site, "env": env, "app": app }))))).await;
+        for (app, read) in group.iter().zip(reads) {
+            match read {
+                Ok(detail) if has_pod(&detail, pod, workload) => return Ok((app.clone(), detail)),
+                _ => {}
+            }
         }
     }
     let what = pod.map(|p| format!("Pod {p}")).or(workload.map(|w| format!("workload {w}"))).unwrap_or_default();
@@ -597,6 +619,8 @@ pub async fn pod_triage(args: Value, c: &dyn Children, places: &dyn Places) -> R
         within(deadline, c.call(tool, args))
     };
     let ns = p.namespace.as_deref();
+    // SLS and Grafana run beside the Argo CD reads below: the pace used up their time only if it held a read back before.
+    let paced_before = crate::ai_bridge::paced().is_some();
     let (pod_read, events_read, logs_read, sls_read, term_read) = tokio::join!(
         async {
             match (app_ref, ns) {
@@ -631,10 +655,10 @@ pub async fn pod_triage(args: Value, c: &dyn Children, places: &dyn Places) -> R
                 None => None,
             }
         },
-        within(deadline, sls_part(c, place, &p)),
+        cut_at(deadline, sls_part(c, place, &p), paced_before),
         async {
             match (&a.datasource_uid, ns) {
-                (Some(uid), Some(ns)) => Some(within(deadline, c.call("grafana_pod_termination", json!({ "datasource_uid": uid, "namespace": ns, "pod": p.name }))).await),
+                (Some(uid), Some(ns)) => Some(cut_at(deadline, c.call("grafana_pod_termination", json!({ "datasource_uid": uid, "namespace": ns, "pod": p.name })), paced_before).await),
                 _ => None,
             }
         },
@@ -845,6 +869,21 @@ fn diff_summary(diff: &Value) -> Value {
     }
 }
 
+/// The apps of a list, those whose own row says something is happening first (a sync running, a rollout, a failed
+/// sync, out of sync), the rest in the list's order. The platform's list has no sync time to go by.
+fn most_active_first(rows: &[Value]) -> Vec<String> {
+    let rank = |r: &&Value| match (r["operation"].as_str(), r["health"].as_str(), r["sync"].as_str()) {
+        (Some("Running"), ..) => 0,
+        (_, Some("Progressing"), _) => 1,
+        (Some("Failed" | "Error"), ..) => 2,
+        (.., Some("OutOfSync")) => 3,
+        _ => 4,
+    };
+    let mut rows: Vec<&Value> = rows.iter().collect();
+    rows.sort_by_key(rank);
+    rows.iter().filter_map(|r| r["name"].as_str().map(str::to_owned)).collect()
+}
+
 /// `ops_env_changes`, as of `now` (unix seconds).
 pub async fn env_changes(args: Value, c: &dyn Children, places: &dyn Places, now: i64) -> Result<Value, BridgeError> {
     let a: ChangesArgs = parse(args)?;
@@ -867,13 +906,24 @@ pub async fn env_changes(args: Value, c: &dyn Children, places: &dyn Places, now
         }
     };
     let rows: Vec<Value> = rows.as_array().cloned().unwrap_or_default();
-    let names: Vec<String> = rows.iter().filter_map(|r| r["name"].as_str().map(str::to_owned)).collect();
-    let unlisted: Vec<String> = names.iter().skip(MAX_APPS).cloned().collect();
+    // Through the platform only a few histories are read: the apps whose own row says something is happening first.
+    let through_platform = matches!(super::platform::route::way_at(places, "argocd_history", &site, &env, None, 0), Some(super::platform::capability::Via::Platform(_)));
+    let (names, most) = if through_platform { (most_active_first(&rows), MAX_PLATFORM_HISTORIES) } else { (rows.iter().filter_map(|r| r["name"].as_str().map(str::to_owned)).collect(), MAX_APPS) };
+    let unlisted: Vec<String> = names.iter().skip(most).cloned().collect();
     parts.insert("argocd_list_apps".into(), ok(json!({ "apps": names.len(), "notRead": unlisted })));
+    // Said in the verdict too, so "no sync" is never read as "none of the apps".
+    let (left_zh, left_en) = if through_platform && !unlisted.is_empty() {
+        (
+            format!("。经过平台最多读 {MAX_PLATFORM_HISTORIES} 个应用的同步记录，另有 {} 个没有读，它们有没有变更未知", unlisted.len()),
+            format!(". Through the platform at most {MAX_PLATFORM_HISTORIES} apps' sync histories are read: {} more were not read, so whether they changed is unknown", unlisted.len()),
+        )
+    } else {
+        Default::default()
+    };
 
     // Every app's history, a few at once; one that fails or runs out of time is named, the others still count.
     let (site_r, env_r) = (site.as_str(), env.as_str());
-    let histories: Vec<(String, Result<Value, Value>)> = futures::stream::iter(names.iter().take(MAX_APPS).cloned())
+    let histories: Vec<(String, Result<Value, Value>)> = futures::stream::iter(names.iter().take(most).cloned())
         .map(|app| async move {
             let read = within(deadline, c.call("argocd_history", json!({ "site": site_r, "env": env_r, "app": app }))).await;
             (app, read)
@@ -889,6 +939,14 @@ pub async fn env_changes(args: Value, c: &dyn Children, places: &dyn Places, now
             Err(e) => history_failed.push(json!({ "app": app, "error": e["error"] })),
         }
     }
+    // Histories the call's time ran out on: said in the verdict too, so the answer that comes back in time says what it lacks.
+    let late = history_failed.iter().filter(|f| f["error"]["code"] == "TIMEOUT").count();
+    let (late_zh, late_en) = if late > 0 {
+        let en = if late == 1 { ". 1 more app's sync history was not read in time, so whether it changed is unknown".to_owned() } else { format!(". {late} more apps' sync histories were not read in time, so whether they changed is unknown") };
+        (format!("。另有 {late} 个应用的同步记录没在时限内读完，它们有没有变更未知"), en)
+    } else {
+        Default::default()
+    };
     parts.insert("argocd_history".into(), json!({ "status": if history_failed.is_empty() { "ok" } else { "partial" }, "read": histories.len() - history_failed.len(), "failed": history_failed }));
 
     // The changed apps, newest change first; the first few read in full (images, last sync) and, when still out of sync, diffed.
@@ -1038,10 +1096,10 @@ pub async fn env_changes(args: Value, c: &dyn Children, places: &dyn Places, now
     let builds = matched.len();
     let span_zh = format!("{} 至 {}", myt(since), myt(now));
     let verdict = match by_time.first() {
-        None => json!({ "zh": format!("{site} · {env} 在 {span_zh} 没有 Argo CD 同步记录（读了 {} 个应用）", histories.len() - history_failed.len()), "en": format!("no Argo CD sync in {site} · {env} from {} to {} ({} apps read)", myt(since), myt(now), histories.len() - history_failed.len()) }),
+        None => json!({ "zh": format!("{site} · {env} 在 {span_zh} 没有 Argo CD 同步记录（读了 {} 个应用）{left_zh}{late_zh}", histories.len() - history_failed.len()), "en": format!("no Argo CD sync in {site} · {env} from {} to {} ({} apps read){left_en}{late_en}", myt(since), myt(now), histories.len() - history_failed.len()) }),
         Some(newest) => json!({
-            "zh": format!("{site} · {env} 在 {span_zh} 有 {} 个应用变更：{syncs} 次同步（{rollbacks} 次疑似回滚），对上 {builds} 个 Jenkins 构建；最近一次：{} {}", changed.len(), newest.app, myt(newest.at)),
-            "en": format!("{} apps changed in {site} · {env} from {} to {}: {syncs} syncs ({rollbacks} look like rollbacks), {builds} Jenkins builds matched; newest: {} at {}", changed.len(), myt(since), myt(now), newest.app, myt(newest.at)),
+            "zh": format!("{site} · {env} 在 {span_zh} 有 {} 个应用变更：{syncs} 次同步（{rollbacks} 次疑似回滚），对上 {builds} 个 Jenkins 构建；最近一次：{} {}{left_zh}{late_zh}", changed.len(), newest.app, myt(newest.at)),
+            "en": format!("{} apps changed in {site} · {env} from {} to {}: {syncs} syncs ({rollbacks} look like rollbacks), {builds} Jenkins builds matched; newest: {} at {}{left_en}{late_en}", changed.len(), myt(since), myt(now), newest.app, myt(newest.at)),
         }),
     };
     let mut next = Vec::new();

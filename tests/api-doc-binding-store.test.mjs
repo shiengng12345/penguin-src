@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LarkDocumentBindingStore } from "../packages/knowledge-cli/dist/index.js";
+import { LarkDocumentBindingStore } from "../packages/cli/dist/index.js";
 
 test("Lark binding requires explicit node identity and preserves multi-repo revisions", () => {
   const dir = mkdtempSync(join(tmpdir(), "penguin-binding-")); const store = new LarkDocumentBindingStore(join(dir, "bindings.json")); assert.throws(() => store.bind({ documentKey: "doc", nodeToken: "", documentId: "d", revisionId: 1, sourceRevisions: {}, sourceRevisionSetHash: "h", verifiedAt: new Date().toISOString() }), /nodeToken/);

@@ -1,0 +1,414 @@
+{
+  "title": "照 #25473 重跑 Jenkins 构建",
+  "target": "Jenkins · FPMS_NT/FPMS-NT-SWIM-UPDATE · 重跑 #25473",
+  "operation": "rerun #25473",
+  "payloadPreview": "{\n  \"from_build\": 25473,\n  \"job\": \"FPMS_NT/FPMS-NT-SWIM-UPDATE\",\n  \"parameters\": {\n    \"VERSION\": \"121212122\"\n  }\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "照 #25473 重跑：构建 FPMS-NT-SWIM-UPDATE",
+      "en": "Rerun #25473: build FPMS-NT-SWIM-UPDATE"
+    },
+    "place": {
+      "site": null,
+      "env": "UAT",
+      "derivedFrom": "ENV_TYPE"
+    },
+    "badge": {
+      "zh": "会部署 1 个服务",
+      "en": "Deploys 1 service"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "Jenkins",
+              "en": "Jenkins"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "127.0.0.1"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "任务",
+              "en": "Job"
+            },
+            "rawKey": "job",
+            "value": {
+              "kind": "text",
+              "text": "FPMS_NT/FPMS-NT-SWIM-UPDATE"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "照哪次构建",
+              "en": "Rerun of"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "#25473"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "泳道（namespace）",
+              "en": "Namespace"
+            },
+            "rawKey": "NAMESPACE",
+            "value": {
+              "kind": "text",
+              "text": "threebilliondrop-enhance"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "要部署什么",
+          "en": "What it deploys"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "FPMS NT 服务",
+              "en": "FPMS NT services"
+            },
+            "rawKey": "FPMS_NT_SERVICES",
+            "value": {
+              "kind": "list",
+              "items": [
+                "ccms-web"
+              ]
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "和 #25473 不一样",
+          "en": "Not as in #25473"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "VERSION",
+              "en": "VERSION"
+            },
+            "rawKey": "VERSION",
+            "value": {
+              "kind": "change",
+              "before": "121212121",
+              "after": "121212122"
+            },
+            "change": "change",
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "Jenkins 自己填的值",
+              "en": "Filled in by Jenkins"
+            },
+            "rawKey": "IMAGE_TAG",
+            "value": {
+              "kind": "change",
+              "before": "img-abc",
+              "after": "img-def"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "#25473 之后才加的参数",
+              "en": "Added after #25473"
+            },
+            "rawKey": "SKIP_TESTS",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "false"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "带不上",
+          "en": "Not copied"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "不带，用任务的默认密码",
+              "en": "Left out: the job's default password"
+            },
+            "rawKey": "DEPLOY_PASSWORD",
+            "value": {
+              "kind": "text",
+              "text": ""
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "任务里已经没有了，不带",
+              "en": "No longer in the job: left out"
+            },
+            "rawKey": "OLD_FLAG",
+            "value": {
+              "kind": "text",
+              "text": "true"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "其它参数",
+          "en": "Other parameters"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "CHART_VERSION",
+              "en": "CHART_VERSION"
+            },
+            "rawKey": "CHART_VERSION",
+            "value": {
+              "kind": "text",
+              "text": "chart-1.8.2"
+            },
+            "change": null,
+            "source": "penguin"
+          },
+          {
+            "label": {
+              "zh": "USE_DOCKER_CACHE",
+              "en": "USE_DOCKER_CACHE"
+            },
+            "rawKey": "USE_DOCKER_CACHE",
+            "value": {
+              "kind": "bool",
+              "value": true
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "会马上开始部署，部署到一半不能撤回",
+          "en": "Starts deploying now; it cannot be undone half way"
+        }
+      },
+      {
+        "level": "info",
+        "text": {
+          "zh": "这些值是 Penguin 从 #25473 读的，不是 AI 给的。AI 改了 1 项（标了「改」）。",
+          "en": "Penguin read these values from #25473; the AI did not supply them. The AI changed 1 (marked)."
+        }
+      },
+      {
+        "level": "warn",
+        "text": {
+          "zh": "密码不带：Penguin 读不到 #25473 用的密码，Jenkins 会用任务里设的默认密码（没设就是空的）。",
+          "en": "Passwords are left out: Penguin cannot read the ones #25473 used, so Jenkins uses the job's default (empty if none is set)."
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "照 #25473 重跑：构建 FPMS-NT-SWIM-UPDATE",
+      "en": "Rerun #25473: build FPMS-NT-SWIM-UPDATE"
+    },
+    "chips": [
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "UAT",
+        "en": "UAT"
+      },
+      "sub": {
+        "zh": "从 ENV_TYPE 看出来的",
+        "en": "Read from ENV_TYPE"
+      },
+      "source": "penguin"
+    },
+    "object": {
+      "label": {
+        "zh": "任务",
+        "en": "Job"
+      },
+      "value": {
+        "zh": "FPMS_NT/FPMS-NT-SWIM-UPDATE",
+        "en": "FPMS_NT/FPMS-NT-SWIM-UPDATE"
+      },
+      "sub": {
+        "zh": "照 #25473 重跑",
+        "en": "rerun of #25473"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "重新构建",
+        "en": "Rebuild"
+      },
+      "sub": {
+        "zh": "会部署 1 个服务",
+        "en": "Deploys 1 service"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "FPMS NT 服务",
+          "en": "FPMS NT services"
+        },
+        "rawKey": "FPMS_NT_SERVICES",
+        "value": {
+          "kind": "list",
+          "items": [
+            "ccms-web"
+          ]
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "VERSION",
+          "en": "VERSION"
+        },
+        "rawKey": "VERSION",
+        "value": {
+          "kind": "change",
+          "before": "121212121",
+          "after": "121212122"
+        },
+        "change": "change",
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "Jenkins 自己填的值",
+          "en": "Filled in by Jenkins"
+        },
+        "rawKey": "IMAGE_TAG",
+        "value": {
+          "kind": "change",
+          "before": "img-abc",
+          "after": "img-def"
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "#25473 之后才加的参数",
+          "en": "Added after #25473"
+        },
+        "rawKey": "SKIP_TESTS",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "false"
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "不带，用任务的默认密码",
+          "en": "Left out: the job's default password"
+        },
+        "rawKey": "DEPLOY_PASSWORD",
+        "value": {
+          "kind": "text",
+          "text": ""
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "任务里已经没有了，不带",
+          "en": "No longer in the job: left out"
+        },
+        "rawKey": "OLD_FLAG",
+        "value": {
+          "kind": "text",
+          "text": "true"
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "CHART_VERSION",
+          "en": "CHART_VERSION"
+        },
+        "rawKey": "CHART_VERSION",
+        "value": {
+          "kind": "text",
+          "text": "chart-1.8.2"
+        },
+        "change": null,
+        "source": "penguin"
+      },
+      {
+        "label": {
+          "zh": "USE_DOCKER_CACHE",
+          "en": "USE_DOCKER_CACHE"
+        },
+        "rawKey": "USE_DOCKER_CACHE",
+        "value": {
+          "kind": "bool",
+          "value": true
+        },
+        "change": null,
+        "source": "penguin"
+      }
+    ]
+  }
+}

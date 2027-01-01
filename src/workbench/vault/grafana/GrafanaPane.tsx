@@ -1,37 +1,38 @@
 // Ops › Grafana, read only, for someone who has never used Grafana. Top to bottom: one plain sentence about alerts
 // (calm / new problems with up to three cards / Grafana cannot be reached), the picker row (dashboard, its variables,
-// the time range), one sentence for the whole page, then every panel as an equal card in two columns. Alerts and
+// the time range), the page's state in one word, then every panel as an equal card in two columns. Alerts and
 // panels refresh every 30 seconds while the page is in front. The last dashboard, its variable choices, favourites
 // and recent ones are remembered per Grafana address (opsLocal).
 // Motion (../motion.ts): what arrives is seen arriving (the cards of a dashboard rise one after another, a panel's
 // answer comes in once, a new alert pops in, a number that changed rolls), and the 30-second beat replays none of it.
-// Every entrance class comes off once it has played (useEntrance), and a view shown again (the other one, another page
-// or module was in front) finishes what had already played in it (useNoReplay), then reads again at once.
+// Every entrance class comes off once it has played (useEntrance), and the page shown again (another page or module
+// was in front) finishes what had already played in it (useNoReplay), then reads again at once.
+// Last time's charts (F6, owner 2026-12-07, mock A): back on a dashboard, range and values read under an hour ago in this
+// Penguin session, its cards and the top line show that at once, marked 「x 分钟前」 once a minute old, with 更新中… in
+// the top bar until the new whole read lands; so does a page shown again after a minute or more away (read again at once).
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { Bell, Bot, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, LayoutGrid, Star } from 'lucide-react'
 
-import { askToLeave, EmptyScene, notify, PRIMARY_BUTTON, Segmented, StatusPill, Tile, type LayerTone } from '../../components/page'
+import { askToLeave, EmptyScene, notify, PRIMARY_BUTTON, StatusPill, Tile, usePinned, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
-import { getLanguage } from '../../lib/i18n'
 import { FixHere, type GrafanaIntent } from '../fixHere'
 import { useEntrance, useLeave, useListMotion, useNoReplay, useSettle, type RowMotion } from '../motion'
 import { grafanaAlerts, grafanaDashboard, grafanaDashboardRead, grafanaDatasources, grafanaLabelValues, grafanaSearch, type GrafanaAlert, type GrafanaDashboard, type GrafanaHit, type GrafanaRead, type GrafanaSource } from '../opsApi'
 import { grafanaLocal, readLocal, writeGrafanaLocal, type GrafanaLocal } from '../opsLocal'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { ago, ProblemNote, Tick, useNow } from '../parts'
 import { risen, Rolling } from './grafanaMotion'
 import { makeLimiter, planPanel, resolveVariables, severityOf, sortAlerts } from './grafanaPlan'
 import { CoverageContext, CoverageLine, lineOf, usePageCoverage, type LineState } from './GrafanaCoverage'
-import { PanelCard, type ReadKind } from './GrafanaPanel'
-import { GrafanaPush, PushDigestBanner } from './GrafanaPush'
+import { AgeTag, askOf, KEEP_MS, MINUTE, PanelCard, SHARE_MS, type ReadKind } from './GrafanaPanel'
 import { panelsOf } from './grafanaRead'
 import { ALL, readVariables, type GrafanaVar, type Values } from './grafanaVars'
-import { cached, keep as keepShown } from '../opsCache'
+import { cached, keep as keepShown, sharedRead } from '../opsCache'
 import { TriageButton, TriageCard, useTriage, type TriageTarget } from '../../agentTasks/Triage'
-import { ALERT_DRAFTS } from '../../agentTasks/words'
 import { agentTasksShown } from '../../agentTasks/shown'
 import type { TargetOf } from '../../openLink'
-import { PaneShown, usePaneShown, useStaleSignal } from '../paneState'
+import { usePaneShown, useStaleSignal } from '../paneState'
 
 export const REFRESH_SECONDS = 30
 const RANGES = { '1h': 3_600_000, '3h': 10_800_000, '6h': 21_600_000, '24h': 86_400_000, '7d': 604_800_000 } as const
@@ -44,75 +45,63 @@ const rangeWord = (key: RangeKey): string => o(`grafana.range.${key}`) // i18n-i
 const spanWord = (key: RangeKey): string => o(`grafana.span.${key}`) // i18n-ignore: a catalog key
 const sevWord = (raw: string | null): string => o(`grafana.sev.${severityOf(raw)}`) // i18n-ignore: a catalog key
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+/** The same answer read again, word for word: the one on hand is kept, so nothing that hangs on it reads again. */
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
 /** How long something has lasted, without "ago": 72 天. */
 function lasted(ms: number): string {
   const minutes = Math.max(1, Math.floor(ms / 60_000))
   if (minutes < 60) return o('grafana.age.minutes', { n: minutes })
   if (minutes < 1440) return o('grafana.age.hours', { n: Math.floor(minutes / 60) })
-  return o('grafana.age.days', { n: Math.floor(minutes / 1440) })
+  return tn('ops.grafana.age.days', Math.floor(minutes / 1440))
 }
 
 type Loaded<T> = { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; error: unknown }
 type AlertsState = { state: 'loading' } | { state: 'ok'; list: GrafanaAlert[] } | { state: 'down'; error: unknown; lastOk: number | null }
 
-/** The 30-second beat, paused while the window or this page is hidden. Shown again (the other view, another page or
- *  module was in front, or the window was hidden), it beats at once: what is on screen is read again then, not up to
- *  30 seconds later. */
-function useBeat(): number {
+/** The 30-second beat, paused while the window or this page is hidden. Shown again (another page or module was in
+ *  front, or the window was hidden), it beats at once: what is on screen is read again then, not up to
+ *  30 seconds later. `back`: when it was last shown again after a minute or more away (F6: what is on screen is then
+ *  marked old, and the whole dashboard read again at once). */
+function useBeat(): { beat: number; back: number } {
   const [beat, setBeat] = useState(0)
+  const [back, setBack] = useState(0)
   const paneShown = usePaneShown()
-  const away = useRef(false)
+  const away = useRef<number | null>(null)
   useEffect(() => {
-    if (!paneShown) { away.current = true; return }
-    if (away.current) { away.current = false; setBeat((n) => n + 1) }
+    const again = (): void => {
+      const now = Date.now()
+      if (away.current !== null && now - away.current >= MINUTE) setBack(now)
+      away.current = null
+      setBeat((n) => n + 1)
+    }
+    if (!paneShown) { away.current ??= Date.now(); return }
+    if (away.current !== null) again()
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') setBeat((n) => n + 1) }, REFRESH_SECONDS * 1000)
-    const seen = (): void => { if (document.visibilityState === 'visible') setBeat((n) => n + 1) }
+    const seen = (): void => { if (document.visibilityState === 'visible') again(); else away.current ??= Date.now() }
     document.addEventListener('visibilitychange', seen)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', seen) }
   }, [paneShown])
-  return beat
+  return { beat, back }
 }
 
-/** Ops › Grafana: 图表 (the charts) or 告警推送 (rules that push alerts to Lark), the "你不在时" offer above both. */
-export function GrafanaPane(props: { grafanaUrl: string; intent?: GrafanaIntent | null; /** The link it was opened by (an alert's 在 Penguin 里初诊). */ link?: TargetOf<'grafana'> | null }): ReactElement {
-  const [view, setView] = useState<'charts' | 'push'>('charts')
-  // 告警推送 is put up the first time it is chosen; from then on both views stay, the one not chosen hidden and still
-  // (as Ops keeps its pages), so going back to one shows it as it was left (nothing is put up again or replayed), and
-  // what it shows is read again at once, quietly.
-  const [pushOpened, setPushOpened] = useState(false)
-  // The view switched to swaps in; the one the page opened on came in with the page.
-  const swapped = useEntrance(view) ? 'pg-swap-in' : undefined
+/** Ops › Grafana: the charts. */
+export function GrafanaPane(props: { grafanaUrl: string; intent?: GrafanaIntent | null; /** The link it was opened by (a `grafana?alert=` link, or an alert card an earlier build sent). */ link?: TargetOf<'grafana'> | null }): ReactElement {
   return (
-    <main className="pg-ly-canvas min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-4 max-md:px-4" data-testid="grafana-pane">
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-3" data-testid="grafana-view-row">
-          <Segmented<'charts' | 'push'> label={o('grafana.view.label')} value={view} onChange={(next) => { setView(next); if (next === 'push') setPushOpened(true) }} testId="grafana-view"
-            options={[{ value: 'charts', label: o('grafana.view.charts') }, { value: 'push', label: o('grafana.view.push') }]} />
-        </div>
-        <PushDigestBanner />
-        <KeptView shown={view === 'charts'}><GrafanaCharts {...props} enter={view === 'charts' ? swapped : undefined} /></KeptView>
-        {pushOpened && <KeptView shown={view === 'push'}><GrafanaPush enter={view === 'push' ? swapped : undefined} /></KeptView>}
-      </div>
+    <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-4 max-md:px-4" data-testid="grafana-pane">
+      <GrafanaCharts {...props} />
     </main>
   )
 }
 
-/** A view kept while the other one is shown: hidden, out of reach, and still (its beat stops, it marks nothing). Each
- *  view finishes what had played in it when it is shown again (display:none would start it over). */
-function KeptView(props: { shown: boolean; children: ReactNode }): ReactElement {
-  const paneShown = usePaneShown()
-  return <PaneShown.Provider value={paneShown && props.shown}><div hidden={!props.shown} inert={!props.shown}>{props.children}</div></PaneShown.Provider>
-}
-
-/** The page's one sentence leads the list its cards rise in. */
+/** The page's state row leads the list its cards rise in. */
 const VERDICT = 'verdict'
 const NO_KEYS: readonly string[] = []
 
-function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | null; link?: TargetOf<'grafana'> | null; /** How the view comes in when it was switched to. */ enter?: string }): ReactElement {
+function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | null; link?: TargetOf<'grafana'> | null }): ReactElement {
   const address = props.grafanaUrl
   const base = address.replace(/\/+$/, '')
-  const beat = useBeat()
+  const { beat, back } = useBeat()
   const now = useNow()
   const fix = useContext(FixHere)
 
@@ -123,7 +112,9 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
     return last ? { state: 'ok', list: last.value } : { state: 'loading' }
   })
   const [fresh, setFresh] = useState(false)
-  useStaleSignal(alerts.state === 'ok' && !fresh)
+  // 更新中… also while the cards and the top line show what they held (F6), until the new whole read ends: `updating`.
+  const [updating, setUpdating] = useState(false)
+  useStaleSignal((alerts.state === 'ok' && !fresh) || updating)
   const firstSeen = useRef<Set<string> | null>(null)
   const lastOk = useRef<number | null>(null)
   useEffect(() => {
@@ -148,7 +139,7 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
     const again = !readOnce.current
     readOnce.current = true
     if (hits === null || again) grafanaSearch(undefined, 5000).then((found) => { setHits(found); keepShown(`grafana:hits:${base}`, found) }, () => undefined)
-    if (sources === null || again) grafanaDatasources().then((found) => { setSources(found); keepShown(`grafana:sources:${base}`, found) }, () => undefined)
+    if (sources === null || again) grafanaDatasources().then((found) => { setSources((was) => (same(was, found) ? was : found)); keepShown(`grafana:sources:${base}`, found) }, () => undefined)
   // Read again only while missing.
   }, [beat]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -156,7 +147,8 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
   const [local, setLocal] = useState<GrafanaLocal>(() => grafanaLocal(address))
   const remember = useCallback((change: (current: GrafanaLocal) => GrafanaLocal) => setLocal(writeGrafanaLocal(address, change)), [address])
   const [uid, setUid] = useState<string | null>(() => props.intent?.dashboardUid ?? local.dashboard ?? null)
-  const [range, setRange] = useState<Range>(() => (props.intent ? { since: props.intent.since, ...(props.intent.until ? { until: props.intent.until } : {}) } : { key: isRangeKey(local.range) ? local.range : '3h' }))
+  // A link with no time, or only now-1h…now-7d, opens by the range's name: the question a pick asks (F6 shares it).
+  const [range, setRange] = useState<Range>(() => (props.intent ? (isRangeKey(props.intent.range) ? { key: props.intent.range } : { since: props.intent.since, ...(props.intent.until ? { until: props.intent.until } : {}) }) : { key: isRangeKey(local.range) ? local.range : '3h' }))
   const [chosen, setChosen] = useState<Record<string, string[]>>(() => ({ ...(uid ? local.vars?.[uid] : undefined), ...(props.intent?.vars ?? {}) }))
   // Variables an Argo CD app filled keep their value even when the dashboard does not list it.
   const [keep, setKeep] = useState<ReadonlySet<string>>(() => new Set(Object.keys(props.intent?.vars ?? {})))
@@ -212,7 +204,7 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
       const last = cached<GrafanaDashboard>(boardKey(uid))
       return last ? { state: 'ok', value: last.value } : { state: 'loading' }
     })
-    grafanaDashboard(uid).then((value) => { if (live) { setTried(asking); setBoard({ state: 'ok', value }); keepShown(boardKey(uid), value) } },
+    grafanaDashboard(uid).then((value) => { if (live) { setTried(asking); setBoard((was) => (was.state === 'ok' && same(was.value, value) ? was : { state: 'ok', value })); keepShown(boardKey(uid), value) } },
       (error: unknown) => { if (live) { setTried(asking); setBoard({ state: 'error', error }) } })
     return () => { live = false }
   // A dashboard that failed is tried again on the next beat.
@@ -225,51 +217,90 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
 
   // --- variables, resolved in order; an answer for older choices is dropped -----------------------------
   const varsKey = `grafana:vars:${base}:${uid ?? ''}:${JSON.stringify(chosen)}`
-  const [resolved, setResolved] = useState<{ values: Values; readOnly: string[] } | null>(() => cached<{ values: Values; readOnly: string[] }>(varsKey)?.value ?? null)
+  // Kept with the choices it is for: right after a pick the cards may still stand on the last board's values, but the
+  // whole read waits for the new board's (else one whole read goes out with the wrong values).
+  const [resolved, setResolved] = useState<{ key: string; values: Values; readOnly: string[] } | null>(() => { const last = cached<{ values: Values; readOnly: string[] }>(varsKey); return last ? { key: varsKey, ...last.value } : null })
   const rangeKey = 'since' in range ? `since:${range.since}:${range.until ?? ''}` : range.key
   useEffect(() => {
     if (!dashboard || sources === null) return
     let live = true
     const last = cached<{ values: Values; readOnly: string[] }>(varsKey)
-    if (last) setResolved(last.value)
-    void resolveVariables(vars, chosen, sources, spanOf(range, Date.now()), grafanaLabelValues, keep).then((found) => { if (live) { setResolved(found); keepShown(varsKey, found) } })
+    if (last) setResolved({ key: varsKey, ...last.value })
+    void resolveVariables(vars, chosen, sources, spanOf(range, Date.now()), grafanaLabelValues, keep).then((found) => { if (live) { setResolved({ key: varsKey, ...found }); keepShown(varsKey, found) } })
     return () => { live = false }
   }, [dashboard, vars, chosen, sources, rangeKey, keep]) // eslint-disable-line react-hooks/exhaustive-deps
   const values = resolved?.values ?? null
 
   // --- panels: planned from the values, queried by each card, six at a time ----------------------------
   const limiter = useMemo(() => makeLimiter(6), [])
+  // What is asked: the dashboard, the range and each variable's chosen values, never the options Grafana lists (a
+  // fresh list with one more leaves the question as it was). The cards' window moves with it and on the beat.
+  const shownVars = useMemo(() => (values ? Object.fromEntries(Object.entries(values).filter(([, v]) => v.values.length > 0).map(([k, v]) => [k, v.values])) : null), [values])
+  const readVars = resolved?.key === varsKey ? shownVars : null
+  const readAsk = `${uid ?? ''}\u0000${rangeKey}\u0000${JSON.stringify(readVars)}`
+  const shownAsk = `${uid ?? ''}\u0000${rangeKey}\u0000${JSON.stringify(shownVars)}`
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const span = useMemo(() => spanOf(range, Date.now()), [rangeKey, beat, values])
+  const span = useMemo(() => spanOf(range, Date.now()), [rangeKey, beat, shownAsk])
   const [reads, setReads] = useState<Record<string, ReadKind>>({})
   // The dashboard as the AI reads it (Rust's grafana_dashboard_read over the cards' window): each card's verdict and
-  // sentence, and the page's notes, come from it; a card it did not read (or a failed read) reads its panel itself.
+  // sentence come from it; a card it did not read (or a failed read) reads its panel itself.
   // Read again every fourth beat (2 minutes: a read is the whole dashboard, up to 50 queries), the last read standing
   // until the next lands, also when one fails; another dashboard, range or value drops it.
-  const readVars = useMemo(() => (values ? Object.fromEntries(Object.entries(values).filter(([, v]) => v.values.length > 0).map(([k, v]) => [k, v.values])) : null), [values])
-  const readAsk = `${uid ?? ''}\u0000${rangeKey}\u0000${JSON.stringify(readVars)}`
-  const [judged, setJudged] = useState<{ ask: string; read: GrafanaRead } | null>(null)
+  // F6: the read is shared for 5 seconds and its answer held an hour (in memory), with each panel's question as it
+  // landed (`asks`): back on the same ask, the last one stands at once, `at` when it was read.
+  const [judged, setJudged] = useState<{ ask: string; read: GrafanaRead; asks: Record<string, string>; at: number } | null>(null)
+  // Since when the page shows what it held (that read, or after a minute or more away); null once the new read lands.
+  const [held, setHeld] = useState<number | null>(null)
   const readBeat = Math.floor(beat / 4)
+  // P3: which kind of empty this page has, for the place its variables show (checked again on 重试 or a new range, not on the beat).
+  const plans = useMemo(() => (values && sources ? panels.map((panel) => planPanel(panel, values, sources, span)) : []), [panels, values, sources]) // eslint-disable-line react-hooks/exhaustive-deps
+  const asks = useMemo(() => Object.fromEntries(panels.flatMap((panel, i) => (plans[i] && panel.id !== null && panel.id !== undefined ? [[String(panel.id), askOf(plans[i])]] : []))), [panels, plans])
+  // Each panel's question as planned for the whole read's ask: a read that lands after a switch keeps only the asks
+  // made for it (another board's would drop every remembered verdict on the way back).
+  const asksFor = `${dashboard?.uid ?? ''}\u0000${rangeKey}\u0000${JSON.stringify(shownVars)}`
+  const asksNow = useRef({ ask: asksFor, asks })
+  useEffect(() => { asksNow.current = { ask: asksFor, asks } })
+  const readSeen = useRef<{ ask: string | null; back: number }>({ ask: null, back })
   useEffect(() => {
     if (!uid || !readVars) return
     let live = true
     const asking = readAsk
-    grafanaDashboardRead(uid, String(span.from), String(span.to), readVars).then((read) => { if (live) setJudged({ ask: asking, read }) }, () => { if (live) setJudged((was) => (was?.ask === asking ? was : null)) })
+    const atStart = asksNow.current
+    const asksOf = (): Record<string, string> => (asksNow.current.ask === asking ? asksNow.current.asks : atStart.ask === asking ? atStart.asks : {})
+    const { last, lastAt, read } = sharedRead(`grafana:read:${base}\u0000${readAsk}`, SHARE_MS, KEEP_MS, // i18n-ignore: a memory key
+      () => grafanaDashboardRead(uid, String(span.from), String(span.to), readVars).then((one) => ({ read: one, asks: asksOf() })), () => true, false, (one) => JSON.stringify(one).length)
+    const kept = last && lastAt !== undefined ? { ask: asking, ...last, at: lastAt } : null
+    const asked = readSeen.current.ask !== asking
+    const away = readSeen.current.back !== back
+    readSeen.current = { ask: asking, back }
+    setJudged((was) => (was?.ask === asking ? was : kept))
+    const since = asked ? (kept ? Date.now() : null) : away ? back : undefined
+    if (since !== undefined) setHeld(since)
+    setUpdating(asked ? kept !== null : away || held !== null)
+    // Read or not, 更新中… ends with the read; failed, what stands keeps its mark and is read again on the 2-minute beat.
+    read.then((one) => { if (live) { setJudged({ ask: asking, ...one, at: Date.now() }); setHeld(null); setUpdating(false) } }, () => { if (live) { setJudged((was) => (was?.ask === asking ? was : null)); setUpdating(false) } })
     return () => { live = false }
-  }, [uid, readVars, rangeKey, readBeat]) // eslint-disable-line react-hooks/exhaustive-deps
-  const read = judged?.ask === readAsk ? judged.read : null
-  const judgedById = useMemo(() => new Map((read?.panels ?? []).filter((p) => p.id !== null && p.id !== undefined).map((p) => [String(p.id), p])), [read])
-  // Rust's lines in the AI's words (the memory line is Chinese only); the hint meant for the AI (panel_ids) left out.
-  const readNotes = read ? [getLanguage() === 'en' ? read.summary?.en : read.summary?.zh, read.memory?.zh, read.completeness?.complete === false ? read.completeness.zh?.replace('，用 panel_ids 分批读', '') : null].filter((n): n is string => typeof n === 'string' && n !== '') : []
-  useEffect(() => setReads({}), [uid])
-  const onRead = useMemo(() => panels.map((_, i) => (kind: ReadKind) => setReads((now) => (now[i] === kind ? now : { ...now, [i]: kind }))), [panels])
-  // P3: which kind of empty this page has, for the place its variables show (checked again on 重试 or a new range, not on the beat).
-  const plans = useMemo(() => (values && sources ? panels.map((panel) => planPanel(panel, values, sources, span)) : []), [panels, values, sources]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [readAsk, readBeat, back]) // eslint-disable-line react-hooks/exhaustive-deps
+  const read = judged?.ask === readAsk ? judged : null
+  // A remembered verdict only for a panel asked the same as when it was read (one changed in Grafana reads anew).
+  const judgedById = useMemo(() => new Map((read?.read?.panels ?? []).filter((p) => p.id !== null && p.id !== undefined && (held === null || read!.at >= held || read!.asks[String(p.id)] === asks[String(p.id)])).map((p) => [String(p.id), p])), [read, held, asks])
+  const [olds, setOlds] = useState<Record<string, boolean>>({})
+  useEffect(() => { setReads({}); setOlds({}) }, [uid])
+  // A card that has a word again has none (F6: last time's verdict gone, its question changed): it is not counted.
+  const onRead = useMemo(() => panels.map((_, i) => (kind: ReadKind | 'loading', old: boolean) => {
+    setReads((now) => { if (kind !== 'loading') return now[i] === kind ? now : { ...now, [i]: kind }; if (!(i in now)) return now; const { [i]: _gone, ...rest } = now; return rest })
+    setOlds((now) => (now[i] === old ? now : { ...now, [i]: old }))
+  }), [panels])
+  // The top line counts as today, its mark from the whole read's time (F6): 「其余 N 张是 x 分钟前的」 once some are new.
+  // The page's clock for 「x 分钟前」, read on every render (the minute clock re-renders it; it may lag a board switch).
+  // None for a fixed window (a link's from and to): its answer does not age.
+  const clockNow = 'since' in range && range.until !== undefined ? null : Date.now()
+  const lineOld = read && held !== null && clockNow !== null && read.at < held && clockNow - read.at >= MINUTE ? { n: Object.entries(olds).filter(([i, old]) => old && reads[i] !== undefined).length, ago: ago(read.at, clockNow) } : null
   const [coverageAgain, setCoverageAgain] = useState(0)
   const coverageSpan = useMemo(() => spanOf(range, Date.now()), [rangeKey, coverageAgain]) // eslint-disable-line react-hooks/exhaustive-deps
   const coverage = usePageCoverage(values, plans, { from: String(coverageSpan.from), to: String(coverageSpan.to) }, coverageAgain)
   const coverageLine = coverage ? lineOf(coverage, plans, reads) : null
-  // The sentence and the cards rise one after another when a dashboard opens, again for another dashboard, and again
+  // The state row and the cards rise one after another when a dashboard opens, again for another dashboard, and again
   // when they come back after a note stood in their place (its read failed, or Grafana could not be reached); read
   // again on the beat, the same cards mark nothing. Marked only while this dashboard's cards are on the page (for a
   // moment after another one is picked the board is still the last one's: those cards are not the new list), and a
@@ -297,6 +328,8 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
   const bodyKind = down && board.state !== 'ok' ? 'down' : !uid ? 'empty' : board.state === 'error' ? 'error' : board.state === 'loading' || values === null || sources === null ? 'wait' : 'cards'
   const bodyIn = useEntrance(bodyKind) ? 'pg-swap-in' : undefined
   const pickerIn = useEntrance(bodyKind !== 'down') ? 'pg-swap-in' : undefined
+  // Another dashboard is read from its first panel.
+  const picker = usePinned<HTMLDivElement>(uid)
 
   let body: ReactNode
   if (bodyKind === 'down') {
@@ -308,7 +341,7 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
   } else if (!uid) {
     body = (
       <div data-testid="grafana-empty">
-        <EmptyScene compact title={o('grafana.empty.title')} lead={<Rolling text={o('grafana.empty.sub', { n: hits?.length ?? 0 })} />}
+        <EmptyScene compact title={o('grafana.empty.title')} lead={<Rolling text={tn('ops.grafana.empty.sub', hits?.length ?? 0)} />}
           steps={[{ title: o('grafana.empty.step_find'), text: o('grafana.empty.step_find_text') }, { title: o('grafana.empty.step_open'), text: o('grafana.empty.step_open_text') }]}
           aside={<div className="flex max-h-[440px] flex-col overflow-hidden rounded-card border border-border bg-card">
             <DashboardList hits={hits ?? []} uid={null} local={local} onPick={open} onStar={star} starred={starred} find={emptyFind} onFind={setEmptyFind} limit={EMPTY_ROWS} testId="grafana-empty-panel" findTestId="grafana-empty-find" />
@@ -327,12 +360,13 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
     body = (
       <CoverageContext.Provider value={coverage}>
         {coverage && coverageLine && <CoverageLine view={coverage} line={coverageLine} rangeWord={rangeWord} onRetry={() => setCoverageAgain((n) => n + 1)} />}
-        <Verdict reads={reads} total={panels.length} rangeWord={rangeWord} notes={readNotes} motion={rise.row(VERDICT)} line={coverageLine?.state ?? null} />
+        <Verdict reads={reads} total={panels.length} motion={rise.row(VERDICT)} line={coverageLine?.state ?? null} old={lineOld} />
         <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1" data-testid="grafana-panels">
           {panels.map((panel, i) => (
             <PanelCard key={`${uid}-${String(panel.id ?? i)}`} panel={panel} plan={planPanel(panel, values, sources, span)} span={span} limiter={limiter}
               href={`${boardHref}&viewPanel=${encodeURIComponent(String(panel.id ?? ''))}`} onRead={onRead[i]!} testId={`grafana-panel-${i}`} judged={panel.id === null || panel.id === undefined ? undefined : judgedById.get(String(panel.id))}
-              focused={props.intent?.panel !== undefined && panel.id === props.intent.panel} range={rangeKey} motion={rise.row(cardKeys[i + 1]!)} />
+              focused={props.intent?.panel !== undefined && panel.id === props.intent.panel} range={rangeKey} motion={rise.row(cardKeys[i + 1]!)}
+              share={/* i18n-ignore: a memory key */ `grafana:panel:${base}\u0000${uid}`} held={held} judgedAt={read?.at ?? null} now={clockNow} />
           ))}
         </div>
       </CoverageContext.Provider>
@@ -340,17 +374,19 @@ function GrafanaCharts(props: { grafanaUrl: string; intent?: GrafanaIntent | nul
   }
 
   // Shown again (hidden with display:none, which starts every animation still on in it over), what had already played
-  // in it is finished at once. The switch's own swap is on the frame outside it, so it plays on every switch.
+  // in it is finished at once.
   const box = useRef<HTMLDivElement>(null)
   useNoReplay(box, usePaneShown())
   return (
-    <div className={props.enter} data-testid="grafana-charts">
+    <div data-testid="grafana-charts">
       <div ref={box} className="flex flex-col gap-3">
         <AlertLine alerts={alerts} firstSeen={firstSeen.current} now={now} link={props.link} read={fresh}
           onOpen={(a) => (a.dashboardUid ? open(a.dashboardUid) : askToLeave(a.ruleUid ? `${base}/alerting/grafana/${encodeURIComponent(a.ruleUid)}/view` : `${base}/alerting/list`))}
           onFix={() => fix?.(alerts.state === 'down' ? alerts.error : undefined)} />
         {bodyKind !== 'down' && (
-          <div className={cn('flex flex-col gap-2.5', pickerIn)} data-testid="grafana-picker">
+          // Pinned at the top of the page as the panels scroll under it (owner 2026-12-06): -top-4 undoes the page's top
+          // padding; opaque and across the side padding, so what scrolls under it is hidden. Above a chart's readout (z-10).
+          <div ref={picker} className={cn('sticky -top-4 z-20 -mx-6 -my-2 flex flex-col gap-2.5 bg-[var(--pg-ly-canvas)] px-6 py-2 max-md:-mx-4 max-md:px-4', pickerIn)} data-testid="grafana-picker">
           {/* The dashboard is the page's title (like a Jenkins job's): click it to change dashboard. */}
           <div className="flex flex-wrap items-center gap-2.5">
             <DashboardPicker hits={hits ?? []} uid={uid} title={title} local={local} open={picking} onOpenChange={setPicking}
@@ -413,7 +449,8 @@ function AlertLine(props: { alerts: AlertsState; firstSeen: ReadonlySet<string> 
   const triageTarget = triaged ? alertTarget(triaged) : null
   const triage = useTriage('alert', triageTarget)
   const { alerts, now } = props
-  // Opened by a pushed alert card's 在 Penguin 里初诊 (owner 11-29): anyone in the group may click it, so it only asks —
+  // Opened by a `grafana?alert=` link, or an alert card an earlier build sent to Lark (its 在 Penguin 里初诊, owner 11-29):
+  // anyone in the group may click it, so it only asks —
   // a notice with 开始初诊; nothing runs (no quota spent) until the owner starts it. Once per link. Not in the remembered
   // copy, it waits for this session's read: the card may have come before Penguin read the alert.
   const [asked, setAsked] = useState<GrafanaAlert | null>(null)
@@ -493,7 +530,7 @@ function AlertLine(props: { alerts: AlertsState; firstSeen: ReadonlySet<string> 
           <button type="button" className={PRIMARY_BUTTON} data-testid="grafana-triage-asked-start" onClick={() => { const a = asked; setAsked(null); setTriaged(a); triage.start(undefined, alertTarget(a) ?? undefined) }}>{o('grafana.alerts.asked_start')}</button>
         </section>
       )}
-      {triaged && <TriageCard kind="alert" target={triageTarget} triage={triage} drafts={ALERT_DRAFTS} where={triageTarget ? { place: { site: triageTarget.site, env: triageTarget.env } } : undefined} />}
+      {triaged && <TriageCard kind="alert" target={triageTarget} triage={triage} drafts={[]} />}
       {/* The list opens as one piece: of a row's marks only "new on a beat" is used, never the first-sight rise. */}
       {alerts.state === 'ok' && listed && (
         <AlertList fresh={fresh} old={old} now={now} onOpen={props.onOpen} onClose={() => { setListing(false); seeButton.current?.focus() }} leaving={leaving}
@@ -665,7 +702,7 @@ function DashboardPicker(props: { hits: GrafanaHit[]; uid: string | null; title:
         {/* Keyed by the title: words only (nothing in it holds state), so a new title is a new piece that swaps in. */}
         <span key={props.title} className={cn('flex min-w-0 flex-col leading-tight', retitled && 'pg-swap-in')} data-testid="grafana-dashboard-title">
           <span className="flex min-w-0 items-center gap-1.5"><b className="truncate text-[20px] font-semibold">{props.title || o('grafana.pick.no_board')}</b><ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground', TURN, props.open && 'rotate-180')} aria-hidden="true" /></span>
-          <span className="truncate text-xs text-muted-foreground">{props.uid === null ? o('grafana.pick.count', { n: props.hits.length }) : `${folder ? o('grafana.pick.folder', { folder }) : o('grafana.pick.dashboard')} · ${o('grafana.pick.change')}`}</span>
+          <span className="truncate text-xs text-muted-foreground">{props.uid === null ? tn('ops.grafana.pick.count', props.hits.length) : `${folder ? o('grafana.pick.folder', { folder }) : o('grafana.pick.dashboard')} · ${o('grafana.pick.change')}`}</span>
         </span>
       </>}>
       <DashboardList {...props} find={find} onFind={setFind} autoFocus />
@@ -706,7 +743,7 @@ function DashboardList(props: { hits: GrafanaHit[]; uid: string | null; local: G
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid={props.testId}>
       <div className="border-b border-[var(--pg-ly-line-soft)] p-2">
-        <input type="search" autoFocus={props.autoFocus} aria-label={o('grafana.pick.search', { n: hits.length })} value={find} onChange={(event) => props.onFind(event.target.value)} onKeyDown={(event) => {
+        <input type="search" autoFocus={props.autoFocus} aria-label={tn('ops.grafana.pick.search', hits.length)} value={find} onChange={(event) => props.onFind(event.target.value)} onKeyDown={(event) => {
           if (event.key === 'Enter' && matching[0]) { event.preventDefault(); props.onPick(matching[0].uid) } else arrows(event)
         }} className={FIND} data-testid={props.findTestId ?? 'grafana-dashboard-find'} />
       </div>
@@ -789,13 +826,15 @@ function RangeChip(props: { range: Range; onPick(key: RangeKey): void; /** How i
   )
 }
 
-// --- ③ one sentence for the page -----------------------------------------------------------------------
+// --- ③ the page in one word -------------------------------------------------------------------------------
 
 const WATCH = new Set<ReadKind>(['spike', 'rising', 'near', 'over', 'state_bad', 'state_recovered'])
 
-function Verdict(props: { reads: Record<string, ReadKind>; total: number; rangeWord: string; /** Rust's lines for the page (the AI's words). */ notes: string[]; /** Its place at the head of the cards (motion.ts). */ motion: RowMotion
+function Verdict(props: { reads: Record<string, ReadKind>; total: number; /** Its place at the head of the cards (motion.ts). */ motion: RowMotion
   /** P3's case for the page (null: no place known). Every card empty is never 「都正常」: unsure, unless the place is covered. */
-  line: LineState | null }): ReactElement {
+  line: LineState | null
+  /** F6: how many cards still read from before, and that whole read's age in words; null when nothing is marked. */
+  old: { n: number; ago: string } | null }): ReactElement {
   const kinds = Object.values(props.reads)
   const steady = kinds.filter((k) => k === 'steady' || k === 'state_ok').length
   const watch = kinds.filter((k) => WATCH.has(k)).length
@@ -806,23 +845,23 @@ function Verdict(props: { reads: Record<string, ReadKind>; total: number; rangeW
   const empty = counted > 0 && none === counted
   const quiet = empty && props.line === 'empty'
   const unsure = empty && !quiet
+  // The one sentence kept (owner 2026-12-07): every card empty and no place known, so no coverage line can say it.
+  const alone = unsure && props.line === null
   const tone: LayerTone = counted === 0 ? 'neutral' : unsure ? 'warn' : quiet ? 'info' : over ? 'bad' : watch > 0 ? 'warn' : 'ok'
   const word = counted === 0 ? o('grafana.verdict.loading') : unsure ? o('grafana.verdict.unsure') : quiet ? o('grafana.verdict.quiet') : over ? o('grafana.verdict.bad') : watch > 0 ? o('grafana.verdict.warn') : o('grafana.verdict.ok')
-  const big = unsure ? o(props.line === 'down' ? 'grafana.verdict.unsure_down' : 'grafana.verdict.unsure_big') : quiet ? o('grafana.verdict.quiet_big', { range: props.rangeWord })
-    : watch > 0 ? o('grafana.verdict.some', { n: watch }) : o('grafana.verdict.all_ok', { range: props.rangeWord })
-  // The sentence comes in with the first answer.
-  const told = useEntrance(counted > 0) ? 'pg-swap-in' : undefined
+  const told = useEntrance(alone) ? 'pg-swap-in' : undefined
+  // F6, mock A: the age as a tag after the counts, 「其余 N 张是 x 分钟前的」 once some cards are new; with cards not
+  // read too, the count stays its own words and the tag says 「21 张是 3 分钟前的」.
+  const old = props.old && props.old.n > 0 ? props.old : null
+  const more = unread > 0 ? tn('ops.grafana.read.more', unread) : null
+  const aged = !old ? null : unread > 0 ? tn('ops.grafana.old.some', old.n, { ago: old.ago }) : old.n >= counted ? old.ago : tn('ops.grafana.old.rest', old.n, { ago: old.ago })
   return (
-    <section className={cn(props.motion.className, 'pg-ly-sheet flex min-h-[46px] flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-2')} style={props.motion.style} data-testid="grafana-verdict" data-tone={tone}>
-      {/* The word rolls when the page's standing changes; the counts roll as each card's answer lands. */}
+    <section className={cn(props.motion.className, 'flex flex-wrap items-center gap-x-3 gap-y-1 px-1')} style={props.motion.style} data-testid="grafana-verdict" data-tone={tone}>
+      {/* The word rolls when the page's standing changes. */}
       <StatusPill tone={tone} dot><Tick value={word} /></StatusPill>
-      {counted > 0 && <b className={cn(told, 'text-[15px]')} data-testid="grafana-verdict-big"><Rolling text={big} /></b>}
-      <span className="text-xs text-muted-foreground" data-testid="grafana-verdict-counts">
-        {counted > 0 && <Rolling text={o(none > 0 ? 'grafana.verdict.counts' : 'grafana.verdict.counts_all', { total: counted, steady, watch, none })} />}
-        {counted > 0 && unread > 0 && ' · '}
-        {unread > 0 && <Rolling text={o('grafana.read.more', { n: unread })} />}
-      </span>
-      {props.notes.length > 0 && <span className="basis-full text-xs text-muted-foreground" data-testid="grafana-verdict-notes">{props.notes.join(' · ')}</span>}
+      {alone && <b className={cn(told, 'text-[15px]')} data-testid="grafana-verdict-big">{o('grafana.verdict.unsure_big')}</b>}
+      {more && <span className="text-xs text-muted-foreground" data-testid="grafana-verdict-unread"><Rolling text={more} /></span>}
+      <AgeTag text={aged} still={old?.ago} testId="grafana-verdict-age" />
     </section>
   )
 }

@@ -17,6 +17,14 @@ pub async fn sites_list() -> Result<Vec<Site>, String> {
     listed(&open()?)
 }
 
+/// Checks stale addresses again (`recheck`), then answers the list as it is stored now, also when this call checked
+/// nothing: a status may have turned ok by a path that never tells the window (an AI call, another caller's batch).
+#[tauri::command]
+pub async fn sites_recheck() -> Result<Vec<Site>, String> {
+    super::recheck::recheck_stale().await?;
+    listed(&open()?)
+}
+
 /// Adds a site, or renames `previous_key` to `key`.
 #[tauri::command]
 pub async fn sites_upsert(key: String, previous_key: Option<String>) -> Result<Vec<Site>, String> {
@@ -185,6 +193,44 @@ pub async fn grafana_url_set(url: Option<String>) -> Result<Option<String>, Stri
     let saved = super::set_grafana_url(&open()?, url.as_deref())?;
     super::rebind_credentials(None, None, &[(crate::ops::http::creds::System::Grafana, saved.as_deref())]);
     Ok(saved)
+}
+
+/// Settings › 连接与凭据 › 平台: the saved platform address. Owner only, as is the AI's view of it (`platform_status`
+/// gives the host alone).
+#[tauri::command]
+pub async fn platform_url_get() -> Result<Option<String>, String> {
+    crate::ops::commands::owner_only().map_err(|e| e.message_en)?;
+    Ok(super::platform_url(&open()?))
+}
+
+/// The owner saves the platform address: the 平台令牌 follows it (as `grafana_url_set`). Owner only: the AI never moves
+/// where the token goes.
+#[tauri::command]
+pub async fn platform_url_set(url: Option<String>) -> Result<Option<String>, String> {
+    crate::ops::commands::owner_only().map_err(|e| e.message_en)?;
+    let saved = crate::ops::platform::set_address(&open()?, url.as_deref())?;
+    crate::ops::platform::watch::announce(&crate::ops::AppPlaces, chrono::Utc::now());
+    Ok(saved)
+}
+
+/// Settings › 站点与环境: links `site` × `env` to a 平台环境 the kept `/me` lists (null unlinks it) and sets 直连 or 经过平台
+/// for its Vault and Argo CD (`ops::platform::set_route`). Owner only here: the AI's tool of the same name asks every
+/// time and never unlinks.
+#[tauri::command]
+pub async fn platform_route_set(site: String, env: String, link: Option<crate::ops::platform::Link>, vault_route: crate::ops::platform::Way, argo_route: crate::ops::platform::Way) -> Result<Vec<Site>, crate::ai_bridge::BridgeError> {
+    crate::ops::commands::owner_only()?;
+    let conn = open().map_err(crate::ai_bridge::BridgeError::failed)?;
+    crate::ops::platform::set_route(&conn, &site, &env, link.as_ref(), vault_route, argo_route)?;
+    // Whether anything goes through the platform is part of what a stopped token's strip says.
+    crate::ops::platform::watch::announce(&crate::ops::AppPlaces, chrono::Utc::now());
+    listed(&conn).map_err(crate::ai_bridge::BridgeError::failed)
+}
+
+/// The AI's `platform_status`, as the Settings page could ask it: what Penguin keeps about the platform connection,
+/// with no network call, the token and the address never in it.
+#[tauri::command]
+pub async fn platform_status() -> Result<serde_json::Value, String> {
+    crate::ops::platform::status_for_ai(&open()?, chrono::Utc::now()).map_err(|e| e.message_en)
 }
 
 /// The company root CA Penguin trusts for Grafana: each certificate's name and fingerprint (and PEM).

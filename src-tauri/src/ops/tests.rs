@@ -34,7 +34,8 @@ fn answer(req: &Req) -> Resp {
         if path == "/v1/sys/internal/ui/mounts" {
             return Resp::json(200, json!({ "data": { "secret": { "FPMS-NT-V2/": { "type": "kv", "options": { "version": "2" } } } } }));
         }
-        if path.contains("/missing") {
+        // vault_write's example creates auth/uat-new: it does not exist yet.
+        if path.contains("/missing") || (get && path.ends_with("/data/auth/uat-new")) {
             return Resp::json(404, json!({ "errors": [] }));
         }
         if path.contains("/rejected") {
@@ -168,7 +169,10 @@ impl Gate for FakeGate {
             Ok(())
         }
     }
-    fn refuses(&self, _cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+    fn refuses(&self, _tool: &str, _cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+        self.deny
+    }
+    fn owner_denies(&self, _cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
         self.deny
     }
 }
@@ -178,8 +182,10 @@ const EXPECTED: &[(&str, &str, &str)] = &[
     ("vault_mounts", "vault.list", "allow"),
     ("vault_list", "vault.list", "allow"),
     ("vault_read", "vault.read_value", "deny"),
+    ("vault_read_values", "vault.reveal_values", "ask"),
     ("vault_versions", "vault.list", "allow"),
     ("vault_write", "vault.write_value", "deny"),
+    ("vault_patch", "vault.write_value", "deny"),
     ("vault_compare_keys", "vault.list", "allow"),
     ("argocd_list_apps", "argocd.read", "allow"),
     ("argocd_app", "argocd.read", "allow"),
@@ -273,6 +279,11 @@ async fn an_allowed_ai_call_runs_the_same_operation_as_the_ui() {
     // sls_pod_logs reads the place's SLS 日志 (CP × QAT).
     let places = FakePlaces { db: Some(sls_place_db(&[("demo-project", "app-log")])), ..FakePlaces::new(&mock) };
     for spec in TOOLS {
+        // vault_patch reads, asks, then writes: its AI and UI runs are compared end to end against the fake Vault,
+        // which keeps versions (vault::tests::patch_fake::the_ai_and_the_ui_run_the_same_patch); this mock does not.
+        if spec.name == "vault_patch" {
+            continue;
+        }
         let gate = FakeGate::default();
         let args = (spec.example)();
         let mut ai = call_tool(spec.name, args.clone(), &gate, &places).await.unwrap_or_else(|e| panic!("{}: {e:?}", spec.name));
@@ -348,16 +359,58 @@ async fn an_ai_write_shows_the_owner_a_side_by_side_diff_and_returns_only_the_ve
     let mock = serve(answer).await;
     let places = FakePlaces::new(&mock);
     let gate = FakeGate::default();
-    let args = json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat", "data": { "DB_HOST": "pg-cp-uat.internal:5432", "SECRET_TOKEN": "new-secret-value" }, "cas": 12 });
-    let result = call_tool("vault_write", args, &gate, &places).await.unwrap();
+    let mut args = json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "auth/uat", "data": { "DB_HOST": "pg-cp-uat.internal:5432", "DB_USER": "auth_svc", "SECRET_TOKEN": "new-secret-value" }, "cas": 12 });
+    // Owner decision 2026-12-03 (Q1): an AI's vault_write only creates; an existing secret is changed with vault_patch.
+    let refused = call_tool("vault_write", args.clone(), &gate, &places).await.unwrap_err();
+    assert_eq!(refused.code, "INVALID_ARGS");
+    assert!(refused.details.as_ref().unwrap()["fix"].as_str().unwrap().contains("vault_patch"), "{refused:?}");
+    assert!(mock.requests().is_empty() && gate.asked.lock().unwrap().is_empty(), "refused before any read or dialog");
+    // The owner's own save on the Vault page still writes a new version of an existing secret.
+    assert_eq!(run("vault_write", args.clone(), &places).await.unwrap(), json!({ "version": 13 }));
+    // cas 0 on a secret that exists: refused after one read, before any dialog (cas 0 could never land).
+    args["cas"] = json!(0);
+    let before = mock.requests().len();
+    let refused = call_tool("vault_write", args.clone(), &gate, &places).await.unwrap_err();
+    assert_eq!(refused.code, "INVALID_ARGS");
+    assert!(refused.details.as_ref().unwrap()["fix"].as_str().unwrap().contains("vault_patch"), "{refused:?}");
+    let sent: Vec<String> = mock.requests().into_iter().skip(before).map(|r| r.method).collect();
+    assert_eq!(sent, ["GET"]);
+    assert!(gate.asked.lock().unwrap().is_empty());
+
+    // A new secret: asked with the new values in full, then created with cas 0.
+    args["path"] = json!("auth/uat-new");
+    let before = mock.requests().len();
+    let result = call_tool("vault_write", args.clone(), &gate, &places).await.unwrap();
     assert_eq!(result, json!({ "version": 13 }));
     let asked = gate.asked.lock().unwrap();
     let (current, proposed) = asked[0].3.diff.clone().unwrap();
-    assert!(current.contains("current-secret-value") && proposed.contains("new-secret-value"));
+    assert!(current.is_empty() && proposed.contains("new-secret-value"));
     assert!(asked[0].3.payload_preview.is_empty(), "values sit only in the diff, which the audit never keeps");
     assert_eq!(asked[0].3.title, "修改 Vault 的值");
-    let posted = mock.requests().into_iter().find(|r| r.method == "POST").unwrap();
-    assert_eq!(posted.json()["options"]["cas"], json!(12));
+    assert_eq!(proposed, serde_json::to_string_pretty(&json!({ "DB_HOST": "pg-cp-uat.internal:5432", "DB_USER": "auth_svc", "SECRET_TOKEN": "new-secret-value" })).unwrap());
+    let words = serde_json::to_string(asked[0].3.readable.as_ref().expect("vault_write is worded")).unwrap();
+    assert!(words.contains("new-secret-value") && !words.contains("current-secret-value"), "values in full: {words}");
+    // A create: every key is 新增 with its value in full, on the first screen; never "Penguin could not read the current
+    // values" (the secret does not exist, so there is nothing to read).
+    let create = asked[0].3.readable.as_ref().unwrap();
+    assert_eq!(create.headline.zh, "在 CP UAT 新建 Vault 密钥 secret/auth/uat-new，3 个键");
+    assert!(create.warnings.is_empty(), "{:?}", create.warnings);
+    let first = crate::ai_bridge::readable::facts("vault_write", Some("CP"), Some("UAT"), &asked[0].3.cleaned());
+    assert_eq!(first.strip.iter().map(|r| (r.raw_key.clone().unwrap(), r.change)).collect::<Vec<_>>(), ["DB_HOST", "DB_USER", "SECRET_TOKEN"].map(|k| (k.to_owned(), Some(crate::ai_bridge::readable::RowChange::Add))));
+    assert!(first.strip.iter().any(|r| r.value == crate::ai_bridge::readable::ReadableValue::Change { before: None, after: Some("new-secret-value".into()) }));
+    assert_eq!((first.object.value.zh.as_str(), first.action.value.zh.as_str()), ("secret/auth/uat-new", "新建 Vault 密钥"));
+    crate::ai_bridge::readable::assert_fixture("vault-create", "vault_write", &asked[0].3);
+    let posted = mock.requests().into_iter().skip(before).find(|r| r.method == "POST").unwrap();
+    assert_eq!(posted.json()["options"]["cas"], json!(0));
+
+    // The dialog contract fixture: the builder still words a whole replacement (current and new values in full).
+    args["path"] = json!("auth/uat");
+    let current = serde_json::to_string_pretty(&json!({ "DB_HOST": "pg-cp-uat.internal:5432", "SECRET_TOKEN": "current-secret-value" })).unwrap();
+    let mut replacing = asked[0].3.clone();
+    replacing.target = replacing.target.replace("auth/uat-new", "auth/uat");
+    replacing.readable = Some(crate::ai_bridge::readable::vault_write(&args, &current));
+    replacing.diff = Some((current, proposed));
+    crate::ai_bridge::readable::assert_fixture("vault-write", "vault_write", &replacing);
 }
 
 #[tokio::test]
@@ -396,6 +449,9 @@ async fn ui_arguments_are_checked_like_the_ai_ones() {
         // No mount is assumed: one the caller does not name is refused, never filled in.
         ("vault_list", json!({ "site": "CP", "env": "UAT", "path": "auth" })),
         ("vault_read", json!({ "site": "CP", "env": "UAT", "mount": "  ", "path": "auth/uat" })),
+        // The values tool checks the mount and the path the way vault_read does.
+        ("vault_read_values", json!({ "site": "CP", "env": "UAT", "mount": "secret", "path": "../sys", "keys": ["A"] })),
+        ("vault_read_values", json!({ "site": "CP", "env": "UAT", "mount": "  ", "path": "auth/uat", "keys": ["A"] })),
         ("vault_compare_keys", json!({ "left": { "site": "CP", "env": "UAT" }, "right": { "site": "NP", "env": "UAT" }, "path": "auth/uat" })),
         ("argocd_app", json!({ "site": "CP", "env": "QAT", "app": "Not A Name" })),
         ("jenkins_builds", json!({ "job": "a//b" })),
@@ -884,7 +940,10 @@ impl Gate for RowGate {
             Ok(())
         }
     }
-    fn refuses(&self, cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+    fn refuses(&self, _tool: &str, cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+        self.deny.contains(&cap.id().as_str())
+    }
+    fn owner_denies(&self, cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
         self.deny.contains(&cap.id().as_str())
     }
 }
@@ -941,12 +1000,14 @@ async fn an_investigation_checks_each_child_on_its_own_row_and_bundles_bounded_e
     assert_eq!((argo[2]["kind"].clone(), argo[2]["pod"].clone()), (json!("event_error"), json!("api-3")), "{}", argo[2]);
     assert!(argo[2]["zh"].as_str().unwrap().starts_with("事件未取得：") && argo[2]["en"].as_str().unwrap().starts_with("events not fetched: "), "{}", argo[2]);
     assert!(argo[2]["en"].as_str().unwrap().contains("503"), "{}", argo[2]);
+    // With its code, as every error carries one (an expired platform token says PLATFORM_TOKEN_EXPIRED here).
+    assert_eq!(argo[2]["code"], json!("SERVER_ERROR"), "{}", argo[2]);
     assert_eq!(argo.len(), 3, "the old event, the healthy pod and the pod made after the window are left out");
     assert!(argo.iter().all(|i| i["pod"] != json!("api-0-late")), "{argo:?}");
     assert_eq!(s["argocd"]["skipped"]["zh"], json!("1 个 Pod 是事后才创建的，已略过"), "{}", s["argocd"]);
     // The window's records apart from how the app stands now.
     assert_eq!((s["argocd"]["items_are"]["zh"].clone(), s["argocd"]["now"]["zh"].clone()), (json!("事故时段的记录"), json!("现在的状态")));
-    // The same complete verdict the app's own page shows: every unhealthy and out-of-sync resource.
+    // The same complete verdict argocd_app gives the AI: every unhealthy and out-of-sync resource.
     let verdict = &s["argocd"]["now"]["verdict"];
     assert!(verdict["zh"].as_str().unwrap().starts_with("3 个部署异常，3 个资源未同步"), "{verdict}");
     for name in ["auth-apiserver", "cms-api", "cms-worker", "cms-config", "cms-web"] {
@@ -1189,51 +1250,6 @@ async fn an_investigation_where_sls_is_not_set_still_answers_the_other_sources()
     let _ = std::fs::remove_file(&db);
 }
 
-/// A chat command's way in (`run_for_lark`): only the chat operations, and an audit row naming the Lark people written
-/// before anything runs (none written: nothing runs). An environment or job named like production runs like any other.
-#[tokio::test]
-async fn a_lark_command_runs_only_chat_operations_and_is_audited_with_its_people() {
-    let mock = serve(answer).await;
-    let places = FakePlaces::new(&mock);
-    let path = std::env::temp_dir().join(format!("pglark-{}.sqlite3", uuid::Uuid::new_v4().simple()));
-    let open = || rusqlite::Connection::open(&path).map_err(|e| BridgeError::internal(e.to_string()));
-    for (name, args) in [
-        ("vault_read", json!({ "site": "CP", "env": "QAT", "mount": "FPMS-NT-V2", "path": "uat" })),
-        ("argocd_rollback", json!({ "site": "CP", "env": "QAT", "app": "fpms-nt", "id": 1 })),
-        ("jenkins_abort", json!({ "job": "pay-qat", "build": 1 })),
-    ] {
-        let e = tools::run_for_lark(name, args, &places, "Lark · 值班小助手 · ou_alice", &open).await.unwrap_err();
-        assert_eq!(e.code, "INVALID_ARGS", "{name}");
-    }
-    assert!(mock.requests().is_empty(), "nothing refused reached a server");
-    let audit_rows = || open().unwrap().query_row("SELECT COUNT(*) FROM ai_audit_log", [], |r| r.get::<_, i64>(0)).unwrap_or(0);
-    assert_eq!(audit_rows(), 0);
-
-    let out = tools::run_for_lark("jenkins_trigger", json!({ "job": "pay-qat", "parameters": {} }), &places, "Lark · 值班小助手 · ou_alice（确认：ou_lead）", &open).await.unwrap();
-    assert_eq!(out["queueId"], 9);
-    let (client, tool, decision, outcome, title): (String, String, String, String, String) = open()
-        .unwrap()
-        .query_row("SELECT client, tool, decision, outcome, title FROM ai_audit_log ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
-        .unwrap();
-    assert_eq!((client.as_str(), tool.as_str(), decision.as_str(), outcome.as_str()), ("Lark · 值班小助手 · ou_alice（确认：ou_lead）", "jenkins_trigger", "approved", "ok"));
-    assert!(title.starts_with("Lark 命令"));
-
-    // Named like production: runs, audited, like QAT.
-    let before = mock.requests().len();
-    let out = tools::run_for_lark("jenkins_trigger", json!({ "job": "FPMS/pay-prod", "parameters": {} }), &places, "Lark · 值班小助手 · ou_alice（确认：ou_lead）", &open).await.unwrap();
-    assert_eq!(out["queueId"], 9);
-    let app = tools::run_for_lark("argocd_app", json!({ "site": "CP", "env": "PROD", "app": "fpms-nt" }), &places, "Lark · 值班小助手 · ou_alice", &open).await.unwrap();
-    assert_eq!(app["health"], json!("Healthy"), "{app}");
-    assert!(mock.requests().len() > before);
-    assert_eq!(audit_rows(), 3);
-
-    // No audit, no run.
-    let before = mock.requests().len();
-    let broken = || Err(BridgeError::internal("db gone"));
-    assert_eq!(tools::run_for_lark("jenkins_builds", json!({ "job": "pay-qat" }), &places, "Lark · x", &broken).await.unwrap_err().code, "INTERNAL");
-    assert_eq!(mock.requests().len(), before);
-}
-
 #[tokio::test]
 async fn an_ai_vault_read_gets_key_names_only_while_the_ui_keeps_the_values() {
     let mock = serve(answer).await;
@@ -1410,6 +1426,26 @@ async fn sls_tools_take_seconds_milliseconds_or_iso_and_say_the_window() {
     let compared = run("sls_compare", json!({ "project": "demo-project", "logstore": "app-log", "baseline": { "from": 1_699_996_400_000_i64, "to": 1_700_000_000 }, "current": { "from": "2023-11-14T22:13:20Z", "to": 1_700_003_600 } }), &places).await.unwrap();
     assert_eq!(compared["window"]["current"]["from_myt"], json!("2023-11-15 06:13:20 MYT"), "{compared}");
     assert!(compared["window"]["baseline"]["note"].as_str().unwrap().contains("milliseconds"));
+}
+
+/// ops_investigate's window as the SLS tools take it (live replay 2026-12-02: a model sent epoch ms, read as seconds).
+#[tokio::test]
+async fn an_investigation_takes_seconds_milliseconds_or_iso() {
+    let mock = serve(investigated).await;
+    let places = InvestigatePlaces(FakePlaces::new(&mock));
+    for (from, to) in [(json!(1_700_000_000), json!(1_700_003_600)), (json!(1_700_000_000_000_i64), json!("2023-11-15T07:13:20+08:00"))] {
+        let rec = Recorded::default();
+        let mut args = grafana_sls_args();
+        args["from"] = from;
+        args["to"] = to;
+        super::investigate::investigate(args, &rec, &places).await.unwrap();
+        let calls = rec.0.lock().unwrap().clone();
+        let s = calls.iter().find(|(t, _)| *t == "sls_error_summary").unwrap();
+        assert_eq!((s.1["from"].clone(), s.1["to"].clone()), (json!(1_700_000_000), json!(1_700_003_600)), "{:?}", s.1);
+    }
+    let mut bad = grafana_sls_args();
+    bad["from"] = json!("yesterday");
+    assert_eq!(super::investigate::investigate(bad, &Recorded::default(), &places).await.unwrap_err().code, "INVALID_ARGS");
 }
 
 /// ops_investigate over a place: its SLS section carries the place's outcome, the place and the MYT window.
@@ -1863,4 +1899,553 @@ async fn jenkins_builds_without_page_choices_says_how_to_read_active_choices() {
     assert!(out["parameters"][1]["choicesNote"].as_str().unwrap().contains("page_choices: true"), "{out}");
     let form = tools::jenkins_builds(json!({ "job": "DEMO/deploy" }), &places, true).await.unwrap();
     assert!(form.get("needsPageChoices").is_none());
+}
+
+#[tokio::test]
+async fn jenkins_and_argocd_writes_are_worded_and_their_preview_stays_the_arguments() {
+    let mock = serve(answer).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate { deny: true, ..Default::default() };
+    let trigger = json!({
+        "idempotency_key": "cp-uat-create-player-internal-route-hmac-r1-20261202",
+        "job": "FPMS_NT/FPMS-NT-SWIM-CREATE",
+        "parameters": { "ENV_TYPE": "uat", "FPMS_NT_SERVICES": "player-private,promotion,ccms,ccms-rust,payment-public,provider-public", "FPMS_SERVICES": "mgnt,mgnt-webserver", "FRONTEND": true, "NAMESPACE": "player-internal-route-r1", "SITE": "cp" }
+    });
+    let calls = [
+        ("jenkins_trigger", trigger),
+        ("jenkins_abort", json!({ "job": "FPMS_NT/FPMS-NT-SWIM-CREATE", "build": 42 })),
+        ("argocd_sync", json!({ "app": "fpms-nt-player", "env": "QAT", "revision": "release/1.42", "site": "CP" })),
+        ("argocd_sync_resource", json!({ "app": "fpms-nt-player", "env": "QAT", "site": "CP", "kind": "Deployment", "resource": "player", "namespace": "fpms-nt", "group": "apps" })),
+        ("argocd_restart", json!({ "app": "fpms-nt-player", "env": "QAT", "site": "CP", "kind": "Deployment", "resource": "player", "namespace": "fpms-nt", "version": "v1", "group": "apps" })),
+        ("argocd_restart_pod", json!({ "app": "fpms-nt-player", "env": "QAT", "namespace": "fpms-nt", "pod": "player-private-rollout-6d9f7c8b5-x2k4q", "site": "CP" })),
+        ("argocd_rollback", json!({ "app": "fpms-nt-payment", "env": "UAT", "id": 37, "site": "CP" })),
+        // The owner's case of 2026-12-24 (a Rollout), and a build that names its branch (asked on 12-07 to see it).
+        ("argocd_restart", json!({ "app": "fpms-nt-public-uat", "env": "UAT", "site": "NP", "kind": "Rollout", "resource": "provider-public", "namespace": "fpms-nt", "group": "argoproj.io" })),
+        ("jenkins_trigger", json!({ "job": "FPMS_NT/player-service-deploy", "parameters": { "SITE": "np", "ENV_TYPE": "uat", "BRANCH": "release/1.42", "FPMS_NT_SERVICES": "player-private,provider-public", "SKIP_TESTS": false, "NAMESPACE": "default" } })),
+    ];
+    for (tool, args) in &calls {
+        let _ = call_tool(tool, args.clone(), &gate, &places).await;
+    }
+    let asked = gate.asked.lock().unwrap();
+    assert_eq!(asked.len(), calls.len());
+    for ((tool, args), (_, _, _, summary)) in calls.iter().zip(asked.iter()) {
+        // The audit's payload_shape comes from the preview: it is the arguments laid out exactly as before.
+        assert_eq!(summary.payload_preview, serde_json::to_string_pretty(args).unwrap(), "{tool}");
+        assert_eq!(summary.diff, None, "{tool}");
+        assert!(summary.readable.as_ref().is_some_and(|r| !r.headline.zh.is_empty() && !r.sections.is_empty()), "{tool}");
+    }
+    // The screenshot's preview, byte for byte.
+    assert_eq!(asked[0].3.payload_preview, "{\n  \"idempotency_key\": \"cp-uat-create-player-internal-route-hmac-r1-20261202\",\n  \"job\": \"FPMS_NT/FPMS-NT-SWIM-CREATE\",\n  \"parameters\": {\n    \"ENV_TYPE\": \"uat\",\n    \"FPMS_NT_SERVICES\": \"player-private,promotion,ccms,ccms-rust,payment-public,provider-public\",\n    \"FPMS_SERVICES\": \"mgnt,mgnt-webserver\",\n    \"FRONTEND\": true,\n    \"NAMESPACE\": \"player-internal-route-r1\",\n    \"SITE\": \"cp\"\n  }\n}");
+    assert_eq!(asked[0].3.readable.as_ref().unwrap().headline.zh, "在 CP UAT 部署 8 个服务和前端");
+    for (index, name, tool) in [
+        (0, "jenkins-trigger", "jenkins_trigger"),
+        (2, "argocd-sync", "argocd_sync"),
+        (5, "argocd-restart-pod", "argocd_restart_pod"),
+        (6, "argocd-rollback", "argocd_rollback"),
+        (7, "argocd-restart", "argocd_restart"),
+        (8, "jenkins-trigger-branch", "jenkins_trigger"),
+    ] {
+        crate::ai_bridge::readable::assert_fixture(name, tool, &asked[index].3);
+    }
+    // The first screen: the branch and the revision are there, not only in the details.
+    let first = |index: usize, tool: &str| crate::ai_bridge::readable::facts(tool, None, None, &asked[index].3.cleaned());
+    assert!(first(8, "jenkins_trigger").strip.iter().any(|r| r.raw_key.as_deref() == Some("BRANCH")));
+    assert!(first(2, "argocd_sync").strip.iter().any(|r| r.raw_key.as_deref() == Some("revision")));
+    assert_eq!(first(7, "argocd_restart").object.value.zh, "provider-public");
+}
+
+// --- sls_logs with at (plan sls-open-in-place §5.2) ------------------------------------------------------------------
+
+/// The newest log of `seconds_store`; its window is the hour before it.
+const LAST_SECOND: i64 = 1_700_003_639;
+
+/// 250 logs, one a second, `P-<i>` the i-th newest (at LAST_SECOND - i), each with `big` bytes of text: counts and
+/// pages as SLS gives them, by window, order, offset and line.
+fn seconds_store(big: usize) -> impl Fn(&Req) -> Resp + Send + Sync + 'static {
+    move |req| {
+        let q: std::collections::HashMap<String, String> = url::form_urlencoded::parse(req.path.split_once('?').map_or("", |p| p.1).as_bytes()).into_owned().collect();
+        let num = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+        let mut ids: Vec<i64> = (0..250).filter(|i| (num("from")..num("to")).contains(&(LAST_SECOND - i))).collect();
+        if q.get("type").map(String::as_str) == Some("histogram") {
+            return Resp::json(200, json!([{ "from": num("from"), "to": num("to"), "count": ids.len(), "progress": "Complete" }])).with("x-log-progress", "Complete");
+        }
+        if q.get("reverse").map(String::as_str) != Some("true") {
+            ids.reverse();
+        }
+        let rows: Vec<_> = ids
+            .into_iter()
+            .skip(num("offset") as usize)
+            .take(q.get("line").map_or(100, |_| num("line") as usize))
+            .map(|i| json!({ "__time__": (LAST_SECOND - i).to_string(), "__tag__:__pack_id__": format!("P-{i}"), "__pack_meta__": format!("0|M|{i}|0"), "text": "x".repeat(big) }))
+            .collect();
+        Resp::json(200, json!(rows)).with("x-log-progress", "Complete")
+    }
+}
+
+/// sls_logs over the hour of `seconds_store`, newest first in pages of 20, at the log `P-<i>`.
+fn at_log(i: i64) -> serde_json::Value {
+    json!({ "project": "demo-project", "logstore": "app-log", "from": LAST_SECOND + 1 - 3600, "to": LAST_SECOND + 1, "line": 20, "reverse": true, "at": { "time": LAST_SECOND - i, "pack_id": format!("P-{i}"), "pack_meta": format!("0|M|{i}|0") } })
+}
+
+fn pack_ids(answer: &serde_json::Value) -> Vec<String> {
+    answer["logs"].as_array().unwrap().iter().map(|l| l["packId"].as_str().unwrap().to_owned()).collect()
+}
+
+fn offset_of(cursor: &serde_json::Value) -> u64 {
+    use base64::Engine;
+    let search: serde_json::Value = serde_json::from_slice(&base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(cursor.as_str().unwrap()).unwrap()).unwrap();
+    search["offset"].as_u64().unwrap()
+}
+
+/// A gate that allows every call and paces the AI as the app does, here one call a minute per family.
+struct PacedGate(sls::insight::RateLimit);
+
+#[async_trait]
+impl Gate for PacedGate {
+    async fn check(&self, _: &Capability, _: Option<&str>, _: Option<&str>, _: ConfirmSummary) -> Result<(), BridgeError> {
+        Ok(())
+    }
+    fn refuses(&self, _tool: &str, _: &Capability, _: Option<&str>, _: Option<&str>) -> bool {
+        false
+    }
+    fn pace(&self, tool: &str) -> Result<(), BridgeError> {
+        sls::insight::family(tool).map_or(Ok(()), |family| self.0.take(family))
+    }
+}
+
+/// The page that holds the log, cut from the read that found it (its own count; more when logs follow it), and
+/// located: the same for the logs page and the AI. An AI's call is one paced call whatever it reads inside.
+#[tokio::test]
+async fn sls_logs_at_answers_the_page_and_located() {
+    let mock = serve(seconds_store(0)).await;
+    let places = FakePlaces::new(&mock);
+    let ui = run("sls_logs", at_log(137), &places).await.unwrap();
+    assert_eq!(ui["located"], json!({ "found": true, "offset": 137, "page": 7, "row": 17 }));
+    assert_eq!(pack_ids(&ui), (120..140).map(|i| format!("P-{i}")).collect::<Vec<_>>());
+    assert_eq!((ui["count"].clone(), ui["complete"].clone()), (json!(20), json!(true)));
+    assert_eq!(offset_of(&ui["nextCursor"]), 140, "the next page starts after this one");
+    let sent: Vec<String> = mock.requests().iter().map(|r| r.path.split_once('?').unwrap().1.split('&').filter(|p| p.starts_with("type=") || p.starts_with("line=") || p.starts_with("offset=")).collect::<Vec<_>>().join("&")).collect();
+    assert_eq!(sent, ["type=histogram", "type=log&line=100&offset=100"], "one count and one read of 100");
+    let gate = PacedGate(sls::insight::RateLimit::new(1));
+    let ai = call_tool("sls_logs", at_log(137), &gate, &places).await.unwrap();
+    assert_eq!((ai["located"].clone(), pack_ids(&ai)), (ui["located"].clone(), pack_ids(&ui)));
+    let before = mock.requests().len();
+    assert_eq!(call_tool("sls_logs", at_log(137), &gate, &places).await.unwrap_err().code, "RATE_LIMITED");
+    assert_eq!(mock.requests().len(), before, "the paced call never reaches SLS");
+    // Not placed: page 1 with why.
+    let outside = run("sls_logs", json!({ "project": "demo-project", "logstore": "app-log", "from": 1_700_000_040, "to": 1_700_000_100, "line": 20, "at": at_log(5)["at"] }), &places).await.unwrap();
+    assert_eq!(outside["located"], json!({ "found": false, "why": "outside_window" }));
+    // Without at, nothing changes: no located.
+    assert!(run("sls_logs", json!({ "project": "demo-project", "logstore": "app-log", "from": 1, "to": 2 }), &places).await.unwrap().get("located").is_none());
+}
+
+/// at reads its own page: never with offset or a cursor, only on sls_logs, and only with the logstore the log came
+/// from (a place's first logstore may not hold it); a bad log is refused. None of these reaches SLS.
+#[tokio::test]
+async fn at_is_refused_with_offset_cursor_and_on_other_tools() {
+    let mock = serve(seconds_store(0)).await;
+    let places = FakePlaces::new(&mock);
+    let first = run("sls_logs", json!({ "project": "demo-project", "logstore": "app-log", "from": 1_700_000_040, "to": 1_700_003_640, "line": 20 }), &places).await.unwrap();
+    let cursor = first["nextCursor"].clone();
+    let sent = mock.requests().len();
+    let with = |extra: serde_json::Value| {
+        let mut args = at_log(137);
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    let mut no_logstore = at_log(137);
+    no_logstore.as_object_mut().unwrap().remove("logstore");
+    no_logstore.as_object_mut().unwrap().extend(json!({ "site": "CP", "env": "QAT" }).as_object().unwrap().clone());
+    for (tool, args, says) in [
+        ("sls_logs", with(json!({ "offset": 0 })), "give no offset"),
+        ("sls_logs", with(json!({ "cursor": cursor })), "not with cursor"),
+        ("sls_histogram", with(json!({ "line": null, "reverse": null })), "takes no line, offset, reverse, field or at"),
+        ("sls_field_values", with(json!({ "line": null, "reverse": null, "field": "level" })), "by_level or at"),
+        ("sls_logs", no_logstore, "at needs the logstore the log came from"),
+        ("sls_logs", with(json!({ "at": { "time": 1, "pack_id": "P 1", "pack_meta": "m" } })), "packId"),
+        ("sls_logs", with(json!({ "at": { "time": 1, "pack_id": "P-1" } })), "pack_meta"),
+        ("sls_logs", with(json!({ "at": { "time": 1, "pack_id": "P-1", "pack_meta": "m", "row": 3 } })), "row"),
+        ("sls_logs", with(json!({ "line": 0 })), "line is 1-100"),
+    ] {
+        let e = run(tool, args.clone(), &places).await.unwrap_err();
+        assert_eq!(e.code, "INVALID_ARGS", "{tool} {args}");
+        assert!(e.message_en.contains(says), "{tool}: {}", e.message_en);
+    }
+    assert_eq!(mock.requests().len(), sent, "no refusal reaches SLS");
+}
+
+/// nextCursor of an at page starts after its last delivered log: a middle slice of a short read still has more, the
+/// last slice has none, and a page cut to the AI's answer size goes on after the logs it delivered.
+#[tokio::test]
+async fn an_at_page_next_cursor_starts_after_the_page() {
+    let mock = serve(seconds_store(0)).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    // P-237: 180 logs come before its minute, so the read is 160..249 (90, short) and its page 12 is 220..239.
+    let page = call_tool("sls_logs", at_log(237), &gate, &places).await.unwrap();
+    assert_eq!(page["located"], json!({ "found": true, "offset": 237, "page": 12, "row": 17 }));
+    assert_eq!((page["count"].clone(), offset_of(&page["nextCursor"])), (json!(20), 240));
+    let next = call_tool("sls_logs", json!({ "cursor": page["nextCursor"] }), &gate, &places).await.unwrap();
+    assert_eq!(pack_ids(&next), (240..250).map(|i| format!("P-{i}")).collect::<Vec<_>>());
+    assert!(next.get("nextCursor").is_none());
+    // The last page of a short read: no more.
+    let last = call_tool("sls_logs", at_log(245), &gate, &places).await.unwrap();
+    assert_eq!((last["located"]["page"].clone(), last["count"].clone()), (json!(13), json!(10)));
+    assert!(last.get("nextCursor").is_none(), "{}", last["located"]);
+    // Logs of 30 KB: the AI's answer holds fewer than 20; located still says where the log is.
+    let mock = serve(seconds_store(30 * 1024)).await;
+    let places = FakePlaces::new(&mock);
+    let cut = call_tool("sls_logs", at_log(137), &gate, &places).await.unwrap();
+    let delivered = pack_ids(&cut).len() as u64;
+    assert!(delivered < 20 && cut["truncated"] == json!(true), "{delivered}");
+    assert_eq!(cut["located"], json!({ "found": true, "offset": 137, "page": 7, "row": 17 }));
+    assert_eq!(offset_of(&cut["nextCursor"]), 120 + delivered);
+}
+
+/// A rerun's job shaped like the plan's example (#25473 of FPMS-NT-SWIM-UPDATE; values made up): plain parameters, two
+/// hidden references Jenkins' form fills in (IMAGE_TAG worked out otherwise than #25473 had it, CHART_VERSION as it
+/// had it), a password, one added since (SKIP_TESTS) and one removed since (OLD_FLAG). #25474 ran with a choice no
+/// longer offered.
+const SWIM: &str = "/job/FPMS_NT/job/FPMS-NT-SWIM-UPDATE";
+
+fn swim(req: &Req) -> Resp {
+    swim_at(req, "img-def")
+}
+
+/// `swim` with Jenkins' form filling in `image` for IMAGE_TAG.
+fn swim_at(req: &Req, image: &str) -> Resp {
+    let path = req.path.split('?').next().unwrap_or("");
+    let plain = |name: &str, kind: &str, description: &str, default: serde_json::Value| json!({ "name": name, "type": kind, "description": description, "defaultParameterValue": { "value": default } });
+    let s = |name: &str, value: &str| json!({ "_class": "hudson.model.StringParameterValue", "name": name, "value": value });
+    let ran = |env: &str| json!([
+        s("ENV_TYPE", env), s("NAMESPACE", "threebilliondrop-enhance"), s("FPMS_NT_SERVICES", "ccms-web"), s("VERSION", "121212121"), s("IMAGE_TAG", "img-abc,"),
+        s("CHART_VERSION", "chart-1.8.2,"), { "_class": "hudson.model.PasswordParameterValue", "name": "DEPLOY_PASSWORD" },
+        { "_class": "hudson.model.BooleanParameterValue", "name": "USE_DOCKER_CACHE", "value": true },
+        s("OLD_FLAG", "true")
+    ]);
+    match (req.method.as_str(), path.strip_prefix(SWIM).unwrap_or("-")) {
+        ("GET", "/api/json") => Resp::json(200, json!({ "fullName": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "buildable": true,
+            "property": [{ "parameterDefinitions": [
+                { "name": "ENV_TYPE", "type": "ChoiceParameterDefinition", "description": "", "choices": ["qat", "uat"], "defaultParameterValue": { "value": "qat" } },
+                plain("NAMESPACE", "StringParameterDefinition", "", json!("")),
+                plain("FPMS_NT_SERVICES", "StringParameterDefinition", "", json!("")),
+                plain("VERSION", "StringParameterDefinition", "Required", json!("")),
+                { "name": "IMAGE_TAG", "type": "DynamicReferenceParameter", "description": "" },
+                { "name": "CHART_VERSION", "type": "DynamicReferenceParameter", "description": "" },
+                plain("DEPLOY_PASSWORD", "PasswordParameterDefinition", "", json!("pw-default-1")),
+                plain("SKIP_TESTS", "BooleanParameterDefinition", "", json!(false)),
+                plain("USE_DOCKER_CACHE", "BooleanParameterDefinition", "", json!(true)),
+            ] }],
+            "builds": [{ "number": 25473, "queueId": 88001, "result": "SUCCESS", "building": false, "timestamp": 1_765_000_000_000i64, "duration": 1000, "actions": [{ "causes": [{ "userName": "albert" }] }, { "parameters": ran("uat") }] }]
+        })),
+        ("GET", "/25473/api/json") => Resp::json(200, json!({ "number": 25473, "building": false, "actions": [{ "parameters": ran("uat") }] })),
+        ("GET", "/25474/api/json") => Resp::json(200, json!({ "number": 25474, "building": false, "actions": [{ "parameters": ran("prod") }] })),
+        ("GET", "/build") => Resp::text(200, &format!(
+            concat!(
+                r#"<html><head data-crumb-header="Jenkins-Crumb" data-crumb-value="c"></head><body><form><div class="jenkins-form-item">"#,
+                r#"<div name="parameter" class="hidden_uno_choice_parameter" id="choice-parameter-IMAGE_TAG"><input type="hidden" name="name" value="IMAGE_TAG" />"#,
+                r#"<input type="hidden" name="value" value="{image}" /></div></div><div class="jenkins-form-item">"#,
+                r#"<div name="parameter" class="hidden_uno_choice_parameter" id="choice-parameter-CHART_VERSION"><input type="hidden" name="name" value="CHART_VERSION" />"#,
+                r#"<input type="hidden" name="value" value="chart-1.8.2" /></div></div></form></body></html>"#
+            ),
+            image = image
+        )),
+        ("POST", "/buildWithParameters") => Resp::text(201, "").with("Location", "http://x/queue/item/9/"),
+        _ => Resp::text(404, ""),
+    }
+}
+
+fn rerun_args(from: u64, parameters: serde_json::Value) -> serde_json::Value {
+    json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "from_build": from, "parameters": parameters })
+}
+
+/// The last form posted to buildWithParameters, sorted by name.
+fn sent_form(mock: &Mock) -> Vec<(String, String)> {
+    let body = mock.requests().into_iter().rev().find(|r| r.path.ends_with("/buildWithParameters")).expect("a build was started").body;
+    let mut form: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
+    form.sort();
+    form
+}
+
+/// Plan §6.2: one dialog (the rerun card, its own target), and what it showed is what is started.
+#[tokio::test]
+async fn jenkins_trigger_from_build_asks_with_the_rerun_card_and_runs_what_was_shown() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let out = call_tool("jenkins_trigger", rerun_args(25473, json!({ "VERSION": "121212122" })), &gate, &places).await.unwrap();
+    let asked = gate.asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    let (cap, _, _, summary) = &asked[0];
+    assert_eq!((cap.as_str(), summary.title.as_str(), summary.target.as_str()), ("jenkins.trigger", "照 #25473 重跑 Jenkins 构建", "Jenkins · FPMS_NT/FPMS-NT-SWIM-UPDATE · 重跑 #25473"));
+    crate::ai_bridge::readable::assert_fixture("jenkins-rerun", "jenkins_trigger", summary);
+    let pairs = |items: &[(&str, &str)]| items.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+    assert_eq!(sent_form(&mock), pairs(&[
+        ("CHART_VERSION", "chart-1.8.2"),
+        ("ENV_TYPE", "uat"),
+        ("FPMS_NT_SERVICES", "ccms-web"),
+        ("IMAGE_TAG", "img-def"),
+        ("NAMESPACE", "threebilliondrop-enhance"),
+        ("SKIP_TESTS", "false"),
+        ("USE_DOCKER_CACHE", "true"),
+        ("VERSION", "121212122"),
+    ]));
+    assert_eq!((out["queueId"].clone(), out["fromBuild"].clone()), (json!(9), json!(25473)));
+    let names = |key: &str| out[key].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!((names("changed"), names("notCopied")), (vec!["VERSION".to_owned(), "IMAGE_TAG".into(), "SKIP_TESTS".into()], vec!["DEPLOY_PASSWORD".to_owned(), "OLD_FLAG".into()]));
+    assert!(out["next"].as_str().unwrap().contains("queueId is 9"), "{out}");
+}
+
+#[tokio::test]
+async fn a_blocked_rerun_is_refused_without_asking() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let error = call_tool("jenkins_trigger", rerun_args(25474, json!({})), &gate, &places).await.unwrap_err();
+    assert_eq!((error.code.as_str(), error.retryable), ("RERUN_BLOCKED", false));
+    assert!(gate.asked.lock().unwrap().is_empty(), "nothing to allow: the owner is not asked");
+    assert_eq!(error.details.as_deref().unwrap()["candidates"], json!([{ "name": "ENV_TYPE", "choices": ["qat", "uat"] }]));
+    // The page's own Start is refused the same way.
+    assert_eq!(run("jenkins_trigger", rerun_args(25474, json!({})), &places).await.unwrap_err().code, "RERUN_BLOCKED");
+    assert!(mock.requests().iter().all(|r| r.method != "POST"), "nothing was triggered");
+}
+
+#[tokio::test]
+async fn a_rerun_needs_the_read_permission_too() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    for deny in ["jenkins.read", "jenkins.trigger"] {
+        let gate = RowGate { deny: vec![deny], ..Default::default() };
+        let error = call_tool("jenkins_trigger", rerun_args(25473, json!({})), &gate, &places).await.unwrap_err();
+        assert_eq!(error.code, "PERMISSION_DENIED", "{deny}");
+        assert!(error.message_en.contains(deny), "{deny}: {}", error.message_en);
+    }
+    assert!(mock.requests().is_empty(), "Jenkins was never read");
+}
+
+/// Owner rule: secrets never go to the AI, in the preview or the answer; the build Penguin starts still carries them.
+#[tokio::test]
+async fn the_ai_never_sees_hidden_or_password_values_in_a_rerun() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let preview = call_tool("jenkins_builds", json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 25473 }), &gate, &places).await.unwrap();
+    let started = call_tool("jenkins_trigger", rerun_args(25473, json!({ "DEPLOY_PASSWORD": "typed-pw-1" })), &gate, &places).await.unwrap();
+    // A blocked rerun (#25474) answers every row in RERUN_BLOCKED's details: those too, a password typed for it included.
+    let blocked = call_tool("jenkins_trigger", rerun_args(25474, json!({ "DEPLOY_PASSWORD": "typed-pw-1" })), &gate, &places).await.unwrap_err();
+    assert_eq!(blocked.code, "RERUN_BLOCKED");
+    let details = blocked.details.as_deref().unwrap().clone();
+    for text in [preview.to_string(), started.to_string(), details.to_string(), blocked.message_zh.clone(), blocked.message_en.clone()] {
+        assert!(!["img-abc", "img-def", "chart-1.8.2", "typed-pw-1", "pw-default-1"].iter().any(|secret| text.contains(secret)), "{text}");
+    }
+    for name in ["IMAGE_TAG", "CHART_VERSION", "DEPLOY_PASSWORD"] {
+        let shown = details["rows"].as_array().unwrap().iter().find(|r| r["name"] == name).unwrap();
+        assert!(["old", "send"].iter().all(|key| shown.get(key).is_none_or(|v| v == jenkins::HIDDEN_FOR_AI)), "{shown}");
+    }
+    let hidden = preview["rerun"]["rows"].as_array().unwrap().iter().find(|r| r["name"] == "IMAGE_TAG").unwrap();
+    assert_eq!((hidden["old"].clone(), hidden["send"].clone()), (json!(jenkins::HIDDEN_FOR_AI), json!(jenkins::HIDDEN_FOR_AI)));
+    let form = sent_form(&mock);
+    assert!(form.contains(&("IMAGE_TAG".into(), "img-def".into())) && form.contains(&("CHART_VERSION".into(), "chart-1.8.2".into())) && form.contains(&("DEPLOY_PASSWORD".into(), "typed-pw-1".into())), "{form:?}");
+    // Penguin's own popup reads the same preview with the values.
+    let own = tools::jenkins_builds(json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 25473 }), &places, true).await.unwrap();
+    let hidden = own["rerun"]["rows"].as_array().unwrap().iter().find(|r| r["name"] == "IMAGE_TAG").unwrap();
+    assert_eq!((hidden["old"].clone(), hidden["send"].clone()), (json!("img-abc"), json!("img-def")));
+}
+
+#[tokio::test]
+async fn jenkins_builds_rerun_of_previews_without_asking() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let gate = FakeGate::default();
+    let out = call_tool("jenkins_builds", json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 25473 }), &gate, &places).await.unwrap();
+    assert_eq!(gate.asked.lock().unwrap().iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), vec!["jenkins.read"], "a read, allowed by default");
+    assert!(mock.requests().iter().all(|r| r.method != "POST"));
+    assert_eq!((out["rerun"]["fromBuild"].clone(), out["rerun"]["blocked"].clone()), (json!(25473), json!(false)));
+    let states: Vec<String> = out["rerun"]["rows"].as_array().unwrap().iter().map(|r| format!("{} {}", r["name"].as_str().unwrap(), r["state"].as_str().unwrap())).collect();
+    assert_eq!(states, ["ENV_TYPE same", "NAMESPACE same", "FPMS_NT_SERVICES same", "VERSION same", "IMAGE_TAG hidden", "CHART_VERSION same", "DEPLOY_PASSWORD password", "SKIP_TESTS added", "USE_DOCKER_CACHE same", "OLD_FLAG removed"]);
+    assert_eq!(out["builds"][0]["queueId"], json!(88001));
+    assert!(out.get("needsPageChoices").is_none(), "the build page was read");
+    assert_eq!(call_tool("jenkins_builds", json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 1 }), &gate, &places).await.unwrap_err().code, "NOT_FOUND");
+}
+
+/// A closed gate or a Jenkins whose network is down: every row refuses, and `check` answers why.
+struct ClosedGate(&'static str);
+
+#[async_trait]
+impl Gate for ClosedGate {
+    async fn check(&self, _cap: &Capability, _site: Option<&str>, _env: Option<&str>, _summary: ConfirmSummary) -> Result<(), BridgeError> {
+        Err(BridgeError::new(self.0, "关着", "closed", true))
+    }
+    fn refuses(&self, _tool: &str, _cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+        true
+    }
+    fn owner_denies(&self, _cap: &Capability, _site: Option<&str>, _env: Option<&str>) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn a_closed_gate_or_a_network_refusal_is_not_reported_as_a_denied_read() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    for code in ["LOGIN_REQUIRED", "NETWORK_DOWN"] {
+        let error = call_tool("jenkins_trigger", rerun_args(25473, json!({})), &ClosedGate(code), &places).await.unwrap_err();
+        assert_eq!(error.code, code, "the gate's own answer");
+    }
+    assert!(mock.requests().is_empty(), "Jenkins was never read");
+}
+
+#[tokio::test]
+async fn a_blocked_rerun_lists_every_row_and_gives_no_ready_retry() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let args = rerun_args(25474, json!({}));
+    let mut error = call_tool("jenkins_trigger", args.clone(), &FakeGate::default(), &places).await.unwrap_err();
+    error.fill_retry(&args);
+    let details = error.details.as_deref().unwrap();
+    let states: Vec<String> = details["rows"].as_array().unwrap().iter().map(|r| format!("{} {}", r["name"].as_str().unwrap(), r["state"].as_str().unwrap())).collect();
+    assert_eq!(states, ["ENV_TYPE stale", "NAMESPACE same", "FPMS_NT_SERVICES same", "VERSION same", "IMAGE_TAG hidden", "CHART_VERSION same", "DEPLOY_PASSWORD password", "SKIP_TESTS added", "USE_DOCKER_CACHE same", "OLD_FLAG removed"]);
+    // The values are the user's to give: nothing to resend as it is.
+    let candidates = details["candidates"].as_array().unwrap();
+    assert!(details.get("retry").is_none() && candidates.iter().all(|c| c.get("set").is_none() && c.get("retry").is_none()), "{details}");
+    assert!(details["fix"].as_str().unwrap().starts_with("ask the user"), "{details}");
+}
+
+#[tokio::test]
+async fn rerun_of_with_choice_values_is_refused() {
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let args = json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 25473, "choice_values": { "ENV_TYPE": "qat" } });
+    let error = call_tool("jenkins_builds", args, &FakeGate::default(), &places).await.unwrap_err();
+    assert_eq!((error.code.as_str(), error.message_en.as_str()), ("INVALID_ARGS", "invalid arguments: rerun_of reads the lists with that build's values; leave out choice_values"));
+    assert!(mock.requests().is_empty());
+}
+
+/// A test's own database file, gone with it.
+struct Db(std::path::PathBuf);
+
+impl Db {
+    fn new() -> Db {
+        Db(std::env::temp_dir().join(format!("pgrerun-{}.sqlite3", uuid::Uuid::new_v4().simple())))
+    }
+}
+
+impl Drop for Db {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+#[tokio::test]
+async fn an_idempotent_rerun_replays_the_first_receipt() {
+    let mock = serve(swim).await;
+    let db = Db::new();
+    let places = FakePlaces { db: Some(db.0.clone()), ..FakePlaces::new(&mock) };
+    let gate = FakeGate::default();
+    let args = json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "from_build": 25473, "parameters": { "VERSION": "121212122" }, "idempotency_key": "rerun-25473" });
+    let first = call_tool("jenkins_trigger", args.clone(), &gate, &places).await.unwrap();
+    assert_eq!(first["replayed"], json!(false));
+    let read = || mock.requests().len();
+    let reads = read();
+    let again = call_tool("jenkins_trigger", args, &gate, &places).await.unwrap();
+    assert_eq!(read(), reads, "the replay reads nothing, #25473 neither");
+    // The whole first answer, replayed.
+    let mut expected = first.clone();
+    expected["replayed"] = json!(true);
+    assert_eq!(again, expected);
+    assert_eq!(mock.requests().iter().filter(|r| r.method == "POST").count(), 1, "built once");
+    {
+        // The owner is still asked once more: the plain trigger card, saying nothing is triggered.
+        let asked = gate.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2);
+        let card = asked[1].3.readable.as_ref().unwrap();
+        assert!(card.warnings.iter().any(|w| w.text.zh == "这个幂等键已经触发过一次（排队号 9）：允许后不会再触发，只把那次的结果给 AI。"), "{card:?}");
+        // Nothing starts, and the first screen says so: no deploy badge or warning, that line is 注意, and the 动作
+        // cell is not 重新构建 (REVIEW-1 S3).
+        assert_eq!(card.badge, None);
+        assert_eq!(card.warnings.iter().filter(|w| w.level == crate::ai_bridge::readable::Level::Warn).map(|w| w.text.zh.as_str()).collect::<Vec<_>>(), ["这个幂等键已经触发过一次（排队号 9）：允许后不会再触发，只把那次的结果给 AI。"]);
+        assert!(asked[1].3.operation.starts_with("receipt: rerun #25473"), "{}", asked[1].3.operation);
+        // The receipt ask never offers the 1-hour choice: it shares the rerun's remember key (RECHECK-A A3).
+        assert_eq!((asked[0].3.never_remember, asked[1].3.never_remember), (false, true));
+        crate::ai_bridge::readable::assert_fixture("jenkins-receipt", "jenkins_trigger", &asked[1].3);
+        let first = crate::ai_bridge::readable::facts("jenkins_trigger", None, None, &asked[1].3.cleaned());
+        assert_eq!((first.action.value.zh.as_str(), first.action.sub.as_ref().map(|s| s.zh.as_str())), ("取回上次的结果", Some("不会再触发")));
+        // Its title says the same, in both languages (RECHECK-KP K10): not 运行 Jenkins 任务.
+        assert_eq!((first.sentence.zh.as_str(), first.sentence.en.as_str()), ("取回 Jenkins 任务 FPMS-NT-SWIM-UPDATE 上次的结果", "Get the earlier result of Jenkins job FPMS-NT-SWIM-UPDATE"));
+        assert_eq!(crate::ai_bridge::readable::facts("jenkins_trigger", None, None, &asked[0].3.cleaned()).action.value.zh, "重新构建");
+    }
+    // The page's own call with the key answers the same receipt.
+    let page = run("jenkins_trigger", json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "from_build": 25473, "parameters": { "VERSION": "121212122" }, "idempotency_key": "rerun-25473" }), &places).await.unwrap();
+    assert_eq!(page, expected);
+    // The same key for another build, other parameters or a plain trigger is not the same call.
+    for other in [
+        json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "from_build": 25474, "parameters": { "VERSION": "121212122" }, "idempotency_key": "rerun-25473" }),
+        json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "from_build": 25473, "idempotency_key": "rerun-25473" }),
+        json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "parameters": { "VERSION": "121212122" }, "idempotency_key": "rerun-25473" }),
+    ] {
+        assert_eq!(call_tool("jenkins_trigger", other, &gate, &places).await.unwrap_err().code, "CONFLICT");
+    }
+    // Kept by its queue id, so the new build is labelled 照 #25473 重跑.
+    let kept: (i64, i64) = rusqlite::Connection::open(&db.0).unwrap().query_row("SELECT queue_id, from_build FROM jenkins_rerun", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(kept, (9, 25473));
+}
+
+#[tokio::test]
+async fn a_rerun_retry_is_not_a_conflict_when_a_hidden_value_changed_in_between() {
+    let mock = serve(swim).await;
+    let db = Db::new();
+    let gate = FakeGate::default();
+    let mut args = rerun_args(25473, json!({ "VERSION": "121212122" }));
+    args["idempotency_key"] = json!("rerun-hidden");
+    let first = call_tool("jenkins_trigger", args.clone(), &gate, &FakePlaces { db: Some(db.0.clone()), ..FakePlaces::new(&mock) }).await.unwrap();
+    // Jenkins' form now works IMAGE_TAG out as img-ghi: a rerun planned now would send another form.
+    let later = serve(|req| swim_at(req, "img-ghi")).await;
+    let places = FakePlaces { db: Some(db.0.clone()), ..FakePlaces::new(&later) };
+    let preview = tools::jenkins_builds(json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "rerun_of": 25473 }), &places, true).await.unwrap();
+    assert!(preview["rerun"]["rows"].as_array().unwrap().iter().any(|r| r["name"] == "IMAGE_TAG" && r["send"] == "img-ghi"), "{preview}");
+    let reads = later.requests().len();
+    let again = call_tool("jenkins_trigger", args, &gate, &places).await.unwrap();
+    assert_eq!((again["replayed"].clone(), again["queueId"].clone(), again["fromBuild"].clone()), (json!(true), first["queueId"].clone(), json!(25473)));
+    assert_eq!(later.requests().len(), reads, "nothing read, nothing built");
+}
+
+/// Decided 2026-12-07 (fix round 2): `shown` is the page popup's own check, not in the AI's schema. One an AI sends is
+/// dropped where its call comes in: the owner is asked and Jenkins sent exactly what the call without it gives, and it
+/// never reaches the page's check (which refuses that same value with RERUN_CHANGED).
+#[tokio::test]
+async fn an_ai_sent_shown_is_dropped_and_changes_nothing() {
+    let trigger = TOOLS.iter().find(|s| s.name == "jenkins_trigger").unwrap();
+    assert!((trigger.schema)()["properties"].get("shown").is_none(), "not in the AI's schema");
+    let mock = serve(swim).await;
+    let places = FakePlaces::new(&mock);
+    let with_shown = |mut args: serde_json::Value| {
+        args["shown"] = json!({ "IMAGE_TAG": "not-what-jenkins-works-out" });
+        args
+    };
+    assert_eq!(run("jenkins_trigger", with_shown(rerun_args(25473, json!({}))), &places).await.unwrap_err().code, "RERUN_CHANGED");
+    assert!(mock.requests().iter().all(|r| r.method != "POST"), "the page's check refused it: nothing started");
+    // An AI's rerun and plain trigger, each with it and then without it.
+    for args in [rerun_args(25473, json!({})), json!({ "job": "FPMS_NT/FPMS-NT-SWIM-UPDATE", "parameters": { "VERSION": "121212122" } })] {
+        let gate = FakeGate::default();
+        let out = call_tool("jenkins_trigger", with_shown(args.clone()), &gate, &places).await.unwrap();
+        assert_eq!(out["queueId"], json!(9), "{args}");
+        let form = sent_form(&mock);
+        call_tool("jenkins_trigger", args.clone(), &gate, &places).await.unwrap();
+        assert_eq!(form, sent_form(&mock), "{args}");
+        let asked = gate.asked.lock().unwrap();
+        assert_eq!(asked.len(), 2, "{args}");
+        assert_eq!(asked[0].3, asked[1].3, "the same card and preview: {args}");
+        assert!(!asked[0].3.payload_preview.contains("shown"), "{}", asked[0].3.payload_preview);
+    }
+}
+
+/// Plan §6.4: no new tool, command or permission row; a rerun is a jenkins_trigger and asks as one.
+#[test]
+fn rerun_uses_the_trigger_capability_and_nothing_new() {
+    let spec = |name: &str| TOOLS.iter().find(|s| s.name == name).unwrap();
+    assert_eq!((spec("jenkins_trigger").cap.id(), spec("jenkins_builds").cap.id()), ("jenkins.trigger".to_owned(), "jenkins.read".to_owned()));
+    assert!((spec("jenkins_trigger").schema)()["properties"].get("from_build").is_some());
+    assert!((spec("jenkins_builds").schema)()["properties"].get("rerun_of").is_some());
+    assert_eq!(TOOLS.len(), EXPECTED.len());
+    assert!(!TOOLS.iter().any(|s| s.name.contains("rerun") || s.name.contains("rebuild")));
 }

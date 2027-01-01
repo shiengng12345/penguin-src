@@ -453,8 +453,8 @@ fn a_merge_adds_what_is_missing_and_never_overwrites() {
         Site {
             key: "cp".into(),
             environments: vec![
-                SiteEnv { env: "QAT".into(), vault_url: Some("http://v.there".into()), argo_url: Some("http://a.there".into()), pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![] },
-                SiteEnv { env: "UAT".into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![] },
+                SiteEnv { env: "QAT".into(), vault_url: Some("http://v.there".into()), argo_url: Some("http://a.there".into()), pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![], platform: None, vault_route: Default::default(), argo_route: Default::default() },
+                SiteEnv { env: "UAT".into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![], platform: None, vault_route: Default::default(), argo_route: Default::default() },
             ],
         },
         Site { key: "NP".into(), environments: vec![] },
@@ -466,7 +466,7 @@ fn a_merge_adds_what_is_missing_and_never_overwrites() {
     assert_eq!(endpoint(&conn, "CP", "QAT", Endpoint::Vault).as_deref(), Some("http://v.here"));
     assert_eq!(endpoint(&conn, "CP", "QAT", Endpoint::ArgoCd).as_deref(), Some("http://a.there"));
     // One bad entry refuses the whole import before anything is written.
-    let bad = vec![Site { key: "ZP".into(), environments: vec![SiteEnv { env: "QAT".into(), vault_url: Some("http://u:p@x".into()), argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![] }] }];
+    let bad = vec![Site { key: "ZP".into(), environments: vec![SiteEnv { env: "QAT".into(), vault_url: Some("http://u:p@x".into()), argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: vec![], grafana_labels: vec![], platform: None, vault_route: Default::default(), argo_route: Default::default() }] }];
     assert!(merge_sites(&mut conn, &bad).is_err());
     assert!(list_sites(&conn).iter().all(|s| s.key != "ZP"));
 }
@@ -1045,7 +1045,7 @@ fn a_merge_adds_sls_logstores_and_never_removes_one() {
     upsert_site_env(&mut conn, &env("CP", "QAT", None, None)).unwrap();
     let (a, b, c) = (store("qat-logs", "api-qat", Some("ap-southeast-1")), store("edge-logs", "edge", None), store("uat-logs", "api-uat", Some("us-west-1")));
     add_sls_logstores(&mut conn, "CP", "QAT", std::slice::from_ref(&a)).unwrap();
-    let place = |env: &str, list: Vec<SiteSlsLogstore>| SiteEnv { env: env.into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: list, grafana_labels: vec![] };
+    let place = |env: &str, list: Vec<SiteSlsLogstore>| SiteEnv { env: env.into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: list, grafana_labels: vec![], platform: None, vault_route: Default::default(), argo_route: Default::default() };
     let incoming = vec![
         Site { key: "cp".into(), environments: vec![place("qat", vec![b.clone(), a.clone()]), place("UAT", vec![c.clone()])] },
         Site { key: "NP".into(), environments: vec![place("QAT", vec![a.clone()])] },
@@ -1078,7 +1078,7 @@ fn a_merge_adds_sls_logstores_and_never_removes_one() {
 fn a_place_named_twice_in_one_merge_is_checked_as_one() {
     let mut conn = db();
     let half = |from: usize| (from..from + MAX_SLS_LOGSTORES / 2 + 1).map(|i| store("many-logs", &format!("store-{i}"), None)).collect::<Vec<_>>();
-    let place = |env: &str, list: Vec<SiteSlsLogstore>| SiteEnv { env: env.into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: list, grafana_labels: vec![] };
+    let place = |env: &str, list: Vec<SiteSlsLogstore>| SiteEnv { env: env.into(), vault_url: None, argo_url: None, pulsars: vec![], vault_status: None, argo_status: None, vault_mount: None, sls_logstores: list, grafana_labels: vec![], platform: None, vault_route: Default::default(), argo_route: Default::default() };
     let twice = vec![Site { key: "CP".into(), environments: vec![place("QAT", half(0))] }, Site { key: "cp".into(), environments: vec![place("qat", half(100))] }];
     assert!(merge_sites(&mut conn, &twice).is_err());
     assert!(list_sites(&conn).is_empty(), "nothing written: {:?}", list_sites(&conn));
@@ -1100,4 +1100,71 @@ fn a_found_region_fills_the_logstores_saved_without_one() {
     assert_eq!(regions("UAT"), [Some("us-west-1".to_string())]);
     assert!(fill_sls_region(&conn, "near-logs", "bad region!").is_err());
     assert_eq!(missing_sls_regions(&conn).unwrap(), ["near-logs"]);
+}
+
+#[test]
+fn an_older_table_gains_every_added_column_once_and_its_places_stay_direct() {
+    let conn = Connection::open_in_memory().unwrap();
+    // site_envs as the first builds made it, with a place in it.
+    conn.execute_batch(
+        "CREATE TABLE site_envs (site_key TEXT NOT NULL COLLATE NOCASE, env TEXT NOT NULL COLLATE NOCASE, position INTEGER NOT NULL DEFAULT 0, \
+         vault_url TEXT, argo_url TEXT, updated_at INTEGER NOT NULL, PRIMARY KEY (site_key, env)); \
+         INSERT INTO site_envs (site_key, env, position, vault_url, argo_url, updated_at) VALUES ('CP', 'QAT', 1, NULL, 'http://a.example', 1);",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        apply_schema(&conn).unwrap();
+    }
+    let columns: Vec<String> = conn.prepare("SELECT name FROM pragma_table_info('site_envs')").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<rusqlite::Result<_>>().unwrap();
+    for (column, _) in ADDED_COLUMNS {
+        assert_eq!(columns.iter().filter(|c| *c == column).count(), 1, "{column}");
+    }
+    let row: (Option<String>, Option<String>, String, String) =
+        conn.query_row("SELECT vault_mount, platform_site, vault_route, argo_route FROM site_envs", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+    assert_eq!(row, (None, None, "direct".into(), "direct".into()));
+    assert_eq!(route(&conn, "CP", "QAT", Endpoint::ArgoCd).unwrap(), Route::Direct);
+}
+
+#[test]
+fn each_place_shows_its_platform_link_and_ways_and_only_the_owners_command_changes_them() {
+    let mut conn = db();
+    upsert_site(&mut conn, "CP", None).unwrap();
+    upsert_site_env(&mut conn, &env("CP", "QAT", Some("http://v.here"), None)).unwrap();
+    let link = Link { site: "alpha".into(), project: "alpha-shop".into(), env: "qat".into() };
+    set_platform_route(&conn, "CP", "QAT", Some(&link), Way::Platform, Way::Direct).unwrap();
+    let listed = serde_json::to_value(list_sites(&conn)).unwrap();
+    let place = &listed[0]["environments"][0];
+    assert_eq!((place["platform"].clone(), place["vaultRoute"].clone(), place["argoRoute"].clone()), (json!({ "site": "alpha", "project": "alpha-shop", "env": "qat" }), json!("platform"), json!("direct")));
+    assert_eq!(route(&conn, "CP", "QAT", Endpoint::Vault).unwrap(), Route::Platform(link.clone()));
+    assert_eq!(route(&conn, "CP", "QAT", Endpoint::ArgoCd).unwrap(), Route::Direct);
+    assert_eq!(route(&conn, "CP", "UAT", Endpoint::Vault).unwrap(), Route::Direct, "no such place: nothing goes through the platform");
+    // An AI's merge or address change never moves them, even when it sends them; renames carry them.
+    let merged = tools::call(
+        &mut conn,
+        "sites_merge",
+        json!({ "sites": [{ "key": "CP", "environments": [
+            { "env": "QAT", "platform": null, "vaultRoute": "direct" },
+            { "env": "UAT", "platform": { "site": "alpha", "project": "alpha-shop", "env": "uat" }, "vaultRoute": "platform", "argoRoute": "platform" }
+        ] }] }),
+    )
+    .unwrap();
+    assert_eq!(merged["addedEnvironments"], json!(["CP/UAT"]));
+    tools::call(&mut conn, "site_env_upsert", json!({ "site": "CP", "env": "SIT", "previous_env": "QAT", "argo_url": "http://a.here" })).unwrap();
+    upsert_site(&mut conn, "CP2", Some("CP")).unwrap();
+    let envs = &list_sites(&conn)[0].environments;
+    let sit = envs.iter().find(|e| e.env == "SIT").unwrap();
+    assert_eq!((&sit.platform, sit.vault_route, sit.argo_route), (&Some(link.clone()), Way::Platform, Way::Direct));
+    let uat = envs.iter().find(|e| e.env == "UAT").unwrap();
+    assert_eq!((&uat.platform, uat.vault_route, uat.argo_route), (&None, Way::Direct, Way::Direct));
+    // A way stored without a link (only written past `set_route`) is an error, never silently direct.
+    set_platform_route(&conn, "CP2", "UAT", None, Way::Platform, Way::Direct).unwrap();
+    let e = route(&conn, "CP2", "UAT", Endpoint::Vault).unwrap_err();
+    assert!(e.message_en.contains("linked to no platform environment") && e.message_zh.starts_with("CP2 × UAT 设为经过平台，但没有关联平台环境"), "{e:?}");
+    assert!(!e.message_zh.contains("platform way") && !e.message_zh.contains("内部错误"), "zh and en each in its own language: {e:?}");
+    assert_eq!(route(&conn, "CP2", "UAT", Endpoint::ArgoCd).unwrap(), Route::Direct);
+    // Removing the platform connection: every place unlinked and direct.
+    unlink_platform(&conn).unwrap();
+    for e in &list_sites(&conn)[0].environments {
+        assert_eq!((&e.platform, e.vault_route, e.argo_route), (&None, Way::Direct, Way::Direct), "{}", e.env);
+    }
 }

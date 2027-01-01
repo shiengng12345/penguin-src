@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 
 import type { Draft, Run } from './api'
+import { RunPage } from './RunPage'
 import { TriageCard } from './Triage'
 import { POD_DRAFTS } from './words'
 
@@ -34,17 +35,16 @@ const JOB = (buildable: boolean) => ({
   deploys: { 406: { deploy: { images: ['reg/gw:main-406'], manifests: [], gitops_repo: 'ops/gitops', gitops_branch: 'uat', gitops_commit: null, app_repo: null, app_commit: null, steps: [], services: ['gw'] } } },
 })
 
-function answer(opts: { buildable?: boolean; bots?: boolean; history?: number }) {
+const RERUN = { fromBuild: 406, blocked: false, rows: [{ name: 'BRANCH', state: 'same', old: 'release/1.4', send: 'release/1.4' }, { name: 'NAMESPACE', state: 'unread', old: 'lane-b', send: 'lane-b', why: 'timeout' }] }
+
+function answer(opts: { buildable?: boolean; history?: number }) {
   return (cmd: string, args: Record<string, unknown>): unknown => {
     switch (cmd) {
       case 'jenkins_image_origin': return { origins: [ORIGIN], utcOffsetMinutes: 480 }
-      case 'jenkins_builds': return JOB(opts.buildable ?? true)
+      // With rerun_of: what a rerun of that build sends (NAMESPACE's list not read: sent as it was).
+      case 'jenkins_builds': return { ...JOB(opts.buildable ?? true), ...(args.args as Record<string, unknown>).rerun_of === 406 ? { rerun: RERUN } : {} }
+      case 'jenkins_trigger': return { queueId: 77, job: 'team/gw-deploy', fromBuild: 406, notCopied: [], changed: [] }
       case 'argocd_app': return { name: 'gw', autoSync: false, history: Array.from({ length: opts.history ?? 2 }, (_, i) => ({ id: 10 - i, revision: `abc${i}def`, deployedAt: '2026-11-29T06:00:00Z' })), resources: [] }
-      case 'bot_list': return opts.bots === false ? [] : [{ id: 'b1', name: '值班机器人', kind: 'app', platform: 'lark', listen: false, revision: 1, lastTest: null, updatedAt: 0, today: { sent: 0, failed: 0, unknown: 0 }, lastSent: null }]
-      case 'bot_get': return { id: 'b1', name: '值班机器人', config: { kind: 'app', platform: 'lark', appId: 'cli_x', appSecret: 's', listen: false }, revision: 1, createdAt: 0, updatedAt: 0, lastTest: null }
-      case 'bot_chats': return { items: [{ chatId: 'oc_ops', name: '运维群', avatarUrl: null }], pageToken: null, hasMore: false }
-      case 'bot_chat_members': return { items: [], pageToken: null, hasMore: false }
-      case 'bot_send': return { status: 'sent', messageId: 'om_1', error: null }
       default: void args; return undefined
     }
   }
@@ -57,63 +57,66 @@ beforeEach(() => { tauri.calls = [] })
 afterEach(cleanup)
 
 describe("a triage card's drafts", () => {
-  it('shows each only once checked: the job visible and buildable, a bot set up; never 回滚', async () => {
+  it('shows each only once checked: the job visible and buildable; never 回滚, never 发到飞书群 (the bots are gone)', async () => {
     tauri.answer = answer({})
     card()
-    for (const action of ['restart_pod', 'rerun_jenkins', 'send_lark']) expect(await screen.findByTestId(`triage-draft-${action}`)).toBeTruthy()
+    for (const action of ['restart_pod', 'rerun_jenkins']) expect(await screen.findByTestId(`triage-draft-${action}`)).toBeTruthy()
     expect(screen.queryByTestId('triage-draft-rollback')).toBeNull()
+    // The run's report still names send_lark (one saved by an older build): it is never offered.
+    expect(screen.queryByTestId('triage-draft-send_lark')).toBeNull()
     expect(writes()).toEqual([])
   })
 
-  it('hides what would only fail: a job not buildable, no bot', async () => {
-    tauri.answer = answer({ buildable: false, bots: false, history: 1 })
+  it('hides what would only fail: a job not buildable', async () => {
+    tauri.answer = answer({ buildable: false, history: 1 })
     card()
     await screen.findByTestId('triage-draft-restart_pod')
     await waitFor(() => expect(tauri.calls.some((c) => c.cmd === 'jenkins_builds')).toBe(true))
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
-    for (const action of ['rollback', 'rerun_jenkins', 'send_lark']) expect(screen.queryByTestId(`triage-draft-${action}`)).toBeNull()
+    for (const action of ['rollback', 'rerun_jenkins']) expect(screen.queryByTestId(`triage-draft-${action}`)).toBeNull()
   })
 
   it('no 重跑 Jenkins when the build behind the image is older than the builds read (its parameters are unknown)', async () => {
     const old = answer({})
     tauri.answer = (cmd, args) => (cmd === 'jenkins_image_origin' ? { origins: [{ ...ORIGIN, build: { ...ORIGIN.build, number: 12 } }], utcOffsetMinutes: 480 } : old(cmd, args))
     card()
-    await screen.findByTestId('triage-draft-send_lark')
+    await screen.findByTestId('triage-draft-restart_pod')
     await waitFor(() => expect(tauri.calls.some((c) => c.cmd === 'jenkins_builds')).toBe(true))
     await act(async () => { await new Promise((r) => setTimeout(r, 20)) })
     expect(screen.queryByTestId('triage-draft-rerun_jenkins')).toBeNull()
   })
 
-  it('重跑 Jenkins opens the build form with the parameters of the build behind the image, and what it deployed', async () => {
+  it('重跑 Jenkins opens 用同样参数再跑 for the build behind the image with what it deployed; 先改一下 opens the form with its values', async () => {
     tauri.answer = answer({})
     card()
     fireEvent.click(await screen.findByTestId('triage-draft-rerun_jenkins'))
     const lead = await screen.findByTestId('draft-jenkins-lead')
+    expect(screen.getByTestId('jenkins-rerun-dialog').contains(lead)).toBe(true)
     expect(lead.textContent).toContain('#406')
     expect(lead.textContent).toContain('team/gw-deploy')
     expect(lead.textContent).toContain('ops/gitops')
-    expect((screen.getByTestId('jenkins-param-BRANCH').querySelector('input') as HTMLInputElement).value).toBe('release/1.4')
+    // Checked against the job as it is now, for that build.
+    await waitFor(() => expect(screen.getAllByTestId('jenkins-rerun-param').map((row) => row.dataset.state)).toEqual(['same', 'unread']))
+    expect(tauri.calls.some((c) => c.cmd === 'jenkins_builds' && (c.args.args as Record<string, unknown>).rerun_of === 406)).toBe(true)
+    fireEvent.click(screen.getByTestId('jenkins-rerun-edit'))
+    expect(((await screen.findByTestId('jenkins-param-BRANCH')).querySelector('input') as HTMLInputElement).value).toBe('release/1.4')
+    expect(screen.getByTestId('draft-jenkins-lead')).toBeTruthy()
     // Its Active Choices lists are read for that build's values, not the job's defaults.
     await waitFor(() => expect(tauri.calls.some((c) => c.cmd === 'jenkins_builds' && (c.args.args as Record<string, unknown>).page_choices === true
       && JSON.stringify((c.args.args as Record<string, unknown>).choice_values) === JSON.stringify({ BRANCH: 'release/1.4', NAMESPACE: 'lane-b' }))).toBe(true))
     expect(writes()).toEqual([])
   })
 
-  it('发到飞书群 picks a bot and a chat, shows the card, and sends only on 确认发送', async () => {
+  it('its 开始 sends the job and the build number only (Penguin copies the values itself)', async () => {
     tauri.answer = answer({})
     card()
-    fireEvent.click(await screen.findByTestId('triage-draft-send_lark'))
-    await screen.findByTestId('draft-lark')
-    expect(screen.getByTestId('draft-lark').textContent).toContain('探针超时')
-    await waitFor(() => expect((screen.getByTestId('draft-lark-next') as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByTestId('draft-lark-next'))
-    await screen.findByTestId('bot-confirm')
+    fireEvent.click(await screen.findByTestId('triage-draft-rerun_jenkins'))
+    await waitFor(() => expect((screen.getByTestId('jenkins-rerun-start') as HTMLButtonElement).disabled).toBe(false))
     expect(writes()).toEqual([])
-    fireEvent.click(screen.getByTestId('bot-confirm-go'))
-    await waitFor(() => expect(writes()).toEqual(['bot_send']))
-    const sent = tauri.calls.find((c) => c.cmd === 'bot_send')!.args
-    expect(JSON.stringify(sent)).toContain('oc_ops')
-    expect(JSON.stringify(sent)).toContain('探针超时')
+    fireEvent.click(screen.getByTestId('jenkins-rerun-start'))
+    await waitFor(() => expect(writes()).toEqual(['jenkins_trigger']))
+    expect(tauri.calls.find((c) => c.cmd === 'jenkins_trigger')!.args).toEqual({ args: { job: 'team/gw-deploy', parameters: {}, from_build: 406 } })
+    await waitFor(() => expect(screen.queryByTestId('jenkins-rerun-dialog')).toBeNull())
   })
 
   it('重启 Pod opens the page\'s own popup', async () => {
@@ -122,5 +125,25 @@ describe("a triage card's drafts", () => {
     card(onDraft)
     fireEvent.click(await screen.findByTestId('triage-draft-restart_pod'))
     expect(onDraft).toHaveBeenCalledWith(expect.objectContaining({ action: 'restart_pod' }))
+  })
+})
+
+describe("a run's proposed actions", () => {
+  // A run saved by an older build can still hold a 发到飞书群 draft (send_lark); this build has no words for it.
+  const page = (list: Draft[]) => {
+    tauri.answer = (cmd) => (cmd === 'agent_task_run' ? { run: { ...run, report: { ...run.report!, drafts: list } }, events: [] } : undefined)
+    render(<RunPage id="r1" name={(one) => one.templateName} onBack={vi.fn()} onAgain={vi.fn()} onDeleted={vi.fn()} />)
+  }
+
+  it('lists the ones this build knows and leaves out send_lark', async () => {
+    page(drafts)
+    const box = (await screen.findByText('Proposed actions (drafts only)')).closest('section')!
+    expect([...box.querySelectorAll('li b')].map((word) => word.textContent)).toEqual(['Roll back to the previous version', 'Restart this pod', 'Re-run Jenkins'])
+  })
+
+  it('shows no box at all when send_lark was the only one', async () => {
+    page(drafts.filter((d) => d.action === ('send_lark' as Draft['action'])))
+    await screen.findByTestId('agents-report')
+    expect(screen.queryByText('Proposed actions (drafts only)')).toBeNull()
   })
 })

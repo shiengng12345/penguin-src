@@ -59,7 +59,6 @@ fn setup() {
     assert!(db.starts_with(std::fs::canonicalize(&root).unwrap()), "the product DB must be the fixture's: {db:?}");
     crate::rest::keychain::set_adapter_for_tests(Box::new(crate::rest::keychain::MockKeychain::new()));
     store::use_test_db(Some(root.join("bridge.sqlite3")));
-    crate::sase_gate::force_for_tests(Some(true));
     confirm::forget_all();
     registry::ensure_registered();
 }
@@ -299,6 +298,45 @@ fn rest_import_curl_into_missing_collection_leaves_no_secret() {
             assert!(err.message_en.contains("no REST collection"), "{}", err.message_en);
             assert_eq!(KEYCHAIN_SAVES.load(std::sync::atomic::Ordering::SeqCst), 0, "no orphaned keychain secret");
             assert!(rows("requests").is_empty());
+        });
+    });
+}
+
+#[test]
+fn a_send_with_secrets_is_worded_and_its_preview_stays_the_request() {
+    isolated("a_send_with_secrets_is_worded_and_its_preview_stays_the_request", || {
+        setup();
+        run(async {
+            // Refused by the owner: nothing is sent (the address is reserved and never reached).
+            let shown = presenter(false);
+            let request = json!({
+                "method": "post",
+                "url": "https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund",
+                "headers": [{ "key": "Content-Type", "value": "application/json", "enabled": true }, { "key": "X-Off", "value": "1", "enabled": false }],
+                "body": { "mode": "json", "content": "{\"amount\":\"137.00\",\"reason\":\"QA refund test\"}" }
+            });
+            let args = json!({ "request": request, "secretRefs": [{ "path": "headers.Authorization", "handleId": "rest:secret:example" }] });
+            assert_eq!(call("rest_send_with_secrets", args.clone()).await.unwrap_err().code, "CONFIRM_REJECTED");
+            let asked = shown.shown.lock().unwrap()[0].summary.clone();
+            assert_eq!(asked.payload_preview, args["request"].to_string(), "the audit's shape comes from the same preview as before");
+            assert_eq!(asked.diff, None);
+            crate::ai_bridge::readable::assert_fixture("rest-send", "rest_send_with_secrets", &asked);
+            // The first screen: the address whole, the verb, and the body with the stored credentials it carries.
+            let first = crate::ai_bridge::readable::facts("rest_send_with_secrets", None, None, &asked.cleaned());
+            assert_eq!(first.object.value.zh, "POST https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund");
+            assert_eq!(first.action.value.zh, "带保存的凭据发请求");
+            assert_eq!(first.strip.iter().filter_map(|r| r.raw_key.as_deref()).collect::<Vec<_>>(), ["body", "secretRefs"]);
+            let words = asked.readable.expect("a REST send is worded");
+            assert_eq!(words.headline.zh, "发 POST 请求到 api.uat.example.invalid");
+            let rows: Vec<_> = words.sections.iter().flat_map(|s| s.rows.clone()).collect();
+            let value = |key: &str| rows.iter().find(|r| r.raw_key.as_deref() == Some(key)).map(|r| r.value.clone()).unwrap();
+            use crate::ai_bridge::readable::{code, list, text, ReadableValue};
+            assert_eq!(value("url"), ReadableValue::Link { url: "https://api.uat.example.invalid/v1/orders/ORD-20261202-00017/refund".into(), text: None });
+            assert_eq!(value("body"), code("{\n  \"amount\": \"137.00\",\n  \"reason\": \"QA refund test\"\n}"));
+            assert_eq!(value("secretRefs"), list(["headers.Authorization"]));
+            assert!(rows.iter().any(|r| r.label.zh == "Content-Type" && r.value == text("application/json")));
+            assert!(!rows.iter().any(|r| r.label.zh == "X-Off"), "a header turned off is not sent, so not listed");
+            assert!(words.warnings.iter().any(|w| w.text.zh == "POST 请求可能会改数据"));
         });
     });
 }

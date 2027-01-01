@@ -2,7 +2,7 @@
 //! these tests only): answers are mapped without secrets, only reads go out, the token stays on its own address, and
 //! failures read in the owner's words.
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
 use super::*;
-use crate::ops::http::mock::{serve, Mock, Req, Resp};
+use crate::ops::http::mock::{serve, Hold, Mock, Req, Resp};
 
 const ROOT: &str = include_str!("testdata/test-root-ca.pem");
 const LEAF: &str = include_str!("testdata/test-leaf.pem");
@@ -178,6 +178,192 @@ async fn a_failed_query_is_scrubbed_and_told_apart_from_no_data() {
     assert_eq!((parse["results"]["A"]["state"].clone(), parse["results"]["A"]["errorKind"].clone()), (json!("failed"), json!("query")));
 }
 
+/// Waits until `done` holds, for at most 10 s: a bound for a broken test, never a timing the test depends on.
+async fn until(done: impl Fn() -> bool) -> bool {
+    for _ in 0..2000 {
+        if done() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    done()
+}
+
+// --- F4: one data source list per Grafana and credential, kept 45 s ------------------------------------------------
+
+#[tokio::test]
+async fn queries_at_once_share_one_data_source_list_kept_45_seconds() {
+    let mock = serve(grafana).await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_share".into()), None).unwrap();
+    let lists = || mock.requests().iter().filter(|r| r.path == "/api/datasources").count();
+    let posts = || mock.requests().iter().filter(|r| r.method == "POST").count();
+    let up = [q("prom", "up")];
+    let six = futures::future::join_all((0..6).map(|_| query(&t, "now-1h", "now", &up))).await;
+    assert!(six.iter().all(Result::is_ok), "{six:?}");
+    assert_eq!((lists(), posts()), (1, 6), "six queries at once: one list read, shared");
+    query(&t, "now-1h", "now", &up).await.unwrap();
+    assert_eq!(lists(), 1, "within 45 s: the kept list");
+    // The clock is paused between requests only: a paused clock would also run out the requests' own timeouts.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(46)).await;
+    tokio::time::resume();
+    query(&t, "now-1h", "now", &up).await.unwrap();
+    assert_eq!((lists(), posts()), (2, 8), "45 s on: read again");
+}
+
+#[tokio::test]
+async fn a_uid_the_kept_list_lacks_reads_the_list_once_more() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&reads);
+    let mock = serve(move |req: &Req| match req.path.as_str() {
+        // A data source added in Grafana after the first read.
+        "/api/datasources" if seen.fetch_add(1, Ordering::SeqCst) > 0 => {
+            Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus" }, { "uid": "fresh", "name": "Fresh", "type": "prometheus" }]))
+        }
+        "/api/datasources" => Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus" }])),
+        _ => grafana(req),
+    })
+    .await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_unknown".into()), None).unwrap();
+    query(&t, "now-1h", "now", &[q("prom", "up")]).await.unwrap();
+    query(&t, "now-1h", "now", &[q("fresh", "up")]).await.unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 2, "read once more for the new uid");
+    query(&t, "now-1h", "now", &[q("fresh", "up")]).await.unwrap();
+    assert_eq!(reads.load(Ordering::SeqCst), 2, "the list read again is kept");
+    assert_eq!(query(&t, "now-1h", "now", &[q("missing", "up")]).await.unwrap_err().code, "INVALID_ARGS");
+    assert_eq!(reads.load(Ordering::SeqCst), 3, "a uid Grafana does not have: one more read, then refused");
+    assert_eq!(mock.requests().iter().filter(|r| r.method == "POST").count(), 3, "the refused query was not sent");
+}
+
+#[tokio::test]
+async fn a_failed_list_read_is_shared_by_the_calls_waiting_and_not_kept() {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&reads);
+    let mock = serve(move |req: &Req| match req.path.as_str() {
+        "/api/datasources" if seen.fetch_add(1, Ordering::SeqCst) == 0 => Resp::json(500, json!({ "message": "database is locked" })),
+        _ => grafana(req),
+    })
+    .await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_failed".into()), None).unwrap();
+    let three = futures::future::join_all((0..3).map(|_| known_sources(&t))).await;
+    assert!(three.iter().all(|r| r.as_ref().is_err_and(|e| e.code == "SERVER_ERROR")), "{three:?}");
+    assert_eq!(reads.load(Ordering::SeqCst), 1, "the calls at the same time shared the one failed read");
+    assert_eq!(known_sources(&t).await.unwrap().len(), 2, "the next call reads again");
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_list_read_dropped_half_way_keeps_nothing_and_holds_no_one() {
+    let (hold, reads) = (Hold::default(), Arc::new(AtomicUsize::new(0)));
+    let (held, seen) = (hold.clone(), Arc::clone(&reads));
+    let mock = serve(move |req: &Req| match req.path.as_str() {
+        "/api/datasources" if seen.fetch_add(1, Ordering::SeqCst) == 0 => grafana(req).held(&held),
+        _ => grafana(req),
+    })
+    .await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_dropped".into()), None).unwrap();
+    // The caller goes away (a card scrolled off, a read cancelled) while Grafana has not answered.
+    tokio::select! {
+        _ = known_sources(&t) => panic!("the held read answered"),
+        reached = until(|| reads.load(Ordering::SeqCst) == 1) => assert!(reached, "the read reached Grafana"),
+    }
+    hold.release();
+    assert_eq!(known_sources(&t).await.unwrap().len(), 2);
+    assert_eq!(reads.load(Ordering::SeqCst), 2, "read again: the dropped read kept nothing");
+}
+
+/// `datasources()` (the page's list on every dashboard open, the `grafana_datasources` and `grafana_pod_termination`
+/// tools, `query()`'s read for an unknown uid) never waits for a `known_sources` read in flight, and its list, read
+/// before that one, does not replace it.
+#[tokio::test]
+async fn a_fresh_list_never_waits_for_a_kept_list_read_nor_replaces_it() {
+    let (first, second, reads) = (Hold::default(), Hold::default(), Arc::new(AtomicUsize::new(0)));
+    let (held, seen) = ((first.clone(), second.clone()), Arc::clone(&reads));
+    let mock = serve(move |req: &Req| match (req.path.as_str(), req.path == "/api/datasources" && seen.fetch_add(1, Ordering::SeqCst) == 0) {
+        // datasources()'s read, sent first: Grafana still had a third source then.
+        ("/api/datasources", true) => {
+            Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus" }, { "uid": "old", "name": "Old", "type": "prometheus" }, { "uid": "mysql", "name": "Orders DB", "type": "mysql" }])).held(&held.0)
+        }
+        // known_sources()'s read, in flight while the first answers.
+        ("/api/datasources", false) => grafana(req).held(&held.1),
+        _ => grafana(req),
+    })
+    .await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_fresh".into()), None).unwrap();
+    let count = || reads.load(Ordering::SeqCst);
+    let done = AtomicBool::new(false);
+    let (fresh, kept, answered_while_held) = tokio::join!(
+        async {
+            let fresh = datasources(&t).await;
+            done.store(true, Ordering::SeqCst);
+            fresh
+        },
+        async {
+            assert!(until(|| count() == 1).await, "datasources() reached Grafana first");
+            known_sources(&t).await
+        },
+        async {
+            assert!(until(|| count() == 2).await, "both reads in flight");
+            first.release();
+            let answered = until(|| done.load(Ordering::SeqCst)).await;
+            second.release();
+            answered
+        }
+    );
+    assert!(answered_while_held, "datasources() waited for the known_sources() read in flight");
+    assert_eq!((fresh.unwrap().len(), kept.unwrap().len()), (3, 2));
+    assert_eq!(known_sources(&t).await.unwrap().len(), 2, "the list read first did not replace the one read after it");
+    assert_eq!(count(), 2);
+}
+
+/// Nor when the `known_sources` read sent after it answers first: no read is in flight then, and the list asked for
+/// earlier still leaves the newer one kept.
+#[tokio::test]
+async fn a_fresh_list_asked_for_before_the_kept_one_answered_never_replaces_it() {
+    let (hold, reads) = (Hold::default(), Arc::new(AtomicUsize::new(0)));
+    let (held, seen) = (hold.clone(), Arc::clone(&reads));
+    let mock = serve(move |req: &Req| match req.path.as_str() {
+        "/api/datasources" if seen.fetch_add(1, Ordering::SeqCst) == 0 => {
+            Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus" }, { "uid": "old", "name": "Old", "type": "prometheus" }, { "uid": "mysql", "name": "Orders DB", "type": "mysql" }])).held(&held)
+        }
+        _ => grafana(req),
+    })
+    .await;
+    let t = Target::new(&mock.url, Zeroizing::new("glsa_f4_older".into()), None).unwrap();
+    let (fresh, kept) = tokio::join!(datasources(&t), async {
+        assert!(until(|| reads.load(Ordering::SeqCst) == 1).await, "datasources() reached Grafana first");
+        let kept = known_sources(&t).await;
+        hold.release();
+        kept
+    });
+    assert_eq!((fresh.unwrap().len(), kept.unwrap().len()), (3, 2));
+    assert_eq!(known_sources(&t).await.unwrap().len(), 2, "the list asked for first did not replace the one that answered first");
+    assert_eq!(reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn each_credential_keeps_its_own_list_under_a_digest() {
+    // The same Grafana lists other data sources to another token.
+    let mock = serve(|req: &Req| match (req.path.as_str(), req.header("authorization")) {
+        ("/api/datasources", Some("Bearer glsa_f4_viewer")) => Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus" }])),
+        _ => grafana(req),
+    })
+    .await;
+    let admin = Target::new(&mock.url, Zeroizing::new("glsa_f4_admin".into()), None).unwrap();
+    let viewer = Target::new(&mock.url, Zeroizing::new("glsa_f4_viewer".into()), None).unwrap();
+    assert_eq!(known_sources(&admin).await.unwrap().len(), 2);
+    assert_eq!(known_sources(&viewer).await.unwrap().len(), 1, "never another credential's list");
+    assert_eq!(known_sources(&admin).await.unwrap().len(), 2);
+    assert_eq!(mock.requests().len(), 2, "one read each, then kept");
+    let mut basic = Target::new(&mock.url, Zeroizing::new("glsa_f4_admin".into()), None).unwrap();
+    basic.username = Some("admin".into());
+    known_sources(&basic).await.unwrap();
+    assert_eq!(mock.requests().len(), 3, "a user name and password is another credential");
+    let keys: Vec<String> = SOURCES.lock().unwrap().keys().cloned().collect();
+    assert!([&admin, &viewer, &basic].iter().all(|t| keys.contains(&sources_key(t))));
+    assert!(keys.iter().all(|k| k.len() == 64 && k.chars().all(|c| c.is_ascii_hexdigit())), "digests only, never a token: {keys:?}");
+}
+
 #[test]
 fn a_throttle_or_a_quoted_metric_name_is_not_a_sign_in_failure() {
     // SLS throttles with HTTP 403, and a parse error repeats the query's own names back.
@@ -306,7 +492,7 @@ fn a_ca_is_checked_described_and_kept_without_anything_else_pasted() {
 }
 
 /// A TLS listener on 127.0.0.1 with the test leaf (and the root when `with_root`), answering one JSON per request.
-fn tls_grafana(with_root: bool) -> (String, Arc<AtomicUsize>) {
+pub(crate) fn tls_grafana(with_root: bool) -> (String, Arc<AtomicUsize>) {
     let mut chain = ca::ders(LEAF).unwrap();
     if with_root {
         chain.extend(ca::ders(ROOT).unwrap());
@@ -353,12 +539,12 @@ async fn grafana_is_trusted_only_with_the_imported_root_ca() {
     let token = || Zeroizing::new("glsa_test_token".to_owned());
     let untrusted = Target::new(&url, token(), None).unwrap();
     let error = health(&untrusted).await.unwrap_err();
-    // Under a closed gate any failure to connect reads as "connect SASE"; with it open, as the certificate.
+    // With the app gate open (signed in, terms accepted) the failure reads as the certificate.
     let url_parsed = Url::parse(&url).unwrap();
     let raw = untrusted.client.get(url_parsed.clone()).send().await.unwrap_err();
     assert_eq!(send_error(true, &url_parsed, &raw).code, "CERTIFICATE_UNTRUSTED");
     assert!(send_error(true, &url_parsed, &raw).message_en.contains("root CA"));
-    assert!(matches!(error.code.as_str(), "CERTIFICATE_UNTRUSTED" | "SASE_REQUIRED" | "SASE_CHECKING"), "{error:?}");
+    assert_eq!(error.code, "CERTIFICATE_UNTRUSTED", "{error:?}");
     assert_eq!(served.load(Ordering::SeqCst), 0, "no request went over an untrusted connection");
 
     let trusted = Target::new(&url, token(), Some(ROOT)).unwrap();
@@ -436,13 +622,30 @@ mod golden {
         serde_json::from_value(args[i].clone()).unwrap_or_else(|e| panic!("argument {i}: {e}"))
     }
 
-    struct Table(BTreeMap<String, Option<Vec<String>>>);
+    /// Label values by "uid|label|match&match" and `query_result` series by "uid|expr" (null or missing: the call
+    /// fails), each call written down.
+    #[derive(Default)]
+    struct Table {
+        labels: BTreeMap<String, Option<Vec<String>>>,
+        results: BTreeMap<String, Option<Vec<String>>>,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
 
     #[async_trait]
     impl LabelSource for Table {
         async fn label_values(&self, uid: &str, label: &str, matches: &[String], _start: i64, _end: i64) -> Result<Vec<String>, BridgeError> {
-            self.0.get(&format!("{uid}|{label}|{}", matches.join("&"))).cloned().flatten().ok_or_else(|| BridgeError::failed("no such label values"))
+            self.asked.lock().unwrap().push(format!("{uid} {label} {}", matches.join("&")));
+            self.labels.get(&format!("{uid}|{label}|{}", matches.join("&"))).cloned().flatten().ok_or_else(|| BridgeError::failed("no such label values"))
         }
+        async fn query_result(&self, source: &DataSource, expr: &str, _at: i64) -> Result<Vec<String>, BridgeError> {
+            self.asked.lock().unwrap().push(format!("{} query_result {expr}", source.uid));
+            self.results.get(&format!("{}|{expr}", source.uid)).cloned().flatten().ok_or_else(|| BridgeError::failed("no such query_result"))
+        }
+    }
+
+    /// A `resolveVariables` case's tables (its arguments 4 and 6).
+    fn table(a: &[Value]) -> Table {
+        Table { labels: arg(a, 4), results: if a.len() > 6 { arg(a, 6) } else { BTreeMap::new() }, ..Default::default() }
     }
 
     fn span(v: &Value) -> (f64, f64) {
@@ -477,8 +680,9 @@ mod golden {
             "planPanel" => json!(plan_panel(&a[0], &arg::<Values>(a, 1), &arg::<Vec<DataSource>>(a, 2), span(&a[3]), 600)),
             "resolveVariables" => {
                 let keep: BTreeSet<String> = arg(a, 5);
-                json!(resolve_variables(&read_variables(&a[0]), &arg(a, 1), &arg::<Vec<DataSource>>(a, 2), span(&a[3]), &Table(arg(a, 4)), &keep).await)
+                json!(resolve_variables(&read_variables(&a[0]), &arg(a, 1), &arg::<Vec<DataSource>>(a, 2), span(&a[3]), &table(a), &keep).await)
             }
+            "queryResultTexts" => json!(query_result_texts(&a[0])),
             other => panic!("no Rust function for the fixture fn {other}"),
         }
     }
@@ -497,6 +701,54 @@ mod golden {
         }
         assert!(count > 100, "only {count} cases");
     }
+
+    /// A `resolveVariables` golden case of plan.json resolved, with the calls it made.
+    async fn golden_case(name: &str) -> (Resolved, Vec<String>) {
+        let plan: Value = serde_json::from_str(FIXTURES.iter().find(|(file, _)| *file == "plan.json").unwrap().1).unwrap();
+        let case = plan["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no case {name}"));
+        let a = case["args"].as_array().unwrap();
+        let (tables, keep) = (table(a), arg::<BTreeSet<String>>(a, 5));
+        let got = resolve_variables(&read_variables(&a[0]), &arg(a, 1), &arg::<Vec<DataSource>>(a, 2), span(&a[3]), &tables, &keep).await;
+        (got, tables.asked.into_inner().unwrap())
+    }
+
+    /// The golden cases grafana.test.ts runs too, so both sides take one input and assert the same here and there.
+    /// - Grafana only tests a data source's name with the variable's regex: taking a group out left the Kubernetes Pod
+    ///   board's data source with no option, and 19 of its 22 panels queried empty values.
+    /// - The Kubernetes Pod board's real variable shapes (12-07), names made up: the data source regex is an
+    ///   alternation group and its saved value a uid; account and cluster are `query_result` lists of the chosen
+    ///   source (CP UAT 2026-11-29); the hidden kubeDatasource is of a type Grafana has no source of; namespace, node
+    ///   and pod hang off `${datasource}`; node and pod are include-all + multi, saved All with allValue `.*`.
+    #[tokio::test]
+    async fn data_source_regexes_and_the_kubernetes_pod_board_resolve_as_grafana_does() {
+        let options = |got: &Resolved, name: &str| got.values[name].options.iter().map(|o| format!("{}={}", o.text, o.value)).collect::<Vec<_>>();
+        let (got, _) = golden_case("variables: a data source regex only picks whole names (a capturing and a named group, saved by name)").await;
+        assert_eq!(options(&got, "ds1"), ["arms-prom-prod=u-prod", "arms-prom-uat=u-uat"], "whole names, of its type only");
+        assert_eq!(options(&got, "ds2"), ["kube-state-uat=u-kube"], "a named group takes nothing out either");
+        assert_eq!(got.values["ds1"].values, ["u-uat"], "saved by name, set to its uid");
+        assert_eq!(got.values["ds2"].values, ["u-kube"]);
+        assert!(got.read_only.is_empty(), "{:?}", got.read_only);
+
+        for (name, uid, account, cluster, namespace, accounts) in [
+            ("the saved data source", "u-prod", "Alpha-PROD", "east-prod-1", "ns-a", &["Beta-PROD", "Alpha-PROD", "Beta-QAT"][..]),
+            ("the test data source chosen", "u-test", "Beta-QAT", "east-qat-1", "ns-q", &["Beta-QAT", "Alpha-QAT"][..]),
+        ] {
+            let (got, asked) = golden_case(&format!("variables: Kubernetes Pod board (made-up names), {name}")).await;
+            assert_eq!(options(&got, "datasource"), ["gateway-east-prod=u-prod", "gateway-east-test=u-test"], "{name}");
+            assert_eq!(got.values["account"].options.iter().map(|o| o.value.as_str()).collect::<Vec<_>>(), accounts, "{name}");
+            let values: Vec<Vec<String>> = ["datasource", "account", "cluster", "kubeDatasource", "namespace", "node", "pod"].iter().map(|v| got.values[*v].values.clone()).collect();
+            let want: [&[&str]; 7] = [&[uid], &[account], &[cluster], &[], &[namespace], &[ALL], &[ALL]];
+            assert_eq!(values, want, "{name}");
+            assert!(got.read_only.is_empty(), "{name}: {:?}", got.read_only);
+            assert_eq!(asked, [
+                format!("{uid} query_result count by(account) (  label_replace(cpu_seconds_total, \"account\", \"$1\", \"unique_cluster_account\", \"Resource_(.*)\"))"),
+                format!("{uid} query_result count by(unique_cluster_name) (cpu_seconds_total{{unique_cluster_account=~\"Resource_{account}\"}})"),
+                format!("{uid} namespace kube_pod_created{{unique_cluster_account=~\"Resource_{account}\", unique_cluster_name=~\"{cluster}\"}}"),
+                format!("{uid} node kube_pod_info{{namespace=\"{namespace}\", unique_cluster_account=~\"Resource_{account}\", unique_cluster_name=~\"{cluster}\"}}"),
+                format!("{uid} pod kube_pod_info{{namespace=\"{namespace}\",node=~\".*.*\"}}"),
+            ], "{name}");
+        }
+    }
 }
 
 // --- the AI's reading tools (insight.rs) against the mock ------------------------------------------------------
@@ -510,7 +762,7 @@ mod insight_tests {
 
     use super::super::insight::*;
     use super::super::{Alert, Target};
-    use crate::ops::http::mock::{serve, Req, Resp};
+    use crate::ops::http::mock::{serve, Hold, Req, Resp};
 
     const T0: i64 = 1_700_000_000_000;
 
@@ -648,6 +900,109 @@ mod insight_tests {
         assert_eq!(read["panels"][0]["state"], json!("ok"));
     }
 
+    /// F5's board: six panels, each answering ten times its number; Prometheus refuses panel 4's query. Panel 1's
+    /// answer waits for `held`.
+    fn six(req: &Req, held: &Hold) -> Resp {
+        let path = req.path.split('?').next().unwrap_or("");
+        match (req.method.as_str(), path) {
+            ("GET", "/api/dashboards/uid/six") => {
+                let panels: Vec<Value> = (1..=6).map(|i| json!({ "id": i, "type": "timeseries", "title": format!("P{i}"), "gridPos": { "x": 0, "y": i }, "datasource": { "uid": "prom" }, "targets": [{ "refId": "A", "expr": format!("p{i}") }] })).collect();
+                Resp::json(200, json!({ "dashboard": { "uid": "six", "title": "Six", "panels": panels }, "meta": {} }))
+            }
+            ("GET", "/api/datasources") => Resp::json(200, json!([{ "uid": "prom", "name": "Prometheus", "type": "prometheus", "isDefault": true }])),
+            ("POST", "/api/ds/query") => {
+                let body = req.json();
+                let expr = body["queries"][0]["expr"].as_str().unwrap_or("").to_owned();
+                if expr == "p4" {
+                    return Resp::json(400, json!({ "results": { "A": { "status": 400, "error": "parse error at char 2" } } }));
+                }
+                let n: f64 = expr.trim_start_matches('p').parse().unwrap_or(0.0);
+                let end: i64 = body["to"].as_str().and_then(|t| t.parse().ok()).unwrap_or(T0);
+                let answer = Resp::json(200, json!({ "results": { "A": { "frames": [frame_at("v", &[n * 10.0; 30], end)] } } }));
+                if expr == "p1" { answer.held(held) } else { answer }
+            }
+            _ => Resp::json(404, json!({ "message": "not found" })),
+        }
+    }
+
+    /// F5, the plan's proof without timing: while panel 1's answer is held, panels 2-6 still go out (`buffered` sent
+    /// only four until it came). Let go, every panel is read and answered in the board's order, the refused one in its
+    /// place.
+    #[tokio::test]
+    async fn a_held_panel_holds_no_other_back_and_the_answers_keep_the_boards_order() {
+        let hold = Hold::default();
+        let held = hold.clone();
+        let mock = serve(move |req| six(req, &held)).await;
+        let t = Target::new(&mock.url, Zeroizing::new("glsa_f5_token".into()), None).unwrap();
+        let posts = || mock.requests().iter().filter(|r| r.method == "POST").count();
+        let args = ReadArgs { uid: "six", ..Default::default() };
+        let (read, sent_while_held) = tokio::join!(dashboard_read(&t, &args), async {
+            super::until(|| posts() == 6).await;
+            let sent = posts();
+            hold.release();
+            sent
+        });
+        assert_eq!(sent_while_held, 6, "queries out while panel 1 was held");
+        let read = read.unwrap();
+        let p = read["panels"].as_array().unwrap();
+        assert_eq!(p.iter().map(|x| x["id"].as_i64().unwrap()).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        for (x, n) in p.iter().zip(1..=6) {
+            if n == 4 {
+                assert_eq!((x["state"].clone(), x["errorKind"].clone()), (json!("failed"), json!("query")), "{x}");
+            } else {
+                assert_eq!((x["state"].clone(), x["latest"].as_f64()), (json!("ok"), Some(f64::from(n) * 10.0)), "{x}");
+            }
+        }
+        assert_eq!(read["completeness"]["complete"], json!(true), "{}", read["completeness"]);
+    }
+
+    /// F5: a panel never answered in the read's time is still a `timeout`, in its place, and the panels after it are
+    /// read (`buffered` started panels 5 and 6 only after it gave up, too late to read them).
+    #[tokio::test]
+    async fn a_panel_never_answered_is_still_a_timeout_and_the_later_ones_are_read() {
+        let hold = Hold::default();
+        let held = hold.clone();
+        let mock = serve(move |req| six(req, &held)).await;
+        let t = Target::new(&mock.url, Zeroizing::new("glsa_f5_token".into()), None).unwrap();
+        let read = dashboard_read(&t, &ReadArgs { uid: "six", limit: Some(std::time::Duration::from_secs(3)), ..Default::default() }).await.unwrap();
+        hold.release();
+        let p = read["panels"].as_array().unwrap();
+        assert_eq!((p[0]["id"].clone(), p[0]["state"].clone(), p[0]["errorKind"].clone()), (json!(1), json!("failed"), json!("timeout")), "{}", p[0]);
+        assert_eq!(p[1..].iter().map(|x| x["state"].as_str().unwrap()).collect::<Vec<_>>(), ["ok", "ok", "failed", "ok", "ok"]);
+        assert_eq!(read["completeness"]["skipped"], json!([1]), "{}", read["completeness"]);
+    }
+
+    /// F5 in `find_panels`: while the first dashboard's read is held, the other five still go out; let go, each
+    /// dashboard keeps its own panels, in the search's order.
+    #[tokio::test]
+    async fn a_held_dashboard_holds_no_other_back_and_each_keeps_its_own_panels() {
+        let hold = Hold::default();
+        let held = hold.clone();
+        let mock = serve(move |req: &Req| match req.path.split('?').next().unwrap_or("").strip_prefix("/api/dashboards/uid/") {
+            // One panel named after its own dashboard, so a board put in another's place shows.
+            Some(uid) => {
+                let board = Resp::json(200, json!({ "dashboard": { "panels": [{ "id": 1, "type": "stat", "title": format!("Latency {uid}") }] } }));
+                if uid == "d1" { board.held(&held) } else { board }
+            }
+            // Search sees titles only: none says "latency"; listed without a query, six dashboards.
+            None if req.path.contains("query=") => Resp::json(200, json!([])),
+            None => Resp::json(200, Value::Array((1..=6).map(|i| json!({ "uid": format!("d{i}"), "title": format!("Board {i}") })).collect())),
+        })
+        .await;
+        let t = Target::new(&mock.url, Zeroizing::new("glsa_f5_token".into()), None).unwrap();
+        let gets = || mock.requests().iter().filter(|r| r.path.starts_with("/api/dashboards/uid/")).count();
+        let (found, sent_while_held) = tokio::join!(find_panels(&t, "latency", None), async {
+            super::until(|| gets() == 6).await;
+            let sent = gets();
+            hold.release();
+            sent
+        });
+        assert_eq!(sent_while_held, 6, "dashboards asked for while the first was held");
+        let found = found.unwrap();
+        let pairs: Vec<Value> = found["panels"].as_array().unwrap().iter().map(|p| json!([p["dashboard"], p["title"]])).collect();
+        assert_eq!(pairs, (1..=6).map(|i| json!([format!("Board {i}"), format!("Latency d{i}")])).collect::<Vec<_>>());
+    }
+
     /// CP UAT 2026-11-29 root cause: account / cluster are `query_result(...)` variables of the chosen data source.
     /// Like Grafana, they are listed from it (regex applied), so the UAT source reads the UAT cluster, not the saved prod.
     #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -754,7 +1109,9 @@ mod insight_tests {
                     return Resp::json(500, json!({ "results": { "A": { "status": 500, "errorSource": "plugin", "error": super::DS_401, "frames": [] } } }));
                 }
                 if expr.contains("sleepy") {
-                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    // Never answered while the test runs. Held, not slept: a sleep here blocked a runtime thread, and the
+                    // read's own deadlines then fired late (the test failed under load, P1 gate).
+                    return Resp::json(200, json!({ "results": {} })).held(&crate::ops::http::mock::Hold::default());
                 }
                 // query_result(): the data source's own series, labels and all (Grafana lists them as text).
                 let labelled = |labels: Value| json!({ "schema": { "fields": [{ "name": "Time", "type": "time" }, { "name": "Value", "type": "number", "labels": labels }] }, "data": { "values": [[T0], [1.0]] } });

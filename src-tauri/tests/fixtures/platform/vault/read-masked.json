@@ -1,0 +1,12 @@
+{
+  "data": {
+    "API_KEY": "*******",
+    "SERVICE_URL": "*******",
+    "empty": "*******",
+    "enabled": "*******",
+    "retries": "*******"
+  },
+  "masked": true,
+  "ok": true,
+  "version": 7
+}

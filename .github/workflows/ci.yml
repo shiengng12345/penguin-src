@@ -31,6 +31,10 @@ jobs:
       - name: Typecheck (core + mcp + app)
         run: pnpm typecheck
 
+      # Release gate: no trace of the retired code-index feature in the source or the MCP tools/list.
+      - name: No retired-feature markers
+        run: node scripts/check-no-kb-markers.mjs --source . --mcp packages/mcp/dist/index.js
+
       - name: Run JS tests
         # Keep local `pnpm test` compact, but never hide the failing test's
         # diagnostic in CI. The dot reporter only prints `X` for a failure.
@@ -57,7 +61,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri resource dependencies
-        run: pnpm typecheck && pnpm knowledge:bundle
+        run: pnpm typecheck
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable

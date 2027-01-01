@@ -39,9 +39,9 @@ function AddDialog(props: { onClose(): void; children: ReactNode }): ReactElemen
   useModalFocus(panel, props.onClose)
   const [moving] = useState(motionWanted)
   return createPortal(
-    <div data-pg-overlay="" className={cn('fixed inset-0 z-[106] grid place-items-center overflow-auto bg-black/40 p-4', moving && 'pg-gate-in')}>
+    <div data-pg-overlay="" className={cn('fixed inset-0 z-[106] grid place-items-center overflow-auto bg-[var(--pg-scrim)] p-4', moving && 'pg-gate-in')}>
       <section ref={panel} role="dialog" aria-modal="true" aria-label={t('vars.form.title')} data-testid={DIALOG_TEST_ID}
-        className="pg-gate-sheet relative w-full max-w-[400px] rounded-card border border-border bg-popover text-popover-foreground shadow-[0_30px_70px_rgb(0_0_0_/_25%)]">
+        className="pg-gate-sheet relative w-full max-w-[400px] rounded-popup border border-border bg-popover text-popover-foreground shadow-[var(--pg-shadow-popup)]">
         {props.children}
       </section>
     </div>,

@@ -12,25 +12,23 @@ import { notify } from './components/page/noticeStore'
 import { t } from './lib/i18n'
 import { MODULE_HASH, moduleOfHash, type MainModule } from './shell/modules'
 
-export type OpenModule = 'sls' | 'grafana' | 'jenkins' | 'vault' | 'argocd' | 'broker' | 'bots' | 'client' | 'rest'
+export type OpenModule = 'sls' | 'grafana' | 'jenkins' | 'vault' | 'argocd' | 'broker' | 'client' | 'rest'
 
 export type OpenTarget =
-  /** from / to: unix seconds; preset: a relative window (15m, 1h, 7d); case: the 排查 to open the tab in. log: one exact
-   *  log, `<time>|<packId>|<packMeta>`, shown on top; mark: its field names to mark and put on its first line. */
-  | { module: 'sls'; project?: string; logstore: string; query?: string; from?: number; to?: number; preset?: string; case?: string; find?: string; order?: 'newest' | 'oldest'; page?: number; size?: number; log?: string; mark?: string[]; site?: string; env?: string }
+  /** from / to: unix seconds; preset: a relative window (15m, 1h, 7d). log: one exact log, `<time>|<packId>|<packMeta>`,
+   *  shown in its place in the search (its page, its row marked); mark: its field names to ring in that row. */
+  | { module: 'sls'; project?: string; logstore: string; query?: string; from?: number; to?: number; preset?: string; find?: string; order?: 'newest' | 'oldest'; page?: number; size?: number; log?: string; mark?: string[]; site?: string; env?: string }
   /** Settings' 打开日志 (in the app only, never a link): the log page with that site · environment unfolded, no tab opened. */
   | { module: 'sls'; site: string; env: string; logstore?: undefined }
   /** from / to: Grafana's `now-6h` / `now` or epoch milliseconds; panel: the panel to scroll to and highlight. */
   | { module: 'grafana'; uid: string; vars: Record<string, string[]>; from?: string; to?: string; panel?: number; alert?: undefined }
-  /** A pushed alert card's 「在 Penguin 里初诊」: Grafana's alerts at that alert (its fingerprint), 告警初诊 started. */
+  /** Grafana's alerts at one alert (its fingerprint), 告警初诊 started: a `grafana?alert=` link, or an alert card an earlier build sent to Lark. */
   | { module: 'grafana'; alert: string; uid?: undefined; vars?: undefined; from?: undefined; to?: undefined; panel?: undefined }
   | { module: 'jenkins'; job: string; build?: number }
   | { module: 'vault'; site: string; env: string; mount?: string; path?: string }
   | { module: 'argocd'; site: string; env: string; app?: string; kind?: string; name?: string; pod?: string; container?: string }
   /** view: the topic's main view to show (the queue tools' links name the queue view). */
   | { module: 'broker'; connection: string; topic?: string; message?: string; position?: number; from?: 'earliest' | 'latest'; view?: 'queue' }
-  /** compose: the send studio pre-filled with template and its params (the owner sends; never automatic). */
-  | { module: 'bots'; bot: string; entry?: number; compose?: boolean; template?: string; params: Record<string, string> }
   /** call: a Client / REST call the AI made through Penguin, opened in a new tab with its stored answer (not re-sent). */
   | { module: 'client'; call: string }
   | { module: 'rest'; call: string }
@@ -45,8 +43,9 @@ const MAX_LINK = 8192
 const MAX_VALUE = 2048
 const MAX_QUERY = 4096
 
-/** (parameters a module takes, the ones it needs). `bots` also takes `p.<name>` (a template's values). */
+/** (parameters a module takes, the ones it needs). */
 const RULES: Record<OpenModule, { params: readonly string[]; required: readonly string[] }> = {
+  // `case`: the 排查 an older link named (the page has had one row of tabs since 2026-12-24): checked, then left aside.
   sls: { params: ['project', 'logstore', 'query', 'from', 'to', 'preset', 'case', 'find', 'order', 'page', 'size', 'log', 'mark', 'site', 'env'], required: ['logstore'] },
   // A link needs uid or alert (checked when parsed).
   grafana: { params: ['uid', 'var', 'from', 'to', 'panel', 'alert'], required: [] },
@@ -54,7 +53,6 @@ const RULES: Record<OpenModule, { params: readonly string[]; required: readonly 
   vault: { params: ['site', 'env', 'mount', 'path'], required: ['site', 'env'] },
   argocd: { params: ['site', 'env', 'app', 'kind', 'name', 'pod', 'container'], required: ['site', 'env'] },
   broker: { params: ['connection', 'topic', 'message', 'position', 'from', 'view'], required: ['connection'] },
-  bots: { params: ['bot', 'entry', 'compose', 'template'], required: ['bot'] },
   client: { params: ['call'], required: ['call'] },
   rest: { params: ['call'], required: ['call'] },
 }
@@ -89,7 +87,7 @@ function refuse(module: OpenModule, key: string, value: string): string | null {
   if (/^\s*(javascript|vbscript|data|file):/i.test(value)) return t('openLink.why.script', { key })
   if (looksSecret(value)) return t('openLink.why.secret', { key })
   const ok = ((): boolean => {
-    if (['build', 'panel', 'entry', 'position'].includes(key)) return /^[0-9]{1,12}$/.test(value)
+    if (['build', 'panel', 'position'].includes(key)) return /^[0-9]{1,12}$/.test(value)
     switch (`${module}.${key}`) {
       case 'sls.from': case 'sls.to': return /^[0-9]{1,12}$/.test(value)
       case 'sls.preset': return /^[0-9]{1,4}[mhd]$/.test(value)
@@ -111,8 +109,6 @@ function refuse(module: OpenModule, key: string, value: string): string | null {
       case 'broker.message': return /^[0-9]{1,19}:[0-9]{1,19}(:-?[0-9]{1,9}){0,2}$/.test(value)
       case 'broker.from': return value === 'earliest' || value === 'latest'
       case 'broker.view': return value === 'queue'
-      case 'bots.compose': return value === '1'
-      case 'bots.bot': case 'bots.template': return /^[A-Za-z0-9_-]{1,64}$/.test(value)
       case 'client.call': case 'rest.call': return /^[A-Za-z0-9-]{1,64}$/.test(value)
       default: return true
     }
@@ -143,11 +139,10 @@ export function parseOpenLink(url: string): ParsedLink {
   const rule = RULES[module]
   const values = new Map<string, string[]>()
   for (const [key, value] of pairs) {
-    const templateValue = module === 'bots' && /^p\.[A-Za-z0-9_.-]{1,64}$/.test(key)
-    if (!templateValue && !rule.params.includes(key)) return fail(t('openLink.why.takesNo', { module, key: key.slice(0, 40) }))
+    if (!rule.params.includes(key)) return fail(t('openLink.why.takesNo', { module, key: key.slice(0, 40) }))
     const seen = values.get(key) ?? []
     if (seen.length > 0 && !REPEATABLE.has(key)) return fail(t('openLink.why.twice', { key }))
-    const why = refuse(module, templateValue ? 'p' : key, value)
+    const why = refuse(module, key, value)
     if (why !== null) return fail(why)
     values.set(key, [...seen, value])
   }
@@ -163,7 +158,7 @@ export function parseOpenLink(url: string): ParsedLink {
       if (mark && mark.length > MAX_MARKS) return fail(t('openLink.why.tooManyMarks', { n: MAX_MARKS }))
       if (values.has('log') && values.has('find')) return fail(t('openLink.why.logNotWithFind'))
       if (values.has('site') !== values.has('env')) return fail(t('openLink.why.placeTogether'))
-      return { ok: true, target: defined({ module, project: one('project'), logstore: one('logstore')!, query: one('query'), from: num('from'), to: num('to'), preset: one('preset'), case: one('case'), find: one('find'), order: one('order') as 'newest' | 'oldest' | undefined, page: num('page'), size: num('size'), log: one('log'), mark, site: one('site'), env: one('env') }) }
+      return { ok: true, target: defined({ module, project: one('project'), logstore: one('logstore')!, query: one('query'), from: num('from'), to: num('to'), preset: one('preset'), find: one('find'), order: one('order') as 'newest' | 'oldest' | undefined, page: num('page'), size: num('size'), log: one('log'), mark, site: one('site'), env: one('env') }) }
     }
     case 'grafana': {
       if (!values.has('uid')) return values.has('alert') ? { ok: true, target: { module, alert: one('alert')! } } : fail(t('openLink.why.needs', { module, key: 'uid' }))
@@ -183,12 +178,6 @@ export function parseOpenLink(url: string): ParsedLink {
       return { ok: true, target: defined({ module, site: one('site')!, env: one('env')!, app: one('app'), kind: one('kind'), name: one('name'), pod: one('pod'), container: one('container') }) }
     case 'broker':
       return { ok: true, target: defined({ module, connection: one('connection')!, topic: one('topic'), message: one('message'), position: num('position'), from: one('from') as 'earliest' | 'latest' | undefined, view: one('view') as 'queue' | undefined }) }
-    case 'bots': {
-      if (values.has('template') && !values.has('compose')) return fail(t('openLink.why.templateCompose'))
-      const params: Record<string, string> = {}
-      for (const [key, list] of values) if (key.startsWith('p.')) params[key.slice(2)] = list[0]!
-      return { ok: true, target: defined({ module, bot: one('bot')!, entry: num('entry'), compose: values.has('compose') ? true : undefined, template: one('template'), params }) }
-    }
     case 'client':
     case 'rest':
       return { ok: true, target: { module, call: one('call')! } }
@@ -201,8 +190,6 @@ export function openLinkFor(target: OpenTarget): string {
   for (const [key, value] of Object.entries(target)) {
     if (key === 'module' || value === undefined) continue
     if (key === 'vars') for (const [name, list] of Object.entries(value as Record<string, string[]>)) for (const one of list) params.append('var', `${name}=${one}`)
-    else if (key === 'params') for (const [name, one] of Object.entries(value as Record<string, string>)) params.append(`p.${name}`, one)
-    else if (key === 'compose') { if (value) params.append('compose', '1') }
     else if (Array.isArray(value)) for (const one of value) params.append(key, String(one))
     else params.append(key, String(value))
   }
@@ -217,7 +204,6 @@ export function mainModuleOf(module: OpenModule): MainModule {
   switch (module) {
     case 'sls': case 'grafana': case 'jenkins': case 'vault': case 'argocd': return 'vault'
     case 'broker': return 'broker'
-    case 'bots': return 'bots'
     case 'client': return 'client'
     case 'rest': return 'rest'
   }
@@ -232,17 +218,16 @@ export function describeTarget(target: OpenTarget): string {
   const page = t(`openLink.page.${target.module}` as const)
   const what = (() => {
     switch (target.module) {
-      case 'sls': return target.logstore === undefined ? `${target.site} · ${target.env}` : target.case ? `${target.logstore} · ${target.case}` : target.logstore
+      case 'sls': return target.logstore ?? `${target.site} · ${target.env}`
       case 'grafana': return target.uid ?? target.alert
       case 'jenkins': return target.build ? `${target.job} #${target.build}` : target.job
       case 'vault': return [target.site, target.env, target.mount, target.path].filter(Boolean).join(' / ')
       case 'argocd': return [target.site, target.env, target.app, target.pod ?? target.name].filter(Boolean).join(' / ')
       case 'broker': return target.topic ?? target.connection
-      case 'bots': return target.bot
       case 'client': case 'rest': return t('openLink.aiCall')
     }
   })()
-  return `${page} · ${what}`
+  return what ? `${page} · ${what}` : page
 }
 
 /** Switches to the target's module and hands the target to its page (now, or once it mounts). Never sends anything. */
@@ -252,6 +237,8 @@ export function openTarget(target: OpenTarget, source: OpenSource = 'link'): voi
   // A hash on the module already (`#broker/c1/…`) stays: the page takes the target itself.
   if (moduleOfHash(window.location.hash) !== main) window.location.hash = MODULE_HASH[main]
   for (const listener of [...listeners]) listener()
+  // An SLS log link says what it opened in the line above the list: no toast over the time picker (plan D7, 11-28).
+  if (target.module === 'sls' && 'log' in target && target.log) return
   notify('info', t(source === 'ai' ? 'openLink.byAi' : 'openLink.byLink', { what: describeTarget(target) }))
 }
 

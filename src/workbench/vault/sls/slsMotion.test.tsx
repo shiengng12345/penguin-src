@@ -885,7 +885,7 @@ describe('what closes fades out', () => {
     expect(screen.queryByTestId('sls-find')).toBeNull()
   })
 
-  it('the time picker is a sheet in the middle that rises and fades out; the case menu drops from its chip and fades out', async () => {
+  it('the time picker is a sheet in the middle that rises and fades out', async () => {
     wantMotion()
     const view = await open()
     const trigger = within(view).getByTestId('sls-time')
@@ -899,15 +899,6 @@ describe('what closes fades out', () => {
     await pass(200)
     expect(screen.queryByTestId('sls-time-panel')).toBeNull()
     expect(document.activeElement).toBe(trigger)
-    fireEvent.click(screen.getByTestId('sls-case'))
-    expect(classOf(screen.getByTestId('sls-case-panel'))).toMatch(/pg-ly-open.*origin-top-left|origin-top-left.*pg-ly-open/)
-    // What scrolls is inside the panel that moves, not the panel itself.
-    expect(classOf(screen.getByTestId('sls-case-panel'))).toContain('overflow-hidden')
-    expect(classOf(screen.getByTestId('sls-case-panel').firstElementChild)).toContain('overflow-y-auto')
-    fireEvent.click(screen.getByTestId('sls-case'))
-    expect(classOf(screen.getByTestId('sls-case-panel'))).toContain('pg-leave')
-    await pass(200)
-    expect(screen.queryByTestId('sls-case-panel')).toBeNull()
   })
 })
 
@@ -1134,17 +1125,14 @@ describe('the pieces', () => {
     const tab = (id: string): SlsTab => ({ id, project: 'p', logstore: id })
     const [a, b, c] = [tab('a'), tab('b'), tab('c')]
     const drawn = (list: ReturnType<typeof useLeavingTabs>): string[] => list.map((one) => `${one.tab.id}${one.leaving ? '-' : ''}`)
-    const still = renderHook(({ tabs }: { tabs: SlsTab[] }) => useLeavingTabs('c1', tabs), { initialProps: { tabs: [a!, b!, c!] } })
+    const still = renderHook(({ tabs }: { tabs: SlsTab[] }) => useLeavingTabs(tabs), { initialProps: { tabs: [a!, b!, c!] } })
     still.rerender({ tabs: [a!, c!] })
     expect(drawn(still.result.current)).toEqual(['a', 'c'])
     wantMotion()
-    const moving = renderHook(({ id, tabs }: { id: string; tabs: SlsTab[] }) => useLeavingTabs(id, tabs), { initialProps: { id: 'c1', tabs: [a!, b!, c!] } })
-    moving.rerender({ id: 'c1', tabs: [a!, c!] })
+    const moving = renderHook(({ tabs }: { tabs: SlsTab[] }) => useLeavingTabs(tabs), { initialProps: { tabs: [a!, b!, c!] } })
+    moving.rerender({ tabs: [a!, c!] })
     expect(drawn(moving.result.current)).toEqual(['a', 'b-', 'c'])
     await pass(200)
     expect(drawn(moving.result.current)).toEqual(['a', 'c'])
-    // Another case's tabs are another row: nothing of the last one stays.
-    moving.rerender({ id: 'c2', tabs: [b!] })
-    expect(drawn(moving.result.current)).toEqual(['b'])
   })
 })

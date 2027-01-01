@@ -1,10 +1,10 @@
-// One system's connection (Vault or Argo CD of a site × environment, or the one Jenkins): its address, user name and
-// token or password shown in full, its last known state, and an edit-in-place form. The same panel is used by
+// One system's connection (Vault or Argo CD of a site × environment, or the one Jenkins, Grafana or 平台): its address,
+// user name and token or password shown in full, its last known state, and an edit-in-place form. The same panel is used by
 // Settings › 连接与凭据 and by the Vault module where a system is not set up yet, so it can be set up right there.
 // Values are stored by Rust (`secret_store`) and shown as stored: the owner's decision of 2026-11-24. No AI tool
 // returns one.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type RefObject } from 'react'
-import { ChartLine, Landmark, Plus, Rocket, ScrollText, Sparkle, Wrench } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react'
+import { ChartLine, Globe, Landmark, Plus, Rocket, ScrollText, Sparkle, TriangleAlert, Wrench } from 'lucide-react'
 
 import { ConfirmDialog, DANGER_BUTTON, Field, INPUT, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, Segmented, StatusPill, TEXT_BUTTON, Tile, notify, type LayerTone } from '../components/page'
 import { cn } from '../features/workbench/cn'
@@ -15,11 +15,13 @@ import { o, type OpsKey } from './ops.strings'
 
 const PLAIN_HTTP = /^http:\/\//i
 /** Product names: the same in every language. */
-export const SYSTEM_NAME: Record<OpsSystem, string> = { vault: 'Vault', argocd: 'Argo CD', jenkins: 'Jenkins', grafana: 'Grafana', sls: 'SLS' } // i18n-ignore: product names
-const SYSTEM_ICON: Record<OpsSystem, ReactElement> = { vault: <Landmark />, argocd: <Rocket />, jenkins: <Wrench />, grafana: <ChartLine />, sls: <ScrollText /> }
+export const SYSTEM_NAME: Record<Exclude<OpsSystem, 'platform'>, string> = { vault: 'Vault', argocd: 'Argo CD', jenkins: 'Jenkins', grafana: 'Grafana', sls: 'SLS' } // i18n-ignore: product names
+/** A system's name in the page's language: 平台 is a word, the others are product names. */
+export const systemName = (system: OpsSystem): string => (system === 'platform' ? o('creds.plat_name') : SYSTEM_NAME[system])
+const SYSTEM_ICON: Record<OpsSystem, ReactElement> = { vault: <Landmark />, argocd: <Rocket />, jenkins: <Wrench />, grafana: <ChartLine />, sls: <ScrollText />, platform: <Globe /> }
 export const systemIcon = (system: OpsSystem): ReactElement => SYSTEM_ICON[system]
-/** Each system keeps one colour wherever it is drawn, so a glance tells them apart. */
-export const SYSTEM_TONE: Record<OpsSystem, LayerTone> = { vault: 'accent', argocd: 'violet', jenkins: 'info', grafana: 'warn', sls: 'ok' }
+/** A system's mark: grey for every one (RULES.md: colour only says a state or an environment), its icon tells them apart. */
+export const SYSTEM_TONE: Record<OpsSystem, LayerTone> = { vault: 'neutral', argocd: 'neutral', jenkins: 'neutral', grafana: 'neutral', sls: 'neutral', platform: 'neutral' }
 
 /** A stored credential, 'unknown' when the store would not say, undefined while it is being read. */
 export type Held = CredentialStatus | 'unknown' | undefined
@@ -35,7 +37,7 @@ export function panelState(system: OpsSystem, url: string | null, held: Held, st
   if (url === null) return set ? { kind: 'orphan', tone: 'warn', word: o('creds.cell_orphan') } : { kind: 'none', tone: 'neutral', word: o('creds.cell_none') }
   if (held === undefined) return { kind: 'loading', tone: 'neutral', word: '…' }
   if (held === 'unknown') return { kind: 'unknown', tone: 'bad', word: o('creds.cell_unknown') }
-  if (!held.set) return { kind: 'missing', tone: 'warn', word: o(system === 'vault' || system === 'grafana' ? 'creds.cell_no_token' : 'creds.cell_no_account') }
+  if (!held.set) return { kind: 'missing', tone: 'warn', word: o(system === 'vault' || system === 'grafana' || system === 'platform' ? 'creds.cell_no_token' : 'creds.cell_no_account') }
   if (status?.status === 'ok') return { kind: 'ok', tone: 'ok', word: o('creds.cell_ok') }
   if (status) return { kind: 'problem', tone: 'bad', word: o(PROBLEM_WORDS[status.status] ?? 'creds.cell_error') }
   return { kind: 'saved', tone: 'neutral', word: o('creds.cell_saved') }
@@ -65,6 +67,31 @@ export interface ConnectionPanelProps {
   bare?: boolean
   /** One line under the name (in a card of its own). */
   sub?: string
+  /** Nothing saved yet: what is shown instead of the dashed add button (`open` opens the form; `ref` goes on what
+   *  calls it, so a form closed with nothing saved hands focus back to it). */
+  empty?(open: () => void, ref: RefObject<HTMLButtonElement | null>): ReactNode
+  /** Said instead of the state's own word (the 平台令牌 running out; 直连已连接 where the platform's part stopped). */
+  pill?: { tone: LayerTone; word: string; icon?: ReactNode; live?: boolean }
+  /** A button beside 修改 that opens the form with the focus in an empty 新令牌 field (换令牌): a paste is the new token
+   *  alone, never added to the old one. */
+  renew?: string
+  /** Asked from elsewhere (the token strip's 换令牌, from any page): each new number opens the form once what is stored is
+   *  known, in the 新令牌 field when a token is stored. */
+  renewAsked?: number
+  /** That ask was handled: the form opened, or was open already and is left as it is (what is half typed stays). Said
+   *  back so the page lets the ask go, and a panel drawn again later does not open by itself. */
+  onRenewed?(): void
+  /** The form opened or closed (the token strip steps aside while the 平台 form is open). */
+  onEditing?(editing: boolean): void
+  /** After a save went through and before it is said: reads what follows from it; its sentence replaces 「已保存」. */
+  onSaved?(): Promise<string>
+  /** Shown under the stored values (what Penguin read with them). */
+  children?: ReactNode
+  /** A place's Vault or Argo CD that can go through the platform: the row that says and chooses how (PlatformRoute's
+   *  RouteRow), under the stored values. With no direct connection it is the panel: the row, 「未添加直连」 and the
+   *  button that adds one (`through`: the system goes through the platform there, said in the head; `stopped`: what
+   *  stopped it, said there instead). */
+  route?: { row: ReactNode; through: boolean; stopped?: string }
   testId: string
 }
 
@@ -98,19 +125,25 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
   const [openedHere, setOpenedHere] = useState(false)
   const formIn = useEntrance(editing)
   const editButton = useRef<HTMLButtonElement>(null)
+  const renewButton = useRef<HTMLButtonElement>(null)
+  // The field the form opens in: the address, or the secret when it was opened to replace that (换令牌).
+  const [secretFirst, setSecretFirst] = useState(false)
   // A form that closes hands focus back to the panel's button. After a save or a clear that button may be swapped
   // by what is read next (修改 ↔ 加…): focus follows it through that one read, then is the owner's again.
   const refocus = useRef<false | 'now' | 'after-read'>(false)
   const heldSeen = useRef(held)
   useEffect(() => {
     if (refocus.current && !editing) {
-      if (document.activeElement !== editButton.current) editButton.current?.focus()
+      // Back to the button that opened the form; 换令牌 is gone once the new token is read, and 修改 takes it.
+      const back = (secretFirst && renewButton.current) || editButton.current
+      if (document.activeElement !== back) back?.focus()
       if (refocus.current === 'now' || heldSeen.current !== held) refocus.current = false
     }
     heldSeen.current = held
   })
-  const open = (): void => {
-    setDraft({ url: url ?? '', username: stored?.username ?? '', secret: stored?.secret ?? '', kind: stored?.kind ?? 'token' })
+  const open = (secret = false): void => {
+    setDraft({ url: url ?? '', username: stored?.username ?? '', secret: secret ? '' : stored?.secret ?? '', kind: stored?.kind ?? 'token' })
+    setSecretFirst(secret)
     setError(null)
     setEditing(true)
     setOpenedHere(true)
@@ -124,11 +157,24 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
     setOpenedHere(false)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.startEditing, held])
+  const known = held !== undefined
+  useEffect(() => {
+    if (!props.renewAsked || !known) return
+    if (!editing) open(stored !== null)
+    props.onRenewed?.()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.renewAsked, known])
+  const { onEditing } = props
+  useEffect(() => {
+    if (!editing || !onEditing) return
+    onEditing(true)
+    return () => onEditing(false)
+  }, [editing, onEditing])
 
   const latest = checked && (!props.status || checked.checkedAt >= props.status.checkedAt) ? checked : props.status
   const state = panelState(system, url, held, latest)
-  const name = SYSTEM_NAME[system]
-  const secretLabel = system === 'vault' || (system === 'grafana' && kind === 'token') ? o('creds.token') : system === 'jenkins' && kind === 'token' ? o('creds.kind_token') : o('creds.password')
+  const name = systemName(system)
+  const secretLabel = system === 'platform' ? o('creds.plat_token') : system === 'vault' || (system === 'grafana' && kind === 'token') ? o('creds.token') : system === 'jenkins' && kind === 'token' ? o('creds.kind_token') : o('creds.password')
   const close = (focus: 'now' | 'after-read' = 'now'): void => { refocus.current = focus; setEditing(false); setError(null) }
   const escape = (event: KeyboardEvent<HTMLFormElement>): void => { if (event.key === 'Escape') { event.preventDefault(); close() } }
 
@@ -144,10 +190,12 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
       const changed = secret !== (stored?.secret ?? '') || (needsUser && username !== (stored?.username ?? '')) || (hasKind && draft.kind !== (stored?.kind ?? 'token'))
       if (secret !== '' && changed) await setCredential(system, place, username, secret, system === 'argocd' ? 'password' : hasKind ? draft.kind : 'token', next)
       setChecked(null); setCheckError(null)
-      props.onChanged()
       // An emptied token or password means "remove it": asked first, like 清除.
-      if (secret === '' && stored) { setClearing(true); return }
-      notify('success', o('creds.saved'))
+      if (secret === '' && stored) { props.onChanged(); setClearing(true); return }
+      // Read before the page is: what it then reads again already holds what followed from the save.
+      const said = props.onSaved ? await props.onSaved() : o('creds.saved')
+      props.onChanged()
+      notify('success', said)
       close('after-read')
     } catch (failure) {
       setError(errorText(failure))
@@ -178,19 +226,43 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
       .finally(() => setChecking(false))
   }
 
-  // Nothing here yet: one dashed button that opens the form.
+  // Nothing here yet: one dashed button that opens the form, or what the card draws for it.
   if (state.kind === 'none' && !editing) {
+    if (props.empty) return <>{props.empty(() => open(), editButton)}</>
+    // No direct connection, and the platform reaches it: said as it is, with the way to add one.
+    if (props.route) {
+      return (
+        <div className="flex h-full min-w-0 flex-col rounded-control border border-[var(--pg-ly-line)] px-2.5 pb-1.5 pt-2" data-testid={props.testId} data-state="none">
+          <div className="flex min-h-[28px] flex-wrap items-center gap-2">
+            <Tile icon={SYSTEM_ICON[system]} tone={SYSTEM_TONE[system]} size="sm" className="bg-card" />
+            <b className="text-sm">{name}</b>
+            {props.route.stopped !== undefined
+              ? <StatusPill tone="bad" icon={<TriangleAlert />} testId={`${props.testId}-state`}>{props.route.stopped}</StatusPill>
+              : props.route.through && <StatusPill tone="info" icon={SYSTEM_ICON.platform} testId={`${props.testId}-state`}>{o('creds.route_platform')}</StatusPill>}
+          </div>
+          {props.route.row}
+          <div className="mt-auto flex items-center gap-2 pt-1.5 text-xs text-muted-foreground">
+            <span className="flex-1" data-testid={`${props.testId}-no-direct`}>{o('creds.no_direct')}</span>
+            {/* Not before what is stored has been read: a form opened empty would read as "remove the credential". */}
+            {held !== undefined && <button ref={editButton} type="button" className={cn(ROW_BUTTON, 'pg-ly-press gap-1.5')} onClick={() => open()} data-testid={`${props.testId}-add`}><Plus className="h-3.5 w-3.5" aria-hidden="true" />{o('creds.add_system', { system: name })}</button>}
+          </div>
+        </div>
+      )
+    }
     return (
-      <button ref={editButton} type="button" onClick={open} disabled={held === undefined} data-testid={`${props.testId}-add`}
+      <button ref={editButton} type="button" onClick={() => open()} disabled={held === undefined} data-testid={`${props.testId}-add`}
         className={cn('flex items-center justify-center gap-2 rounded-control border border-dashed border-border text-sm text-muted-foreground transition-colors hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-60', props.bare ? 'm-4 min-h-[92px] w-[calc(100%-2rem)]' : 'h-full min-h-[44px] w-full')}>
         <Plus className="h-4 w-4" aria-hidden="true" />{o('creds.add_system', { system: name })}
       </button>
     )
   }
 
+  const pill = props.pill
+    ? <StatusPill tone={props.pill.tone} icon={props.pill.icon} live={props.pill.live} dot={props.pill.icon === undefined} testId={`${props.testId}-state`}>{props.pill.word}</StatusPill>
+    : <StatusPill tone={state.tone} live={state.kind === 'ok'} dot={state.kind !== 'ok'} testId={`${props.testId}-state`}>{state.word}</StatusPill>
   const frame = props.bare ? ''
     : cn('h-full min-w-0 rounded-control border px-2.5 pb-1.5 pt-2 transition-colors',
-      editing ? 'border-primary/50 bg-[var(--pg-ly-accent-soft)]/40' : state.tone === 'bad' ? 'border-destructive/30 bg-[var(--pg-ly-bad-soft)]/50' : state.tone === 'warn' ? 'border-[var(--pg-ly-warn-ink)]/30 bg-[var(--pg-ly-warn-soft)]/50' : 'border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)]')
+      editing ? 'border-[var(--pg-ink-3)]' : state.tone === 'bad' ? 'border-destructive/30 bg-[var(--pg-ly-bad-soft)]/50' : state.tone === 'warn' ? 'border-[var(--pg-ly-warn-ink)]/30 bg-[var(--pg-ly-warn-soft)]/50' : 'border-[var(--pg-ly-line)]')
   return (
     <div className={frame} data-testid={props.testId} data-state={state.kind} onBlur={(event) => { if (event.relatedTarget) refocus.current = false }}>
       <div className={cn('flex flex-wrap items-center', props.bare ? 'min-h-[56px] gap-x-[11px] gap-y-2 px-4 py-3' : 'mb-0.5 min-h-[28px] gap-2')}>
@@ -199,17 +271,20 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
           <b className={props.bare ? 'block text-[14.5px] font-semibold leading-5' : 'text-sm'}>{name}</b>
           {props.sub !== undefined && <div className="mt-px text-xs text-muted-foreground">{props.sub}</div>}
         </div>
-        {!props.bare && <StatusPill tone={state.tone} live={state.kind === 'ok'} dot={state.kind !== 'ok'} testId={`${props.testId}-state`}>{state.word}</StatusPill>}
+        {!props.bare && pill}
         <span className="flex-1" />
-        {props.bare && <StatusPill tone={state.tone} live={state.kind === 'ok'} dot={state.kind !== 'ok'} testId={`${props.testId}-state`}>{state.word}</StatusPill>}
+        {props.bare && pill}
+        {!editing && props.renew !== undefined && stored && (
+          <button ref={renewButton} type="button" className={cn(ROW_PRIMARY_BUTTON, 'pg-ly-press')} onClick={() => open(true)} data-testid={`${props.testId}-renew`}>{props.renew}</button>
+        )}
         {/* Not before what is stored has been read: a form opened empty would read as "remove the credential". */}
-        {!editing && <PanelActions testing={checking} sparked={sparked} failed={testLook === 'pg-fail'} canTest={stored !== null && url !== null} canEdit={held !== undefined} onTest={test} onEdit={open} editRef={editButton} long={props.bare} />}
+        {!editing && <PanelActions testing={checking} sparked={sparked} failed={testLook === 'pg-fail'} canTest={stored !== null && url !== null} canEdit={held !== undefined} onTest={test} onEdit={() => open()} editRef={editButton} long={props.bare} />}
       </div>
       <div className={props.bare ? 'border-t border-[var(--pg-ly-line-soft)] px-4 pb-3 pt-2' : undefined}>
       {editing ? (
         <form className={cn('flex flex-col gap-2 py-1.5', formIn && openedHere && 'pg-ly-open')} onSubmit={(event) => { event.preventDefault(); void save() }} onKeyDown={escape} data-testid={`${props.testId}-form`}>
           <label className="flex flex-col gap-1 text-xs text-muted-foreground">{o('creds.address')}
-            <input className={cn(INPUT, 'h-8 bg-card font-mono text-[12.5px]')} autoFocus spellCheck={false} autoComplete="off" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} />
+            <input className={cn(INPUT, 'h-8 bg-card font-mono text-[12.5px]')} autoFocus={!secretFirst} spellCheck={false} autoComplete="off" value={draft.url} onChange={(event) => setDraft({ ...draft, url: event.target.value })} />
           </label>
           {PLAIN_HTTP.test(draft.url.trim()) && <span className="text-xs text-[var(--pg-ly-warn-ink)]">{o('creds.plain_http')}</span>}
           <div className="flex flex-wrap items-end gap-2">
@@ -224,15 +299,15 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
             )}
           </div>
           {/* Shown as typed: stored values are shown in full on this page. */}
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">{secretLabel}
-            <input className={cn(INPUT, 'h-8 bg-card font-mono text-[12.5px]')} spellCheck={false} autoComplete="off" value={draft.secret} onChange={(event) => setDraft({ ...draft, secret: event.target.value })} />
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">{secretFirst ? o('creds.new_token') : secretLabel}
+            <input className={cn(INPUT, 'h-8 bg-card font-mono text-[12.5px]')} autoFocus={secretFirst} spellCheck={false} autoComplete="off" value={draft.secret} onChange={(event) => setDraft({ ...draft, secret: event.target.value })} />
           </label>
           {error !== null && <p role="alert" className="text-xs text-destructive" data-testid={`${props.testId}-error`}>{error}</p>}
           <div className="flex flex-wrap items-center gap-2 border-t border-dashed border-border pt-2">
             {stored && <button type="button" className={ROW_DANGER_BUTTON} onClick={() => setClearing(true)}>{o('creds.clear_cred')}</button>}
             <span className="flex-1" />
             <button type="button" className={ROW_BUTTON} onClick={() => close()}>{o('common.cancel')}</button>
-            <button type="submit" className={cn(ROW_PRIMARY_BUTTON, saveLook !== 'pg-done' && saveLook)} data-testid={`${props.testId}-save`} disabled={busy || (draft.secret.trim() !== '' && needsUser && draft.username.trim() === '')}>{o('creds.save')}</button>
+            <button type="submit" className={cn(ROW_PRIMARY_BUTTON, saveLook !== 'pg-done' && saveLook)} data-testid={`${props.testId}-save`} disabled={busy || (secretFirst && draft.secret.trim() === '') || (draft.secret.trim() !== '' && needsUser && draft.username.trim() === '')}>{o('creds.save')}</button>
           </div>
         </form>
       ) : (
@@ -242,9 +317,11 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
           {checkError !== null && <p role="status" className="py-1 text-xs text-destructive" data-testid={`${props.testId}-check`}>{checkError}</p>}
           <Field label={o('creds.address')} value={url} empty={o('creds.not_set')} link copyLabel={o('creds.copy', { what: o('creds.address') })} testId={`${props.testId}-address`} />
           {needsUser && <Field label={o('creds.username')} value={stored?.username} empty={o('creds.not_set')} copyLabel={o('creds.copy', { what: o('creds.username') })} testId={`${props.testId}-username`} />}
-          <Field label={secretLabel} value={stored?.secret} empty={held === 'unknown' ? o('creds.read_failed') : o('creds.not_set')} copyLabel={o('creds.copy', { what: secretLabel })} testId={`${props.testId}-secret`} tall={!needsUser}>
+          <Field label={secretLabel} value={stored?.secret} empty={held === 'unknown' ? o('creds.read_failed') : o('creds.not_set')} copyLabel={o('creds.copy', { what: secretLabel })} testId={`${props.testId}-secret`} tall={!needsUser && !props.bare}>
             {held === 'unknown' && <button type="button" className={ROW_BUTTON} onClick={props.onChanged}>{o('common.retry')}</button>}
           </Field>
+          {props.children}
+          {props.route?.row}
         </div>
       )}
       </div>
@@ -252,6 +329,8 @@ export function ConnectionPanel(props: ConnectionPanelProps): ReactElement {
         <ConfirmDialog leaving={clearShown.leaving} title={o('creds.clear_title', { label: name })} onClose={() => setClearing(false)}
           footer={<><button type="button" className={TEXT_BUTTON} onClick={() => setClearing(false)}>{o('common.cancel')}</button><button type="button" className={DANGER_BUTTON} onClick={clear} data-testid="creds-clear-confirm">{o('creds.clear_confirm')}</button></>}>
           <p>{o('creds.clear_warning', { label: name })}</p>
+          {/* With the platform's go every place's link to it and way through it (Rust takes them back to direct). */}
+          {system === 'platform' && <p>{o('creds.plat_clear_links')}</p>}
         </ConfirmDialog>
       )}
     </div>

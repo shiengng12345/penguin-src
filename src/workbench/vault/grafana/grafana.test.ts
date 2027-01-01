@@ -1,7 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
 
 import { ALL, applyRegex, customOptions, interpolate, parseLabelValues, pickValues, readVariables, references, resolveOrder, type Values } from './grafanaVars'
 import { formatValue, limitOf, panelsOf, readFrames, readPanel, stateOf, warns, type Series } from './grafanaRead'
+import { resolveVariables } from './grafanaPlan'
+import { grafanaQuery, type GrafanaSource } from '../opsApi'
+
+vi.mock('../opsApi', async (original) => ({ ...(await original<typeof import('../opsApi')>()), grafanaQuery: vi.fn() }))
 
 // Shaped like a real dashboard's templating (a datasource, chained label_values, a custom multi with All).
 const DASHBOARD = {
@@ -53,6 +59,76 @@ describe('Grafana variables', () => {
     expect(applyRegex(options, '/^gateway-singapore/').map((o) => o.value)).toEqual(['gateway-singapore-prod'])
     expect(applyRegex(options, '/gateway-(?<text>\\w+)/').map((o) => o.text)).toEqual(['singapore', 'us'])
     expect(applyRegex(options, '/[bad/')).toHaveLength(3)
+  })
+
+  // Golden cases (plan.json) that Rust runs too, so both sides take one input: tests.rs ›
+  // golden::data_source_regexes_and_the_kubernetes_pod_board_resolve_as_grafana_does asserts the same as here.
+  async function goldenCase(name: string): Promise<{ values: Values; readOnly: string[]; asked: string[] }> {
+    const { cases } = JSON.parse(readFileSync(path.resolve(process.cwd(), 'src-tauri/src/ops/grafana/testdata/golden/plan.json'), 'utf8')) as { cases: Array<{ name: string; args: unknown[] }> }
+    const [board, chosen, sources, span, labels, keep, results = {}] = cases.find((c) => c.name === name)!.args as [unknown, Record<string, string[]>, GrafanaSource[], { from: number; to: number },
+      Record<string, string[]>, string[], Record<string, string[]>?]
+    const asked: string[] = []
+    const found = (table: Record<string, string[]>, key: string): string[] => { if (!table[key]) throw new Error(`not in the case: ${key}`); return table[key] }
+    const got = await resolveVariables(readVariables(board), chosen, sources, span, async (uid, label, match) => {
+      asked.push(`${uid} ${label} ${match.join('&')}`)
+      return found(labels, `${uid}|${label}|${match.join('&')}`)
+    }, new Set(keep), async (source, expr) => {
+      asked.push(`${source.uid} query_result ${expr}`)
+      return found(results, `${source.uid}|${expr}`)
+    })
+    return { ...got, asked }
+  }
+
+  // Grafana only tests a data source's name with the variable's regex: taking a group out left the Kubernetes Pod
+  // board's data source with no option, and 19 of its 22 panels queried empty values.
+  it('lets a data source variable\'s regex only pick whole names, as Grafana does', async () => {
+    const { values, readOnly } = await goldenCase('variables: a data source regex only picks whole names (a capturing and a named group, saved by name)')
+    expect(values.ds1).toMatchObject({ values: ['u-uat'], options: [{ text: 'arms-prom-prod', value: 'u-prod' }, { text: 'arms-prom-uat', value: 'u-uat' }] })
+    expect(values.ds2).toMatchObject({ values: ['u-kube'], options: [{ text: 'kube-state-uat', value: 'u-kube' }] })
+    expect(readOnly).toEqual([])
+  })
+
+  // The Kubernetes Pod board's real variable shapes (12-07), names made up: the data source regex is an alternation
+  // group and its saved value a uid; account and cluster are query_result() lists of the chosen source (CP UAT
+  // 2026-11-29); the hidden kubeDatasource is of a type Grafana has no source of; namespace, node and pod hang off
+  // ${datasource}; node and pod are include-all + multi, saved All with allValue .*.
+  it('resolves the Kubernetes Pod board as Grafana does, on its saved and on another data source', async () => {
+    const asks = (uid: string, account: string, cluster: string, namespace: string): string[] => [
+      `${uid} query_result count by(account) (  label_replace(cpu_seconds_total, "account", "$1", "unique_cluster_account", "Resource_(.*)"))`,
+      `${uid} query_result count by(unique_cluster_name) (cpu_seconds_total{unique_cluster_account=~"Resource_${account}"})`,
+      `${uid} namespace kube_pod_created{unique_cluster_account=~"Resource_${account}", unique_cluster_name=~"${cluster}"}`,
+      `${uid} node kube_pod_info{namespace="${namespace}", unique_cluster_account=~"Resource_${account}", unique_cluster_name=~"${cluster}"}`,
+      `${uid} pod kube_pod_info{namespace="${namespace}",node=~".*.*"}`,
+    ]
+    for (const [name, uid, account, cluster, namespace, accounts] of [
+      ['the saved data source', 'u-prod', 'Alpha-PROD', 'east-prod-1', 'ns-a', ['Beta-PROD', 'Alpha-PROD', 'Beta-QAT']],
+      // Before, the page kept the saved prod account and cluster here and read nothing; Grafana and Rust switch.
+      ['the test data source chosen', 'u-test', 'Beta-QAT', 'east-qat-1', 'ns-q', ['Beta-QAT', 'Alpha-QAT']],
+    ] as const) {
+      const { values, readOnly, asked } = await goldenCase(`variables: Kubernetes Pod board (made-up names), ${name}`)
+      expect(values.datasource!.options, name).toEqual([{ text: 'gateway-east-prod', value: 'u-prod' }, { text: 'gateway-east-test', value: 'u-test' }])
+      expect(values.account!.options.map((o) => o.value), name).toEqual(accounts)
+      expect(['datasource', 'account', 'cluster', 'kubeDatasource', 'namespace', 'node', 'pod'].map((v) => values[v]!.values), name)
+        .toEqual([[uid], [account], [cluster], [], [namespace], [ALL], [ALL]])
+      expect(readOnly, name).toEqual([])
+      expect(asked, name).toEqual(asks(uid, account, cluster, namespace))
+    }
+  })
+
+  it('reads a query_result() variable as the page does: one instant query through grafana_query', async () => {
+    vi.mocked(grafanaQuery).mockResolvedValue({ results: { A: { frames: [
+      { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number', labels: { account: 'Beta-PROD' } }] }, data: { values: [[3_600_000], [1]] } },
+      { schema: { fields: [{ name: 'Time', type: 'time' }, { name: 'Value', type: 'number', labels: { account: 'Gamma-PROD' } }] }, data: { values: [[3_600_000], [1]] } },
+    ] } } })
+    const board = { templating: { list: [
+      { name: 'account', type: 'query', datasource: { uid: 'u-prod' }, regex: '/account="(Beta-PROD|Beta-QAT)"/', query: { query: 'query_result(count by(account) (up))' }, current: { value: 'Beta-QAT' } },
+    ] } }
+    const sources: GrafanaSource[] = [{ uid: 'u-prod', name: 'gateway-east-prod', type: 'prometheus', isDefault: true }]
+    // No query_result reader given, as GrafanaPane calls it.
+    const { values, readOnly } = await resolveVariables(readVariables(board), {}, sources, { from: 0, to: 3_600_900 }, async () => [])
+    expect(grafanaQuery).toHaveBeenCalledWith('3600000', '3600000', [{ refId: 'A', datasource: { uid: 'u-prod', type: 'prometheus' }, expr: 'count by(account) (up)', instant: true, range: false }])
+    expect(values.account).toMatchObject({ values: ['Beta-PROD'], options: [{ text: 'Beta-PROD', value: 'Beta-PROD' }] })
+    expect(readOnly).toEqual([])
   })
 
   it('keeps the saved choice while it is an option, else the first; All stays All', () => {

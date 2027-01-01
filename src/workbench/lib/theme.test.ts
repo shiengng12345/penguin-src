@@ -39,11 +39,15 @@ describe('the workbench theme is Penguin\'s own', () => {
     }
   })
 
-  it('the light themes use Penguin\'s old JSON colours, dark the old dark fallbacks', () => {
-    const syntax = INDEX.match(/((?:\[data-theme="[\w-]+"\],?\s*)+)\{\s*--syntax-property/)
-    expect(syntax?.[1]).toBeDefined()
-    for (const theme of THEMES.filter((one) => one.id !== 'dark')) expect(syntax![1], theme.id).toContain(`[data-theme="${theme.id}"]`)
-    expect(syntax![1]).not.toContain('[data-theme="dark"]')
+  it('the light themes share one JSON palette, dark has its own rule with the rules table\'s dark values', () => {
+    const rules = [...INDEX.matchAll(/((?:\[data-theme="[\w-]+"\],?\s*)+)\{(\s*--syntax-property[^}]*)\}/g)]
+    expect(rules).toHaveLength(2)
+    const [light, dark] = rules
+    for (const theme of THEMES.filter((one) => one.id !== 'dark')) expect(light![1], theme.id).toContain(`[data-theme="${theme.id}"]`)
+    expect(light![1]).not.toContain('[data-theme="dark"]')
+    expect(light![2]).toMatch(/--syntax-property: #2B59C3;[\s\S]*--syntax-string: #0A7D6C;[\s\S]*--syntax-number: #8A3FFC;[\s\S]*--syntax-bool: #8A3FFC;/)
+    expect(dark![1].trim()).toBe('[data-theme="dark"]')
+    expect(dark![2]).toMatch(/--syntax-property: #7AA7FF;[\s\S]*--syntax-string: #5FCFB4;[\s\S]*--syntax-number: #C3A6FF;[\s\S]*--syntax-bool: #C3A6FF;/)
   })
 
   it('a crash page outside the shell reads the theme Penguin set on the document', () => {

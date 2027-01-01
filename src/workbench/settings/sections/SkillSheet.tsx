@@ -44,7 +44,7 @@ export function SkillSheet(): ReactElement {
   }
   return (
     <Sheet label={s('ai.skill_title')} testId="ai-skill">
-      <SheetHead icon={<BookOpenCheck />} tone="accent" title={s('ai.skill_title')} sub={s('ai.skill_sub')} />
+      <SheetHead icon={<BookOpenCheck />} tone="neutral" title={s('ai.skill_title')} sub={s('ai.skill_sub')} />
       {error !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={error} onRetry={() => void read()} /></div>}
       <div className="px-4">
         {(rows ?? []).map((row) => (

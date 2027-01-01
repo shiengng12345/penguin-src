@@ -2,11 +2,11 @@
 // then every call newest first, by day; a row opens to its details. A call that was refused or failed stands out; the
 // rest stay quiet. No secret value is ever in the log: arguments are kept as the shape of their names only.
 import { useCallback, useEffect, useState, type ReactElement } from 'react'
-import { Activity, ArrowUpRight, BookOpen, ChevronDown, Landmark, Layers, Link2, RadioTower, Rocket, Search, SlidersHorizontal, Wrench } from 'lucide-react'
+import { Activity, ArrowUpRight, ChevronDown, Landmark, Layers, Link2, RadioTower, Rocket, Search, SlidersHorizontal, Wrench } from 'lucide-react'
 
-import { PageHead, ROW_BUTTON, Segmented, Sheet, StatusPill, Tag, Tile, type LayerTone } from '../components/page'
+import { PageHead, ROW_BUTTON, Segmented, Sheet, StatusPill, Tag, Tile, usePinned, type LayerTone } from '../components/page'
 import { cn } from '../features/workbench/cn'
-import { formatDate } from '../lib/i18n'
+import { formatDate, t } from '../lib/i18n'
 import { a, capabilityLabel, useAiLanguage, type AiKey } from './ai.strings'
 import { clientName } from './AiConfirmHost'
 import { auditSummary, listAudit, type AuditEntry, type AuditPage, type AuditSummary } from './aiApi'
@@ -27,7 +27,7 @@ function word(prefix: 'decision' | 'outcome', value: string): string {
 
 const MODULE_MARK: Record<string, [ReactElement, LayerTone]> = {
   client: [<ArrowUpRight />, 'accent'], rest: [<Link2 />, 'info'], broker: [<RadioTower />, 'ok'], vault: [<Landmark />, 'accent'],
-  argocd: [<Rocket />, 'violet'], jenkins: [<Wrench />, 'info'], sites: [<Layers />, 'neutral'], settings: [<SlidersHorizontal />, 'neutral'], knowledge: [<BookOpen />, 'violet'],
+  argocd: [<Rocket />, 'violet'], jenkins: [<Wrench />, 'info'], sites: [<Layers />, 'neutral'], settings: [<SlidersHorizontal />, 'neutral'],
 }
 
 /** What became of a call, in a few words. */
@@ -146,6 +146,7 @@ export function AiAuditPanel(): ReactElement {
   const [offset, setOffset] = useState(0)
   const [kind, setKind] = useState<Kind>('all')
   const [text, setText] = useState('')
+  const tools = usePinned<HTMLDivElement>(kind, text)
   const [open, setOpen] = useState<number | null>(null)
   const load = useCallback(async () => {
     // The day's counts are an extra: without them the list is still the list.
@@ -181,7 +182,8 @@ export function AiAuditPanel(): ReactElement {
     <div data-testid="ai-audit">
       <PageHead icon={<Activity />} title={a('audit.title')} lead={<DaySentence day={day} />} />
       <HourChart day={day} live={live} />
-      <div className="mb-3.5 flex flex-wrap items-center gap-2.5">
+      {/* Pinned at the top of the page as the list scrolls under it (owner 2026-12-06). */}
+      <div ref={tools} className="sticky top-0 z-10 -mx-7 -mt-2 mb-1.5 flex flex-wrap items-center gap-2.5 bg-[var(--pg-ly-canvas)] px-7 py-2 max-md:-mx-4 max-md:px-4" data-testid="ai-audit-tools">
         <label className="relative min-w-[220px] flex-1">
           <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           {/* No hint text inside the field: the magnifier says what it is, its name is for a screen reader. */}
@@ -191,7 +193,7 @@ export function AiAuditPanel(): ReactElement {
         <Segmented<Kind> label={a('audit.kind')} value={kind} onChange={pick} testId="ai-audit-kind"
           options={[{ value: 'all', label: a('audit.kind_all') }, { value: 'refused', label: a('audit.kind_refused') }, { value: 'failed', label: a('audit.kind_failed') }]} />
       </div>
-      {failed && <p role="alert" className="mb-3 text-sm text-destructive">{a('audit.load_failed')} <button type="button" className={cn(ROW_BUTTON, 'ml-2')} onClick={() => void load()}>{a('gate.recheck')}</button></p>}
+      {failed && <p role="alert" className="mb-3 text-sm text-destructive">{a('audit.load_failed')} <button type="button" className={cn(ROW_BUTTON, 'ml-2')} onClick={() => void load()}>{t('common.retry')}</button></p>}
       {page && page.total === 0 && <Sheet className="px-4 py-6 text-center text-sm text-muted-foreground" testId="ai-audit-empty">{a(filtered ? 'audit.none_match' : 'audit.empty')}</Sheet>}
       {groups.map(([at, entries], index) => (
         <Sheet key={at} label={dayLabel(at)} testId="ai-audit-day-group">

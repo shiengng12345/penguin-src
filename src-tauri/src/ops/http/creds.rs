@@ -26,6 +26,8 @@ pub enum System {
     Grafana,
     /// Alibaba Cloud Log Service: the AccessKey ID (as the user name), its secret, and an optional STS token. One for all.
     Sls,
+    /// The platform (平台): one bearer token (平台令牌, `pa_…`) for its one address, no user name. One for all.
+    Platform,
 }
 
 impl System {
@@ -36,15 +38,16 @@ impl System {
             System::Jenkins => "Jenkins",
             System::Grafana => "Grafana",
             System::Sls => "SLS",
+            System::Platform => "Platform",
         }
     }
 
-    /// Vault and Argo CD hold one credential per site × environment; Jenkins, Grafana and SLS one for all.
+    /// Vault and Argo CD hold one credential per site × environment; Jenkins, Grafana, SLS and the platform one for all.
     pub fn per_place(self) -> bool {
         matches!(self, System::Vault | System::Argocd)
     }
 
-    /// A token alone (Vault) or a user name with it (Argo CD, Jenkins); Grafana takes either.
+    /// A token alone (Vault, the platform) or a user name with it (Argo CD, Jenkins); Grafana takes either.
     fn needs_username(self) -> bool {
         matches!(self, System::Argocd | System::Jenkins | System::Sls)
     }
@@ -109,7 +112,8 @@ fn account(system: System, site: Option<&str>, env: Option<&str>) -> Result<Stri
         System::Jenkins => Ok("jenkins".into()),
         System::Grafana => Ok("grafana".into()),
         System::Sls => Ok("sls".into()),
-        _ => {
+        System::Platform => Ok("platform".into()),
+        System::Vault | System::Argocd => {
             let site = crate::sites::validate_code("site", site.unwrap_or(""))?;
             let env = crate::sites::validate_code("env", env.unwrap_or(""))?;
             let prefix = if system == System::Vault { "vault" } else { "argocd" };
@@ -259,7 +263,7 @@ pub fn set(system: System, site: Option<&str>, env: Option<&str>, username: Opti
         System::Jenkins => kind,
         // Grafana: a user name means a password (basic auth); none, a service-account token (bearer).
         System::Grafana if username.is_some() => SecretKind::Password,
-        System::Vault | System::Grafana | System::Sls => SecretKind::Token,
+        System::Vault | System::Grafana | System::Sls | System::Platform => SecretKind::Token,
         System::Argocd => SecretKind::Password,
     };
     let stored = Stored { username: username.clone(), secret: secret.trim().to_owned(), kind, origin: address.and_then(origin_of), token: None };
@@ -312,7 +316,8 @@ fn forget_logins(system: System) {
     match system {
         System::Argocd => super::super::argocd::forget_sessions(),
         System::Jenkins => super::super::jenkins::forget_crumb(),
-        System::Vault | System::Grafana | System::Sls => {}
+        // The platform keeps no login (its cached /me is keyed by the token it was read with).
+        System::Vault | System::Grafana | System::Sls | System::Platform => {}
     }
 }
 

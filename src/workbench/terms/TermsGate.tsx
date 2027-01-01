@@ -1,8 +1,8 @@
-// 使用须知 (docs/upgrade/terms-and-mcp-intro-plan-2026-11-30.md, mock v8): after the Lark sign-in, before SASE. While the
+// 使用须知 (docs/upgrade/terms-and-mcp-intro-plan-2026-11-30.md, mock v8): after the Lark sign-in. While the
 // signed-in person has not accepted the current version, the app is not rendered at all (as the sign-in gate): a static
 // backdrop and this page. 8 items, each ticked; 同意并继续 only once all 8 are; no ×, Esc or click outside; 不同意 quits
 // Penguin (asked again next start). Rust keeps the record per Lark account (src-tauri/src/terms); the AI cannot accept.
-// Motion B as the sign-in and SASE gates; reduced motion: nothing moves.
+// Motion B as the sign-in gate; reduced motion: nothing moves.
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowRight, Check, X } from 'lucide-react'
 
@@ -73,7 +73,7 @@ export function TermsTextDialog(props: { version: string; onClose(): void }): Re
     <div className="fixed inset-0 z-50 grid place-items-center overflow-auto p-4">
       <div className="pg-scrim-in absolute inset-0 bg-[rgba(20,24,30,0.42)]" onClick={props.onClose} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-labelledby="terms-full-title" data-testid="terms-full"
-        className="pg-dialog-in relative max-h-[calc(100vh-32px)] w-full max-w-[640px] overflow-auto rounded-card bg-card px-7 pb-6 pt-6 text-foreground shadow-[0_24px_64px_rgba(0,0,0,0.22)]">
+        className="pg-dialog-in relative max-h-[calc(100vh-32px)] w-full max-w-[640px] overflow-auto rounded-popup border border-border bg-card px-7 pb-6 pt-6 text-foreground shadow-[var(--pg-shadow-popup)]">
         <button type="button" data-pg-close="" aria-label={t('common.closeNamed', { name: title })} onClick={props.onClose}
           className={cn(ICON_BUTTON, 'absolute right-[18px] top-[18px] rounded-control')}><X className="h-4 w-4" /></button>
         <h2 id="terms-full-title" className="pr-10 text-[20px] font-semibold">{title}</h2>

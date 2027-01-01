@@ -1,0 +1,114 @@
+{
+  "title": "局部修改 Vault 的值",
+  "target": "CP × UAT · Vault · FPMS-NT-V2/auth/uat",
+  "operation": "patch v1: set DB_HOST [literal]",
+  "payloadPreview": "{\n  \"env\": \"UAT\",\n  \"mount\": \"FPMS-NT-V2\",\n  \"site\": \"CP\",\n  \"targets\": [\n    {\n      \"ops\": [\n        {\n          \"op\": \"set\",\n          \"path\": \"DB_HOST\",\n          \"value\": \"pg-new.example.net:5432\"\n        }\n      ],\n      \"path\": \"auth/uat\"\n    }\n  ]\n}",
+  "diff": [
+    "# 1 FPMS-NT-V2/auth/uat (v1)\n{\n  \"DB_HOST\": \"pg-old.example.net:5432\",\n  \"DB_USER\": \"auth_svc\",\n  \"TOKEN_TTL_SECONDS\": \"7200\"\n}\n",
+    "# 1 FPMS-NT-V2/auth/uat (v1)\n{\n  \"DB_HOST\": \"pg-new.example.net:5432\",\n  \"DB_USER\": \"auth_svc\",\n  \"TOKEN_TTL_SECONDS\": \"7200\"\n}\n"
+  ],
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 改 1 个 Vault secret：改 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret on CP UAT: change 1 value, remove nothing"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "只增改，不删除",
+      "en": "Adds and changes only"
+    },
+    "sections": [],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "有 1 个已有值会被改掉，旧值仍在上一版历史里",
+          "en": "1 existing value is changed; the old one stays in the previous version"
+        }
+      }
+    ],
+    "cards": [
+      {
+        "mount": "FPMS-NT-V2",
+        "path": "auth/uat",
+        "base": 1,
+        "writes": true,
+        "before": {
+          "DB_HOST": "pg-old.example.net:5432",
+          "DB_USER": "auth_svc",
+          "TOKEN_TTL_SECONDS": "7200"
+        },
+        "after": {
+          "DB_HOST": "pg-new.example.net:5432",
+          "DB_USER": "auth_svc",
+          "TOKEN_TTL_SECONDS": "7200"
+        },
+        "notes": [],
+        "sets": [
+          [
+            "DB_HOST"
+          ]
+        ]
+      }
+    ],
+    "note": {
+      "zh": "这个值是 AI 给的，请核对。键的顺序就是写入后 Vault 里的顺序（Vault 按字母排，大写在前）",
+      "en": "This value comes from the AI: check it. Keys are in the order Vault keeps them after the write (sorted A to Z, capitals first)"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "改 1 个 Vault secret：改 1 个值，不删除任何内容",
+      "en": "Change 1 Vault secret: change 1 value, remove nothing"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "FPMS-NT-V2/auth/uat",
+        "en": "FPMS-NT-V2/auth/uat"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "改 Vault 的值",
+        "en": "Change Vault values"
+      },
+      "sub": {
+        "zh": "只增改，不删除",
+        "en": "Adds and changes only"
+      },
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

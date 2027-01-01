@@ -1,5 +1,6 @@
 import { setLarkLoginForTests } from '../login/loginApi'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const unread = vi.hoisted(() => ({ count: 0, markSeen: vi.fn() }))
@@ -7,7 +8,7 @@ vi.mock('@/hooks/useErrorLogUnread', () => ({ useErrorLogUnread: () => ({ unread
 // Rust's keep-awake switch, faked: a switch that changes something tells the page (runtime://transition), as
 // runtime::commands::switch does; `fail` is the error code it answers with instead.
 type Transition = { payload: { enabled: boolean; restored?: boolean } }
-const runtime = vi.hoisted(() => ({ preventSleep: false, fail: null as string | null, switches: [] as boolean[], transition: null as ((event: Transition) => void) | null }))
+const runtime = vi.hoisted(() => ({ preventSleep: false, fail: null as string | null, switches: [] as boolean[], transition: null as ((event: Transition) => void) | null, network: null as unknown }))
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => false,
   invoke: async (cmd: string, args: { enabled?: boolean } = {}) => {
@@ -20,6 +21,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       if (was !== runtime.preventSleep) runtime.transition?.({ payload: { enabled: runtime.preventSleep } })
       return runtime.preventSleep
     }
+    if (cmd === 'sase_gate_status') return runtime.network
     if (cmd === 'db_list_app_values') return {}
     if (cmd.startsWith('db_list_')) return []
     if (cmd.startsWith('db_count_')) return 0
@@ -36,6 +38,8 @@ import { setLanguage } from '../lib/i18n'
 import { LegacyModule } from './LegacyModule'
 import { PenguinWorkbench, type PenguinWorkbenchProps } from './PenguinWorkbench'
 import { PREVENT_SLEEP_SHORTCUT_KEY, setRecordingShortcut } from './preventSleep'
+import { ShellSlot } from './slots'
+import { WorkbenchStatusBar } from '../features/workbench/WorkbenchFrame'
 
 function shell(overrides: Partial<PenguinWorkbenchProps> = {}) {
   const props: PenguinWorkbenchProps = {
@@ -61,7 +65,7 @@ const goTo = async (hash: string): Promise<void> => {
 }
 
 beforeEach(() => {
-  useAppStore.setState({ theme: 'dark' })
+  useAppStore.setState({ theme: 'dark', layout: 'tako' })
   window.history.replaceState(null, '', '/#penguin')
   unread.count = 0
   runtime.preventSleep = false
@@ -108,23 +112,58 @@ describe('the frame', () => {
 describe('the rail', () => {
   it('lists Client, Broker, REST and Ops for everyone, and Settings alone at its foot', () => {
     shell()
-    expect(railLabels()).toEqual(['Client', 'Broker', 'REST', 'Ops', 'Bots', 'Settings'])
+    expect(railLabels()).toEqual(['Client', 'Broker', 'REST', 'Ops', 'Settings'])
     const footer = screen.getByTestId('rail-footer')
     expect(footer.querySelector('a')?.getAttribute('href')).toBe('#settings')
     expect(screen.queryByRole('link', { name: /Docs|Wiki|Extras/ })).toBeNull()
   })
 
-  it('shows the penguin tiles in every theme, the Broker included', () => {
-    const { rerender } = shell({ active: 'rest' })
-    const tile = (name: string): HTMLImageElement | null => screen.getByRole('link', { name }).querySelector('img')
-    expect(tile('Client')?.getAttribute('src')).toBe('/nav/client.png')
-    expect(tile('REST')?.className).toContain('ring-primary')
-    expect(tile('Ops')?.className).not.toContain('ring-primary')
-    expect(tile('Settings')?.getAttribute('src')).toBe('/nav/settings.png')
-    expect(tile('Broker')?.getAttribute('src')).toBe('/nav/broker.png')
-    act(() => { useAppStore.setState({ theme: 'dark' }) })
-    rerender({})
-    expect(tile('Client')?.getAttribute('src')).toBe('/nav/client.png')
+  it('has no network pill of its own: the pill sits in the status bar under the module, in both layouts', async () => {
+    const check = (module: string, state: string) => ({ module, site: null, env: null, extra: null, target: `${module}.example:443`, state, ok: state === 'up', latencyMs: 10, reason: null, fails: 0, downSince: null, checkedAt: 1, openedAnyway: false })
+    runtime.network = { lastRoundAt: 1, roundEverySeconds: 5, failsToDown: 3, up: 1, total: 2, checks: [check('grafana', 'up'), check('jenkins', 'down')], timeline: [] }
+    try {
+      shell()
+      const pill = await screen.findByTestId('network-pill')
+      expect(screen.getByTestId('shell-status-bar').contains(pill)).toBe(true)
+      expect(screen.getByTestId('module-content').contains(pill)).toBe(true)
+      expect(screen.getByTestId('app-sidebar').contains(pill)).toBe(false)
+      expect(pill.getAttribute('aria-label')).toBe('Network 1/2 up')
+      expect(screen.queryByTestId('rail-status')).toBeNull()
+      act(() => { useAppStore.getState().setLayout('avren') })
+      expect(screen.getByTestId('shell-status-bar').contains(await screen.findByTestId('network-pill'))).toBe(true)
+    } finally { runtime.network = null }
+  })
+
+  it('shows no network pill while nothing is checked', async () => {
+    shell()
+    await act(async () => { await Promise.resolve() })
+    expect(screen.queryByTestId('network-pill')).toBeNull()
+  })
+
+  it('shows a line icon over each word, never a mascot tile, and a grey block on the module shown', () => {
+    shell({ active: 'rest' })
+    for (const name of ['Client', 'Broker', 'REST', 'Ops', 'Settings']) {
+      const link = screen.getByRole('link', { name })
+      expect(link.querySelector('img'), name).toBeNull()
+      expect(link.querySelector('svg'), name).not.toBeNull()
+      expect(link.textContent, name).toBe(name)
+    }
+    expect(screen.getByTestId('workbench').querySelectorAll('img[src*="/nav/"]')).toHaveLength(0)
+    expect(screen.getByRole('link', { name: 'REST' }).className).not.toContain('ring-primary')
+    // The app icon: the one penguin the frame shows.
+    expect(screen.getByTestId('app-icon').querySelector('img')?.getAttribute('src')).toBe('/mascot/penguin/icon.png')
+  })
+
+  it('the avatar is never the penguin: the name\'s first letter, or a person icon', () => {
+    useAppStore.setState({ userName: '' })
+    shell()
+    expect(screen.getByTestId('profile-avatar').querySelector('img')).toBeNull()
+    expect(screen.getByTestId('profile-avatar').querySelector('svg')).not.toBeNull()
+    cleanup()
+    useAppStore.setState({ userName: 'Mira' })
+    shell()
+    expect(screen.getByTestId('profile-avatar').textContent).toBe('M')
+    useAppStore.setState({ userName: '' })
   })
 
   it('marks the module shown, Settings included', () => {
@@ -173,7 +212,7 @@ describe('the rail', () => {
     remove()
   })
 
-  it('a removed module\'s address (Docs, Wiki, Extras) switches nothing', async () => {
+  it('a removed module\'s address switches nothing', async () => {
     const { props } = shell()
     for (const hash of ['#docs', '#wiki', '#extras']) {
       await goTo(hash)
@@ -187,6 +226,104 @@ describe('the rail', () => {
     await goTo('#broker/c1/topics')
     expect(props.onSelect).not.toHaveBeenCalled()
     expect(window.location.hash).toBe('#broker/c1/topics')
+  })
+})
+
+describe('the two layouts (设置 → 外观 → 布局)', () => {
+  const mounts = { kept: 0, page: 0 }
+  function Counter(props: { name: 'kept' | 'page' }) {
+    useEffect(() => { mounts[props.name] += 1 }, [props.name])
+    return <p data-testid={`counter-${props.name}`}>{props.name}</p>
+  }
+  beforeEach(() => { mounts.kept = 0; mounts.page = 0 })
+
+  it('Tako: the rail and the sites column; with nothing in it the column is empty (not drawn) and the module column is the last column', () => {
+    shell()
+    expect(frame().getAttribute('data-layout')).toBe('tako')
+    expect(screen.getByTestId('shell-rail')).toBeTruthy()
+    expect(screen.queryByTestId('shell-sidebar')).toBeNull()
+    const sites = screen.getByTestId('shell-sites')
+    expect(sites.childElementCount).toBe(0)
+    expect(sites.className).toContain('empty:hidden')
+    // A flex row, never a grid: the module column follows the sites column and only the overlay layer comes after it.
+    expect(frame().className).toContain('flex')
+    expect(frame().className).not.toContain('grid')
+    const module = screen.getByTestId('module-content')
+    expect(module.className).toContain('flex-1')
+    expect(module.nextElementSibling?.getAttribute('data-testid')).toBe('legacy-layer')
+    expect(screen.getByTestId('module-content').lastElementChild?.getAttribute('data-testid')).toBe('shell-status-bar')
+  })
+
+  it('Avren: one sidebar, no rail; with no place to show there is no 站点 heading', () => {
+    useAppStore.setState({ layout: 'avren' })
+    shell()
+    expect(frame().getAttribute('data-layout')).toBe('avren')
+    expect(screen.getByTestId('shell-sidebar')).toBeTruthy()
+    expect(screen.queryByTestId('shell-rail')).toBeNull()
+    expect(screen.getByTestId('shell-sidebar').textContent).toContain('Penguin')
+    expect(screen.queryByTestId('sites-list')).toBeNull()
+    expect(screen.queryByText('Sites')).toBeNull()
+    expect(railLabels()).toEqual(['Client', 'Broker', 'REST', 'Ops', 'Settings'])
+  })
+
+  it('switches live: the left side swaps, and the module column, a kept module and the page are not mounted again', () => {
+    shell({ kept: <Counter name="kept" />, children: <Counter name="page" /> })
+    const module = screen.getByTestId('module-content')
+    const kept = screen.getByTestId('counter-kept')
+    expect(mounts).toEqual({ kept: 1, page: 1 })
+    act(() => { useAppStore.getState().setLayout('avren') })
+    expect(frame().getAttribute('data-layout')).toBe('avren')
+    expect(screen.getByTestId('shell-sidebar')).toBeTruthy()
+    expect(screen.queryByTestId('shell-rail')).toBeNull()
+    act(() => { useAppStore.getState().setLayout('tako') })
+    expect(screen.getByTestId('shell-rail')).toBeTruthy()
+    expect(screen.getByTestId('module-content')).toBe(module)
+    expect(screen.getByTestId('counter-kept')).toBe(kept)
+    expect(mounts).toEqual({ kept: 1, page: 1 })
+  })
+
+  it('a module fills the slots: the sites column (in Tako), the sidebar (in Avren), Ops\' tools under Ops, and the status bar', () => {
+    const page = (
+      <>
+        <ShellSlot name="sites"><p data-testid="filled-sites">sites</p></ShellSlot>
+        <ShellSlot name="tools"><p data-testid="filled-tools">tools</p></ShellSlot>
+        <ShellSlot name="statusStart"><span data-testid="filled-start">SA · QAT</span></ShellSlot>
+        <ShellSlot name="statusEnd"><span data-testid="filled-end">6 keys</span></ShellSlot>
+      </>
+    )
+    shell({ children: page })
+    expect(screen.getByTestId('shell-sites').contains(screen.getByTestId('filled-sites'))).toBe(true)
+    // Tako has no tools slot: Ops draws its tools in its own header there.
+    expect(screen.queryByTestId('filled-tools')).toBeNull()
+    expect(screen.getByTestId('status-start').contains(screen.getByTestId('filled-start'))).toBe(true)
+    expect(screen.getByTestId('status-end').contains(screen.getByTestId('filled-end'))).toBe(true)
+    act(() => { useAppStore.getState().setLayout('avren') })
+    const sidebar = screen.getByTestId('shell-sidebar')
+    expect(sidebar.contains(screen.getByTestId('filled-sites'))).toBe(true)
+    expect(screen.getByTestId('shell-tools').contains(screen.getByTestId('filled-tools'))).toBe(true)
+    // The tools sit right under the Ops row.
+    expect(screen.getByTestId('shell-tools').previousElementSibling?.getAttribute('aria-label')).toBe('Ops')
+    expect(screen.getByTestId('status-start').contains(screen.getByTestId('filled-start'))).toBe(true)
+  })
+
+  it('a hidden kept module draws nothing in the slots', () => {
+    shell({ kept: <ShellSlot name="sites" active={false}><p data-testid="hidden-sites">x</p></ShellSlot> })
+    expect(screen.queryByTestId('hidden-sites')).toBeNull()
+    expect(screen.getByTestId('shell-sites').childElementCount).toBe(0)
+  })
+
+  it('one status bar only: a page\'s own foot (the Client\'s, the Broker\'s) draws nothing inside the frame but what screen readers hear', () => {
+    shell({ children: <WorkbenchStatusBar label="Client status" message="Penguin loaded." onShortcuts={() => undefined}><span data-testid="page-extra" className="sr-only">v1</span></WorkbenchStatusBar> })
+    expect(screen.queryByRole('contentinfo', { name: 'Client status' })).toBeNull()
+    expect(screen.getAllByRole('status').some((node) => node.textContent === 'Penguin loaded.')).toBe(true)
+    expect(screen.getByTestId('page-extra')).toBeTruthy()
+    expect(screen.getAllByTestId('shell-status-bar')).toHaveLength(1)
+  })
+
+  it('the status bar\'s 快捷键 opens the shortcuts', () => {
+    const { props } = shell()
+    fireEvent.click(screen.getByTestId('status-shortcuts'))
+    expect(props.onOpenShortcuts).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -344,7 +481,7 @@ describe('the avatar menu', () => {
     fireEvent.click(screen.getByTestId('language-row'))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /中文/ }))
     // One language at a time; product names stay as they are.
-    expect(railLabels()).toEqual(['Client', 'Broker', 'REST', 'Ops', '机器人', '设置'])
+    expect(railLabels()).toEqual(['Client', 'Broker', 'REST', 'Ops', '设置'])
     expect(frame().getAttribute('lang')).toBe('zh-CN')
     expect(document.documentElement.lang).toBe(before)
     // A legacy module and Penguin's own dialogs keep the document's lang (CJK fallback and punctuation unchanged).

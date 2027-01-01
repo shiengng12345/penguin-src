@@ -8,7 +8,7 @@ import { listen } from '@tauri-apps/api/event'
 import { restHistoryMax, setRestHistoryMax, REST_HISTORY_SIZES } from '@/components/rest/rest-history'
 import { restStoreSettled } from '@/components/rest/rest-store'
 import { useAppStore, type MetadataEntry } from '@/lib/store'
-import { isAppTheme } from '@/lib/theme'
+import { isAppLayout, isAppTheme } from '@/lib/theme'
 import { connectionDefaults, setConnectionDefaults } from '../broker/connectionFormDefaults'
 import { clientApi, environmentLists, environmentListsSettled } from '../client/penguinClientApi'
 import { environmentRows, environmentValues, listedEnvironments, listedFor, rowIdOf, siteOf, type EnvironmentLists, type StoredEnvironment } from '../client/penguinEnvironments'
@@ -67,6 +67,10 @@ function appearance(args: Record<string, unknown>): unknown {
     if (typeof args.theme !== 'string' || !isAppTheme(args.theme)) throw new Error(`theme ${String(args.theme)} is not one of Penguin's themes`)
     state.setTheme(args.theme)
   }
+  if (args.layout !== undefined) {
+    if (typeof args.layout !== 'string' || !isAppLayout(args.layout)) throw new Error('layout is tako or avren')
+    state.setLayout(args.layout)
+  }
   if (args.userName !== undefined) {
     if (typeof args.userName !== 'string' || args.userName.trim() === '' || args.userName.length > 80) throw new Error('userName is 1-80 characters')
     state.setUserName(args.userName.trim())
@@ -76,7 +80,7 @@ function appearance(args: Record<string, unknown>): unknown {
     setLanguage(args.language)
   }
   const now = useAppStore.getState()
-  return { theme: now.theme, userName: now.userName, language: getLanguage() }
+  return { theme: now.theme, layout: now.layout, userName: now.userName, language: getLanguage() }
 }
 
 function requests(args: Record<string, unknown>): unknown {

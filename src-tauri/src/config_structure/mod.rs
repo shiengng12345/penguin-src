@@ -1,4 +1,4 @@
-//! 配置结构对比: a read-only report on SRE's keys-only medusa exports (plan: docs/upgrade/config-structure-report-plan-2026-12-01.md).
+//! 配置结构对比: a read-only report on the keys of SRE's medusa exports (plan: docs/upgrade/config-structure-report-plan-2026-12-01.md).
 //! The owner drops a folder or a .zip; Penguin compares every site's key structure against a base site the owner
 //! picks and lists what each site must add (补齐). Each run reads only the export given: no history, nothing saved,
 //! nothing written, no value ever kept or shown, `.git` never opened.
@@ -131,7 +131,7 @@ fn schema() -> Value {
         "required": ["path"],
         "additionalProperties": false,
         "properties": {
-            "path": { "type": "string", "minLength": 2, "maxLength": 4096, "description": "absolute path of the export folder or .zip (<SITE>/<NAMESPACE>/<service>.json, or one site or one namespace folder); must hold keys only" },
+            "path": { "type": "string", "minLength": 2, "maxLength": 4096, "description": "absolute path of the export folder or .zip (<SITE>/<NAMESPACE>/<service>.json, or one site or one namespace folder)" },
             "base": name("the site every other site is compared against (the owner's pick); without it the first site alphabetically, and baseNote says so"),
             "aliases": { "type": "object", "maxProperties": 100, "additionalProperties": name("the site this folder is"), "description": "folder name → site, e.g. {\"A\": \"AP\"}; only when the owner said so" },
             "ignored": {
@@ -176,7 +176,7 @@ impl ToolHandler for Tool {
         })
     }
     fn description(&self) -> &'static str {
-        "Use when asked what config keys a site is missing compared with another site, from an SRE keys-only medusa export (配置结构对比 / 补齐): reads the folder or .zip given (<SITE>/<NAMESPACE>/<service>.json; .git and hidden folders never opened) and compares every site against base. Per namespace: siteReports, one per non-base site: missing (by service, most keys first; wholeService; items with wholeBlock folding a whole top-level key and keyCount; fill = the service's 补齐 JSON with empty values), ignoredTotal (不用补 marks), extra (keys only that site has), idKeyed (numeric platform-id keys, apart); nearDuplicates (case / underscore / one letter; numbered series excluded), shapeDifferences (string vs list vs object), keyCounts and totals. renameHints: a folder that looks like a short name of a site (A beside AP); ask the owner, never assume. Key names and shapes only: a file holding any value is refused whole (NOT_KEYS_ONLY) without showing it. Limits: 2000 files, 5 MB each, 50 MB in all. Read only: nothing is saved or written. The owner's base, aliases and 不用补 marks: settings_structure_report_get."
+        "Use when asked what config keys a site is missing compared with another site, from an SRE medusa export (配置结构对比 / 补齐): reads the folder or .zip given (<SITE>/<NAMESPACE>/<service>.json; .git and hidden folders never opened) and compares every site against base. Per namespace: siteReports, one per non-base site: missing (by service, most keys first; wholeService; items with wholeBlock folding a whole top-level key and keyCount; fill = the service's 补齐 JSON with empty values), ignoredTotal (不用补 marks), extra (keys only that site has), idKeyed (numeric platform-id keys, apart); nearDuplicates (case / underscore / one letter; numbered series excluded), shapeDifferences (string vs list vs object), keyCounts and totals. renameHints: a folder that looks like a short name of a site (A beside AP); ask the owner, never assume. Key names and shapes only: values are never checked, kept or shown. Limits: 2000 files, 5 MB each, 50 MB in all. Read only: nothing is saved or written. The owner's base, aliases and 不用补 marks: settings_structure_report_get."
     }
     fn input_schema(&self) -> Value {
         schema()

@@ -67,9 +67,9 @@ describe('the gate', () => {
     expect(screen.getByTestId('app')).toBeInTheDocument()
   })
 
-  it('signed out: one Lark button, the stop row and the AI line; it asks Rust to begin', async () => {
+  it('signed out: one Lark button and the AI line, no card; it asks Rust to begin', async () => {
     render(<LoginGatePage status={status()} now={NOW} />)
-    expect(screen.getByText('Alert push, bot @ commands')).toBeInTheDocument()
+    expect(screen.queryByTestId('lark-gate-card')).toBeNull()
     expect(screen.getByText(/AI tools are told/)).toBeInTheDocument()
     await act(async () => { fireEvent.click(screen.getByTestId('lark-gate-browser')) })
     expect(invoke).toHaveBeenCalledWith('lark_login_begin')
@@ -83,7 +83,6 @@ describe('the gate', () => {
     expect(screen.getByTestId('lark-gate-asking').textContent).toContain('7 seconds')
     expect(document.querySelector('canvas')).toBeNull()
     expect(document.body.textContent).not.toMatch(/QR|二维码/)
-    expect(screen.queryByText('Alert push, bot @ commands')).toBeNull()
     await act(async () => { fireEvent.click(screen.getByTestId('lark-gate-copy')) })
     expect(copied).toHaveBeenCalledWith(flow.verificationUrl)
     await act(async () => { fireEvent.click(screen.getByTestId('lark-gate-reopen')) })
@@ -100,10 +99,10 @@ describe('the gate', () => {
     ['session_expired', null, 'Sign in again'],
     ['denied', null, 'You pressed “Deny” in Lark'],
     ['something_new', 12345, 'The sign-in did not work'],
-  ])('%s: its own words, and the stop row on every locked state', (code, larkCode, title) => {
+  ])('%s: its own words, and no row about stopped alert push or bots', (code, larkCode, title) => {
     render(<LoginGatePage status={status({ reason: { code, larkCode, scopes: [], lastName: 'Zhang San' } })} now={NOW} />)
     expect(screen.getByTestId('lark-gate-title').textContent).toBe(title)
-    expect(screen.getByText('Alert push, bot @ commands')).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/alert push|bot|until you sign in/i)
     if (larkCode !== null) expect(document.body.textContent).toContain(String(larkCode))
   })
 

@@ -1,0 +1,225 @@
+{
+  "title": "触发 Jenkins 构建",
+  "target": "Jenkins · FPMS_NT/player-service-deploy",
+  "operation": "build",
+  "payloadPreview": "{\n  \"job\": \"FPMS_NT/player-service-deploy\",\n  \"parameters\": {\n    \"BRANCH\": \"release/1.42\",\n    \"ENV_TYPE\": \"uat\",\n    \"FPMS_NT_SERVICES\": \"player-private,provider-public\",\n    \"NAMESPACE\": \"default\",\n    \"SITE\": \"np\",\n    \"SKIP_TESTS\": false\n  }\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 NP UAT 部署 2 个服务",
+      "en": "Deploy 2 services to NP UAT"
+    },
+    "place": {
+      "site": "NP",
+      "env": "UAT",
+      "derivedFrom": "SITE / ENV_TYPE"
+    },
+    "badge": {
+      "zh": "会部署 2 个服务",
+      "en": "Deploys 2 services"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "任务",
+              "en": "Job"
+            },
+            "rawKey": "job",
+            "value": {
+              "kind": "text",
+              "text": "FPMS_NT/player-service-deploy"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "泳道（namespace）",
+              "en": "Namespace"
+            },
+            "rawKey": "NAMESPACE",
+            "value": {
+              "kind": "text",
+              "text": "default"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "要部署什么",
+          "en": "What it deploys"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "FPMS NT 服务",
+              "en": "FPMS NT services"
+            },
+            "rawKey": "FPMS_NT_SERVICES",
+            "value": {
+              "kind": "list",
+              "items": [
+                "player-private",
+                "provider-public"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "其它参数",
+          "en": "Other parameters"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "分支",
+              "en": "Branch"
+            },
+            "rawKey": "BRANCH",
+            "value": {
+              "kind": "text",
+              "text": "release/1.42"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "SKIP_TESTS",
+              "en": "SKIP_TESTS"
+            },
+            "rawKey": "SKIP_TESTS",
+            "value": {
+              "kind": "bool",
+              "value": false
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "会马上开始部署，部署到一半不能撤回",
+          "en": "Starts deploying now; it cannot be undone half way"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "部署 2 个服务",
+      "en": "Deploy 2 services"
+    },
+    "chips": [
+      "NP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "NP UAT",
+        "en": "NP UAT"
+      },
+      "sub": {
+        "zh": "从 SITE / ENV_TYPE 看出来的",
+        "en": "Read from SITE / ENV_TYPE"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "任务",
+        "en": "Job"
+      },
+      "value": {
+        "zh": "FPMS_NT/player-service-deploy",
+        "en": "FPMS_NT/player-service-deploy"
+      },
+      "sub": {
+        "zh": "泳道 default",
+        "en": "namespace default"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "构建",
+        "en": "Build"
+      },
+      "sub": {
+        "zh": "会部署 2 个服务",
+        "en": "Deploys 2 services"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "FPMS NT 服务",
+          "en": "FPMS NT services"
+        },
+        "rawKey": "FPMS_NT_SERVICES",
+        "value": {
+          "kind": "list",
+          "items": [
+            "player-private",
+            "provider-public"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "分支",
+          "en": "Branch"
+        },
+        "rawKey": "BRANCH",
+        "value": {
+          "kind": "text",
+          "text": "release/1.42"
+        },
+        "change": null,
+        "source": "ai"
+      },
+      {
+        "label": {
+          "zh": "SKIP_TESTS",
+          "en": "SKIP_TESTS"
+        },
+        "rawKey": "SKIP_TESTS",
+        "value": {
+          "kind": "bool",
+          "value": false
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "audit_id": "00000000000000000000000000000105",
+  "detail": "version does not match this KV engine",
+  "error": "bad_request",
+  "ok": false,
+  "results": [],
+  "status": "failed"
+}

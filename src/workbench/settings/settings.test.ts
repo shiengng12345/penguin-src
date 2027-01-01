@@ -72,6 +72,11 @@ describe('the settings address', () => {
     expect(parseSettingsRoute(cell)).toEqual({ section: 'connections', site: 'C P', env: 'QAT', system: 'argocd' })
     expect(parseSettingsRoute('#settings/connections/jenkins/CP/QAT')).toEqual({ section: 'connections', site: null, env: null })
     expect(parseSettingsRoute('#settings/connections/vault/CP')).toEqual({ section: 'connections', site: null, env: null })
+    // The 平台 card's form (the strip's 换令牌 from any page); only that exact address.
+    expect(settingsRouteHash({ section: 'connections', platform: true })).toBe('#settings/connections/platform')
+    expect(parseSettingsRoute('#settings/connections/platform')).toEqual({ section: 'connections', site: null, env: null, platform: true })
+    expect(parseSettingsRoute('#settings/connections/platform/x')).toEqual({ section: 'connections', site: null, env: null })
+    expect(parseSettingsRoute('#settings/sites/platform')).toEqual({ section: 'sites', site: 'platform', env: null })
   })
 })
 

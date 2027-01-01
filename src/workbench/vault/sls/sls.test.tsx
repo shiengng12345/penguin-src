@@ -23,20 +23,20 @@ import { EXPORT_CREDENTIALS } from '../../settings/settingsTransfer'
 import { applyAiSettings } from '../../settings/aiSettingsApply'
 import { listSites } from '../../sites/sitesApi'
 import { OpsModule } from '../OpsModule'
-import { OPS_LOCAL_KEY, readLocal } from '../opsLocal'
+import { OPS_LOCAL_KEY, readLocal, slsLocal, upgradeSls } from '../opsLocal'
 import type { OpsError, SlsLog } from '../opsApi'
 import { SlsConnection } from './SlsConnection'
 import { marksOf } from '../../components/page'
+import { noticesNow } from '../../components/page/noticeStore'
 import { LogRow } from './SlsLogs'
 import { FindTerms } from './SlsObject'
 import { DEFAULT_DISPLAY } from './SlsView'
 import { WATCH_MS } from './SlsPane'
 import { addTerm, appOfPod, consoleUrl, findQuery, findTerms, logsCsv, pagerPages, parseRange, resolveTime, splitQuery, valueKind } from './slsState'
-import { MAX_TABS, addCase, caseOf, casesOf, closeOthers, closeTab, duplicateTab, moveTab, nthTab, openTab, ordered, removeCase, stepTab } from './slsCases'
-import type { SlsCase, SlsTab } from '../opsLocal'
+import { MAX_TABS, closeOthers, closeTab, duplicateTab, nthTab, openLinkTab, openTab, ordered, stepTab, type SlsTabs } from './slsCases'
+import type { SlsTab } from '../opsLocal'
 import { openLink, openTarget, resetOpenTargets } from '../../openLink'
 import { linkTime } from './SlsPane'
-import { openLinkTab } from './slsCases'
 
 // 2026-11-26 10:37:25 local time.
 const NOW = new Date(2026, 10, 26, 10, 37, 25).getTime()
@@ -216,7 +216,7 @@ describe('Ops › 日志', () => {
     expect(within(view).getByTestId('sls-complete').textContent).toBe('Exact result')
     expect(within(view).getByTestId('sls-count').textContent).toBe('93 in all')
     // Tabs are remembered.
-    expect(readLocal().sls?.cases?.map((one) => [one.name, one.tabs.map((tab) => tab.logstore)])).toEqual([['Everyday', ['payment-service-prod']]])
+    expect(readLocal().sls?.tabs?.map((tab) => tab.logstore)).toEqual(['payment-service-prod'])
   })
 
   it('Enter in the query runs it; pages, go-to-page, the order and the page size read only the logs again', async () => {
@@ -357,7 +357,7 @@ describe('Ops › 日志', () => {
     fireEvent.click(within(screen.getByTestId('sls-value-menu')).getByTestId('sls-menu-new-tab'))
     await waitFor(() => expect(screen.getAllByTestId('sls-tab')).toHaveLength(2))
     await waitFor(() => expect(lastLogs().query).toBe('__tag__:__hostname__: "host-0"'))
-    expect(readLocal().sls?.cases?.[0]?.tabs.map((tab) => [tab.logstore, tab.query])).toEqual([['payment-service-prod', '_namespace_: "payment" and not _namespace_: "payment"'], ['payment-service-prod', '__tag__:__hostname__: "host-0"']])
+    expect(readLocal().sls?.tabs?.map((tab) => [tab.logstore, tab.query])).toEqual([['payment-service-prod', '_namespace_: "payment" and not _namespace_: "payment"'], ['payment-service-prod', '__tag__:__hostname__: "host-0"']])
     // Escape closes a menu, focus back on the value.
     fireEvent.click(within(screen.getAllByTestId('sls-view').find((one) => !one.hidden)!).getAllByTestId('sls-value')[0]!)
     fireEvent.keyDown(screen.getByTestId('sls-value-menu'), { key: 'Escape' })
@@ -847,23 +847,21 @@ describe('Ops › 日志: the page around the rows', () => {
   })
 })
 
-describe('investigations and tabs', () => {
+describe('tabs', () => {
   const tab = (id: string, patch: Partial<SlsTab> = {}): SlsTab => ({ id, project: 'p', logstore: `s-${id}`, ...patch })
-  const one = (tabs: SlsTab[], active?: string): SlsCase => ({ id: 'c', name: 'n', tabs, active })
+  const one = (tabs: SlsTab[], active?: string): SlsTabs => ({ tabs, active })
 
-  it('tabs kept before investigations become the first one; there is always one', () => {
-    expect(casesOf({ tabs: [tab('a')], active: 'a' }, 'Everyday')).toEqual([{ id: 'c1', name: 'Everyday', tabs: [tab('a')], active: 'a' }])
-    expect(casesOf({}, 'Everyday')).toHaveLength(1)
-    const added = addCase({ tabs: [tab('a')] }, 'Everyday', 'c2', 'Payments')
-    expect(added.tabs).toBeUndefined()
-    expect(added.cases?.map((c) => c.name)).toEqual(['Everyday', 'Payments'])
-    expect(caseOf(added, 'Everyday').id).toBe('c2')
-    const ended = removeCase(added, 'Everyday', 'c2')
-    expect(ended.cases?.map((c) => c.id)).toEqual(['c1'])
-    expect(ended.caseId).toBe('c1')
-    const none = removeCase(ended, 'Everyday', 'c1')
-    expect(none.cases).toHaveLength(1)
-    expect(none.cases![0]!.tabs).toEqual([])
+  it('kept with investigations (排查), the one shown gives its tabs; the others stay kept, never deleted', () => {
+    const cases = [{ id: 'c1', name: 'Everyday', tabs: [tab('a')], active: 'a' }, { id: 'c2', name: 'Payments', tabs: [tab('b'), tab('c', { logRan: true } as unknown as Partial<SlsTab>)], active: 'c' }]
+    const up = upgradeSls({ project: 'p', cases, caseId: 'c2' })
+    expect(up.tabs!.map((t) => [t.id, t.placed])).toEqual([['b', undefined], ['c', true]])
+    expect(up.active).toBe('c')
+    expect(up.cases).toBe(cases)
+    expect(up.caseId).toBe('c2')
+    // No case shown kept (or one gone): the first; tabs kept already (or none at all) are as they are.
+    expect(upgradeSls({ cases, caseId: 'gone' }).tabs!.map((t) => t.id)).toEqual(['a'])
+    expect(upgradeSls({ tabs: [], cases }).tabs).toEqual([])
+    expect(upgradeSls({})).toEqual({})
   })
 
   it('opening reuses a tab on the same logstore unless asked for a new one; the oldest unpinned goes past the limit', () => {
@@ -890,28 +888,21 @@ describe('investigations and tabs', () => {
     expect(copy.active).toBe('a2')
   })
 
-  it('⌘1–⌘9 and ⌃Tab follow the order shown; a tab moves to another investigation', () => {
+  it('⌘1–⌘9 and ⌃Tab follow the order shown', () => {
     const start = one([tab('a'), tab('b'), tab('c', { pinned: true })], 'b')
     expect([nthTab(start, 1), nthTab(start, 2), nthTab(start, 9), nthTab(start, 5)]).toEqual(['c', 'a', 'b', undefined])
     expect([stepTab(start, 1), stepTab(start, -1)]).toEqual(['c', 'a'])
-    const local = { cases: [{ id: 'c1', name: 'x', tabs: [tab('a'), tab('b')], active: 'a' }, { id: 'c2', name: 'y', tabs: [] }] }
-    const moved = moveTab(local, 'x', 'c1', 'a', 'c2')
-    expect(moved.cases!.map((c) => [c.tabs.map((t) => t.id), c.active])).toEqual([[['b'], 'b'], [['a'], 'a']])
   })
 })
 
 describe('Ops › 日志 tabs', () => {
   const stored = (sls: object): void => setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'sls', sls }))
 
-  it('comes back as it was left: the investigation, its tabs, query, time and page', async () => {
-    stored({ cases: [
-      { id: 'c1', name: 'Payments slow', tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR', time: { preset: '1h' }, page: 3 }, { id: 'tb', project: 'demo-audit', logstore: 'risk-engine-prod', name: 'audit' }], active: 'ta' },
-      { id: 'c2', name: 'Other', tabs: [] },
-    ], caseId: 'c1' })
+  it('comes back as it was left: its tabs, query, time and page', async () => {
+    stored({ tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR', time: { preset: '1h' }, page: 3 }, { id: 'tb', project: 'demo-audit', logstore: 'risk-engine-prod', name: 'audit' }], active: 'ta' })
     render(<OpsModule active />)
     await waitFor(() => expect(argsOf('sls_logs').length).toBe(1))
     expect(lastLogs()).toMatchObject({ project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR', from: NOW_S - 3600, offset: 40 })
-    expect(screen.getByTestId('sls-case-name').textContent).toBe('Payments slow')
     expect(screen.getAllByTestId('sls-tab').map((t) => t.getAttribute('aria-label'))).toEqual(['demo-prod-logs / payment-service-prod', 'demo-audit / audit'])
     // A tab of another project than the one browsed says its project over its name.
     expect(screen.getAllByTestId('sls-tab-project').map((t) => t.textContent)).toEqual(['demo-audit'])
@@ -921,15 +912,29 @@ describe('Ops › 日志 tabs', () => {
     // The other tab is another project: the side list follows it.
     fireEvent.click(screen.getAllByTestId('sls-tab')[1]!)
     await waitFor(() => expect(screen.getByTestId('sls-project-name').textContent).toBe('demo-audit'))
-    expect(readLocal().sls?.cases?.[0]?.active).toBe('tb')
+    expect(readLocal().sls?.active).toBe('tb')
   })
 
-  it('a new investigation starts empty; switching back shows the first one\'s tabs', async () => {
+  it('kept with investigations (排查): the tabs of the one shown are the row; the others are kept, not shown', async () => {
+    const other = { id: 'c2', name: 'Other', tabs: [{ id: 'tc', project: 'demo-prod-logs', logstore: 'api-gateway-prod' }], active: 'tc' }
+    stored({ cases: [{ id: 'c1', name: 'Payments slow', tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR' }, { id: 'tb', project: 'demo-prod-logs', logstore: 'risk-engine-prod' }], active: 'tb' }, other], caseId: 'c1' })
+    render(<OpsModule active />)
+    await waitFor(() => expect(lastLogs()).toMatchObject({ logstore: 'risk-engine-prod' }))
+    expect(screen.getAllByTestId('sls-tab').map((t) => t.textContent)).toEqual(['payment-service-prod', 'risk-engine-prod'])
+    expect(screen.getAllByTestId('sls-tab')[1]!.getAttribute('aria-selected')).toBe('true')
+    // No investigation chip, list or names anywhere on the page.
+    expect(screen.queryByTestId('sls-case')).toBeNull()
+    expect(screen.getByTestId('sls-pane').textContent).not.toMatch(/Payments slow|Investigation|Everyday/)
+    fireEvent.click(screen.getAllByTestId('sls-tab')[0]!)
+    await waitFor(() => expect(readLocal().sls?.active).toBe('ta'))
+    expect(readLocal().sls?.tabs?.map((t) => t.id)).toEqual(['ta', 'tb'])
+    expect(readLocal().sls?.cases?.[1]).toEqual(other)
+  })
+
+  it('the last tab closed: the empty page lists this project\'s logstores right there', async () => {
     await open()
-    fireEvent.click(screen.getByTestId('sls-case'))
-    fireEvent.click(screen.getByTestId('sls-case-new'))
-    await waitFor(() => expect(screen.getByTestId('sls-case-name').textContent).toBe('Investigation 2'))
-    expect(screen.queryAllByTestId('sls-tab')).toHaveLength(0)
+    fireEvent.click(screen.getByTestId('sls-tab-close'))
+    await waitFor(() => expect(screen.queryAllByTestId('sls-tab')).toHaveLength(0))
     expect(screen.getByTestId('sls-pick')).toBeTruthy()
     // The empty page explains project → logstore in three steps and lists this project's logstores right there.
     const pickPage = screen.getByTestId('sls-pick')
@@ -943,24 +948,12 @@ describe('Ops › 日志 tabs', () => {
     expect(await screen.findByTestId('sls-switch-panel')).toBeTruthy()
     fireEvent.click(screen.getByTestId('sls-switch-close'))
     await waitFor(() => expect(screen.queryByTestId('sls-switch-panel')).toBeNull())
-    fireEvent.click(screen.getByTestId('sls-case'))
-    fireEvent.click(screen.getByTestId('sls-case-rename'))
-    fireEvent.change(screen.getByTestId('sls-case-rename-input'), { target: { value: 'Refund bug' } })
-    fireEvent.submit(screen.getByTestId('sls-case-rename-input'))
-    await waitFor(() => expect(screen.getByTestId('sls-case-name').textContent).toBe('Refund bug'))
-    // Still open after renaming.
-    fireEvent.click(screen.getAllByTestId('sls-case-option')[0]!)
+    // A logstore picked there is a tab again.
+    fireEvent.click(within(pickPage).getAllByTestId('sls-pick-logstore')[0]!)
     await waitFor(() => expect(screen.getAllByTestId('sls-tab').map((t) => t.textContent)).toEqual(['payment-service-prod']))
-    // Ending one asks once more, then its tabs go.
-    fireEvent.click(screen.getByTestId('sls-case'))
-    fireEvent.click(screen.getByTestId('sls-case-end'))
-    expect(screen.getByTestId('sls-case-end').textContent).toContain('End it?')
-    fireEvent.click(screen.getByTestId('sls-case-end'))
-    await waitFor(() => expect(screen.getByTestId('sls-case-name').textContent).toBe('Refund bug'))
-    expect(readLocal().sls?.cases?.map((c) => c.name)).toEqual(['Refund bug'])
   })
 
-  it('right click on a tab: rename, pin (first, no ×, kept by close others), duplicate, move to a new investigation', async () => {
+  it('right click on a tab: rename, pin (first, no ×, kept by close others), duplicate, close; nothing to move', async () => {
     await open()
     const menu = (at = 0) => { fireEvent.contextMenu(screen.getAllByTestId('sls-tab-cell')[at]!, { clientX: 10, clientY: 10 }); return screen.getByTestId('sls-tab-menu') }
     fireEvent.click(within(menu()).getByTestId('sls-tab-menu-rename'))
@@ -976,9 +969,12 @@ describe('Ops › 日志 tabs', () => {
     await waitFor(() => expect(screen.getAllByTestId('sls-tab')).toHaveLength(3))
     fireEvent.click(within(menu(2)).getByTestId('sls-tab-menu-close-others'))
     await waitFor(() => expect(screen.getAllByTestId('sls-tab').map((t) => t.textContent)).toEqual(['pay errors', 'risk-engine-prod']))
-    fireEvent.click(within(menu(1)).getByTestId('sls-tab-menu-move-new'))
+    const items = [...menu(1).querySelectorAll('[role^="menuitem"]')].map((item) => item.getAttribute('data-testid'))
+    expect(items).toEqual(['sls-tab-menu-rename', 'sls-tab-menu-duplicate', 'sls-tab-menu-pin', 'sls-tab-menu-notify', 'sls-tab-menu-close-others', 'sls-tab-menu-close'])
+    fireEvent.click(within(screen.getByTestId('sls-tab-menu')).getByTestId('sls-tab-menu-close'))
     await waitFor(() => expect(screen.getAllByTestId('sls-tab')).toHaveLength(1))
-    expect(readLocal().sls?.cases?.map((c) => [c.name, c.tabs.map((t) => t.logstore)])).toEqual([['Everyday', ['payment-service-prod']], ['Investigation 2', ['risk-engine-prod']]])
+    expect(readLocal().sls?.tabs?.map((t) => [t.logstore, t.name, Boolean(t.pinned)])).toEqual([['payment-service-prod', 'pay errors', true]])
+    expect(readLocal().sls?.cases).toBeUndefined()
     // ⌘W does not close a pinned tab.
     fireEvent.keyDown(document, { key: 'w', metaKey: true })
     expect(screen.getAllByTestId('sls-tab')).toHaveLength(1)
@@ -1017,7 +1013,7 @@ describe('Ops › 日志 tabs', () => {
     const ticks: Array<() => void> = []
     const real = window.setInterval.bind(window)
     const every = vi.spyOn(window, 'setInterval').mockImplementation(((fn: () => void, ms?: number) => { if (ms !== WATCH_MS) return real(fn, ms); ticks.push(fn); return 0 }) as unknown as typeof window.setInterval)
-    stored({ cases: [{ id: 'c1', name: 'x', tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR | select count(*)', notify: true }, { id: 'tb', project: 'demo-prod-logs', logstore: 'api-gateway-prod' }], active: 'tb' }] })
+    stored({ tabs: [{ id: 'ta', project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR | select count(*)', notify: true }, { id: 'tb', project: 'demo-prod-logs', logstore: 'api-gateway-prod' }], active: 'tb' })
     render(<OpsModule active />)
     await waitFor(() => expect(argsOf('sls_logs').length).toBe(1))
     await waitFor(() => expect(ticks.length).toBeGreaterThan(0))
@@ -1186,18 +1182,20 @@ describe('opened from a penguin://open/sls link', () => {
   const NO_SEND = ['sls_settings_set', 'ops_credential_set', 'jenkins_trigger', 'jenkins_abort', 'vault_write', 'argocd_sync', 'argocd_restart', 'argocd_rollback']
   beforeEach(() => { resetOpenTargets(); setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ system: 'vault' })) })
 
-  it('switches to the logs, opens the tab in the named 排查 and runs its query; a second link of the case lands beside it', async () => {
+  it('switches to the logs, opens the tab and runs its query; an older link\'s case is left aside; a second link lands beside it', async () => {
     render(<OpsModule active />)
     openLink(`penguin://open/sls?project=demo-prod-logs&logstore=payment-service-prod&query=level%3A+ERROR&from=${NOW_S - 600}&to=${NOW_S}&case=checkout`, 'ai')
     await waitFor(() => expect(screen.getAllByTestId('sls-log').length).toBeGreaterThan(0))
-    expect(screen.getByTestId('sls-case-name').textContent).toBe('checkout')
     expect(lastLogs()).toMatchObject({ project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR', from: NOW_S - 600, to: NOW_S })
-    openTarget({ module: 'sls', project: 'demo-prod-logs', logstore: 'risk-engine-prod', preset: '1h', case: 'checkout' }, 'ai')
+    expect(screen.queryByTestId('sls-case')).toBeNull()
+    // Its toast names the logstore, not the old 排查.
+    expect(noticesNow().at(-1)?.text).toContain('payment-service-prod')
+    expect(noticesNow().at(-1)?.text).not.toContain('checkout')
+    openTarget({ module: 'sls', project: 'demo-prod-logs', logstore: 'risk-engine-prod', preset: '1h' }, 'ai')
     await waitFor(() => expect(screen.getAllByTestId('sls-tab').map((t) => t.textContent)).toEqual(['payment-service-prod', 'risk-engine-prod']))
-    expect(screen.getByTestId('sls-case-name').textContent).toBe('checkout')
     await waitFor(() => expect(lastLogs()).toMatchObject({ logstore: 'risk-engine-prod', from: NOW_S - 3600 }))
-    const cases = readLocal().sls!.cases!
-    expect(cases.filter((one) => one.name === 'checkout')).toHaveLength(1)
+    expect(slsLocal().tabs!.map((one) => one.logstore)).toEqual(['payment-service-prod', 'risk-engine-prod'])
+    expect(readLocal().sls!.cases).toBeUndefined()
     expect(tauri.calls.filter((c) => NO_SEND.includes(c.cmd))).toEqual([])
   })
 
@@ -1208,21 +1206,28 @@ describe('opened from a penguin://open/sls link', () => {
     await waitFor(() => expect(lastLogs()).toMatchObject({ logstore: 'payment-service-prod', query: 'level: ERROR', from: NOW_S - 600, to: NOW_S, line: 50, offset: 100, reverse: false }))
   })
 
+  // A log link opens at its log's own page (plan sls-open-in-place D11): the read carries the log, not the page's offset.
+  it('a log link ignores the page it carries', async () => {
+    tauri.answer = answerSls({ sls_logs: (a) => ({ logs: [log(0), log(1), log(2)], count: 3, complete: true, processedRows: 93, elapsedMs: 12, ...(a.at ? { located: { found: true, offset: 1, page: 1, row: 1 } } : {}) }) })
+    render(<OpsModule active />)
+    openLink(`penguin://open/sls?project=demo-prod-logs&logstore=payment-service-prod&query=level%3A+ERROR&from=${NOW_S - 600}&to=${NOW_S}&page=3&size=50&log=${encodeURIComponent(`${NOW_S - 1}|PACK-1|0|meta|1|0`)}`, 'ai')
+    await waitFor(() => expect(screen.getAllByTestId('sls-log').filter((row) => row.hasAttribute('data-target'))).toHaveLength(1))
+    expect(argsOf('sls_logs')).toEqual([{ project: 'demo-prod-logs', logstore: 'payment-service-prod', query: 'level: ERROR', from: NOW_S - 600, to: NOW_S, line: 50, reverse: true, at: { time: NOW_S - 1, pack_id: 'PACK-1', pack_meta: '0|meta|1|0' } }])
+    expect(screen.getByTestId('sls-page-1').getAttribute('aria-current')).toBe('page')
+    expect(readLocal().sls!.tabs![0]).toMatchObject({ page: 1, size: 50, placed: true })
+  })
+
   it('reuses a tab with the very same search, makes a new one for another, and keeps the find text', () => {
     const tab = (id: string, extra: Partial<SlsTab> = {}): SlsTab => ({ id, project: 'p', logstore: 'l', query: 'q', time: { from: 1, to: 2 }, ...extra })
-    let local = openLinkTab({}, 'First', tab('t1'), 'inc', 'c9')
-    expect(casesOf(local, 'First').map((one) => one.name)).toEqual(['First', 'inc'])
-    local = openLinkTab(local, 'First', tab('t2', { find: 'trace-1' }), 'inc', 'cX')
-    let here = caseOf(local, 'First')
-    expect(here.tabs.map((one) => one.id)).toEqual(['t1'])
-    expect(here.tabs[0]!.find).toBe('trace-1')
-    local = openLinkTab(local, 'First', tab('t3', { query: 'other' }), 'inc', 'cY')
-    here = caseOf(local, 'First')
-    expect(here.tabs.map((one) => one.id)).toEqual(['t1', 't3'])
-    expect(here.active).toBe('t3')
-    // Without a case name: the case shown.
-    local = openLinkTab(local, 'First', tab('t4', { logstore: 'm' }), undefined, 'cZ')
-    expect(caseOf(local, 'First').id).toBe('c9')
+    let local = openLinkTab({}, tab('t1'))
+    local = openLinkTab(local, tab('t2', { find: 'trace-1' }))
+    expect(local.tabs!.map((one) => one.id)).toEqual(['t1'])
+    expect(local.tabs![0]!.find).toBe('trace-1')
+    expect(local.active).toBe('t1')
+    local = openLinkTab(local, tab('t3', { query: 'other' }))
+    expect(local.tabs!.map((one) => one.id)).toEqual(['t1', 't3'])
+    expect(local.active).toBe('t3')
+    expect(local.project).toBe('p')
     expect(linkTime({ module: 'sls', logstore: 'l', preset: '7d' })).toEqual({ preset: '1w' })
     expect(linkTime({ module: 'sls', logstore: 'l', preset: '2h' }, NOW)).toEqual({ from: NOW_S - 7200, to: NOW_S })
   })

@@ -1,0 +1,60 @@
+{
+  "paths": [
+    {
+      "path": "scripts/check-no-kb-markers.mjs",
+      "reason": "defines the markers it looks for"
+    },
+    {
+      "path": "scripts/no-kb-markers-allow.json",
+      "reason": "this allowlist names the allowed literal"
+    },
+    {
+      "path": "tests/no-kb-markers.test.mjs",
+      "reason": "plants markers in temporary trees to prove the scan catches them"
+    },
+    {
+      "path": "tests/mcp-log-tools-parity.test.mjs",
+      "reason": "compares the log tools with the answers 2.0.1 gave, so it names the 2.0.1 fields and codes it maps"
+    },
+    {
+      "path": "tests/fixtures/installed-2.0.1-29c9ad8c/",
+      "reason": "tools/list of the installed 2.0.1 dev build (12-10) as recorded, its kb_* tools included; the parity test proves only those left"
+    },
+    {
+      "path": "tests/fixtures/upgrade-from-2.0.1/",
+      "reason": "what Penguin 2.0.1 wrote on a Mac, byte for byte; the upgrade-cleanup tests start from it"
+    },
+    {
+      "path": "evidence/broker-console-p0/",
+      "reason": "committed Rust test logs of the 2026-10-16 broker runs; docs/broker/console-redesign-phase0-report.md pins them by sha256, so they stay as recorded"
+    },
+    {
+      "path": "evidence/broker-console-p1/",
+      "reason": "committed Rust test logs of the 2026-10-17 broker runs, cited as recorded"
+    }
+  ],
+  "files": [
+    {
+      "sha256": "2e3f1286a7eb3736346ed1803e458a0ff909e2b2d5bc746144dcb76970e9b99d",
+      "reason": "official Node.js v22.23.1 darwin-arm64 bin/node (tarball sha256 ef28d8fa… matches nodejs.org SHASUMS256.txt), shipped unchanged as the CLI/MCP runtime; its ICU unit data holds the English word for the light unit and its compressed sections happen to contain kb_"
+    },
+    {
+      "sha256": "03afb3618a2685335209c93f8c34633f8316dbe6cc32196bc19daa1a73852e5b",
+      "reason": "official Node.js v22.23.1 darwin-x64 bin/node (tarball sha256 b8da981b… matches nodejs.org SHASUMS256.txt), the same runtime in the x86_64 build"
+    },
+    {
+      "sha256": "70f07450fb3930b2819eecba71cff488a086173549c6bd6181071a3101dd6851",
+      "reason": "the app icon (src-tauri/icons/icon.icns, the new penguin logo, unchanged from the installed build): its compressed image bytes happen to contain kB_"
+    },
+    {
+      "sha256": "8bed4a6ffc146b38294c6cc0472a3881c7e4869ea388eae826899dd1621cb7cb",
+      "reason": "the menu bar build of Contents/MacOS/penguin (tray-1220-1640): two hits are ARM64 machine code in __TEXT,__text, not text: file offset 0x444ab4 is `bl` (bytes 4b425f94, in a serde_json visitor) and 0xd923a4 is `ldp x11, x24, [x19, #0x1f0]` (bytes 6b625fa9, in ops::sls::get), checked with llvm-objdump; any other build of the binary has another sha256 and is scanned in full"
+    }
+  ],
+  "literals": [
+    {
+      "text": "\".penguin\", \"knowledge\"",
+      "reason": "the folder 2.0.1 kept evidence notes and API-doc previews in; still read there so no user file moves (penguinNotesRoot in packages/core/src/penguin-node.ts)"
+    }
+  ]
+}

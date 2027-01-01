@@ -31,7 +31,6 @@ import { APP_VALUE_KEYS } from '@/lib/persistence-keys'
 import { setLanguage, t } from '@/workbench/lib/i18n'
 import { moduleOfHash } from '@/workbench/shell/modules'
 import { parseSettingsRoute } from '@/workbench/settings/settingsRoute'
-import { SaseReady } from '@/workbench/ai/SaseGate'
 import { McpIntroDialog, ReleaseWelcomeDialog, WHATS_NEW } from './ReleaseWelcomeDialog'
 import { MCP_MODULES, ToolsIntroBody } from './McpIntro'
 
@@ -130,8 +129,8 @@ describe('the what\'s-new page', () => {
     await show()
     expect(screen.getByText('这个版本有什么新东西')).toBeTruthy()
     expect(screen.getByText('Penguin v2.0.0 · 更新完成')).toBeTruthy()
-    for (const title of ['Vault、Argo CD、Jenkins', '站点与环境', 'AI 权限表', 'SASE 检查', '中文界面']) expect(screen.getByText(title)).toBeTruthy()
-    expect(screen.getByText('AI 只做你允许的事，看不到 Vault 的值，要动手会先问你。')).toBeTruthy()
+    for (const title of ['Vault、Argo CD、Jenkins', '站点与环境', 'AI 权限表', '网络检查', '中文界面']) expect(screen.getByText(title)).toBeTruthy()
+    expect(screen.getByText('AI 只做你允许的事，Vault 的值要你允许才看得到，要动手会先问你。')).toBeTruthy()
     expect(screen.getByText('设置 › 站点与环境')).toBeTruthy()
     expect(screen.getByText('开始使用')).toBeTruthy()
     act(() => setLanguage('en', { remember: false }))
@@ -146,7 +145,9 @@ describe('the what\'s-new page', () => {
     const sheet = screen.getByTestId('whats-new')
     const srcs = Array.from(sheet.querySelectorAll('img')).map((img) => img.getAttribute('src') ?? '').filter((src) => src.startsWith('/whats-new/'))
     expect(srcs).toEqual(WHATS_NEW.flatMap((item) => item.shots))
-    expect(srcs).toHaveLength(6)
+    expect(srcs).toHaveLength(5)
+    // The network card draws its lights: no screenshot of the old full-page gate.
+    expect(srcs).not.toContain('/whats-new/sase.png')
     for (const src of srcs) {
       const file = readFileSync(join('public', src))
       expect(file.length).toBeLessThanOrEqual(120 * 1024)
@@ -160,15 +161,6 @@ describe('the first run on a Mac: 新版本有什么 → 要先连 SASE → MCP 
   afterEach(() => { vi.useRealTimers() })
   // A fresh Mac: the key was never written.
   const unseen = (): void => deletePersistedValue(APP_VALUE_KEYS.mcpIntroSeen)
-
-  it('waits for the SASE gate: nothing renders (or plays) behind it', async () => {
-    unseen()
-    const view = render(<SaseReady.Provider value={false}><ReleaseWelcomeDialog onOpenMcpSettings={openMcp} /></SaseReady.Provider>)
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(screen.queryByTestId('whats-new')).toBeNull()
-    view.rerender(<SaseReady.Provider value={true}><ReleaseWelcomeDialog onOpenMcpSettings={openMcp} /></SaseReady.Provider>)
-    expect(await screen.findByTestId('whats-new')).toBeTruthy()
-  })
 
   it('cannot be skipped: no ×, Esc or outside click on any page; 8 s on MCP, then 只提供工具 whose exit needs the tick', async () => {
     unseen()
@@ -190,7 +182,7 @@ describe('the first run on a Mac: 新版本有什么 → 要先连 SASE → MCP 
     expect(screen.getByTestId('whats-new-done').textContent).toBe('Next')
     fireEvent.click(screen.getByTestId('whats-new-done'))
     noExit('first-run-sase')
-    expect(screen.getByText('Penguin needs SASE to be connected')).toBeTruthy()
+    expect(screen.getByText('Intranet features need the company network')).toBeTruthy()
     // Back and forth.
     fireEvent.click(screen.getByTestId('first-run-back'))
     expect(screen.getByTestId('whats-new')).toBeTruthy()
@@ -243,14 +235,14 @@ describe('the first run on a Mac: 新版本有什么 → 要先连 SASE → MCP 
     expect(getPersistedValue(APP_VALUE_KEYS.releaseWelcomeSeenVersion)).toBe('2.0.0')
   })
 
-  it('the MCP page: 11 items, switching, writes tagged, prompts with chips, copy → Copied for 1.5 s, seen n/11', async () => {
+  it('the MCP page: 10 items, switching, writes tagged, prompts with chips, copy → Copied for 1.5 s, seen n/10', async () => {
     ipc.configured = false
     render(<McpIntroDialog onClose={() => {}} />)
-    expect(MCP_MODULES).toHaveLength(11)
+    expect(MCP_MODULES).toHaveLength(10)
     expect(MCP_MODULES[0]!.id).toBe('open')
     for (const item of MCP_MODULES) expect(screen.getByTestId(`mcp-intro-item-${item.id}`)).toBeTruthy()
     expect(screen.getByTestId('mcp-intro-name').textContent).toBe('Open in Penguin')
-    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('Seen 1/11')
+    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('Seen 1/10')
     expect(screen.getByTestId('mcp-intro-prompt').textContent).toMatch(/^Use Penguin/)
     fireEvent.click(screen.getByTestId('mcp-intro-item-broker'))
     expect(screen.getByTestId('mcp-intro-name').textContent).toBe('Broker')
@@ -258,7 +250,7 @@ describe('the first run on a Mac: 新版本有什么 → 要先连 SASE → MCP 
     expect(screen.getAllByTestId('mcp-intro-writes')).toHaveLength(1)
     expect(screen.getAllByTestId('mcp-intro-chip').map((chip) => chip.textContent)).toEqual(['topic'])
     expect(screen.getByTestId('mcp-intro-illustration').textContent).toContain('Penguin · Broker')
-    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('Seen 2/11')
+    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('Seen 2/10')
     vi.useFakeTimers()
     fireEvent.click(screen.getByTestId('mcp-intro-copy'))
     await act(async () => { await Promise.resolve() })
@@ -279,7 +271,7 @@ describe('the first run on a Mac: 新版本有什么 → 要先连 SASE → MCP 
         expect(screen.getByTestId('mcp-intro-illustration').textContent).not.toBe('')
       }
     }
-    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('11/11')
+    expect(screen.getByTestId('mcp-intro-seen').textContent).toContain('10/10')
   })
 
   it('the 只提供工具 page says the mock\'s words in Chinese', () => {

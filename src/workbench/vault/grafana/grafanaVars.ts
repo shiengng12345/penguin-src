@@ -125,13 +125,18 @@ export function parseLabelValues(query: string): { match: string | null; label: 
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(label) ? { match: match || null, label } : null
 }
 
+/** A JavaScript pattern (`/…/flags` or bare) as a RegExp; null when there is none or it does not compile. */
+export function jsRegex(regex: string | null): RegExp | null {
+  if (!regex) return null
+  const m = /^\/(.*)\/([gimsuy]*)$/s.exec(regex.trim())
+  try { return m ? new RegExp(m[1], m[2].replace('g', '')) : new RegExp(regex) } catch { return null }
+}
+
 /** A variable's `regex` (`/^gateway-singapore/`, flags allowed) applied to option values; a named group `text` /
  *  `value` picks them out as Grafana does. A bad pattern keeps every option. */
 export function applyRegex(options: readonly VarOption[], regex: string | null): VarOption[] {
-  if (!regex) return [...options]
-  const m = /^\/(.*)\/([gimsuy]*)$/s.exec(regex.trim())
-  let pattern: RegExp
-  try { pattern = m ? new RegExp(m[1], m[2].replace('g', '')) : new RegExp(regex) } catch { return [...options] }
+  const pattern = jsRegex(regex)
+  if (!pattern) return [...options]
   return options.flatMap((option) => {
     const found = pattern.exec(option.value)
     if (!found) return []

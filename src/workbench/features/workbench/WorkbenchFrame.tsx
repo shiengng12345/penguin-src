@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { Keyboard, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react'
 
 import { useCloseAtDesktop, useModalFocus } from '../../components/page'
+import { useInShell } from '../../shell/slots'
 import { t } from '../../lib/i18n'
 import { cn } from './cn'
 import { useStoredFlag } from './storedFlag'
@@ -137,6 +138,7 @@ export function AddressBarRow(props: { testId: string; children: ReactNode; afte
 
 /** The page's foot: whether this browser is online, and what a page wants beside it. */
 export function WorkbenchStatusBar(props: { label: string; message: string; onShortcuts?: () => void; children?: ReactNode }): ReactElement {
+  const inShell = useInShell()
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' || navigator.onLine !== false))
   useEffect(() => {
     const up = () => setOnline(true)
@@ -148,6 +150,9 @@ export function WorkbenchStatusBar(props: { label: string; message: string; onSh
       window.removeEventListener('offline', down)
     }
   }, [])
+  // Inside the frame its one status bar says the network and holds 快捷键 (ui-premium/RULES.md: one bar, never two
+  // stacked); the page keeps only what screen readers hear.
+  if (inShell) return <><p role="status" aria-live="polite" className="sr-only">{props.message}</p>{props.children}</>
   return (
     <footer role="contentinfo" aria-label={props.label} className="flex h-7 shrink-0 items-center gap-2 border-t border-border bg-background px-2 text-xs text-muted-foreground">
       <div aria-label={online ? t('penguin.networkOnline') : t('penguin.networkOffline')} title={online ? t('penguin.online') : t('penguin.offlineHint')} className="flex items-center gap-1.5 px-1.5 py-0.5">

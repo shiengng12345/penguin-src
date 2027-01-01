@@ -1,0 +1,166 @@
+{
+  "title": "读取 Vault 的值",
+  "target": "CP × QAT · 经过平台 · alpha / alpha-shop / qat · Vault · kv-main/team/app-config",
+  "operation": "read values of 1 key(s): API_KEY",
+  "payloadPreview": "{\n  \"env\": \"QAT\",\n  \"keys\": [\n    \"API_KEY\"\n  ],\n  \"mount\": \"kv-main\",\n  \"path\": \"team/app-config\",\n  \"site\": \"CP\"\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP QAT 读取 Vault 里 kv-main/team/app-config 的 1 个值",
+      "en": "Read 1 value of Vault kv-main/team/app-config on CP QAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "QAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "要读的内容",
+          "en": "What will be read"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "挂载点",
+              "en": "Mount"
+            },
+            "rawKey": "mount",
+            "value": {
+              "kind": "text",
+              "text": "kv-main"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "路径",
+              "en": "Path"
+            },
+            "rawKey": "path",
+            "value": {
+              "kind": "text",
+              "text": "team/app-config"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "键",
+              "en": "Keys"
+            },
+            "rawKey": "keys",
+            "value": {
+              "kind": "list",
+              "items": [
+                "API_KEY"
+              ]
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "经过平台",
+              "en": "Through the platform"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "alpha / alpha-shop / qat"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "你同意后，AI 会看到这些键的值",
+          "en": "If you approve, the AI will see the values of these keys"
+        }
+      },
+      {
+        "level": "warn",
+        "text": {
+          "zh": "经过平台读：用平台令牌读平台环境 alpha / alpha-shop / qat；挂载点和路径是 AI 指定的",
+          "en": "Read through the platform with the platform token, at platform environment alpha / alpha-shop / qat; the mount and path are the AI's choice"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "读取 Vault 里 kv-main/team/app-config 的 1 个值",
+      "en": "Read 1 value of Vault kv-main/team/app-config"
+    },
+    "chips": [
+      "CP",
+      "QAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP QAT",
+        "en": "CP QAT"
+      },
+      "sub": {
+        "zh": "经过平台 · alpha / alpha-shop / qat",
+        "en": "Through the platform · alpha / alpha-shop / qat"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "kv-main/team/app-config",
+        "en": "kv-main/team/app-config"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "读取 Vault 的值",
+        "en": "Read Vault values"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "键",
+          "en": "Keys"
+        },
+        "rawKey": "keys",
+        "value": {
+          "kind": "list",
+          "items": [
+            "API_KEY"
+          ]
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

@@ -1,37 +1,38 @@
-// The log page's top row, as the SLS console's but with investigations: the case chip (排查, a dropdown of what is
-// being looked into today), the tabs of that case (right click: rename, duplicate, pin, new-log mark, move, close
-// others), and 切换: a centred project picker (env tabs, search, 地区); on a narrow window it goes on to the logstores.
+// The log page's top row, as the SLS console's: one row of tabs, as a browser's (right click: rename, duplicate, pin,
+// new-log mark, close others), and 切换: a centred project picker (env tabs, search, 地区); on a narrow window it goes on
+// to the logstores.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { ArrowLeft, Bell, Check, ChevronDown, Database, Pin, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowLeft, Bell, Check, Database, Pin, Search, Star, X } from 'lucide-react'
 
 import { Segmented, Tag, useModalFocus } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { fuzzyFilter } from '../../lib/fuzzy'
 import type { SlsProject, SlsRegion } from '../opsApi'
-import type { SlsCase, SlsTab } from '../opsLocal'
+import type { SlsTab } from '../opsLocal'
+import { tn } from '../../lib/i18n'
 import { o } from '../ops.strings'
 import { motionWanted, useLeave, type RowMotion } from '../motion'
 import { ProblemNote, Quiet } from '../parts'
-import { CHOICE, FIND, GroupHead, Pop, arrows, narrow, useArrive } from './slsParts'
+import { CHOICE, FIND, GroupHead, arrows, narrow, useArrive } from './slsParts'
 import { tabName } from './slsCases'
 
-type Loaded<T> = { state: 'loading' } | { state: 'ok'; value: T } | { state: 'error'; error: unknown }
+type Loaded<T> = { state: 'loading'; retrying?: boolean } | { state: 'ok'; value: T } | { state: 'error'; error: unknown }
 
 /** How long a closed tab's chip stays, fading out (motion.css: --pg-motion-out). */
 const LEAVE_MS = 110
 
 /**
  * The tabs to draw: the open ones in their order, and for a moment the ones just closed (`leaving`), each where it was,
- * so its chip fades out instead of vanishing. Another case's tabs are another row: nothing of the last one stays.
+ * so its chip fades out instead of vanishing.
  */
-export function useLeavingTabs(caseId: string, tabs: readonly SlsTab[]): Array<{ tab: SlsTab; leaving: boolean }> {
-  const [seen, setSeen] = useState<{ caseId: string; tabs: readonly SlsTab[]; gone: ReadonlyArray<{ tab: SlsTab; at: number }> }>({ caseId, tabs, gone: [] })
+export function useLeavingTabs(tabs: readonly SlsTab[]): Array<{ tab: SlsTab; leaving: boolean }> {
+  const [seen, setSeen] = useState<{ tabs: readonly SlsTab[]; gone: ReadonlyArray<{ tab: SlsTab; at: number }> }>({ tabs, gone: [] })
   let now = seen
-  if (seen.caseId !== caseId || seen.tabs.length !== tabs.length || seen.tabs.some((tab, i) => tab !== tabs[i])) {
+  if (seen.tabs.length !== tabs.length || seen.tabs.some((tab, i) => tab !== tabs[i])) {
     const open = new Set(tabs.map((tab) => tab.id))
-    const closed = seen.caseId === caseId && motionWanted() ? seen.tabs.flatMap((tab, at) => (open.has(tab.id) ? [] : [{ tab, at }])) : []
-    const still = seen.caseId === caseId ? seen.gone.filter((one) => !open.has(one.tab.id)) : []
-    now = { caseId, tabs, gone: [...still, ...closed] }
+    const closed = motionWanted() ? seen.tabs.flatMap((tab, at) => (open.has(tab.id) ? [] : [{ tab, at }])) : []
+    const still = seen.gone.filter((one) => !open.has(one.tab.id))
+    now = { tabs, gone: [...still, ...closed] }
     setSeen(now)
   }
   const waiting = now.gone.length > 0
@@ -140,47 +141,6 @@ export function MenuItem(props: { children: ReactNode; onPick(): void; testId: s
   )
 }
 
-/** The case chip: the case shown, and a dropdown to change, add, rename or end one. */
-export function CaseMenu(props: { cases: readonly SlsCase[]; current: SlsCase; onPick(id: string): void; onAdd(): void; onRename(id: string, name: string): void; onEnd(id: string): void }): ReactElement {
-  const [open, setOpen] = useState(false)
-  const [renaming, setRenaming] = useState<string | null>(null)
-  const [ending, setEnding] = useState<string | null>(null)
-  const change = (next: boolean): void => { setOpen(next); if (!next) { setRenaming(null); setEnding(null) } }
-  return (
-    <Pop open={open} onOpenChange={change} testId="sls-case" label={o('sls.case.pick', { name: props.current.name })} title={o('sls.case.pick', { name: props.current.name })} panelClassName="w-[280px]"
-      className="flex h-full max-w-[180px] items-center gap-1.5 border-r border-[var(--pg-ly-line-soft)] px-2.5 text-[12.5px] font-semibold hover:bg-card/40"
-      trigger={<><span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-round bg-[var(--pg-ly-warn-ink)]" /><span className="truncate" data-testid="sls-case-name">{props.current.name}</span><ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" /></>}>
-      <GroupHead>{o('sls.case.list')}</GroupHead>
-      {props.cases.map((one) => (
-        <div key={one.id} className="flex flex-col" data-testid="sls-case-item">
-          {renaming === one.id ? (
-            <form className="flex gap-1 px-1 py-0.5" onSubmit={(event) => { event.preventDefault(); const name = new FormData(event.currentTarget).get('name'); if (typeof name === 'string' && name.trim()) props.onRename(one.id, name.trim()); setRenaming(null) }}>
-              <input name="name" autoFocus defaultValue={one.name} aria-label={o('sls.case.name')} className={cn(FIND, 'h-7 text-[12.5px]')} data-testid="sls-case-rename-input" />
-              <button type="submit" className="rounded-control px-2 text-[12.5px] font-semibold text-primary hover:bg-[var(--pg-ly-well)]">{o('sls.case.save')}</button>
-            </form>
-          ) : (
-            <button type="button" data-choice onKeyDown={arrows} className={cn(CHOICE, one.id === props.current.id && 'font-semibold')} aria-current={one.id === props.current.id ? 'true' : undefined} onClick={() => { props.onPick(one.id); change(false) }} data-testid="sls-case-option">
-              <span aria-hidden="true" className={cn('h-2 w-2 shrink-0 rounded-round', one.id === props.current.id ? 'bg-[var(--pg-ly-warn-ink)]' : 'bg-[var(--pg-ly-line)]')} />
-              <span className="min-w-0 flex-1 truncate">{one.name}</span>
-              <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground">{o('sls.case.tabs', { n: one.tabs.length })}</span>
-            </button>
-          )}
-          {one.id === props.current.id && renaming === null && (
-            <div className="flex gap-1 px-2 pb-1 text-[11.5px]">
-              <button type="button" className="rounded-control px-1.5 py-0.5 text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground" onClick={() => setRenaming(one.id)} data-testid="sls-case-rename">{o('sls.case.rename')}</button>
-              <button type="button" className="rounded-control px-1.5 py-0.5 text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-destructive" data-testid="sls-case-end"
-                onClick={() => { if (ending === one.id) { props.onEnd(one.id); change(false) } else setEnding(one.id) }}>{ending === one.id ? o('sls.case.end_sure') : o('sls.case.end')}</button>
-            </div>
-          )}
-        </div>
-      ))}
-      <div className="mt-1 border-t border-[var(--pg-ly-line-soft)] pt-1">
-        <button type="button" data-choice onKeyDown={arrows} className={CHOICE} onClick={() => { props.onAdd(); change(false) }} data-testid="sls-case-new"><Plus className="h-3.5 w-3.5" aria-hidden="true" />{o('sls.case.new')}</button>
-      </div>
-    </Pop>
-  )
-}
-
 /** A project name's words (split on - _ .; a number at a word's end left off: `uat2` is `uat`) that say its environment.
  *  Only these three get a tab; `preprod`, `test`, `dev`, `sit`, `stg` and no such word go to 「其他」. */
 const ENV_WORD: Record<string, string> = { prod: 'PROD', production: 'PROD', uat: 'UAT', qat: 'QAT' }
@@ -269,9 +229,9 @@ function Picker(props: PickerProps & { startStep: string | null; leaving: boolea
   const sorted = step ? [...names.filter((name) => props.favourites.has(`${step}/${name}`)), ...names.filter((name) => !props.favourites.has(`${step}/${name}`))] : []
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-6 max-md:p-3" inert={props.leaving}>
-      <div className={cn('pg-scrim-in absolute inset-0 bg-black/30', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
+      <div className={cn('pg-scrim-in absolute inset-0 bg-[var(--pg-scrim)]', props.leaving && 'pg-leave')} onClick={props.onClose} aria-hidden="true" />
       <section ref={panel} role="dialog" aria-modal="true" aria-label={o('sls.switch.title')} data-pop-panel data-testid="sls-switch-panel"
-        className={cn('pg-sheet-in relative flex h-[min(600px,84vh)] w-[min(640px,100%)] flex-col rounded-card border border-[var(--pg-ly-line)] bg-card shadow-[0_30px_70px_-24px_rgb(0_0_0_/_60%)]', props.leaving && 'pg-leave')}>
+        className={cn('pg-sheet-in relative flex h-[min(600px,84vh)] w-[min(640px,100%)] flex-col rounded-popup border border-[var(--pg-ly-line)] bg-card shadow-[var(--pg-shadow-popup)]', props.leaving && 'pg-leave')}>
         {/* Its own padding inside: under 768 px the kit makes every dialog the whole screen and takes a dialog's padding off. */}
         <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-3 pt-3.5 max-md:px-3">
         <div className="flex items-center gap-2">
@@ -287,7 +247,7 @@ function Picker(props: PickerProps & { startStep: string | null; leaving: boolea
               <input type="search" autoFocus aria-label={o('sls.stores.find')} value={storeFind} onChange={(event) => setStoreFind(event.target.value)} onKeyDown={arrows} className={cn(FIND, 'pl-8')} data-testid="sls-switch-store-find" />
             </label>
             <div className="min-h-0 flex-1 overflow-y-auto">
-              {stores === undefined || stores.state === 'loading' ? <Quiet>{o('common.loading')}</Quiet> : stores.state === 'error' ? <ProblemNote error={stores.error} onRetry={() => props.onLoad(step)} /> : (
+              {stores === undefined || stores.state === 'loading' ? <Quiet>{stores?.retrying ? o('common.retrying') : o('common.loading')}</Quiet> : stores.state === 'error' ? <ProblemNote error={stores.error} onRetry={() => props.onLoad(step)} /> : (
                 <>
                   <GroupHead>{o('sls.stores.all')} · {stores.value.length}</GroupHead>
                   {sorted.map((name) => (
@@ -312,7 +272,7 @@ function Picker(props: PickerProps & { startStep: string | null; leaving: boolea
                 <label className={cn('flex shrink-0 items-center gap-1.5 text-[12px] text-muted-foreground', regionsArrive)}>{o('sls.region.label')}
                   <select value={props.endpoint} onChange={(event) => { const next = regions.find((one) => one.endpoint === event.target.value); if (next) { props.onRegion(next); props.onClose() } }} data-testid="sls-region"
                     className="h-8 min-w-0 rounded-control border border-[var(--pg-ly-line)] bg-card px-1.5 text-[12.5px] text-foreground max-md:flex-1">
-                    {regions.map((one) => <option key={one.endpoint} value={one.endpoint}>{o('sls.conn.region_projects', { region: one.region, n: one.projects })}</option>)}
+                    {regions.map((one) => <option key={one.endpoint} value={one.endpoint}>{tn('ops.sls.conn.region_projects', one.projects, { region: one.region })}</option>)}
                   </select>
                 </label>
               )}

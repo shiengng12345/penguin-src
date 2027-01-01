@@ -1,0 +1,8 @@
+{
+  "audit_id": "0000000000000000000000000000010c",
+  "detail": "vault_version is not in this secret's history",
+  "error": "bad_request",
+  "ok": false,
+  "results": [],
+  "status": "failed"
+}

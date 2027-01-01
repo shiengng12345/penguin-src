@@ -35,7 +35,8 @@ export function reasonFor(error: unknown): ConnectReason {
 }
 
 export function ConnectHere(props: {
-  system: OpsSystem
+  /** The platform is one for every environment and is set up in Settings alone. */
+  system: Exclude<OpsSystem, 'platform'>
   /** null: Jenkins or Grafana, the one for every site. */
   place: Place | null
   reason: ConnectReason
@@ -75,7 +76,7 @@ export function ConnectHere(props: {
   // for all of it, since it holds the panel's position:fixed confirmation, and a small rise for its head, which holds none.
   const arrived = useEntrance(`${system}:${place?.site ?? ''}/${place?.env ?? ''}`, true) // i18n-ignore: an identity, not words
   return (
-    <main className="pg-ly-canvas flex min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="ops-connect" data-reason={props.reason}>
+    <main className="flex min-h-0 min-w-0 flex-1 overflow-y-auto" data-testid="ops-connect" data-reason={props.reason}>
       <div className={cn('m-auto w-full px-6 py-8 max-md:px-4', system === 'sls' ? 'max-w-[780px]' : 'max-w-[600px]', arrived && 'pg-swap-fade')}>
         {system === 'sls' ? (
           // SLS's page is its own scene (the owner's mock): the head, the ways and the address are all in it.
@@ -86,10 +87,11 @@ export function ConnectHere(props: {
         ) : (
           <>
             <div className={cn('mb-4 flex items-center gap-4', arrived && 'pg-swap-in')} data-testid="ops-connect-head">
-              <img src={mascotSrc(props.reason === 'rejected' || props.reason === 'certificate' ? 'umbrella' : props.reason === 'change' ? 'wave' : 'backpack')} alt="" draggable={false} className="pg-ly-bob h-[72px] w-[72px] shrink-0 object-contain" />
+              {/* The penguin only while setting up (nothing here yet, an empty page); not on a refusal or a change. */}
+              {(props.reason === 'address' || props.reason === 'credential') && <img src={mascotSrc('backpack')} alt="" draggable={false} className="h-[72px] w-[72px] shrink-0 object-contain" />}
               <div className="min-w-0">
-                <h2 ref={title} tabIndex={-1} className="pg-ly-display text-[22px] font-bold leading-tight outline-none" data-testid="ops-connect-title">{o(`connect.${props.reason}_title`, { system: name })}</h2>
-                <p className="mt-1 text-[13.5px] leading-[1.5] text-muted-foreground">{o(`connect.${props.reason}_lead`, { system: name })}{where && <> {o('connect.for_place', { place: where })}</>}</p>
+                <h2 ref={title} tabIndex={-1} className="text-[19px] font-[650] leading-tight outline-none" data-testid="ops-connect-title">{o(`connect.${props.reason}_title`, { system: name })}</h2>
+                <p className="mt-1 text-[13px] leading-[1.5] text-muted-foreground">{o(`connect.${props.reason}_lead`, { system: name })}{where && <> {o('connect.for_place', { place: where })}</>}</p>
                 {props.error !== undefined && <p className="mt-1 text-[12.5px] text-destructive" data-testid="ops-connect-error">{errorText(props.error)}</p>}
               </div>
             </div>

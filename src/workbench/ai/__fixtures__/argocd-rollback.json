@@ -1,0 +1,115 @@
+{
+  "title": "回滚 Argo CD 应用",
+  "target": "CP × UAT · Argo CD · fpms-nt-payment",
+  "operation": "roll back to history id 37",
+  "payloadPreview": "{\n  \"app\": \"fpms-nt-payment\",\n  \"env\": \"UAT\",\n  \"id\": 37,\n  \"site\": \"CP\"\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP UAT 把 Argo CD 应用 fpms-nt-payment 回滚到历史记录 37",
+      "en": "Roll Argo CD application fpms-nt-payment back to history 37 on CP UAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "UAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "应用",
+              "en": "Application"
+            },
+            "rawKey": "app",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt-payment"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "回到的历史记录",
+              "en": "History id"
+            },
+            "rawKey": "id",
+            "value": {
+              "kind": "text",
+              "text": "37"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "应用会换回那次部署的版本，之后的改动不再生效",
+          "en": "The application goes back to that deployment; later changes stop applying"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "把 Argo CD 应用 fpms-nt-payment 回滚到历史记录 37",
+      "en": "Roll Argo CD application fpms-nt-payment back to history 37"
+    },
+    "chips": [
+      "CP",
+      "UAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP UAT",
+        "en": "CP UAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "应用",
+        "en": "Application"
+      },
+      "value": {
+        "zh": "fpms-nt-payment",
+        "en": "fpms-nt-payment"
+      },
+      "sub": {
+        "zh": "回到历史记录 37",
+        "en": "back to history 37"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "回滚",
+        "en": "Roll back"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

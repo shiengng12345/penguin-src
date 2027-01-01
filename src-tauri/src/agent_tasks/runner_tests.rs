@@ -197,7 +197,7 @@ async fn a_run_end_to_end_with_a_fake_claude() {
     let args = std::fs::read_to_string(d.0.join("args.txt")).unwrap();
     assert!(args.contains("--strict-mcp-config") && args.contains("mcp__penguin__argocd_list_apps"));
     let allowed = args.lines().skip_while(|l| *l != "--allowedTools").nth(1).unwrap();
-    assert!(!allowed.contains("argocd_restart_pod") && !allowed.contains("vault_write"));
+    assert!(!allowed.contains("argocd_restart_pod") && !allowed.contains("vault_write") && !allowed.contains("vault_patch"));
     let cwd = args.lines().last().unwrap();
     assert!(cwd.contains("penguin-agent-") && !Path::new(cwd).exists(), "{cwd}");
     // Kept steps carry no credential.

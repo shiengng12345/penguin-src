@@ -33,13 +33,19 @@ beforeEach(() => {
 
 describe('an approved AI settings change', () => {
   it('changes appearance and language the way Settings does, and refuses what Settings would not offer', async () => {
-    expect(await applyAiSettings('appearance', { theme: 'penguin', language: 'en', userName: ' Owner ' })).toEqual({ theme: 'penguin', userName: 'Owner', language: 'en' })
+    expect(await applyAiSettings('appearance', { theme: 'penguin', language: 'en', userName: ' Owner ' })).toEqual({ theme: 'penguin', layout: 'tako', userName: 'Owner', language: 'en' })
     expect(useAppStore.getState().theme).toBe('penguin')
     expect(getLanguage()).toBe('en')
     await settle()
     expect(written('penguin-theme')).toBe('penguin')
     expect(written('penguin.workbench.language')).toBe('en')
     await expect(applyAiSettings('appearance', { theme: 'cat' })).rejects.toThrow(/not one of Penguin's themes/)
+    expect(await applyAiSettings('appearance', { layout: 'avren' })).toMatchObject({ layout: 'avren' })
+    expect(useAppStore.getState().layout).toBe('avren')
+    await settle()
+    expect(written('penguin-layout')).toBe('avren')
+    await expect(applyAiSettings('appearance', { layout: 'grid' })).rejects.toThrow(/tako or avren/)
+    expect(useAppStore.getState().layout).toBe('avren')
     await expect(applyAiSettings('appearance', { language: 'fr' })).rejects.toThrow(/zh or en/)
     await expect(applyAiSettings('appearance', { userName: '  ' })).rejects.toThrow(/1-80/)
   })
@@ -297,7 +303,7 @@ describe('the answer to Rust', () => {
     useAppStore.getState().setGrpcWebEnvironments([{ id: 'w1', name: 'QAT', site: 'CP', color: 'blue', variables: [{ key: 'X', value: 'before' }] }] as Array<Environment & { site: string }>)
     let finish: ((result: unknown) => void) | undefined
     tauri.answer = (cmd) => (cmd === 'sites_list' ? SITES : cmd === 'settings_import_apply' ? new Promise((resolve) => { finish = resolve }) : null)
-    const importing = applyImportFile({ version: 3, exportedAt: null, appVersion: null, counts: {}, local: {}, aiLoosened: [], aiAllows: [], sase: null, digest: 'd', items: [] })
+    const importing = applyImportFile({ version: 3, exportedAt: null, appVersion: null, counts: {}, local: {}, aiLoosened: [], aiAllows: [], sase: null, botsIgnored: false, digest: 'd', items: [] })
     await vi.waitFor(() => expect(finish).toBeDefined())
     tauri.calls = []
     await answer({ id: 'c1', op: 'client_env', args: { site: 'CP', env: 'QAT', set: { X: 'from-the-ai' } } })
@@ -313,7 +319,7 @@ describe('the answer to Rust', () => {
     // A failed import lets AI changes through again.
     resetReplacingForTests()
     tauri.answer = (cmd) => (cmd === 'sites_list' ? SITES : cmd === 'settings_import_apply' ? Promise.reject(new Error('IMPORT_FAILED_RESTORED: x')) : null)
-    await expect(applyImportFile({ version: 3, exportedAt: null, appVersion: null, counts: {}, local: {}, aiLoosened: [], aiAllows: [], sase: null, digest: 'd', items: [] })).rejects.toThrow(/IMPORT_FAILED_RESTORED/)
+    await expect(applyImportFile({ version: 3, exportedAt: null, appVersion: null, counts: {}, local: {}, aiLoosened: [], aiAllows: [], sase: null, botsIgnored: false, digest: 'd', items: [] })).rejects.toThrow(/IMPORT_FAILED_RESTORED/)
     await answer({ id: 'c3', op: 'client_env', args: { site: 'CP', env: 'QAT', set: { X: 'from-the-ai' } } })
     expect(applied('c3')).toMatchObject({ args: { error: null } })
   })

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const tauri = vi.hoisted(() => ({
   calls: [] as Array<{ cmd: string; args: Record<string, unknown> }>,
   answer: (_cmd: string, _args: Record<string, unknown>): unknown => undefined,
-  /** The app's 'sase-gate' listeners: Rust sends the gate's status on every round. */
+  /** The app's 'network-check' listeners: Rust sends the network check's table on every round. */
   gate: [] as Array<(event: { payload: unknown }) => void>,
 }))
 // Penguin's app storage and store read their values at start: none here.
@@ -15,17 +15,15 @@ vi.mock('@tauri-apps/api/core', () => ({
 }))
 vi.mock('@tauri-apps/api/event', () => ({
   listen: vi.fn(async (event: string, handler: (event: { payload: unknown }) => void) => {
-    if (event === 'sase-gate') tauri.gate.push(handler)
+    if (event === 'network-check') tauri.gate.push(handler)
     return () => undefined
   }),
 }))
 
 import { deletePersistedValue, setPersistedValue } from '@/lib/app-persistence'
-import type { HistoryEntry } from '../bots/botsApi'
-import { BotsModule } from '../bots/BotsModule'
 import { en } from '../lib/i18n/en'
 import { zh } from '../lib/i18n/zh'
-import { resetAutoRetry, RETRY_DELAYS } from './autoRetry'
+import { REFUSAL_DELAYS, resetAutoRetry, retryRefused, RETRY_DELAYS, setRefusalDelaysForTests } from './autoRetry'
 import { OpsModule } from './OpsModule'
 import type { OpsError, SlsLog } from './opsApi'
 import { resetOpsCache } from './opsCache'
@@ -36,7 +34,8 @@ import { VaultPane } from './VaultPane'
 
 const opsError = (code: string, message = `${code} words`): OpsError => ({ code, message_zh: message, message_en: message, retryable: code !== 'CREDENTIALS_REJECTED' })
 const CALM = en['ops.common.reconnecting']
-const gateIs = (open: boolean): void => { for (const heard of tauri.gate) heard({ payload: { phase: open ? 'open' : 'checking', open } }) }
+/** A round heard: the one service checked answers (`up`) or not. */
+const gateIs = (up: boolean): void => { for (const heard of tauri.gate) heard({ payload: { lastRoundAt: 1, roundEverySeconds: 5, failsToDown: 3, up: up ? 1 : 0, total: 1, checks: [], timeline: [] } }) }
 const setVisibility = (state: 'visible' | 'hidden'): void => {
   Object.defineProperty(document, 'visibilityState', { value: state, configurable: true })
   document.dispatchEvent(new Event('visibilitychange'))
@@ -98,7 +97,7 @@ describe('Ops › 日志 shown on a network problem', () => {
   }
 
   it.each([
-    ['the SASE gate opens', () => { gateIs(false); gateIs(true) }],
+    ['a service comes back', () => { gateIs(false); gateIs(true) }],
     ['the window comes back to the front', () => { fireEvent.focus(window) }],
     ['the browser is online again', () => { window.dispatchEvent(new Event('online')) }],
   ])('reads again by itself when %s, and the note goes', async (_when, event) => {
@@ -223,7 +222,7 @@ describe('what a note reads by itself is the read that failed, nothing more', ()
     expect(readsOf('sls_logs').slice(reads).map((read) => read.query)).toEqual([ran])
     expect((within(view).getByTestId('sls-query') as HTMLTextAreaElement).value).toBe(typing)
     expect(slsLocal().history ?? []).toEqual([])
-    expect(slsLocal().cases?.[0]?.tabs[0]?.query ?? '').toBe(ran)
+    expect(slsLocal().tabs?.[0]?.query ?? '').toBe(ran)
     // The network back: the logs of the query that ran are drawn; what is typed still waits for the owner's Enter.
     net.down = false
     act(() => { fireEvent.focus(window) })
@@ -327,91 +326,6 @@ describe('what a note reads by itself is the read that failed, nothing more', ()
     await act(async () => { late.answer!(secretOf('auth/uat', 12)) })
     expect(await shown()).toBe('common/uat')
   })
-
-  // --- the bots page: an older page that could not be read ---
-
-  const AT = Date.UTC(2026, 10, 25, 6, 30)
-  const BOT = { id: 'bot_a', name: 'Duty helper', config: { kind: 'app', platform: 'lark', appId: 'cli_FIXTUREa1b2', appSecret: 'FIXTUREsecret0123', listen: false }, revision: 3, createdAt: AT, updatedAt: AT, lastTest: null }
-  const sent = (id: number): HistoryEntry => ({ id, botId: BOT.id, at: AT - id * 60_000, direction: 'out', destination: 'chat:oc_FIXTURE1', summary: `Message ${id}`, status: 'sent', error: null, messageId: null })
-  /** Lark as the bots page reads it: 51 sends (50 a page) and two pages of chats. While `net.down`, the second page of
-   *  each fails as the network does. */
-  function answerBots(net: { down: boolean }) {
-    const down = (): never => { throw opsError('UNREACHABLE', 'Cannot reach Lark (open.larksuite.com)') }
-    return (cmd: string, args: Record<string, unknown>): unknown => {
-      switch (cmd) {
-        case 'bot_list': return [{ id: BOT.id, name: BOT.name, kind: 'app', platform: 'lark', listen: false, revision: BOT.revision, lastTest: null, updatedAt: AT, today: { sent: 0, failed: 0, unknown: 0 }, lastSent: null }]
-        case 'grafana_push_rules_list': return []
-        case 'bot_get': return BOT
-        case 'bot_profile': return { name: 'Duty helper in Lark', avatarUrl: null, openId: 'ou_FIXTURE' }
-        case 'bot_templates_list': case 'bot_commands_list': return []
-        case 'bot_listen_status': return { on: false, state: 'off', since: null, error: null, gaps: [] }
-        case 'bot_history': return (args.args as { before?: number }).before === undefined ? Array.from({ length: 50 }, (_, i) => sent(100 - i)) : net.down ? down() : [sent(50)]
-        case 'bot_chats': return args.pageToken === undefined ? { items: [{ chatId: 'oc_FIXTURE1', name: 'Group 1', avatarUrl: null }], pageToken: 'p2', hasMore: true }
-          : net.down ? down() : { items: [{ chatId: 'oc_FIXTURE2', name: 'Group 2', avatarUrl: null }], pageToken: null, hasMore: false }
-        default: return undefined
-      }
-    }
-  }
-
-  it('the bots page: the older sends that could not be read are read again, and the sends shown stay', async () => {
-    const net = { down: true }
-    tauri.answer = answerBots(net)
-    render(<BotsModule active />)
-    fireEvent.click(await screen.findByTestId('bots-card-bot_a'))
-    await waitFor(() => expect(screen.getAllByTestId('bot-history-row')).toHaveLength(50))
-    fireEvent.click(screen.getByTestId('bot-history-more'))
-    expect((await screen.findByTestId('ops-problem')).textContent).toContain(CALM)
-    const reads = readsOf('bot_history').length
-    await pass(RETRY_DELAYS[0]! + 100)
-    expect(readsOf('bot_history').slice(reads)).toEqual([{ id: 'bot_a', limit: 50, before: 51 }])
-    expect(screen.getAllByTestId('bot-history-row')).toHaveLength(50)
-    net.down = false
-    act(() => { fireEvent.focus(window) })
-    await waitFor(() => expect(screen.getAllByTestId('bot-history-row')).toHaveLength(51))
-    expect(screen.queryByTestId('ops-problem')).toBeNull()
-  })
-
-  it('the bots page: the older sends asked twice at once (its read, and 更早的 pressed meanwhile) are shown once', async () => {
-    const net = { down: true }
-    const bots = answerBots(net)
-    const held: Array<() => void> = []
-    tauri.answer = (cmd, args) => (cmd === 'bot_history' && (args.args as { before?: number }).before !== undefined && !net.down
-      ? new Promise((answer) => { held.push(() => answer(bots(cmd, args))) })
-      : bots(cmd, args))
-    render(<BotsModule active />)
-    fireEvent.click(await screen.findByTestId('bots-card-bot_a'))
-    await waitFor(() => expect(screen.getAllByTestId('bot-history-row')).toHaveLength(50))
-    fireEvent.click(screen.getByTestId('bot-history-more'))
-    await screen.findByTestId('ops-problem')
-    net.down = false
-    await pass(RETRY_DELAYS[0]! + 100)
-    fireEvent.click(screen.getByTestId('bot-history-more'))
-    expect(held).toHaveLength(2)
-    await act(async () => { for (const answer of held) answer() })
-    await waitFor(() => expect(screen.getAllByTestId('bot-history-row')).toHaveLength(51))
-    await pass(100)
-    expect(screen.getAllByTestId('bot-history-row')).toHaveLength(51)
-  })
-
-  it('the bots page: the next page of chats that could not be read is read again, and the chats shown stay', async () => {
-    const net = { down: true }
-    tauri.answer = answerBots(net)
-    render(<BotsModule active />)
-    fireEvent.click(await screen.findByTestId('bots-card-bot_a'))
-    fireEvent.click(await screen.findByTestId('bot-open-creds'))
-    const creds = await screen.findByTestId('bot-credentials')
-    await within(creds).findByText('Group 1')
-    fireEvent.click(within(creds).getByTestId('bot-chats-more'))
-    expect((await within(creds).findByTestId('ops-problem')).textContent).toContain(CALM)
-    const chats = () => within(creds).queryAllByTestId('bot-chat').map((chip) => chip.textContent)
-    const reads = readsOf('bot_chats').length
-    await pass(RETRY_DELAYS[0]! + 100)
-    expect(readsOf('bot_chats').slice(reads)).toEqual([{ id: 'bot_a', pageToken: 'p2' }])
-    expect(chats()).toEqual(['Group 1'])
-    net.down = false
-    act(() => { fireEvent.focus(window) })
-    await waitFor(() => expect(chats()).toEqual(['Group 1', 'Group 2']))
-  })
 })
 
 // --- the timing, on a stand-in pane whose every read fails again ---------------------------------------------------
@@ -499,17 +413,18 @@ describe('reading again by itself', () => {
     expect(reads.n).toBe(0)
   })
 
-  it('SASE not connected: reads again when the gate opens, its own sentence (with 打开 SASE) kept meanwhile', () => {
+  it('a service the network check finds down: reads again when a service comes back, its own sentence kept meanwhile', () => {
     const reads = { n: 0 }
-    render(<Pane code="SASE_REQUIRED" reads={reads} />)
-    expect(screen.getByTestId('note').textContent).toContain('SASE_REQUIRED words')
-    expect(within(screen.getByTestId('note')).getByRole('button', { name: 'Open SASE' })).toBeInTheDocument()
+    render(<Pane code="NETWORK_DOWN" reads={reads} />)
+    expect(screen.getByTestId('note').textContent).toContain('NETWORK_DOWN words')
+    expect(screen.getByTestId('note').textContent).not.toContain(CALM)
+    expect(within(screen.getByTestId('note')).queryByRole('button', { name: 'Open SASE' })).toBeNull()
     act(() => gateIs(false))
     expect(reads.n).toBe(0)
     act(() => gateIs(true))
     expect(reads.n).toBe(1)
     act(() => { vi.advanceTimersByTime(1_500); gateIs(true) })
-    expect(reads.n, 'still open: no new read').toBe(1)
+    expect(reads.n, 'still up: no new read').toBe(1)
   })
 
   it('a refused key, a bad query, a query too large: never by itself', () => {
@@ -521,5 +436,106 @@ describe('reading again by itself', () => {
       unmount()
     }
     expect(reads.n).toBe(0)
+  })
+})
+
+// Owner 2026-12-30: right after a restart SLS refused the role for a while (ROLE_DENIED), a minute later the same read
+// worked. A refusal that can heal is read again quietly on a growing wait (≈2 min in all) before it is said.
+describe('a refusal read again quietly (retryRefused)', () => {
+  const denied = opsError('ROLE_DENIED')
+  /** A read answering from a list, one answer per call (the last repeats); an Error-free value is returned. */
+  const reader = (answers: unknown[]) => {
+    const calls = { n: 0 }
+    const read = async (): Promise<string> => {
+      const one = answers[Math.min(calls.n++, answers.length - 1)]
+      if (typeof one === 'string') return one
+      throw one
+    }
+    return { calls, read }
+  }
+  beforeEach(() => { setRefusalDelaysForTests(); vi.useFakeTimers() })
+
+  it('waits about 2 s, 5 s, 15 s, then 30 s each, about 2 minutes in all', () => {
+    expect(REFUSAL_DELAYS).toEqual([2_000, 5_000, 15_000, 30_000, 30_000, 30_000])
+    expect(REFUSAL_DELAYS.reduce((a, b) => a + b, 0)).toBe(112_000)
+  })
+
+  it('heals: the answer that works is given, the wait said while it lasted and ended', async () => {
+    const { calls, read } = reader([denied, opsError('ROLE_REFUSED'), opsError('IDAAS_STS_REJECTED'), 'logs'])
+    const said: boolean[] = []
+    const done = retryRefused(read, { stale: () => false, waiting: (on) => said.push(on) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls.n).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_999)
+    expect(calls.n, 'not before 2 s').toBe(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(calls.n).toBe(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(calls.n).toBe(3)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(calls.n).toBe(4)
+    await expect(done).resolves.toBe('logs')
+    expect(said).toEqual([true, true, true, false])
+  })
+
+  it('a refusal that lasts is given after the last wait, 7 reads in all, and nothing is read after', async () => {
+    const { calls, read } = reader([denied])
+    const said: boolean[] = []
+    const done = retryRefused(read, { stale: () => false, waiting: (on) => said.push(on) })
+    const caught = done.catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(111_999)
+    expect(calls.n).toBe(6)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await caught).toBe(denied)
+    expect(calls.n).toBe(7)
+    expect(said.at(-1)).toBe(false)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(calls.n).toBe(7)
+  })
+
+  it('a bad query, a wrong AccessKey, an expired sign-in, a throttle: said at once, read once', async () => {
+    for (const code of ['QUERY_ERROR', 'CREDENTIALS_REJECTED', 'IDAAS_LOGIN_REQUIRED', 'TOO_FREQUENT', 'UNREACHABLE']) {
+      const { calls, read } = reader([opsError(code), 'never'])
+      const said: boolean[] = []
+      await expect(retryRefused(read, { stale: () => false, waiting: (on) => said.push(on) })).rejects.toMatchObject({ code })
+      expect(calls.n).toBe(1)
+      expect(said).toEqual([false])
+    }
+  })
+
+  it('a refusal carried in an answer (the chart\'s chartDenied) is read again too; the last answer is given as it came', async () => {
+    const chart = (n: number, chartDenied?: unknown) => ({ total: n, chartDenied })
+    const answers = [chart(1, denied), chart(2, denied), chart(3)]
+    let n = 0
+    const done = retryRefused(async () => answers[Math.min(n++, 2)]!, { stale: () => false, waiting: () => undefined, refusal: (value) => value.chartDenied })
+    await vi.advanceTimersByTimeAsync(7_000)
+    await expect(done).resolves.toEqual(chart(3))
+    expect(n).toBe(3)
+    let m = 0
+    const lasting = retryRefused(async () => { m++; return chart(9, denied) }, { stale: () => false, waiting: () => undefined, refusal: (value) => value.chartDenied })
+    await vi.advanceTimersByTimeAsync(112_000)
+    await expect(lasting).resolves.toEqual(chart(9, denied))
+    expect(m).toBe(7)
+  })
+
+  it('replaced by a newer read while waiting: stops, reads nothing more and says nothing more', async () => {
+    const { calls, read } = reader([denied])
+    const said: boolean[] = []
+    let replaced = false
+    const caught = retryRefused(read, { stale: () => replaced, waiting: (on) => said.push(on) }).catch((error: unknown) => error)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(calls.n).toBe(2)
+    replaced = true
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(calls.n).toBe(2)
+    expect(await caught).toBe(denied)
+    expect(said).toEqual([true, true])
+  })
+
+  it('tests may turn the waits off: the refusal is said at once', async () => {
+    setRefusalDelaysForTests([])
+    const { calls, read } = reader([denied])
+    await expect(retryRefused(read, { stale: () => false, waiting: () => undefined })).rejects.toBe(denied)
+    expect(calls.n).toBe(1)
   })
 })

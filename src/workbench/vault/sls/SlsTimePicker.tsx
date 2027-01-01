@@ -133,10 +133,10 @@ function TimeDialog(props: { time: SlsTime; recent: readonly SlsTime[]; onApply(
   return (
     // Leaving: not clicked, focused or typed into (a second Enter must not apply a time again).
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" data-testid="sls-time-panel" inert={props.leaving}>
-      <div className={cn('pg-scrim-in fixed inset-0 bg-black/35', props.leaving && 'pg-leave')} onClick={props.onClose} />
+      <div className={cn('pg-scrim-in fixed inset-0 bg-[var(--pg-scrim)]', props.leaving && 'pg-leave')} onClick={props.onClose} />
       {/* A sheet in the middle of the page: it rises a little and settles, as every centred sheet of Ops; what scrolls
           (on a small window) is inside it, not the sheet that moves. */}
-      <div ref={panel} role="dialog" aria-modal="true" aria-label={o('sls.time.title')} className={cn(props.leaving && 'pg-leave', 'pg-ly-sheet pg-sheet-in relative flex max-h-[calc(100vh-32px)] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden shadow-[0_18px_50px_-12px_rgb(0_0_0_/_45%)]')}>
+      <div ref={panel} role="dialog" aria-modal="true" aria-label={o('sls.time.title')} className={cn(props.leaving && 'pg-leave', 'pg-ly-sheet pg-sheet-in relative flex max-h-[calc(100vh-32px)] w-[min(760px,calc(100vw-32px))] flex-col overflow-hidden rounded-popup shadow-[var(--pg-shadow-popup)]')}>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-6">
           <div className="flex items-center">
             <b className="text-[17px]">{o('sls.time.title')}</b>

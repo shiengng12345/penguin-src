@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { applyRegex, customOptions, interpolate, parseLabelValues, pickValues, readVariables, references, resolveOrder, type Values } from './grafanaVars'
 import { formatValue, limitOf, panelsOf, readFrames, readPanel, type Series } from './grafanaRead'
 import { whatKey } from './grafanaWords'
-import { planPanel, resolveVariables, severityOf } from './grafanaPlan'
+import { planPanel, queryResultTexts, resolveVariables, severityOf } from './grafanaPlan'
 import type { GrafanaSource } from '../opsApi'
 
 const DIR = path.resolve(process.cwd(), 'src-tauri/src/ops/grafana/testdata/golden')
@@ -38,13 +38,19 @@ const FUNCTIONS: Record<string, Fn> = {
   whatKey: (title: string) => whatKey(title),
   severityOf: (raw: string | null) => severityOf(raw),
   planPanel: (panel: Record<string, unknown>, values: Values, sources: GrafanaSource[], span: { from: number; to: number }) => planPanel(panel, values, sources, span),
-  // labels: "uid|label|match&match" → values, or null for a call that fails.
-  resolveVariables: (dashboard: unknown, chosen: Record<string, string[]>, sources: GrafanaSource[], span: { from: number; to: number }, labels: Record<string, string[] | null>, keep: string[]) =>
+  // labels: "uid|label|match&match" → values; results: "uid|expr" → query_result() series; null or missing: the call fails.
+  resolveVariables: (dashboard: unknown, chosen: Record<string, string[]>, sources: GrafanaSource[], span: { from: number; to: number }, labels: Record<string, string[] | null>, keep: string[],
+    results: Record<string, string[] | null> = {}) =>
     resolveVariables(readVariables(dashboard), chosen, sources, span, async (uid, label, match) => {
       const found = labels[`${uid}|${label}|${match.join('&')}`]
       if (!found) throw new Error('no such label values')
       return found
-    }, new Set(keep)),
+    }, new Set(keep), async (source, expr) => {
+      const found = results[`${source.uid}|${expr}`]
+      if (!found) throw new Error('no such query_result')
+      return found
+    }),
+  queryResultTexts: (answer: unknown) => queryResultTexts(answer),
 }
 
 const files = readdirSync(DIR).filter((f) => f.endsWith('.json')).sort()

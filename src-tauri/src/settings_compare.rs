@@ -6,7 +6,7 @@
 //! - The owner's picks build one merged document, which the ordinary import then applies (checks, backup, undo).
 //! - An environment's addresses, its Vault / Argo CD credentials (bound to those addresses), its Vault default mount,
 //!   its SLS 日志 and its Pulsar bindings are one item, Jenkins' address and credential another, Grafana's address, root CA, Argo
-//!   CD link and token a third, and SLS's settings and AccessKey a fourth: picking them apart would leave a password
+//!   CD link and token a third, SLS's settings and AccessKey a fourth, and the platform's address and token a fifth: picking them apart would leave a password
 //!   sent to an address it was not entered for. Signing keys follow their Client environment and REST secrets the requests that
 //!   use them.
 //! - Not picked: what differs or only the file has comes from the file; what only this machine has stays.
@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-use super::{ENVIRONMENT_FIELDS, REST_KINDS};
+use super::{BOT_MODULE, ENVIRONMENT_FIELDS, REST_KINDS};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +121,16 @@ fn site_entries(sections: &Map<String, Value>, out: &mut BTreeMap<String, Entry>
             if !labels.is_empty() {
                 value["grafanaLabels"] = json!(labels.join(", "));
             }
+            // The 平台环境 as one line, `site / project / env`, and a way only when it is 经过平台 (none: no line, as a file
+            // from before them).
+            if let Some(link) = env.get("platform").filter(|l| l.is_object()) {
+                value["platform"] = json!(format!("{} / {} / {}", text_of(link, "site"), text_of(link, "project"), text_of(link, "env")));
+            }
+            for way in ["vaultRoute", "argoRoute"] {
+                if let Some(word) = env.get(way).and_then(Value::as_str).filter(|w| *w != "direct") {
+                    value[way] = json!(word);
+                }
+            }
             if let Some(creds) = creds {
                 for system in ["vault", "argocd"] {
                     let found = creds.iter().find(|c| cred_place(c) == (system.to_owned(), up(&key), up(&name)));
@@ -153,6 +163,15 @@ fn site_entries(sections: &Map<String, Value>, out: &mut BTreeMap<String, Entry>
         let (settings, cred) = sls_of(sections, creds.map(Vec::as_slice).unwrap_or_default());
         out.insert("sls".into(), Entry { area: "sites", label: "SLS".into(), value: json!({ "settings": settings, "sls": cred.unwrap_or(Value::Null) }) });
     }
+    if has(sections, "sites", "platformUrl") {
+        let (url, cred) = platform_of(sections, creds.map(Vec::as_slice).unwrap_or_default());
+        out.insert("platform".into(), Entry { area: "sites", label: "Platform".into(), value: json!({ "url": url, "platform": cred.unwrap_or(Value::Null) }) });
+    }
+}
+
+/// The platform's address and token (平台令牌) of one side: one item, as Grafana's.
+fn platform_of(sections: &Map<String, Value>, creds: &[Value]) -> (Value, Option<Value>) {
+    (sections.get("sites").and_then(|s| s.get("platformUrl")).cloned().unwrap_or(Value::Null), creds.iter().find(|c| text_of(c, "system") == "platform").cloned())
 }
 
 /// SLS's settings (endpoint, region, default project) and AccessKey of one side: one item, as Grafana's.
@@ -188,20 +207,16 @@ fn environment_label(v: &Value) -> String {
 fn name_label(v: &Value) -> String {
     text_of(v, "name")
 }
-fn rule_label(v: &Value) -> String {
-    text_of(&v["rule"], "name")
-}
-fn command_label(v: &Value) -> String {
-    text_of(&v["command"], "trigger")
-}
 fn connection_key(v: &Value) -> Option<String> {
     v.get("connection")?.get("id")?.as_str().map(str::to_owned)
 }
 fn connection_label(v: &Value) -> String {
     text_of(&v["connection"], "name")
 }
+/// None for an old file's bot.* row: the import skips it, so it is never offered to pick.
 fn permission_key(v: &Value) -> Option<String> {
-    Some(format!("{}.{}@{}/{}", text_of(v, "module"), text_of(v, "op"), up(&text_of(v, "site")), up(&text_of(v, "env"))))
+    let module = text_of(v, "module");
+    (module != BOT_MODULE).then(|| format!("{module}.{}@{}/{}", text_of(v, "op"), up(&text_of(v, "site")), up(&text_of(v, "env"))))
 }
 fn permission_label(v: &Value) -> String {
     let op = format!("{}.{}", text_of(v, "module"), text_of(v, "op"));
@@ -214,10 +229,6 @@ fn keyed_lists() -> Vec<Keyed> {
     lists.push(Keyed { section: "client", field: "savedRequests", prefix: "saved".into(), area: "client", key: by_id, label: name_label });
     lists.push(Keyed { section: "broker", field: "connections", prefix: "conn".into(), area: "broker", key: connection_key, label: connection_label });
     lists.push(Keyed { section: "ai", field: "permissions", prefix: "ai".into(), area: "ai", key: permission_key, label: permission_label });
-    lists.push(Keyed { section: "bots", field: "bots", prefix: "bot".into(), area: "bots", key: by_id, label: name_label });
-    lists.push(Keyed { section: "bots", field: "templates", prefix: "botTemplate".into(), area: "bots", key: by_id, label: name_label });
-    lists.push(Keyed { section: "bots", field: "grafanaPushRules", prefix: "grafanaPush".into(), area: "bots", key: by_id, label: rule_label });
-    lists.push(Keyed { section: "bots", field: "commands", prefix: "botCommand".into(), area: "bots", key: by_id, label: command_label });
     lists
 }
 
@@ -248,10 +259,20 @@ fn entries(sections: &Map<String, Value>) -> BTreeMap<String, Entry> {
     }
     for (section, field, id) in [("client", "defaultWebTransport", "transport"), ("broker", "defaults", "brokerDefaults"), ("sase", "config", "sase")] {
         if let Some(value) = sections.get(section).and_then(|s| s.get(field)).filter(|v| !v.is_null()) {
-            out.insert(id.into(), Entry { area: section, label: id.into(), value: value.clone() });
+            out.insert(id.into(), Entry { area: section, label: id.into(), value: without_ranges(id, value) });
         }
     }
     out
+}
+
+/// The network check config without the SASE ranges of older builds' files (read and ignored), so a file that
+/// differs only in them shows no difference.
+fn without_ranges(id: &str, value: &Value) -> Value {
+    let mut value = value.clone();
+    if let (true, Some(fields)) = (id == "sase", value.as_object_mut()) {
+        fields.remove("ranges");
+    }
+    value
 }
 
 /// What the page shows of a value: fields as lines, a variable or header list as its names and values.
@@ -312,7 +333,7 @@ pub(crate) fn compare(here: &Map<String, Value>, file: &Map<String, Value>) -> V
         })
         .collect();
     items.extend(here.into_iter().map(|(id, h)| Item { id, area: h.area, label: h.label, state: State::OnlyHere, here: Some(lines(&h.value)), file: None }));
-    let order = ["sites", "client", "rest", "broker", "ai", "sase", "bots"];
+    let order = ["sites", "client", "rest", "broker", "ai", "sase"];
     items.sort_by_key(|item| order.iter().position(|a| *a == item.area).unwrap_or(order.len()));
     items
 }
@@ -395,7 +416,7 @@ pub(crate) fn merge(here: &Map<String, Value>, file: &Map<String, Value>, picks:
         let h = here.get(section).and_then(|s| s.get(field)).filter(|v| !v.is_null());
         let f = file[section].get(field).filter(|v| !v.is_null());
         if side_of(id, h.is_some(), f.is_some(), picks) == Side::Here {
-            merged[section][field] = h.cloned().unwrap_or(Value::Null);
+            merged[section][field] = h.map(|v| without_ranges(id, v)).unwrap_or(Value::Null);
         }
     }
     merge_rest(here, file, picks, &mut merged);
@@ -403,16 +424,6 @@ pub(crate) fn merge(here: &Map<String, Value>, file: &Map<String, Value>, picks:
     if let (Some(bindings), Some(connections)) = (merged.get("sites").and_then(|s| s.get("pulsarBindings")).and_then(Value::as_array).cloned(), merged.get("broker").and_then(|b| b.get("connections")).and_then(Value::as_array)) {
         let kept: BTreeSet<String> = connections.iter().filter_map(|c| c.get("connection")?.get("id")?.as_str().map(str::to_owned)).collect();
         merged["sites"]["pulsarBindings"] = Value::Array(bindings.into_iter().filter(|b| kept.contains(&text_of(b, "connectionId"))).collect());
-    }
-    // A command whose bot is not kept goes too.
-    if let (Some(commands), Some(bots)) = (merged.get("bots").and_then(|b| b.get("commands")).and_then(Value::as_array).cloned(), merged.get("bots").and_then(|b| b.get("bots")).and_then(Value::as_array)) {
-        let kept: BTreeSet<String> = bots.iter().map(|b| text_of(b, "id")).collect();
-        merged["bots"]["commands"] = Value::Array(commands.into_iter().filter(|c| kept.contains(&text_of(c, "botId"))).collect());
-    }
-    // A push rule whose bot is not kept goes too (its bot would name nothing).
-    if let (Some(rules), Some(bots)) = (merged.get("bots").and_then(|b| b.get("grafanaPushRules")).and_then(Value::as_array).cloned(), merged.get("bots").and_then(|b| b.get("bots")).and_then(Value::as_array)) {
-        let kept: BTreeSet<String> = bots.iter().map(|b| text_of(b, "id")).collect();
-        merged["bots"]["grafanaPushRules"] = Value::Array(rules.into_iter().filter(|r| kept.contains(&text_of(&r["rule"], "botId"))).collect());
     }
     merged
 }
@@ -510,6 +521,17 @@ fn merge_sites(here: &Map<String, Value>, file: &Map<String, Value>, picks: &BTr
             Side::File => sls_of(file, &file_creds),
         };
         merged["sites"]["slsSettings"] = settings;
+        creds.extend(cred);
+    }
+    // The token comes from the side whose address is kept: never one side's token with the other's address.
+    if has(file, "sites", "platformUrl") {
+        let h_set = has(here, "sites", "platformUrl") && !here["sites"]["platformUrl"].is_null();
+        let f_set = !file["sites"]["platformUrl"].is_null();
+        let (url, cred) = match side_of("platform", h_set, f_set, picks) {
+            Side::Here => platform_of(here, &here_creds),
+            Side::File => platform_of(file, &file_creds),
+        };
+        merged["sites"]["platformUrl"] = url;
         creds.extend(cred);
     }
     if has(file, "sites", "credentials") {

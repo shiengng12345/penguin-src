@@ -1,5 +1,5 @@
-// Panels other parts of Penguin put into Settings: the AI bridge fills AI permissions, AI activity and the SASE check
-// target; Vault / Argo CD / Jenkins add their addresses and credential forms. Settings shows a quiet
+// Panels other parts of Penguin put into Settings: the AI bridge fills AI permissions, AI activity and the network
+// check; Vault / Argo CD / Jenkins add their addresses and credential forms. Settings shows a quiet
 // placeholder until a panel is registered, so the page never depends on those modules being there.
 import { useSyncExternalStore, type ComponentType } from 'react'
 
@@ -13,7 +13,7 @@ export interface SettingsPanels {
   aiPermissions?: ComponentType
   /** AI 操作记录. */
   aiAudit?: ComponentType
-  /** SASE 检查目标. */
+  /** 网络检查 (the network check). */
   sase?: ComponentType
   /** 连接与凭据: Jenkins, and Vault / Argo CD per site × environment — addresses and credentials. */
   opsCredentials?: ComponentType

@@ -7,7 +7,7 @@ use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 
 use super::{add, blocking, described as d, object, page, paging, parse, redact_secrets, str_arg, summary, text, to_json, Spec};
-use crate::ai_bridge::{authorize, redact, BridgeError, Capability};
+use crate::ai_bridge::{authorize, readable as rd, redact, BridgeError, Capability};
 use crate::rest::commands as cmd;
 use crate::rest::RestError;
 use crate::rest_store;
@@ -45,6 +45,49 @@ fn payload(args: &Value) -> Result<cmd::SendRequestPayload, BridgeError> {
     }))
 }
 
+/// A REST send in words: method and address, query, headers, the body laid out, and which stored credentials go with
+/// it (by name; Penguin adds their values).
+fn send_readable(request: &cmd::SendRequestPayload) -> rd::Readable {
+    use crate::rest::RestBody;
+    use rd::{code, list, row, t, Level};
+    let req = &request.req;
+    let method = req.method.to_uppercase();
+    let host = host_of(&req.url);
+    let mut what = vec![
+        row(t("方法", "Method"), Some("method"), rd::text(&method)),
+        row(t("地址", "URL"), Some("url"), rd::ReadableValue::Link { url: req.url.clone(), text: None }),
+    ];
+    let query: Vec<String> = req.query_params.iter().filter(|q| q.enabled).map(|q| format!("{}={}", q.key, q.value)).collect();
+    if !query.is_empty() {
+        what.push(row(t("查询参数", "Query"), Some("queryParams"), list(query)));
+    }
+    let headers = req.headers.iter().filter(|h| h.enabled).map(|h| row(t(h.key.clone(), h.key.clone()), Some("headers"), rd::text(&h.value))).collect();
+    let pretty = |content: &str| serde_json::from_str::<Value>(content).ok().and_then(|v| serde_json::to_string_pretty(&v).ok()).unwrap_or_else(|| content.to_owned());
+    let fields = |f: &[crate::rest::RestHeader]| list(f.iter().filter(|h| h.enabled).map(|h| format!("{}={}", h.key, h.value)));
+    let body = match &req.body {
+        Some(RestBody::Json { content }) => vec![row(t("JSON", "JSON"), Some("body"), code(pretty(content)))],
+        Some(RestBody::Raw { content }) => vec![row(t("文本", "Text"), Some("body"), code(content))],
+        Some(RestBody::FormUrlencoded { fields: f }) => vec![row(t("表单", "Form"), Some("body"), fields(f))],
+        Some(RestBody::Multipart { fields: f }) => vec![row(t("表单（multipart）", "Multipart form"), Some("body"), fields(f))],
+        Some(RestBody::Binary { content, encoding }) => vec![row(t(format!("二进制（{encoding}）"), format!("Binary ({encoding})")), Some("body"), code(content))],
+        Some(RestBody::None) | None => Vec::new(),
+    };
+    let mut carried: Vec<String> = request.secret_refs.iter().map(|r| r.path.clone()).collect();
+    if let Some(collection) = &request.collection_id {
+        carried.push(format!("集合 {collection} 里保存的 cookie"));
+    }
+    let credentials = if carried.is_empty() { Vec::new() } else { vec![row(t("Penguin 会带上", "Penguin adds"), Some("secretRefs"), list(carried))] };
+    let mut readable = rd::Readable::new(t(format!("发 {method} 请求到 {host}"), format!("Send a {method} request to {host}")))
+        .section(t("请求", "Request"), what)
+        .section(t("请求头", "Headers"), headers)
+        .section(t("请求体", "Body"), body)
+        .section(t("保存的凭据（只列名字）", "Stored credentials (names only)"), credentials);
+    if !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+        readable = readable.warn(Level::Warn, t(format!("{method} 请求可能会改数据"), format!("A {method} request may change data")));
+    }
+    readable
+}
+
 async fn send(args: Value, with_secrets: bool) -> Result<Value, BridgeError> {
     let request = payload(&args)?;
     // The owner's stored cookies (collectionId) are a credential like secretRefs: asked the same way.
@@ -65,6 +108,7 @@ async fn send(args: Value, with_secrets: bool) -> Result<Value, BridgeError> {
         }
         ask.operation = format!("send a REST request with {}", carried.join(", "));
     }
+    ask.readable = Some(send_readable(&request));
     authorize(if with_secrets { &SEND_WITH_SECRETS } else { &SEND }, None, None, ask).await?;
     // The owner can open this send in Penguin: the request as the REST page holds it (a stored secret by its
     // reference) and the whole answer.

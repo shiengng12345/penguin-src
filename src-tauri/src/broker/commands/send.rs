@@ -139,6 +139,8 @@ struct PendingPrepared {
     binding_digest: String,
     /// What the check found, for the AI card.
     check: SendCheck,
+    /// The saved connection's name, for the confirm dialog.
+    connection_name: String,
 }
 
 impl PendingPrepared {
@@ -914,6 +916,11 @@ pub fn send_card_text(request_id: &str) -> Option<String> {
         .map(|pending| send::card_text(&pending.request, &pending.prepared, &pending.check))
 }
 
+/// The same send in words for the confirm dialog (`send::card_readable`); none once it is gone, as the card.
+pub fn send_readable(request_id: &str) -> Option<crate::ai_bridge::readable::Readable> {
+    load_pending(request_id).map(|pending| send::card_readable(&pending.request, &pending.prepared, &pending.check, &pending.connection_name))
+}
+
 /// What a refused prepare is recorded from.
 struct Refused<'a> {
     request_id: &'a str,
@@ -1328,6 +1335,7 @@ pub(crate) async fn send_prepare_checked(
             expires_at: token.expires_at,
             binding_digest: NO_BINDING.to_string(),
             check: check.clone(),
+            connection_name: row.name.clone(),
         },
         now,
     );
@@ -2826,6 +2834,7 @@ mod tests {
                 expires_at,
                 binding_digest: NO_BINDING.into(),
                 check: SendCheck::default(),
+                connection_name: String::new(),
             }
         };
         let kept = |pending: &HashMap<String, PendingPrepared>| {

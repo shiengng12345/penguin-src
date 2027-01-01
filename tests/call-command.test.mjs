@@ -3,7 +3,7 @@ import { test } from "node:test";
 import {
   packageCandidatesFromFullName,
   resolvePackage,
-} from "../packages/knowledge-cli/dist/call-command.js";
+} from "../packages/cli/dist/call-command.js";
 
 test("resolvePackage accepts the exact conventional package", () => {
   assert.equal(

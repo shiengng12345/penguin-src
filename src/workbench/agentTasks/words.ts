@@ -8,7 +8,7 @@ const SEV: Record<Severity, AgentTasksKey> = { P0: 'sev.p0', P1: 'sev.p1', P2: '
 const CERT: Record<Certainty, AgentTasksKey> = { confirmed: 'cert.confirmed', likely: 'cert.likely', insufficient: 'cert.insufficient' }
 const CMP: Record<Compare, AgentTasksKey> = { new: 'cmp.new', still: 'cmp.still', fixed: 'cmp.fixed' }
 const STATUS: Record<RunStatus, AgentTasksKey> = { running: 'status.running', done: 'status.done', partial: 'status.partial', failed: 'status.failed', stopped: 'status.stopped' }
-const DRAFT: Record<Draft['action'], AgentTasksKey> = { rollback: 'draft.rollback', restart_pod: 'draft.restart_pod', rerun_jenkins: 'draft.rerun_jenkins', send_lark: 'draft.send_lark' }
+const DRAFT: Record<Draft['action'], AgentTasksKey> = { rollback: 'draft.rollback', restart_pod: 'draft.restart_pod', rerun_jenkins: 'draft.rerun_jenkins' }
 const TARGET: Record<string, AgentTasksKey> = { none: 'target.none', app: 'target.app', pod: 'target.pod', alert: 'target.alert' }
 const TITLE: Record<Outcome, AgentTasksKey> = { running: 'triage.title.running', found: 'triage.title.found', clear: 'triage.title.clear', partial: 'triage.title.partial', stopped: 'triage.title.stopped', failed: 'triage.title.failed' }
 const TEMPLATE: Record<string, [AgentTasksKey, AgentTasksKey]> = {
@@ -25,6 +25,8 @@ export const certWord = (c: Certainty): string => a(CERT[c])
 export const cmpWord = (c: Compare): string => a(CMP[c])
 export const statusWord = (s: RunStatus): string => a(STATUS[s])
 export const draftWord = (d: Draft['action']): string => a(DRAFT[d])
+/** A draft this build has words for: a run saved by an older build may hold one it no longer offers (send_lark). */
+export const knownDraft = (d: Draft): boolean => Object.prototype.hasOwnProperty.call(DRAFT, d.action)
 export const targetWord = (kind: string): string => a(TARGET[kind] ?? 'target.none')
 export const outcomeTitle = (o: Outcome): string => a(TITLE[o])
 export const templateName = (t: Template): string => (t.builtin && TEMPLATE[t.kind] ? a(TEMPLATE[t.kind]![0]) : t.name)
@@ -34,8 +36,6 @@ export const errorWord = (code: string): string | null => (ERROR[code] ? a(ERROR
 
 /** The drafts each in-page card can open (the confirm popups that page has). */
 // No 回滚 draft anywhere (owner 2026-11-30: no rollback in the UI).
-export const POD_DRAFTS: Draft['action'][] = ['restart_pod', 'rerun_jenkins', 'send_lark'] // i18n-ignore: codes
-export const RELEASE_DRAFTS: Draft['action'][] = ['send_lark'] // i18n-ignore: codes
-export const ALERT_DRAFTS: Draft['action'][] = ['send_lark'] // i18n-ignore: codes
+export const POD_DRAFTS: Draft['action'][] = ['restart_pod', 'rerun_jenkins'] // i18n-ignore: codes
 /** The pod popup opens these itself (restart). */
 export const POD_PAGED: Draft['action'][] = ['restart_pod'] // i18n-ignore: codes

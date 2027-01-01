@@ -1,0 +1,28 @@
+{
+  "entries": [
+    {
+      "text": "2026/12/22 06:17:19 [notice] 1#1: start worker process 10",
+      "time": "2026-12-22T14:17:19.784621726+08:00"
+    },
+    {
+      "text": "2026/12/22 06:17:19 [notice] 1#1: start worker process 11",
+      "time": "2026-12-22T14:17:19.78506043+08:00"
+    },
+    {
+      "text": "2026/12/22 06:17:19 [notice] 1#1: start worker process 12",
+      "time": "2026-12-22T14:17:19.785173894+08:00"
+    },
+    {
+      "text": "2026/12/22 06:17:19 [notice] 1#1: start worker process 13",
+      "time": "2026-12-22T14:17:19.785313618+08:00"
+    }
+  ],
+  "lines": [
+    "2026/12/22 06:17:19 [notice] 1#1: start worker process 10",
+    "2026/12/22 06:17:19 [notice] 1#1: start worker process 11",
+    "2026/12/22 06:17:19 [notice] 1#1: start worker process 12",
+    "2026/12/22 06:17:19 [notice] 1#1: start worker process 13"
+  ],
+  "ok": true,
+  "previous": false
+}

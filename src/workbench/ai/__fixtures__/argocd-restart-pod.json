@@ -1,0 +1,128 @@
+{
+  "title": "重启 Pod",
+  "target": "CP × QAT · Argo CD · fpms-nt-player · Pod player-private-rollout-6d9f7c8b5-x2k4q",
+  "operation": "delete the pod (its ReplicaSet starts a new one)",
+  "payloadPreview": "{\n  \"app\": \"fpms-nt-player\",\n  \"env\": \"QAT\",\n  \"namespace\": \"fpms-nt\",\n  \"pod\": \"player-private-rollout-6d9f7c8b5-x2k4q\",\n  \"site\": \"CP\"\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP QAT 重启 Pod player-private-rollout-6d9f7c8b5-x2k4q",
+      "en": "Restart pod player-private-rollout-6d9f7c8b5-x2k4q on CP QAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "QAT",
+      "derivedFrom": null
+    },
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "应用",
+              "en": "Application"
+            },
+            "rawKey": "app",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt-player"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "Pod",
+              "en": "Pod"
+            },
+            "rawKey": "pod",
+            "value": {
+              "kind": "text",
+              "text": "player-private-rollout-6d9f7c8b5-x2k4q"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "命名空间",
+              "en": "Namespace"
+            },
+            "rawKey": "namespace",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "这个 Pod 会被删掉，系统再拉起一个新的",
+          "en": "This pod is deleted and a new one is started"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "重启 Pod player-private-rollout-6d9f7c8b5-x2k4q",
+      "en": "Restart pod player-private-rollout-6d9f7c8b5-x2k4q"
+    },
+    "chips": [
+      "CP",
+      "QAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP QAT",
+        "en": "CP QAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "Pod",
+        "en": "Pod"
+      },
+      "value": {
+        "zh": "player-private-rollout-6d9f7c8b5-x2k4q",
+        "en": "player-private-rollout-6d9f7c8b5-x2k4q"
+      },
+      "sub": {
+        "zh": "应用 fpms-nt-player",
+        "en": "application fpms-nt-player"
+      },
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "重启这个 Pod",
+        "en": "Restart this pod"
+      },
+      "sub": null,
+      "source": "penguin"
+    },
+    "strip": []
+  }
+}

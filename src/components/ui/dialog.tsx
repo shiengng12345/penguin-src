@@ -37,7 +37,7 @@ function DialogOverlay({
   return (
     <div
       className={cn(
-        "fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-in fade-in-0",
+        "pg-scrim-in fixed inset-0 z-50 bg-[var(--pg-scrim)]",
         className
       )}
       onClick={onClick}
@@ -101,7 +101,7 @@ function DialogContent({
         ref={contentRef}
         tabIndex={-1}
         className={cn(
-          "relative z-50 max-h-[calc(100vh-2rem)] w-full max-w-lg overflow-y-auto rounded-lg border border-border bg-popover p-4 shadow-xl animate-in fade-in-0 zoom-in-95",
+          "relative z-50 max-h-[calc(100vh-2rem)] w-full max-w-lg pg-dialog-in overflow-y-auto rounded-popup border border-border bg-popover p-4 shadow-[var(--pg-shadow-popup)]",
           className
         )}
         onClick={(e) => e.stopPropagation()}

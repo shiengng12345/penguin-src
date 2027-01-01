@@ -1,0 +1,140 @@
+{
+  "title": "照 #25473 重跑 Jenkins 构建",
+  "target": "Jenkins · FPMS_NT/FPMS-NT-SWIM-UPDATE · 重跑 #25473",
+  "operation": "receipt: rerun #25473",
+  "payloadPreview": "{\n  \"from_build\": 25473,\n  \"idempotency_key\": \"rerun-25473\",\n  \"job\": \"FPMS_NT/FPMS-NT-SWIM-UPDATE\",\n  \"parameters\": {\n    \"VERSION\": \"121212122\"\n  }\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "取回 Jenkins 任务 FPMS-NT-SWIM-UPDATE 上次的结果",
+      "en": "Get the earlier result of Jenkins job FPMS-NT-SWIM-UPDATE"
+    },
+    "place": null,
+    "badge": null,
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "任务",
+              "en": "Job"
+            },
+            "rawKey": "job",
+            "value": {
+              "kind": "text",
+              "text": "FPMS_NT/FPMS-NT-SWIM-UPDATE"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "其它参数",
+          "en": "Other parameters"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "VERSION",
+              "en": "VERSION"
+            },
+            "rawKey": "VERSION",
+            "value": {
+              "kind": "text",
+              "text": "121212122"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "info",
+        "text": {
+          "zh": "参数里没有写站点和环境",
+          "en": "The parameters name no site or environment"
+        }
+      },
+      {
+        "level": "warn",
+        "text": {
+          "zh": "这个幂等键已经触发过一次（排队号 9）：允许后不会再触发，只把那次的结果给 AI。",
+          "en": "This idempotency key already triggered once (queue item 9): allowing triggers nothing and gives the AI that result."
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "取回 Jenkins 任务 FPMS-NT-SWIM-UPDATE 上次的结果",
+      "en": "Get the earlier result of Jenkins job FPMS-NT-SWIM-UPDATE"
+    },
+    "chips": [],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "看不出",
+        "en": "Not known"
+      },
+      "sub": {
+        "zh": "参数里没写站点和环境",
+        "en": "The parameters name no site or environment"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "任务",
+        "en": "Job"
+      },
+      "value": {
+        "zh": "FPMS_NT/FPMS-NT-SWIM-UPDATE",
+        "en": "FPMS_NT/FPMS-NT-SWIM-UPDATE"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "取回上次的结果",
+        "en": "Get the earlier result"
+      },
+      "sub": {
+        "zh": "不会再触发",
+        "en": "Triggers nothing"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "VERSION",
+          "en": "VERSION"
+        },
+        "rawKey": "VERSION",
+        "value": {
+          "kind": "text",
+          "text": "121212122"
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

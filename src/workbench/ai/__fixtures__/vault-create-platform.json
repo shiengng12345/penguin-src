@@ -1,0 +1,170 @@
+{
+  "title": "修改 Vault 的值",
+  "target": "CP × QAT · 经过平台 · alpha / alpha-shop / qat · Vault · kv-main/team/app-config-new",
+  "operation": "write a new version (based on version 0)",
+  "payloadPreview": "",
+  "diff": [
+    "",
+    "{\n  \"API_KEY\": \"dummy-value-1\"\n}"
+  ],
+  "aiReason": "restart after config change",
+  "readable": {
+    "headline": {
+      "zh": "在 CP QAT 新建 Vault 密钥 kv-main/team/app-config-new，1 个键",
+      "en": "Create Vault secret kv-main/team/app-config-new on CP QAT with 1 key"
+    },
+    "place": {
+      "site": "CP",
+      "env": "QAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "新的密钥，只新增",
+      "en": "A new secret: adds only"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "路径",
+              "en": "Path"
+            },
+            "rawKey": "path",
+            "value": {
+              "kind": "text",
+              "text": "kv-main/team/app-config-new"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "基于第几版",
+              "en": "Based on version"
+            },
+            "rawKey": "cas",
+            "value": {
+              "kind": "text",
+              "text": "0"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "经过平台",
+              "en": "Through the platform"
+            },
+            "rawKey": null,
+            "value": {
+              "kind": "text",
+              "text": "alpha / alpha-shop / qat"
+            },
+            "change": null,
+            "source": "penguin"
+          }
+        ]
+      },
+      {
+        "title": {
+          "zh": "要写入的键和值",
+          "en": "Keys and values to write"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "API_KEY",
+              "en": "API_KEY"
+            },
+            "rawKey": "API_KEY",
+            "value": {
+              "kind": "change",
+              "before": null,
+              "after": "dummy-value-1"
+            },
+            "change": "add",
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [],
+    "reasonTitle": {
+      "zh": "原因",
+      "en": "Reason"
+    }
+  },
+  "facts": {
+    "sentence": {
+      "zh": "新建 Vault 密钥 kv-main/team/app-config-new，1 个键",
+      "en": "Create Vault secret kv-main/team/app-config-new with 1 key"
+    },
+    "chips": [
+      "CP",
+      "QAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP QAT",
+        "en": "CP QAT"
+      },
+      "sub": {
+        "zh": "经过平台 · alpha / alpha-shop / qat",
+        "en": "Through the platform · alpha / alpha-shop / qat"
+      },
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "路径",
+        "en": "Path"
+      },
+      "value": {
+        "zh": "kv-main/team/app-config-new",
+        "en": "kv-main/team/app-config-new"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "新建 Vault 密钥",
+        "en": "Create a Vault secret"
+      },
+      "sub": {
+        "zh": "新的密钥，只新增",
+        "en": "A new secret: adds only"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "API_KEY",
+          "en": "API_KEY"
+        },
+        "rawKey": "API_KEY",
+        "value": {
+          "kind": "change",
+          "before": null,
+          "after": "dummy-value-1"
+        },
+        "change": "add",
+        "source": "ai"
+      }
+    ]
+  }
+}

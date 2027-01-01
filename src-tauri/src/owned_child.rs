@@ -46,12 +46,9 @@ pub(crate) fn application_child_context(
             io.validate_tree(&format!("{base}/.npm-cache"))?;
         }
         let mut env = BTreeMap::new();
-        env.insert("PENGUIN_KNOWLEDGE_OWNED_MODE".into(), "1".into());
-        let roots = io.repository_roots()?.iter().map(|path| exact(path.clone())).collect::<Result<Vec<_>, _>>()?.join("\n");
-        env.insert("PENGUIN_KNOWLEDGE_ALLOWED_ROOTS".into(), roots.clone());
-        env.insert("PENGUIN_MCP_WORKSPACE_ROOTS".into(), roots);
+        env.insert("PENGUIN_OWNED_MODE".into(), "1".into());
         env.insert(
-            "PENGUIN_KNOWLEDGE_OWNED_CONTEXT".into(),
+            "PENGUIN_OWNED_CONTEXT".into(),
             io.node_storage_context()?,
         );
         for (key, value) in [

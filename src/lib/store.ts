@@ -39,6 +39,7 @@ import {
   HISTORY_KEY,
   MAX_HISTORY_KEY,
   SAVED_REQUESTS_KEY,
+  LAYOUT_KEY,
   THEME_KEY,
   USERNAME_KEY,
   loadDefaultHeaders,
@@ -46,6 +47,7 @@ import {
   loadLegacyHistoryBlob,
   loadMaxHistorySize,
   loadSavedRequests,
+  loadLayout,
   loadTabs,
   loadTheme,
   loadUserName,
@@ -468,6 +470,11 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       set({ theme });
     },
+    layout: loadLayout(),
+    setLayout: (layout) => {
+      setPersistedValue(LAYOUT_KEY, layout);
+      set({ layout });
+    },
 
     isInstallerOpen: false,
     setInstallerOpen: (open) => set({ isInstallerOpen: open, installerPrefill: open ? get().installerPrefill : "" }),
@@ -597,6 +604,8 @@ if (typeof window !== "undefined") {
         defaultWebTransport: loadDefaultWebTransport(),
         maxHistorySize: loadMaxHistorySize(),
         theme,
+        // Without this a stored avren shows Tako after every restart (first paint is before hydration).
+        layout: loadLayout(),
         userName: loadUserName(),
       };
 

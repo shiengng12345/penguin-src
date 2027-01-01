@@ -9,7 +9,7 @@ import type { BrokerConnection as PenguinConnection } from '@penguin/broker-cont
 import { listConnections } from '@/lib/broker-client'
 import { restVariablesFor } from '@/components/rest/rest-storage'
 import { onRestStoreChange } from '@/components/rest/rest-store'
-import { ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, TEXT_BUTTON, ConfirmDialog, DANGER_BUTTON, EmptyScene, Monogram, StatusPill, Tile, notify } from '../../components/page'
+import { ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, TEXT_BUTTON, ConfirmDialog, DANGER_BUTTON, EmptyScene, Monogram, StatusPill, Tile, notify, usePinned } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { pulsarMoreHref } from '../../broker/brokerRoutes'
 import { environmentValues, listedEnvironments, listedFor } from '../../client/penguinEnvironments'
@@ -43,7 +43,7 @@ function usePulsars(): { pulsars: PenguinConnection[]; reload(): void } {
   return { pulsars, reload: () => setTick((value) => value + 1) }
 }
 
-/** `fix`: what the link next to the sentence does: update the credential, check the address, connect SASE, open the
+/** `fix`: what the link next to the sentence does: update the credential, check the address, see the network check, open the
  *  Pulsar's settings, or just open that connection in 连接与凭据 (a check that failed for no named reason). */
 export interface Problem { sentence: string; fix: 'credentials' | 'address' | 'sase' | 'pulsar' | 'open'; pulsarId?: string; system?: 'vault' | 'argocd' }
 
@@ -205,6 +205,7 @@ function SiteList(props: {
   onSiteAdded(site: string): void
 }): ReactElement {
   const [query, setQuery] = useState('')
+  const searchBar = usePinned<HTMLDivElement>(query)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   // A group the owner just unfolded opens with a short fall; nothing moves on first paint.
   const [unfolded, setUnfolded] = useState<string | null>(null)
@@ -278,12 +279,15 @@ function SiteList(props: {
     <aside className="pg-ly-tree flex w-[236px] shrink-0 flex-col border-r border-border px-2.5 pb-3 pt-4 max-md:w-full max-md:border-b max-md:border-r-0" aria-label={s('nav.sites')}>
       <h2 className="pg-ly-display mx-2 mb-2.5 mt-0.5 text-[15px] font-bold">{s('nav.sites')}</h2>
       {searchable && (
+        // Narrow, the tree scrolls with the page: the search stays at the top while the tree is in view (owner 2026-12-06).
+        <div ref={searchBar} className="max-md:sticky max-md:top-0 max-md:z-10 max-md:-mx-2.5 max-md:-mt-2 max-md:bg-[var(--pg-ly-tree)] max-md:px-2.5 max-md:pt-2" data-testid="env-search-bar">
         <label className="relative mb-2.5 block">
           <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           {/* No hint text inside the field: the magnifier says what it is, its name is for a screen reader. */}
           <input className="h-8 w-full rounded-control border border-[var(--pg-ly-line)] bg-card pl-8 pr-2.5 text-[12.5px] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
             aria-label={s('sites.search_envs')} value={query} onChange={(event) => setQuery(event.target.value)} data-testid="env-search" />
         </label>
+        </div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <nav ref={list} onScroll={measure} className="min-h-0 flex-1 overflow-y-auto" data-testid="site-list">
@@ -295,7 +299,8 @@ function SiteList(props: {
                 onDragOver={(event) => { if (drag?.kind !== 'site') return; event.preventDefault(); setOver({ key: `site:${site.key}`, after: half(event) }) }}
                 onDrop={(event) => { if (drag?.kind !== 'site') return; event.preventDefault(); moveSite(drag.key, site.key, half(event)); end() }}>
                 {over?.key === `site:${site.key}` && drag?.kind === 'site' && drag.key !== site.key && <span className={cn(DROP_LINE, over.after ? '-bottom-1' : '-top-1')} data-testid="site-drop-line" />}
-                <div className="group flex h-9 items-center gap-0.5">
+                {/* min-h: narrow, its buttons are 44 tall (page.css touch size); a 36 tall row let the first run up under the pinned search. */}
+                <div className="group flex min-h-9 items-center gap-0.5">
                   {draggable && <Grip label={s('sites.move', { name: site.key })} onStart={() => setDrag({ kind: 'site', key: site.key })} onEnd={end} onStep={(by) => stepSite(site.key, by)} testId={`site-grip-${site.key}`} />}
                   {/* While searching every site is shown open, so a click there would only fold it out of sight for later. */}
                   <button type="button" aria-expanded={open} aria-disabled={needle !== '' || undefined} onClick={() => { if (!needle) toggle(site.key) }} data-testid={`site-${site.key}`}
@@ -336,7 +341,7 @@ function SiteList(props: {
                         {over?.key === here && mine && drag?.kind === 'env' && drag.env !== one.env && <span className={cn(DROP_LINE, over.after ? '-bottom-px' : 'top-0')} data-testid="env-drop-line" />}
                         {draggable && <span className="absolute -left-[14px] top-1.5"><Grip label={s('sites.move', { name: one.env })} onStart={() => setDrag({ kind: 'env', site: site.key, env: one.env })} onEnd={end} onStep={(by) => stepEnv(site, one.env, by)} testId={`env-grip-${site.key}-${one.env}`} /></span>}
                         <button type="button" aria-current={current ? 'true' : undefined} onClick={() => props.onEnv(site.key, one.env)} data-testid={`env-${site.key}-${one.env}`}
-                          className={cn(TREE_ROW, 'mt-0.5', current ? 'bg-card font-semibold shadow-[0_1px_2px_rgb(0_0_0_/_14%),0_6px_14px_-8px_rgb(0_0_0_/_30%)]' : 'hover:bg-card/50')}>
+                          className={cn(TREE_ROW, 'mt-0.5', current ? 'bg-[var(--pg-sel)] font-semibold' : 'hover:bg-[var(--pg-hover)]')}>
                           <span className="min-w-0 flex-1 truncate">{one.env}{nameOf(site.key, one.env) !== null && <span className="ml-1.5 font-normal text-muted-foreground" data-testid="env-list-name">{nameOf(site.key, one.env)}</span>}</span>
                           {count > 0
                             ? <><span aria-hidden="true" className={cn(DOT, 'bg-destructive')} data-testid="env-problem-dot" /><span className="sr-only">{s('sites.problems', { env: one.env, count })}</span></>
@@ -520,6 +525,7 @@ export function SitesSection(props: { site: string | null; env: string | null; o
   // both are rendered anew, so they are found by test id once the form is gone. Never left on <body>.
   const opener = useRef<string | null>(null)
   const focusNext = useRef<Array<string | null> | null>(null)
+  const shown = useRef<{ site: string; env: string | null } | null>(null)
   useEffect(() => {
     const wanted = focusNext.current
     if (!wanted) return
@@ -533,11 +539,15 @@ export function SitesSection(props: { site: string | null; env: string | null; o
   const returning = (made: string | null): void => { focusNext.current = [made, opener.current, 'site-add']; opener.current = null }
   const pulsarStatus = (id: string): string | undefined => pulsars.find((one) => one.id === id)?.lastStatus
   const ordered = problemFirst(sites, pulsarStatus)
-  const site = (props.site ? findSite(sites, props.site) : undefined) ?? ordered[0]
-  // The environment shown: the one asked for, else the first with a problem, else the first.
+  // Where the route names no place, the one shown is the one shown before (while it exists): a problem that clears by
+  // itself (the re-check of stale addresses) must not move the page to another place under the person's hands.
+  const site = (props.site ? findSite(sites, props.site) : shown.current ? findSite(sites, shown.current.site) : undefined) ?? ordered[0]
+  const before = site && shown.current && sameKey(shown.current.site, site.key) && shown.current.env ? findEnv(site, shown.current.env)?.env : undefined
+  // The environment shown: the one asked for, else the one shown before, else the first with a problem, else the first.
   const envName = site && (props.env && findEnv(site, props.env) ? props.env
-    : site.environments.find((one) => envProblems(one, pulsarStatus) > 0)?.env ?? site.environments[0]?.env ?? null)
+    : before ?? site.environments.find((one) => envProblems(one, pulsarStatus) > 0)?.env ?? site.environments[0]?.env ?? null)
   const env = site && envName ? findEnv(site, envName) : undefined
+  if (loaded && site) shown.current = { site: site.key, env: envName ?? null }
   if (!loaded) return <p className="p-6 text-sm text-muted-foreground">{s('common.loading')}</p>
   if (error !== null && sites.length === 0) return <div className="p-6"><ErrorNote sentence={s('sites.load_failed')} error={error} onRetry={() => void reload()} /></div>
 

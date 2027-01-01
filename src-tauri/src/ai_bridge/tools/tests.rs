@@ -60,14 +60,13 @@ fn presenter(approve: bool) -> Arc<Presenter> {
     p
 }
 
-/// Child-side setup: fixture product DB (checked), bridge test DB, open gate, mock keychain.
+/// Child-side setup: fixture product DB (checked), bridge test DB, mock keychain.
 pub(crate) fn setup() {
     let root = std::path::PathBuf::from(std::env::var_os("BROKER_PHASE_E_NATIVE_FIXTURE_ROOT").unwrap());
     let db = crate::db::product_db_path_for_tests().unwrap();
     assert!(db.starts_with(std::fs::canonicalize(&root).unwrap()), "the product DB must be the fixture's: {db:?}");
     crate::rest::keychain::set_adapter_for_tests(Box::new(crate::rest::keychain::MockKeychain::new()));
     store::use_test_db(Some(root.join("bridge.sqlite3")));
-    crate::sase_gate::force_for_tests(Some(true));
     confirm::forget_all();
     registry::ensure_registered();
 }
@@ -91,7 +90,7 @@ async fn call(tool: &str, args: Value) -> Result<Value, BridgeError> {
 fn reached(tool: &str, result: &Result<Value, BridgeError>) {
     if let Err(e) = result {
         assert!(
-            !matches!(e.code.as_str(), "PERMISSION_DENIED" | "CONFIRM_REJECTED" | "CONFIRM_TIMEOUT" | "CONFIRM_UNAVAILABLE" | "INVALID_ARGS" | "INTERNAL" | "UNKNOWN_TOOL") && !e.code.starts_with("SASE_"),
+            !matches!(e.code.as_str(), "PERMISSION_DENIED" | "CONFIRM_REJECTED" | "CONFIRM_TIMEOUT" | "CONFIRM_UNAVAILABLE" | "INVALID_ARGS" | "INTERNAL" | "UNKNOWN_TOOL") && e.code != "NETWORK_DOWN",
             "{tool}: {e:?}"
         );
     }
@@ -132,7 +131,7 @@ async fn echo_server() -> crate::ops::http::mock::Mock {
         let auth = req.header("authorization").unwrap_or("").to_owned();
         let cookie = req.header("cookie").unwrap_or("").to_owned();
         let resp = if req.path.contains("b64") {
-            Resp { status: 200, headers: vec![("Content-Type".into(), "application/octet-stream".into())], body: base64::engine::general_purpose::STANDARD.encode(echoed.to_string()) }
+            Resp { status: 200, headers: vec![("Content-Type".into(), "application/octet-stream".into())], body: base64::engine::general_purpose::STANDARD.encode(echoed.to_string()), hold: None }
         } else {
             Resp::json(200, echoed)
         };
@@ -294,12 +293,62 @@ fn client_environment_tools_keep_tokens_in_the_app() {
             permissions::set(&conn, &super::client::CALL, None, None, Some(Perm::Ask)).unwrap();
             assert_eq!(call("client_call", prod).await.unwrap_err().code, "CONFIRM_REJECTED");
             assert_eq!(shown.shown.lock().unwrap().iter().map(|s| s.capability.clone()).collect::<Vec<_>>(), ["client.call"]);
+            // The 环境 cell says the environment the call names, as the target does, never 「看不出」 (RECHECK-A A4).
+            let place = |at: usize| shown.shown.lock().unwrap()[at].summary.facts.clone().unwrap().place;
+            assert_eq!((place(0).value.zh, place(0).value.en, place(0).source), ("PROD".to_owned(), "PROD".to_owned(), crate::ai_bridge::readable::Source::Ai));
             assert_eq!(seen.lock().unwrap().len(), 2);
             permissions::set(&conn, &super::client::CALL, None, None, Some(Perm::Allow)).unwrap();
             // The signed call is bound to its environment's address too.
             let signed = json!({ "input": json!({ "url": "http://127.0.0.1:9", "servicePath": "/a.B/C", "body": "{}", "metadata": {} }).to_string(), "environmentName": "QAT", "variable": "HMAC_DEMO_KEY", "service": "demo" });
             crate::db::app_value_set_internal("penguin-grpc-environments".into(), json!([{ "id": "g1", "name": "QAT", "site": "CP", "variables": [{ "key": "URL", "value": "10.9.9.9:9090" }] }]).to_string()).unwrap();
-            assert_eq!(call("client_call_signed", signed).await.unwrap_err().code, "INVALID_ARGS");
+            assert_eq!(call("client_call_signed", signed.clone()).await.unwrap_err().code, "INVALID_ARGS");
+            // Asked: 环境 is the site and environment its target names ("(CP/QAT)"), the AI's words.
+            permissions::set(&conn, &crate::ai_bridge::client_tools::CALL_SIGNED, None, None, Some(Perm::Ask)).unwrap();
+            shown.shown.lock().unwrap().clear();
+            let mut at_cp = signed;
+            at_cp["site"] = json!("CP");
+            assert_eq!(call("client_call_signed", at_cp).await.unwrap_err().code, "CONFIRM_REJECTED");
+            let asked = shown.shown.lock().unwrap()[0].summary.clone();
+            let facts = asked.facts.unwrap();
+            assert_eq!((asked.target.as_str(), facts.place.value.zh.as_str(), facts.place.source), ("http://127.0.0.1:9 (CP/QAT)", "CP QAT", crate::ai_bridge::readable::Source::Ai));
+            assert_eq!((facts.sentence.zh.as_str(), facts.sentence.en.as_str()), ("HMAC 签名调用 /a.B/C", "Signed call /a.B/C"));
+            assert_eq!(facts.strip.iter().map(|r| r.raw_key.as_deref()).collect::<Vec<_>>(), [Some("body")]);
+            permissions::set(&conn, &crate::ai_bridge::client_tools::CALL_SIGNED, None, None, Some(Perm::Allow)).unwrap();
+            // call_method in one round trip: an input without an address names its environment; the app resolves it and
+            // refuses before anything runs when it has no address, or (refuseEmptyHeaders) a declared header is empty.
+            crate::db::app_value_set_internal("penguin-grpc-environments".into(), json!([
+                { "id": "g2", "name": "UAT", "site": "CP", "variables": [{ "key": "URL", "value": "10.9.9.9:9090" }, { "key": "TOKEN", "value": "" }] },
+                { "id": "g3", "name": "NOURL", "site": "CP", "variables": [] }
+            ]).to_string()).unwrap();
+            let input = json!({ "url": "", "servicePath": "/a.B/C", "body": "{}", "metadata": { "x-penguin-id": "penguin-2" } }).to_string();
+            let one = |name: &str, refuse: bool| json!({ "protocol": "grpc", "environmentName": name, "site": "CP", "input": input, "refuseEmptyHeaders": refuse });
+            let empty = call("client_call", one("uat", true)).await.unwrap_err();
+            assert_eq!(empty.code, "EMPTY_HEADER", "{empty:?}");
+            assert!(empty.message_en.contains("authorization (the environment CP/UAT has TOKEN but it is empty)"), "{empty:?}");
+            assert_eq!(empty.details.unwrap()["candidates"][0]["header"], "authorization");
+            assert_eq!(call("client_call", one("NOURL", false)).await.unwrap_err().code, "NOT_FOUND");
+            assert_eq!(call("client_call", one("NOPE", false)).await.unwrap_err().code, "INVALID_ARGS");
+            // client.call on Ask: an environment that is refused is refused before the owner is asked, and the one
+            // asked names the address the call goes to.
+            permissions::set(&conn, &super::client::CALL, None, None, Some(Perm::Ask)).unwrap();
+            shown.shown.lock().unwrap().clear();
+            assert_eq!(call("client_call", one("NOURL", false)).await.unwrap_err().code, "NOT_FOUND");
+            assert!(shown.shown.lock().unwrap().is_empty(), "never asked for a call that is then refused");
+            assert_eq!(call("client_call", one("uat", false)).await.unwrap_err().code, "CONFIRM_REJECTED");
+            let target = shown.shown.lock().unwrap().iter().map(|s| s.summary.target.clone()).collect::<Vec<_>>();
+            assert!(matches!(target.as_slice(), [t] if t.contains("10.9.9.9:9090") && t.contains("CP/uat")), "{target:?}");
+            // Resolved before the ask: the entry Penguin found (its own spelling), in both languages, and Penguin's word
+            // (RECHECK-KP K8: it said 「AI 给的」).
+            assert_eq!((place(0).value.zh, place(0).value.en, place(0).source), ("CP UAT".to_owned(), "CP UAT".to_owned(), crate::ai_bridge::readable::Source::Penguin));
+            // A call that names no environment does not use `site`: 环境 does not show one (RECHECK-KP K9).
+            shown.shown.lock().unwrap().clear();
+            let unnamed = json!({ "protocol": "grpc-web", "site": "CP", "request": { "url": format!("{url}/pkg/Svc/M") } });
+            assert_eq!(call("client_call", unnamed).await.unwrap_err().code, "CONFIRM_REJECTED");
+            let asked = shown.shown.lock().unwrap()[0].summary.facts.clone().unwrap();
+            // ... and, nothing recognised, carries no one's tag (RECHECK-KP2 N5: it said 「AI 给的」).
+            assert_eq!((asked.chips.len(), asked.place.value.zh.as_str(), asked.place.source), (0, "看不出", crate::ai_bridge::readable::Source::Nobody));
+            permissions::set(&conn, &super::client::CALL, None, None, Some(Perm::Allow)).unwrap();
+            assert_eq!(seen.lock().unwrap().len(), 2, "nothing else was sent");
         });
     });
 }
@@ -962,6 +1011,24 @@ fn the_send_card_shows_the_decoded_body() {
             let tail: String = cut.chars().rev().take(40).collect::<Vec<_>>().into_iter().rev().collect();
             // The dialog cuts at 64 Ki characters (`ConfirmSummary::cleaned`).
             assert!(cut.chars().count() <= 64 * 1024 && tail.ends_with(&format!("\n（只显示前 63 KiB，共 {} KiB）", long.len().div_ceil(1024))), "{} bytes, ends {tail}", cut.len());
+            // The dialog's fixture: an order event of some length, with a key, a property and a finding.
+            let items: Vec<Value> = (1..=12).map(|n| json!({ "sku": format!("SKU-{n:04}"), "name": format!("Example item {n}"), "qty": n % 3 + 1, "price": format!("{}.50", n * 7) })).collect();
+            let event = json!({ "eventType": "ORDER_REFUND_REQUESTED", "orderId": "ORD-20261202-00017", "playerId": "P-000123", "currency": "CNY", "amount": "137.00", "notifyAt": "<HH:mm>", "items": items, "meta": { "source": "qa-tools", "trace": "trace-example-0001" } });
+            let mut args = send_args("c-card", "card-4", &serde_json::to_string_pretty(&event).unwrap(), "json");
+            args["key"] = json!("ORD-20261202-00017");
+            args["properties"] = json!([{ "key": "source", "value": "qa-tools" }]);
+            let identity = frozen(args).await["identity"]["id"].as_str().unwrap().to_owned();
+            call("broker_send_execute", json!({ "requestId": "card-4" })).await.unwrap_err();
+            let summary = serde_json::to_string(&shown.shown.lock().unwrap()[3].summary).unwrap().replace(&identity, "fixture-identity");
+            let summary: crate::ai_bridge::ConfirmSummary = serde_json::from_str(&summary).unwrap();
+            crate::ai_bridge::readable::assert_fixture("pulsar-send", "broker_send_execute", &summary);
+            // The first screen: the saved connection (Penguin's) where the site would be, the topic, and the body.
+            let first = crate::ai_bridge::readable::facts("broker_send_execute", None, None, &summary.cleaned());
+            assert_eq!((first.place.value.zh.as_str(), first.place.source), ("AI test", crate::ai_bridge::readable::Source::Penguin));
+            assert_eq!((first.object.value.zh.as_str(), first.action.value.zh.as_str()), ("persistent://public/default/orders", "发消息"));
+            assert!(first.strip.iter().any(|r| r.raw_key.as_deref() == Some("payload")), "{:?}", first.strip);
+            // Every finding stays a warning of its own (the dialog shows each warn and danger line).
+            assert!(summary.readable.as_ref().unwrap().warnings.iter().filter(|w| w.level != crate::ai_bridge::readable::Level::Info).count() >= 2);
         });
     });
 }
@@ -1237,6 +1304,20 @@ fn the_card_lists_findings_above_the_body() {
             assert!(above.ends_with("\n—— Penguin 的提醒 ——\n像一个尖括号占位字 · /later · <HH:mm>\n"), "{above}");
             let tail: String = below.chars().skip(below.chars().count().saturating_sub(40)).collect();
             assert!(!below.contains("later") && below.ends_with(&format!("（只显示前 63 KiB，共 {} KiB）", body.len().div_ceil(1024))), "{tail}");
+            // The card is the preview exactly as before (the audit's shape); the plain view sits beside it.
+            let card_now = crate::ai_bridge::ConfirmSummary { payload_preview: cmd::send_card_text("warn-1").unwrap(), ..Default::default() }.cleaned().payload_preview;
+            assert_eq!(text, card_now);
+            let words = shown.shown.lock().unwrap()[0].summary.readable.clone().expect("a Pulsar send is worded");
+            assert!(words.headline.zh.starts_with("往 Pulsar topic ") && words.headline.zh.ends_with(" 发 1 条消息"), "{:?}", words.headline);
+            assert!(words.warnings.iter().any(|w| w.level == crate::ai_bridge::readable::Level::Warn && w.text.zh == "像一个尖括号占位字：消息内容里的 later，现在是「<HH:mm>」" && w.text.en == "Looks like an angle-bracket placeholder: later in the body, now “<HH:mm>”"), "{:?}", words.warnings);
+            // Every send is red: once sent it cannot be taken back.
+            assert!(words.warnings.iter().any(|w| w.level == crate::ai_bridge::readable::Level::Danger && w.text.zh.starts_with("发出去撤不回")));
+            let rows: Vec<_> = words.sections.iter().flat_map(|s| s.rows.clone()).collect();
+            assert!(rows.iter().any(|r| r.raw_key.as_deref() == Some("connectionId") && r.value == crate::ai_bridge::readable::text("c-warn")));
+            // The saved connection's name, as Penguin keeps it (no lookup).
+            assert!(rows.iter().any(|r| r.source == crate::ai_bridge::readable::Source::Penguin && r.value == crate::ai_bridge::readable::text("AI test")));
+            let shown_body = rows.iter().find(|r| r.raw_key.as_deref() == Some("payload")).unwrap();
+            assert!(matches!(&shown_body.value, crate::ai_bridge::readable::ReadableValue::Code { text } if text.starts_with("{\"filler\":\"xxx")));
         });
     });
 }

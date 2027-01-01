@@ -2,16 +2,20 @@
 // diff editor aligned by key (components/json/JsonDiff). Each side's location is one slim path bar that opens the
 // picker. Copying to the other side waits there, marked 没保存 (a value can be typed again first), and is saved through
 // the usual review as a NEW version: copies only add or replace values, never remove a key. The AI compares through
-// vault_compare_keys (names and statuses only) and never writes from here.
+// vault_compare_keys (names and statuses only) and never writes from here. Each side asks what can be done at its own
+// place (capabilities.ts): nothing is copied to a side that cannot be written there. A side whose values the platform
+// hid (`masked`) is not compared at all (PLAN D7, as the AI's vault_compare_keys refuses it): `*******` says nothing.
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ArrowLeft, ArrowLeftRight, ArrowRight, ChevronDown, ChevronUp, Clock, Copy, MoreHorizontal, Waves } from 'lucide-react'
 
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 import { PRIMARY_BUTTON, TEXT_BUTTON, notify } from '../components/page'
 import { JsonDiff, type Copied } from '../components/json/JsonDiff'
-import { alignJson, keepsKeys, onlyRuns, pathOf, setAt, withPending, type Json, type PendingEdit, type Side, type Step } from '../components/json/jsonLines'
+import { across, alignJson, keepsKeys, kindChanges, onlyRuns, pathOf, putIn, setAt, setAtOwned, withPending, withPendingAll, type Json, type PendingEdit, type Side, type Step } from '../components/json/jsonLines'
 import { cn } from '../features/workbench/cn'
+import { allowed, guarded, useCapabilities } from './capabilities'
 import { vaultRead, type Place, type VaultSecret } from './opsApi'
+import { tn } from '../lib/i18n'
 import { o } from './ops.strings'
 import { ArrivingProblem, Quiet } from './parts'
 import { useHeld, VaultReview, VaultSheet } from './VaultReview'
@@ -38,7 +42,33 @@ function remember(left: VaultLoc, right: VaultLoc): void {
 const myt = (iso: string | null): string => (iso ? `${new Date(Date.parse(iso) + 8 * 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} MYT` : '') // i18n-ignore: the zone's name, as every page writes it
 
 const dataOf = (read: Read): Fields => (read.state === 'ok' ? read.secret?.data ?? {} : {})
-const applied = (base: Fields, pending: Pending): Fields => [...pending.values()].reduce<Json>((data, one) => setAt(data, one.at, one.value), base as Json) as Fields
+// A key copied in follows `like`'s order (the side it came from): its row stays where it was drawn.
+const applied = (base: Fields, pending: Pending, like?: Fields): Fields => [...pending.values()].reduce<Json>((data, one) => setAt(data, one.at, one.value, like as Json | undefined), base as Json) as Fields
+
+/** `items` (each already at its path on this side) added to what waits on a side whose stored data is `base`, each put
+ *  in where a list goes on past its place (`lone`, putIn). Applied once: one working copy takes every item in turn
+ *  (setAtOwned), and only if that would drop a key of `base` is each item tried alone as before, the ones that would
+ *  refused (final review perf-compare-copy-all-cubic: copying all of a 3,000-key side applied every waiting edit twice
+ *  per item). */
+export function copyInto(base: Fields, pending: Pending, items: readonly PendingEdit[], lone: ReadonlySet<string>): { next: Pending; refused: number } {
+  const owned = new WeakSet<object>()
+  let work = applied(base, pending) as Json
+  const edits = items.map((item) => {
+    const one = putIn(work, item, lone)
+    work = setAtOwned(work, one.at, one.value, owned)
+    return one
+  })
+  // A copy only adds or replaces values: one that would drop a key there (another shape) is not made.
+  if (keepsKeys(base as Json, work)) return { next: withPendingAll(pending, edits), refused: 0 }
+  let next = pending
+  let refused = 0
+  for (const item of items) {
+    const tried = withPending(next, putIn(applied(base, next) as Json, item, lone))
+    if (keepsKeys(base as Json, applied(base, tried) as Json)) next = tried
+    else refused += 1
+  }
+  return { next, refused }
+}
 
 /** A side's whole location as one path; any part opens the picker. */
 function LocBar(props: { side: Side; loc: VaultLoc; read?: Read; onPick(): void; meta?: boolean; testId?: string }): ReactElement {
@@ -64,7 +94,7 @@ function LocBar(props: { side: Side; loc: VaultLoc; read?: Read; onPick(): void;
         </button>
       )}
       {props.meta !== false && found !== undefined && (
-        <span className="vc-muted ml-auto shrink-0 whitespace-nowrap text-[11.5px]">{found === null ? o('compare.no_secret') : `v${found.version} · ${myt(found.createdTime)}`}</span>
+        <span className="vc-muted ml-auto shrink-0 whitespace-nowrap text-[11.5px]">{found === null ? o('compare.no_secret') : found.createdTime === null ? `v${found.version}` : `v${found.version} · ${myt(found.createdTime)}`}</span>
       )}
     </div>
   )
@@ -93,41 +123,64 @@ export function VaultCompare(props: { places: readonly Place[]; left: VaultLoc; 
   // What is compared now: an answer about what was compared before is dropped.
   const comparing = useRef(key)
   comparing.current = key
+  // What can be done at each side's own place: a side is read once that is known, and never where it cannot be.
+  const [again, setAgain] = useState(0)
+  const capsL = useCapabilities(chosen(left) ? left : null, again)
+  const capsR = useCapabilities(chosen(right) ? right : null, again)
   const readSide = (side: Side): Promise<boolean> => {
     const asked = key
     const loc = side === 'L' ? left : right
-    return vaultRead(loc, loc.mount, loc.path).then(
+    const caps = side === 'L' ? capsL : capsR
+    const read = caps === undefined || 'failed' in caps ? Promise.reject<VaultSecret | null>(caps?.failed) : guarded(caps, 'vault_read', undefined, () => vaultRead(loc, loc.mount, loc.path))
+    return read.then(
       (secret) => { if (comparing.current === asked) setReads((now) => ({ ...now, [side]: { state: 'ok', secret } })); return true },
       (error: unknown) => { if (comparing.current === asked) setReads((now) => ({ ...now, [side]: { state: 'error', error } })); return false })
   }
   useEffect(() => {
-    if (!ready) return
+    if (!ready || capsL === undefined || capsR === undefined) return
     setReads({ L: { state: 'loading' }, R: { state: 'loading' } })
     setPending({ L: new Map(), R: new Map() })
     setReviewing(null)
     void Promise.all([readSide('L'), readSide('R')])
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }, [key, capsL, capsR])
+  /** A side read again; where what can be done at its place could not be read, that first (the sides follow it). */
+  const retrySide = (side: Side): Promise<boolean> => {
+    const caps = side === 'L' ? capsL : capsR
+    if (caps === undefined || !('failed' in caps)) return readSide(side)
+    setAgain((n) => n + 1)
+    return Promise.resolve(false)
+  }
   const both = reads.L.state === 'ok' && reads.R.state === 'ok'
+  // The sides whose values the platform hid: with one, nothing is compared.
+  const maskedSides = (['L', 'R'] as const).filter((side) => { const read = reads[side]; return read.state === 'ok' && read.secret?.masked === true })
+  // A side can take a copy (and its save) where a write of what is there is done: an existing secret, or a new one.
+  const writable = (side: Side): boolean => {
+    const caps = side === 'L' ? capsL : capsR
+    const read = reads[side]
+    return caps !== undefined && !('failed' in caps) && read.state === 'ok' && allowed(caps, 'vault_write', read.secret ? 'existing' : 'new')
+  }
+  const locked = { L: !writable('L'), R: !writable('R') }
   useEffect(() => { if (ready && both) remember(left, right) }, [ready, both, key]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const base = useMemo(() => ({ L: dataOf(reads.L), R: dataOf(reads.R) }), [reads])
-  const after = useMemo(() => ({ L: applied(base.L, pending.L), R: applied(base.R, pending.R) }), [base, pending])
+  const after = useMemo(() => ({ L: applied(base.L, pending.L, base.R), R: applied(base.R, pending.R, base.L) }), [base, pending])
   const sideWord = (side: Side): string => o(side === 'L' ? 'compare.left' : 'compare.right')
   const pendingPaths = useMemo(() => ({ L: new Set([...pending.L.values()].map((one) => pathOf(one.at))), R: new Set([...pending.R.values()].map((one) => pathOf(one.at))) }), [pending])
-  const copyAcross = (to: Side, items: Copied): void => {
-    let next: Pending = pending[to]
-    let refused = 0
-    for (const item of items) {
-      const tried = withPending(next, item)
-      // A copy only adds or replaces values: one that would drop a key there (another shape) is not made.
-      if (keepsKeys(base[to] as Json, applied(base[to], tried) as Json)) next = tried
-      else refused += 1
-    }
-    if (refused > 0) notify('error', o('compare.would_drop', { n: refused, side: sideWord(to) }))
+  /** `items` at their paths on the other side (`own`: on `to` itself, an edit). */
+  const copyAcross = (to: Side, items: Copied, own = false): void => {
+    const from: Side = to === 'L' ? 'R' : 'L'
+    // A value of another kind at one place stands on both sides alone, and is replaced, not put in beside (recheck S1).
+    const pairs = alignJson(after.L as Json, after.R as Json)
+    const kinds = kindChanges(pairs)
+    // Each path where `to` has it: a list's entry may stand across from one at another place there (recheck K2).
+    const there = across(pairs)?.[to] ?? ((at: Step[]) => at)
+    const lone = new Set(pairs.flatMap((p) => (p[to] ? [] : [JSON.stringify(there(p[from]!.at))])).filter((id) => !kinds.has(id)))
+    const { next, refused } = copyInto(base[to], pending[to], own ? items : items.map((item) => ({ at: there(item.at), value: item.value })), lone)
+    if (refused > 0) notify('error', tn('ops.compare.would_drop', refused, { side: sideWord(to) }))
     setPending((now) => ({ ...now, [to]: next }))
   }
-  const edit = (side: Side, at: Step[], value: Json): void => copyAcross(side, [{ at, value }])
+  const edit = (side: Side, at: Step[], value: Json): void => copyAcross(side, [{ at, value }], true)
   const runs = useMemo(() => {
     const pairs = alignJson(after.L as Json, after.R as Json)
     return { L: onlyRuns(pairs, 'L').flatMap((run) => run.items), R: onlyRuns(pairs, 'R').flatMap((run) => run.items) }
@@ -141,8 +194,10 @@ export function VaultCompare(props: { places: readonly Place[]; left: VaultLoc; 
   const reviewSide = reviewing
   const reviewLoc = reviewSide === 'L' ? left : right
   const reviewRead = reviewSide ? reads[reviewSide] : undefined
+  // What can be done at the reviewed side's own place (a side is reviewed only once that was read).
+  const reviewCaps = reviewSide === 'L' ? capsL : capsR
   const review = useHeld(reviewSide && reviewRead?.state === 'ok' ? (
-    <VaultReview place={reviewLoc} mount={reviewLoc.mount} path={reviewLoc.path} before={reviewRead.secret?.data ?? null} after={after[reviewSide]} baseVersion={reviewRead.secret?.version ?? 0}
+    <VaultReview place={reviewLoc} caps={reviewCaps === undefined || 'failed' in reviewCaps ? null : reviewCaps} mount={reviewLoc.mount} path={reviewLoc.path} before={reviewRead.secret?.data ?? null} after={after[reviewSide]} baseVersion={reviewRead.secret?.version ?? 0}
       onBack={() => setReviewing(null)} onDiscard={() => { setPending((now) => ({ ...now, [reviewSide]: new Map() })); setReviewing(null) }}
       onSaved={(version) => {
         notify('success', o('vault.saved', { n: version }))
@@ -180,12 +235,12 @@ export function VaultCompare(props: { places: readonly Place[]; left: VaultLoc; 
   const toolbarEnd = (
     <>
       <button type="button" title={o('compare.swap')} aria-label={o('compare.swap')} onClick={() => props.onLocs(right, left)} className="inline-flex h-8 items-center rounded-control px-2 hover:bg-[var(--pg-ly-well)]"><ArrowLeftRight className="h-4 w-4" /></button>
-      <button type="button" data-more="" aria-label={o('compare.more')} aria-expanded={more} onClick={() => setMore(!more)} className={cn('inline-flex h-8 items-center rounded-control px-2 hover:bg-[var(--pg-ly-well)]', more && 'bg-[var(--pg-ly-accent-soft)]')}><MoreHorizontal className="h-4 w-4" /></button>
+      <button type="button" data-more="" aria-label={o('compare.more')} aria-expanded={more} onClick={() => setMore(!more)} className={cn('inline-flex h-8 items-center rounded-control px-2 hover:bg-[var(--pg-ly-well)]', more && 'bg-[var(--pg-sel)]')}><MoreHorizontal className="h-4 w-4" /></button>
       {more && (
         <div role="menu" data-more="" aria-label={o('compare.more')} className="pg-scrim-in absolute right-0 top-[calc(100%+6px)] z-30 w-[330px] rounded-card border border-border bg-card p-1 shadow-[var(--pg-ly-shadow-pop)]" data-testid="more-menu">
-          {menuItem(<ArrowRight />, o('compare.all_to_right'), () => copyAcross('R', runs.L), String(runs.L.length), runs.L.length === 0)}
-          {menuItem(<ArrowLeft />, o('compare.all_to_left'), () => copyAcross('L', runs.R), String(runs.R.length), runs.R.length === 0)}
-          <div className="my-1 h-px bg-border" />
+          {!locked.R && menuItem(<ArrowRight />, o('compare.all_to_right'), () => copyAcross('R', runs.L), String(runs.L.length), runs.L.length === 0)}
+          {!locked.L && menuItem(<ArrowLeft />, o('compare.all_to_left'), () => copyAcross('L', runs.R), String(runs.R.length), runs.R.length === 0)}
+          {!(locked.L && locked.R) && <div className="my-1 h-px bg-border" />}
           {menuItem(<Copy />, o('compare.copy_json_left'), () => copyJson('L'))}
           {menuItem(<Copy />, o('compare.copy_json_right'), () => copyJson('R'))}
           {menuItem(<Copy />, o('compare.copy_missing'), () => { void navigator.clipboard?.writeText(pretty(missingObject(after.L, after.R, 'empty', 'all', new Set()))).then(() => notify('success', o('common.copied'))) })}
@@ -224,16 +279,28 @@ export function VaultCompare(props: { places: readonly Place[]; left: VaultLoc; 
       </div>
     )
   } else if (reads.L.state === 'error' || reads.R.state === 'error') {
-    body = <div className="flex flex-col gap-3">{(['L', 'R'] as const).map((side) => { const read = reads[side]; return read.state === 'error' ? <ArrivingProblem key={side} error={read.error} place={side === 'L' ? left : right} onRetry={() => readSide(side)} /> : null })}</div>
+    body = <div className="flex flex-col gap-3">{(['L', 'R'] as const).map((side) => { const read = reads[side]; return read.state === 'error' ? <ArrivingProblem key={side} error={read.error} place={side === 'L' ? left : right} onRetry={() => retrySide(side)} /> : null })}</div>
   } else if (!both) {
     body = <div className="pg-ops-wait"><Quiet>{o('common.loading')}</Quiet></div>
+  } else if (maskedSides.length > 0) {
+    body = (
+      <div className="flex min-h-0 w-full flex-1 flex-col gap-3" data-testid="vault-compare-masked">
+        <h2 className="text-[16px] font-semibold">{o('compare.title')}</h2>
+        <div className="vc-ed flex flex-col overflow-hidden rounded-card border shadow-[var(--pg-ly-shadow)]">
+          <div className="vc-head vc-bd grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] divide-x divide-[var(--vc-line)] border-b max-md:grid-cols-1 max-md:divide-x-0 max-md:divide-y">{heads}</div>
+          <p role="note" className="bg-warning/10 px-3 py-3 font-sans text-[13px]" data-testid="vault-compare-masked-note">
+            {maskedSides.length === 2 ? o('compare.masked_both') : o('compare.masked_one', { side: sideWord(maskedSides[0]!) })}
+          </p>
+        </div>
+      </div>
+    )
   } else {
-    body = <JsonDiff left={after.L as Json} right={after.R as Json} heads={heads} title={o('compare.title')} pending={pendingPaths} onCopyAcross={copyAcross} onEdit={edit}
+    body = <JsonDiff left={after.L as Json} right={after.R as Json} heads={heads} title={o('compare.title')} pending={pendingPaths} onCopyAcross={copyAcross} onEdit={edit} locked={locked}
       toolbarEnd={toolbarEnd} status={status} footer={pendingBar.length > 0 ? <>{pendingBar}</> : undefined} foldAll={foldAll} />
   }
 
   return (
-    <section className="flex w-full flex-col" data-testid="vault-compare">
+    <section className="flex min-h-0 w-full flex-1 flex-col" data-testid="vault-compare">
       {body}
       {picking && (
         <VaultLocPicker side={picking} places={props.places} start={pickerStart(picking)} otherSecret={splitPath((picking === 'L' ? right : left).path).secret}

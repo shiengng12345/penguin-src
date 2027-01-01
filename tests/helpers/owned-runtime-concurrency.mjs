@@ -65,15 +65,15 @@ export async function runtimeConcurrencyTests(t) {
   const repo = resolve(new URL('../..', import.meta.url).pathname);
   const children = [];
   try {
-    copyPrivate(join(repo, 'packages/knowledge-cli/bundle'), generation);
+    copyPrivate(join(repo, 'packages/cli/bundle'), generation);
     copyPrivate(join(repo, 'packages/mcp/bundle'), join(generation, 'mcp'));
-    const manifest = { schemaVersion: 1, ready: true, buildId: 'race-build', appVersion: 'owned-race', capabilityHash: 'a'.repeat(64), contractSchemaVersion: 18, contractVersion: '2', modelHash: 'b'.repeat(64), nodePath: 'node', cliEntry: 'penguin.mjs', mcpEntry: 'mcp/dist/index.js', wasmPath: 'wasm' };
+    const manifest = { schemaVersion: 2, ready: true, buildId: 'race-build', appVersion: 'owned-race', capabilityHash: 'a'.repeat(64), nodePath: 'node', cliEntry: 'penguin.mjs', mcpEntry: 'mcp/dist/index.js' };
     for (const path of [join(generation, 'manifest.json'), join(runtimes, 'manifest.json')]) fs.writeFileSync(path, JSON.stringify(manifest), { mode: 0o600 });
     fs.writeFileSync(join(generation, '.ready'), 'race-build', { mode: 0o600 }); fs.symlinkSync('race-build', join(runtimes, 'current'));
     const preload = join(root, 'schedule.mjs'); fs.writeFileSync(preload, hook, { mode: 0o600 });
     const identity = path => { const s = fs.lstatSync(path, { bigint: true }); return { dev: String(s.dev), ino: String(s.ino), uid: String(s.uid) }; };
     for (const path of ['tmp', 'config', 'cache', 'data']) fs.mkdirSync(join(home, path), { mode: 0o700 });
-    const env = { PATH: '/usr/bin:/bin', HOME: home, ZDOTDIR: home, TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', PENGUIN_RUNTIME_ROOT: runtimes, PENGUIN_KNOWLEDGE_OWNED_MODE: '1', PENGUIN_KNOWLEDGE_OWNED_CONTEXT: JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home), repositoryRoots: [] }), PENGUIN_KNOWLEDGE_ALLOWED_ROOTS: '', PENGUIN_MCP_WORKSPACE_ROOTS: '' };
+    const env = { PATH: '/usr/bin:/bin', HOME: home, ZDOTDIR: home, TMPDIR: join(home, 'tmp'), XDG_CONFIG_HOME: join(home, 'config'), XDG_CACHE_HOME: join(home, 'cache'), XDG_DATA_HOME: join(home, 'data'), LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', PENGUIN_RUNTIME_ROOT: runtimes, PENGUIN_OWNED_MODE: '1', PENGUIN_OWNED_CONTEXT: JSON.stringify({ version: 1, root, home, rootIdentity: identity(root), homeIdentity: identity(home) }) };
     const leases = join(generation, '.leases');
     const launch = (entry, raceKind, racePath, args = []) => {
       const child = new OwnedChild(join(generation, 'node'), [...(raceKind ? ['--import', pathToFileURL(preload).href] : []), entry, ...args], { ...env, ...(raceKind ? { OWNED_RACE_KIND: raceKind, OWNED_RACE_PATH: racePath } : {}) }); children.push(child); return child;
@@ -93,7 +93,7 @@ export async function runtimeConcurrencyTests(t) {
       const creator = launch(join(generation, 'mcp/dist/index.js')); let next;
       try {
         await creator.health(); const lease = join(leases, `${creator.child.pid}.lease`); assert(fs.existsSync(lease));
-        next = launch(join(repo, `scripts/knowledge-${kind}-launcher.mjs`), 'listed', leases, kind === 'cli' ? ['capabilities', '--json'] : []);
+        next = launch(join(repo, `scripts/penguin-${kind}-launcher.mjs`), 'listed', leases, kind === 'cli' ? ['version', '--json'] : []);
         await next.window(); await creator.stop(); assert.equal(fs.existsSync(lease), false); next.resume();
         if (kind === 'mcp') await next.health();
         else { const result = await next.closed; assert.equal(result.code, 0, next.stderr); assert(JSON.parse(next.stdout).capabilityHash); }
@@ -111,7 +111,7 @@ export async function runtimeConcurrencyTests(t) {
       const before = fs.lstatSync(canary, { bigint: true });
       try {
         for (const kind of ['cli', 'mcp']) {
-          const child = launch(join(repo, `scripts/knowledge-${kind}-launcher.mjs`), undefined, undefined, ['--version']);
+          const child = launch(join(repo, `scripts/penguin-${kind}-launcher.mjs`), undefined, undefined, ['--version']);
           const result = await child.closed; assert.notEqual(result.code, 0, `${kind} accepted ${attack}`); await child.stop();
         }
         const after = fs.lstatSync(canary, { bigint: true });
@@ -126,7 +126,7 @@ export async function runtimeConcurrencyTests(t) {
           if ((kind === 'cli' && asset === 'mcp/dist/index.js') || (kind === 'mcp' && asset === 'penguin.mjs')) continue;
           // The outer executable remains the same trusted bundled Node22;
           // missing generation/node must reach the actual launcher validator.
-          const child = new OwnedChild(join(repo, 'packages/knowledge-cli/bundle/node'), [join(repo, `scripts/knowledge-${kind}-launcher.mjs`), '--version'], env); children.push(child);
+          const child = new OwnedChild(join(repo, 'packages/cli/bundle/node'), [join(repo, `scripts/penguin-${kind}-launcher.mjs`), '--version'], env); children.push(child);
           const result = await child.closed; assert.notEqual(result.code, 0, `${kind} accepted missing ${asset}`); await child.stop();
         }
       } finally { fs.renameSync(saved, file); }

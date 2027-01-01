@@ -289,7 +289,8 @@ fn skill_content_follows_the_plan() {
         assert!(body.contains(shipped), "{shipped}");
     }
     assert!(!body.contains("[planned]"));
-    for rule in ["page_choices: true", "\"<id>\"", "site` + `env`", "openInPenguin"] {
+    // `sls_logs` with `at`: a page of 20, so its answer fits what the client reads (SLSPOS fix round 1).
+    for rule in ["page_choices: true", "\"<id>\"", "site` + `env`", "openInPenguin", "pass `line: 20`"] {
         assert!(body.contains(rule), "{rule}");
     }
     // Each playbook has at most 3 steps.
@@ -297,7 +298,6 @@ fn skill_content_follows_the_plan() {
         let steps = section.lines().filter(|l| l.chars().next().is_some_and(|c| c.is_ascii_digit()) && l.contains(". ")).count();
         assert!(steps <= 3 || section.starts_with("Rules"), "too many steps in: {}", section.lines().next().unwrap());
     }
-    assert!(!SKILL_MD.contains("knowledge_"), "code knowledge tools are off");
     for line in SKILL_MD.lines() {
         assert!(!line.to_ascii_lowercase().contains("http"), "no preset URLs: {line}");
     }

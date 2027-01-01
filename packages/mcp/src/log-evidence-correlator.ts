@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { SlsTarget } from "./sls-target-registry.js";
-import type { KnowledgeEvidenceSeed, TargetInvestigationResult, ValidatedInvestigationRequest } from "./log-investigation-contract.js";
+import type { TargetInvestigationResult } from "./log-investigation-contract.js";
 import type { LogInvestigationResult } from "./log-investigation.js";
 
 export interface EvidenceProvenance {
   evidenceId: string;
-  source: "knowledge" | "wiki" | "sls";
+  source: "sls";
   targetId?: string;
   environment?: string;
   regionId?: string;
@@ -16,13 +16,6 @@ export interface EvidenceProvenance {
   queryHash?: string;
   traceId?: string;
   requestId?: string;
-  repoId?: string;
-  repo?: string;
-  branch?: string;
-  commitSha?: string;
-  snapshotId?: string;
-  mergeBaseSha?: string;
-  trust?: string;
 }
 export interface EvidenceClaim {
   claimId: string;
@@ -54,8 +47,6 @@ export interface TargetEvidencePacket {
   topicHash: string;
   question: string;
   result: TargetInvestigationResult;
-  codeFacts: EvidenceClaim[];
-  wikiFacts: EvidenceClaim[];
   slsFacts: EvidenceClaim[];
   inferences: EvidenceClaim[];
   gaps: EvidenceGap[];
@@ -67,19 +58,11 @@ export interface InvestigationEvidencePacket {
   question: string;
   targets: TargetInvestigationResult[];
   targetPackets: TargetEvidencePacket[];
-  codeFacts: EvidenceClaim[];
-  wikiFacts: EvidenceClaim[];
   slsFacts: EvidenceClaim[];
   inferences: EvidenceClaim[];
   gaps: EvidenceGap[];
   evidence: EvidenceProvenance[];
   observations: EvidenceObservation[];
-}
-export interface CodeVersionResolver {
-  resolve(input: { target: SlsTarget; rows: Array<Record<string, unknown>>; request: ValidatedInvestigationRequest }): Promise<Array<{ repoId: string; repo?: string; branch?: string; commitSha?: string; snapshotId?: string; trust: string; evidenceId: string }>>;
-}
-export interface KnowledgeEvidencePreflight {
-  collect(input: { request: ValidatedInvestigationRequest; targets: SlsTarget[] }): Promise<KnowledgeEvidenceSeed>;
 }
 
 function canonical(value: unknown): string {
@@ -101,8 +84,6 @@ function displayTime(value: unknown): string | undefined {
 
 export async function correlateInvestigationEvidence(
   result: Extract<LogInvestigationResult, { targets: TargetInvestigationResult[] }>,
-  knowledgeSeed: KnowledgeEvidenceSeed,
-  deps: { codeVersionResolver?: CodeVersionResolver } = {},
 ): Promise<InvestigationEvidencePacket> {
   const targetPackets: TargetEvidencePacket[] = [];
   for (const targetResult of result.targets) {
@@ -125,34 +106,17 @@ export async function correlateInvestigationEvidence(
       const message = pick(row, "msg", "message", "content") ?? "bounded log observation";
       slsFacts.push({ claimId: `claim_${evidenceId}`, statement: `Observed on ${target.targetId}: ${message}`, targetId: target.targetId, traceId, requestId, evidenceIds: [evidenceId], provenance });
     }
-    const codeFacts: EvidenceClaim[] = [];
-    const wikiFacts: EvidenceClaim[] = [];
     const gaps: EvidenceGap[] = [];
-    for (const fact of knowledgeSeed.facts.filter((item) => item.targetIds.length === 0 || item.targetIds.includes(target.targetId))) {
-      const claim = { claimId: fact.factId, statement: fact.statement, targetId: target.targetId, evidenceIds: fact.evidenceIds };
-      (fact.source === "wiki" ? wikiFacts : codeFacts).push(claim);
-      evidence.push(...knowledgeSeed.evidence.filter((item) => fact.evidenceIds.includes(item.evidenceId)).map((item) => ({ evidenceId: item.evidenceId, source: item.source, targetId: target.targetId, ...(item.locator ? { queryHash: item.locator } : {}) })));
-    }
-    for (const gap of knowledgeSeed.gaps.filter((item) => item.targetIds.length === 0 || item.targetIds.includes(target.targetId))) gaps.push({ ...gap, targetId: target.targetId });
     if (targetResult.queryStatus === "no_match" && targetResult.rows.length === 0) gaps.push({ gapId: `gap_${target.targetId}_no_match`, code: "no_matching_rows", message: "No matching rows were returned in the bounded window; this is not proof of absence.", targetId: target.targetId, evidenceIds: [] });
     if (targetResult.queryStatus !== "success" && targetResult.queryStatus !== "no_match") gaps.push({ gapId: `gap_${target.targetId}_${targetResult.queryStatus}`, code: targetResult.queryStatus, message: `SLS target ended with status ${targetResult.queryStatus}; evidence is incomplete.`, targetId: target.targetId, evidenceIds: [] });
-    if (deps.codeVersionResolver && targetResult.rows.length) {
-      const revisions = await deps.codeVersionResolver.resolve({ target, rows: targetResult.rows, request: result.request });
-      for (const revision of revisions) {
-        const claim: EvidenceClaim = { claimId: revision.evidenceId, statement: `Code revision resolved with trust ${revision.trust}.`, targetId: target.targetId, evidenceIds: [revision.evidenceId] };
-        codeFacts.push(claim);
-        evidence.push({ evidenceId: revision.evidenceId, source: "knowledge", targetId: target.targetId, repoId: revision.repoId, repo: revision.repo, branch: revision.branch, commitSha: revision.commitSha, snapshotId: revision.snapshotId, trust: revision.trust });
-      }
-    } else if (targetResult.rows.length) gaps.push({ gapId: `gap_${target.targetId}_trust`, code: "trust_unavailable", message: "No deployed-code resolver was available; current checkout is not asserted as historical code.", targetId: target.targetId, evidenceIds: [] });
-    targetPackets.push({ target, topicHash, question: result.request.question, result: targetResult, codeFacts, wikiFacts, slsFacts, inferences: [], gaps, evidence, observations });
+    if (targetResult.rows.length) gaps.push({ gapId: `gap_${target.targetId}_trust`, code: "trust_unavailable", message: "No deployed-code resolver was available; current checkout is not asserted as historical code.", targetId: target.targetId, evidenceIds: [] });
+    targetPackets.push({ target, topicHash, question: result.request.question, result: targetResult, slsFacts, inferences: [], gaps, evidence, observations });
   }
   return {
     investigationId: result.sessionId,
     question: result.request.question,
     targets: result.targets,
     targetPackets,
-    codeFacts: targetPackets.flatMap((packet) => packet.codeFacts),
-    wikiFacts: targetPackets.flatMap((packet) => packet.wikiFacts),
     slsFacts: targetPackets.flatMap((packet) => packet.slsFacts),
     inferences: targetPackets.flatMap((packet) => packet.inferences),
     gaps: targetPackets.flatMap((packet) => packet.gaps),

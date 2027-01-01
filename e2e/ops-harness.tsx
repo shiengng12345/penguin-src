@@ -1,6 +1,9 @@
 // The real App on the Vault module in a plain browser, its backend stood in by ops-backend-fixture.ts (fixed data,
-// no desktop app, no network). `?system=<vault|argocd|jenkins>` and `?site=&env=` pick what opens, `?theme=` the
-// theme, `?lang=en` English (Chinese unless said), `?fail=sase` the "turn on SASE" state. For e2e/ops-screenshots.mjs.
+// no desktop app, no network). `?system=<vault|argocd|jenkins|sls>` and `?site=&env=` pick what opens, `?theme=` the
+// theme, `?lang=en` English (Chinese unless said), `?fail=sase` the "cannot be reached" (NETWORK_DOWN) state (`?fail=locate-<why>`:
+// a log link's log not placed for that reason), `?link=` an "open in Penguin" link (`penguin://open/…`) opened as a cold
+// start's link is, `?rerun=` what 用同样参数再跑 finds (same|mixed|blocked|file|failed). For e2e/ops-screenshots.mjs
+// and e2e/sls-place-shots.mjs.
 import { createRoot } from "react-dom/client";
 import { hydratePersistedValues, setPersistedValue } from "@/lib/app-persistence";
 import { APP_VALUE_KEYS } from "@/lib/persistence-keys";
@@ -11,7 +14,7 @@ import "@/index.css";
 async function mount(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
   const theme = params.get("theme") ?? "penguin";
-  installOpsFixtureBackend(params.get("fail"));
+  installOpsFixtureBackend(params.get("fail"), params.get("rerun"), params.get("link"));
   await hydratePersistedValues();
   setPersistedValue("penguin.ops.local.v1", JSON.stringify({
     system: params.get("system") ?? "vault",

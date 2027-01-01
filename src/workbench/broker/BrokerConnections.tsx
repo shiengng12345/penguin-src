@@ -278,12 +278,12 @@ function Loaded(props: { connection: BrokerConnection; reload(): void }): ReactE
       {archived && <p role="status" className="pg-ly-sheet mb-3.5 px-4 py-3 text-[13px] text-muted-foreground" data-testid="broker-connection-archived">{t('broker.connection.archivedNote')}</p>}
       <ConnectionCard connection={connection} place={placeValue(place)} reload={reload} locked={archived} />
       <Sheet label={t('broker.connection.tokens')} testId="broker-token-card">
-        <SheetHead icon={<KeyRound />} tone="accent" title={t('broker.connection.tokens')} sub={t('broker.token.note')} />
+        <SheetHead icon={<KeyRound />} tone="neutral" title={t('broker.connection.tokens')} sub={t('broker.token.note')} />
         <TokenRow connection={connection} purpose="send" label={t('broker.token.send')} help={t('broker.token.sendHelp')} version={connection.send_token_version} locked={archived} onSet={reload} />
         <TokenRow connection={connection} purpose="read" label={t('broker.token.read')} help={t('broker.token.readHelp')} version={connection.read_token_version} locked={archived} onSet={reload} />
       </Sheet>
       <Sheet label={t('broker.connection.masks')} testId="broker-mask-card">
-        <SheetHead icon={<EyeOff />} tone="violet" title={t('broker.connection.masks')} sub={t('broker.connection.masksHelp')} />
+        <SheetHead icon={<EyeOff />} tone="neutral" title={t('broker.connection.masks')} sub={t('broker.connection.masksHelp')} />
         <div className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3">
           <MaskEditor rows={fieldsOfConnection(connection).masks} disabled={archived || masks.busy} onChange={(rows) => { void masks.run(rows) }} />
           {masks.error !== null && <div className="pt-2"><FormMessage error>{reasonWords(masks.error)}</FormMessage></div>}
@@ -363,7 +363,7 @@ function ConnectionCard(props: { connection: BrokerConnection; place: string; re
   const copy = (what: string): string => t('broker.connection.copy', { what })
   return (
     <Sheet label={t('broker.connection.where')} testId="broker-connection-card">
-      <SheetHead icon={<Cable />} tone="info" title={t('broker.connection.where')}>
+      <SheetHead icon={<Cable />} tone="neutral" title={t('broker.connection.where')}>
         {!props.locked && !editing && (
           <>
             <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press relative gap-1.5')} disabled={testing} onClick={test} data-testid="broker-connection-test">

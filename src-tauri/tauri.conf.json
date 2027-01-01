@@ -20,7 +20,8 @@
         "resizable": true,
         "decorations": true,
         "acceptFirstMouse": true,
-        "dragDropEnabled": false
+        "dragDropEnabled": false,
+        "visible": false
       }
     ],
     "security": {
@@ -47,7 +48,7 @@
     "resources": [
       "../packages/mcp/bundle/package.json",
       "../packages/mcp/bundle/dist/**/*",
-      "../packages/knowledge-cli/bundle/**/*"
+      "../packages/cli/bundle/**/*"
     ]
   },
   "plugins": {

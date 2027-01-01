@@ -13,6 +13,15 @@ export function isAppTheme(value: string): value is AppTheme {
   return THEME_IDS.has(value as AppTheme);
 }
 
+/** Left-side layout (设置 → 外观 → 布局): tako = icon rail + site column (default), avren = one wide sidebar. */
+export type AppLayout = "tako" | "avren";
+
+export const LAYOUTS = ["tako", "avren"] as const;
+
+export function isAppLayout(value: string): value is AppLayout {
+  return (LAYOUTS as readonly string[]).includes(value);
+}
+
 export function isLightAppTheme(value: string | null | undefined): value is "light" | "penguin" {
   return value === "light" || value === "penguin";
 }

@@ -125,7 +125,7 @@ export function LarkLoginSection(props: { now?: number } = {}): ReactElement {
     <div data-testid="lark-settings">
       <Hero status={status} now={now} />
       <Pair>
-        <Card label={l('account.title')} icon={<UserRoundCheck />} tone="ok" sub={l('account.sub')} testId="lark-settings-account"
+        <Card label={l('account.title')} icon={<UserRoundCheck />} tone="neutral" sub={l('account.sub')} testId="lark-settings-account"
           pill={<StatusPill tone={grace ? 'warn' : 'ok'} dot>{l(grace ? 'account.unreachable' : 'account.confirmed')}</StatusPill>}
           foot={<>
             <button type="button" className={cn(TEXT_BUTTON, 'h-8')} disabled={busy} onClick={() => void run(recheckLogin)()} data-testid="lark-settings-recheck"><RefreshCw />{l(grace ? 'gate.retry_now' : 'account.recheck')}</button>
@@ -143,7 +143,7 @@ export function LarkLoginSection(props: { now?: number } = {}): ReactElement {
           <Row label={l('account.verified')}>{formatDate(new Date(identity.verifiedAt), { dateStyle: 'medium', timeStyle: 'short' })}
             {p.contactCode != null && p.fetchedAt != null && <Sub>{l('account.contact_code', { time: formatDate(new Date(p.fetchedAt), { timeStyle: 'short' }), code: p.contactCode })}</Sub>}</Row>
         </Card>
-        <Card label={l('app.title')} icon={<Package />} tone="violet" sub={l('app.sub')} testId="lark-settings-app"
+        <Card label={l('app.title')} icon={<Package />} tone="neutral" sub={l('app.sub')} testId="lark-settings-app"
           pill={<StatusPill tone="ok" dot>{l('app.built_in')}</StatusPill>} foot={<span>{l('app.foot')}</span>}>
           <Row label={l('app.brand')}>Lark<Sub>larksuite.com</Sub></Row>
           <Row label={l('app.app')}>{l('app.app_value')}<Sub>{l('app.app_sub')}</Sub></Row>
@@ -175,7 +175,7 @@ export function LarkLoginSection(props: { now?: number } = {}): ReactElement {
             </div>
           )}
         </Card>
-        <Card label={l('who.title')} icon={<UsersRound />} tone="violet" sub={l('who.sub')} testId="lark-settings-who"
+        <Card label={l('who.title')} icon={<UsersRound />} tone="neutral" sub={l('who.sub')} testId="lark-settings-who"
           pill={<StatusPill tone="info" dot>{l('who.pill')}</StatusPill>} foot={<span>{l('who.change_value')}</span>}>
           <Row label={l('who.rule')}>{l('who.rule_value')}<Sub>{l('who.rule_sub')}</Sub></Row>
           <Row label={l('who.change')}>{l('who.change_value')}</Row>
@@ -185,7 +185,7 @@ export function LarkLoginSection(props: { now?: number } = {}): ReactElement {
         </Card>
       </Pair>
       <Sheet label={l('rules.title')} testId="lark-settings-rules">
-        <SheetHead icon={<ShieldCheck />} tone="accent" title={l('rules.title')} />
+        <SheetHead icon={<ShieldCheck />} tone="neutral" title={l('rules.title')} />
         <ul className="flex flex-col gap-2 px-4 pb-4 text-sm">
           <Rule icon={<CircleCheck />} ok title={l('rules.authorized')}>{l('rules.authorized_text')}</Rule>
           <Rule icon={<CircleCheck />} ok title={l('rules.tenant')}>{l('rules.tenant_text')}</Rule>

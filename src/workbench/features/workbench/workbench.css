@@ -80,6 +80,8 @@
 /* The frame's inherited values: what the workbench's own root had (no app-wide preflight on <html>). */
 .pg-workbench {
   font-family: var(--font-sans);
+  /* Body 13.5 (ui-premium RULES.md): a frame element without its own size never falls back to the browser's 16. */
+  font-size: 13.5px;
   background-color: var(--color-background);
   color: var(--color-foreground);
   line-height: normal;
@@ -96,6 +98,9 @@
 .pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-track { background: transparent; }
 .pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-thumb { background: var(--color-muted); border-radius: var(--radius-tiny); }
 .pg-workbench :not(.penguin-legacy *)::-webkit-scrollbar-thumb:hover { background: var(--color-muted-foreground); }
+/* The left side's scroller (Avren sidebar, Tako sites column): its bar shows only while the pointer is over it. */
+.pg-workbench .pg-scroll-quiet::-webkit-scrollbar-thumb { background: transparent; }
+.pg-workbench .pg-scroll-quiet:hover::-webkit-scrollbar-thumb { background: var(--color-muted); }
 
 /* Plain form controls in drawers and dialogs get Penguin's Input / outline
    Button look (ui/input.tsx, ui/button.tsx); utilities still win. */

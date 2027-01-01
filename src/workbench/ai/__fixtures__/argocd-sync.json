@@ -1,0 +1,139 @@
+{
+  "title": "同步 Argo CD 应用",
+  "target": "CP × QAT · Argo CD · fpms-nt-player",
+  "operation": "sync (prune off)",
+  "payloadPreview": "{\n  \"app\": \"fpms-nt-player\",\n  \"env\": \"QAT\",\n  \"revision\": \"release/1.42\",\n  \"site\": \"CP\"\n}",
+  "diff": null,
+  "aiReason": null,
+  "readable": {
+    "headline": {
+      "zh": "在 CP QAT 同步 Argo CD 应用 fpms-nt-player",
+      "en": "Sync Argo CD application fpms-nt-player on CP QAT"
+    },
+    "place": {
+      "site": "CP",
+      "env": "QAT",
+      "derivedFrom": null
+    },
+    "badge": {
+      "zh": "会更新应用",
+      "en": "Updates the application"
+    },
+    "sections": [
+      {
+        "title": {
+          "zh": "目标",
+          "en": "Target"
+        },
+        "rows": [
+          {
+            "label": {
+              "zh": "应用",
+              "en": "Application"
+            },
+            "rawKey": "app",
+            "value": {
+              "kind": "text",
+              "text": "fpms-nt-player"
+            },
+            "change": null,
+            "source": "ai"
+          },
+          {
+            "label": {
+              "zh": "同步到的版本",
+              "en": "Revision"
+            },
+            "rawKey": "revision",
+            "value": {
+              "kind": "text",
+              "text": "release/1.42"
+            },
+            "change": null,
+            "source": "ai"
+          }
+        ]
+      }
+    ],
+    "warnings": [
+      {
+        "level": "warn",
+        "text": {
+          "zh": "会马上更新正在运行的应用",
+          "en": "Updates the running application right away"
+        }
+      },
+      {
+        "level": "info",
+        "text": {
+          "zh": "不会删除多余的资源（prune 关）",
+          "en": "Nothing extra is deleted (prune off)"
+        }
+      }
+    ]
+  },
+  "facts": {
+    "sentence": {
+      "zh": "同步 Argo CD 应用 fpms-nt-player",
+      "en": "Sync Argo CD application fpms-nt-player"
+    },
+    "chips": [
+      "CP",
+      "QAT"
+    ],
+    "place": {
+      "label": {
+        "zh": "环境",
+        "en": "Where"
+      },
+      "value": {
+        "zh": "CP QAT",
+        "en": "CP QAT"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "object": {
+      "label": {
+        "zh": "应用",
+        "en": "Application"
+      },
+      "value": {
+        "zh": "fpms-nt-player",
+        "en": "fpms-nt-player"
+      },
+      "sub": null,
+      "source": "ai"
+    },
+    "action": {
+      "label": {
+        "zh": "动作",
+        "en": "Action"
+      },
+      "value": {
+        "zh": "同步",
+        "en": "Sync"
+      },
+      "sub": {
+        "zh": "会更新应用",
+        "en": "Updates the application"
+      },
+      "source": "penguin"
+    },
+    "strip": [
+      {
+        "label": {
+          "zh": "同步到的版本",
+          "en": "Revision"
+        },
+        "rawKey": "revision",
+        "value": {
+          "kind": "text",
+          "text": "release/1.42"
+        },
+        "change": null,
+        "source": "ai"
+      }
+    ]
+  }
+}

@@ -94,6 +94,12 @@ fn handle(server: &Server, req: &Req) -> Resp {
             let text = LOG.get(start.min(written)..written).unwrap_or("");
             Resp::text(200, text).with("X-Text-Size", &written.to_string()).with("X-More-Data", if more { "true" } else { "false" })
         }
+        // A job without parameters (what `trigger` asks before an empty form).
+        ("GET", "/job/flink-job-sync/api/json") => Resp::json(200, json!({ "property": [] })),
+        ("GET", "/job/env-update/api/json") => Resp::json(200, json!({ "property": [{ "parameterDefinitions": [
+            { "name": "ENV_YAML", "type": "TextParameterDefinition", "description": "", "defaultParameterValue": { "value": "a: 1\nb: 2" } },
+            { "name": "BRANCH", "type": "StringParameterDefinition", "description": "", "defaultParameterValue": { "value": "main" } }
+        ] }] })),
         ("GET", "/queue/api/json") => Resp::json(200, json!({ "items": [
             { "id": 77, "why": "Waiting for next available executor", "inQueueSince": 1763900000000i64, "stuck": false, "blocked": false, "task": { "name": "player-service-deploy", "url": "http://ignored/job/FPMS_NT/job/player-service-deploy/" } }
         ] })),
@@ -143,6 +149,98 @@ async fn an_api_token_needs_no_crumb() {
     assert!(post.header("jenkins-crumb").is_none());
 }
 
+/// Plan §1.2 #1: Jenkins answers an empty form posted to `build` of a job with parameters with 400 "Nothing is
+/// submitted": an empty form goes to `buildWithParameters` there (each parameter takes its default).
+#[tokio::test]
+async fn an_empty_form_on_a_parameterized_job_uses_build_with_parameters() {
+    let (mock, server) = fake().await;
+    server.token_calls.store(true, Ordering::SeqCst);
+    let t = target(&mock, SecretKind::Token);
+    assert_eq!(trigger(&t, "FPMS_NT/player-service-deploy", &Map::new()).await.unwrap().queue_id, Some(123));
+    let posts: Vec<Req> = mock.requests().into_iter().filter(|r| r.method == "POST").collect();
+    assert_eq!(posts.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), vec!["/job/FPMS_NT/job/player-service-deploy/buildWithParameters"]);
+    assert_eq!(posts[0].body, "");
+}
+
+#[tokio::test]
+async fn an_empty_form_on_a_plain_job_still_uses_build() {
+    let (mock, server) = fake().await;
+    server.token_calls.store(true, Ordering::SeqCst);
+    let t = target(&mock, SecretKind::Token);
+    trigger(&t, "flink-job-sync", &Map::new()).await.unwrap();
+    let asked: Vec<String> = mock.requests().into_iter().map(|r| format!("{} {}", r.method, r.path.split('?').next().unwrap_or(""))).collect();
+    // One read of its definitions, no build page, then `build`.
+    assert_eq!(asked, vec!["GET /job/flink-job-sync/api/json", "POST /job/flink-job-sync/build"]);
+}
+
+/// A job whose builds carry the causes Jenkins gives (P0.B: #25512 was started by misa as a Rebuild of #25509, and the
+/// plugin's cause may come first), queue ids, and one Jenkins does not know.
+async fn caused() -> (Mock, JobDetail) {
+    let user = |who: &str| json!({ "_class": "hudson.model.Cause$UserIdCause", "shortDescription": format!("Started by user {who}"), "userName": who });
+    let rebuild = |n: u64| json!({ "_class": REBUILD_CAUSE, "shortDescription": format!("Rebuilds build #{n}"), "upstreamBuild": n, "upstreamProject": "A/b" });
+    let upstream = json!({ "_class": "hudson.model.Cause$UpstreamCause", "shortDescription": "Started by upstream project \"A/c\" build number 7", "upstreamBuild": 7, "upstreamProject": "A/c" });
+    let build = |n: u64, queue: Value, causes: Vec<Value>| json!({ "number": n, "queueId": queue, "result": "SUCCESS", "building": false, "timestamp": 1, "duration": 2, "actions": [{ "causes": causes }, {}] });
+    let list = json!([
+        build(25512, json!(88123), vec![user("misa"), rebuild(25509)]),
+        build(25511, json!(-1), vec![rebuild(25500), user("albert")]),
+        build(25510, Value::Null, vec![upstream.clone(), user("albert"), rebuild(25490)]),
+        build(25509, json!(88001), vec![upstream]),
+        build(25508, json!(88000), vec![rebuild(25400)]),
+    ]);
+    let mock = serve(move |req: &Req| match req.path.split('?').next().unwrap_or("") {
+        "/job/A/job/b/api/json" => Resp::json(200, json!({ "fullName": "A/b", "buildable": true, "property": [], "builds": list })),
+        _ => Resp::text(404, ""),
+    })
+    .await;
+    let detail = builds(&target(&mock, SecretKind::Token), "A/b", None, false, &Map::new()).await.unwrap();
+    (mock, detail)
+}
+
+/// Plan §1.2 #2: "who" was the first cause with words, so a rebuild read "Rebuilds build #25,509".
+#[tokio::test]
+async fn by_prefers_the_user_over_the_rebuild_cause() {
+    let (_, detail) = caused().await;
+    let by: Vec<Option<&str>> = detail.builds.iter().map(|b| b.by.as_deref()).collect();
+    assert_eq!(by, vec![Some("misa"), Some("albert"), Some("albert"), Some("Started by upstream project \"A/c\" build number 7"), None]);
+}
+
+#[tokio::test]
+async fn a_rebuild_cause_from_the_plugin_is_read_as_rerun_of() {
+    let (mock, detail) = caused().await;
+    let of: Vec<Option<(u64, &str)>> = detail.builds.iter().map(|b| b.rerun_of.as_ref().map(|r| (r.build, r.source))).collect();
+    // An upstream cause names a build too, but only the plugin's says "rebuilt".
+    assert_eq!(of, vec![Some((25509, "jenkins")), Some((25500, "jenkins")), Some((25490, "jenkins")), None, Some((25400, "jenkins"))]);
+    assert_eq!(serde_json::to_value(&detail.builds[0]).unwrap()["rerunOf"], json!({ "build": 25509, "source": "jenkins" }));
+    let asked = &mock.requests()[0].path;
+    assert!(asked.contains("_class") && asked.contains("upstreamBuild"), "{asked}");
+}
+
+/// The plugin copies the source build's causes onto a rerun: a rerun of a rerun of #25400 carries both RebuildCauses,
+/// and the larger build is the one it ran again.
+#[tokio::test]
+async fn the_rebuild_cause_with_the_largest_upstream_build_is_the_source() {
+    let rebuild = |n: u64| json!({ "_class": REBUILD_CAUSE, "shortDescription": format!("Rebuilds build #{n}"), "upstreamBuild": n });
+    let list = json!([{ "number": 25520, "actions": [{ "causes": [rebuild(25400), { "userName": "misa" }, rebuild(25508)] }] }]);
+    let mock = serve(move |req: &Req| match req.path.split('?').next().unwrap_or("") {
+        "/job/A/job/b/api/json" => Resp::json(200, json!({ "property": [], "builds": list })),
+        _ => Resp::text(404, ""),
+    })
+    .await;
+    let detail = builds(&target(&mock, SecretKind::Token), "A/b", None, false, &Map::new()).await.unwrap();
+    assert_eq!(detail.builds[0].rerun_of.as_ref().map(|r| r.build), Some(25508));
+}
+
+#[tokio::test]
+async fn builds_bring_their_queue_id() {
+    let (mock, detail) = caused().await;
+    let queued: Vec<Option<u64>> = detail.builds.iter().map(|b| b.queue_id).collect();
+    // -1 is Jenkins not knowing; none is none.
+    assert_eq!(queued, vec![Some(88123), None, None, Some(88001), Some(88000)]);
+    assert_eq!(serde_json::to_value(&detail.builds[0]).unwrap()["queueId"], json!(88123));
+    assert!(serde_json::to_value(&detail.builds[1]).unwrap().get("queueId").is_none());
+    assert!(mock.requests()[0].path.contains("queueId"));
+}
+
 #[tokio::test]
 async fn wrong_credentials_are_rejected_without_echoing_them() {
     let (mock, _) = fake().await;
@@ -187,6 +285,15 @@ async fn builds_bring_parameters_and_the_last_values_without_passwords() {
     assert_eq!((detail.parameters[3].choices.len(), detail.parameters[3].default.as_deref()), (0, None));
     assert!(!mock.requests().iter().any(|r| r.path.contains("/build?")));
     assert!(mock.requests().iter().any(|r| r.path.contains("%7B0%2C25%7D") || r.path.contains("{0,25}")), "25 builds by default");
+}
+
+/// A multi-line text parameter is marked, so the form gives it a box that keeps its line breaks.
+#[tokio::test]
+async fn a_text_parameter_is_multiline() {
+    let (mock, _) = fake().await;
+    let detail = builds(&target(&mock, SecretKind::Token), "env-update", None, false, &Map::new()).await.unwrap();
+    let got: Vec<_> = detail.parameters.iter().map(|p| (p.name.as_str(), p.multiline, p.default.as_deref())).collect();
+    assert_eq!(got, vec![("ENV_YAML", true, Some("a: 1\nb: 2")), ("BRANCH", false, Some("main"))]);
 }
 
 #[tokio::test]
@@ -394,7 +501,7 @@ async fn a_build_says_its_total_queue_and_stage_times_apart() {
 fn unread_dynamic_choices_are_unknown_not_single() {
     let mut p = ParamDef {
         name: "Services".into(), kind: "ChoiceParameter".into(), description: String::new(), default: None, choices: vec![], multiple: Some(false), choices_note: None,
-        choices_why: None, control: "unknown", labels: vec![], referenced: vec![], required: false, empty_text: None,
+        choices_why: None, control: "unknown", labels: vec![], referenced: vec![], required: false, empty_text: None, multiline: false,
     };
     let mut unread = p.clone();
     mark_unknown_choices(std::slice::from_mut(&mut p), true);

@@ -36,7 +36,7 @@ pub struct Finding {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
-    /// rollback | restart_pod | rerun_jenkins | send_lark: only opens Penguin's own confirm popup.
+    /// rollback | restart_pod | rerun_jenkins: only opens Penguin's own confirm popup.
     pub action: String,
     pub label: String,
     pub reason: String,
@@ -66,7 +66,7 @@ pub struct Report {
 const SEVERITIES: [&str; 4] = ["P0", "P1", "P2", "P3"];
 const CERTAINTIES: [&str; 3] = ["confirmed", "likely", "insufficient"];
 const MODULES: [&str; 6] = ["argocd", "grafana", "sls", "jenkins", "broker", "other"];
-const DRAFTS: [&str; 4] = ["rollback", "restart_pod", "rerun_jenkins", "send_lark"];
+pub(super) const DRAFTS: [&str; 3] = ["rollback", "restart_pod", "rerun_jenkins"];
 
 fn text(v: &Value, key: &str, max: usize) -> String {
     clean_text(&super::redact(v.get(key).and_then(Value::as_str).unwrap_or_default()), max, true).trim().to_owned()
@@ -78,7 +78,7 @@ fn one_of(value: &str, allowed: &[&str], fallback: &str) -> String {
 }
 
 /// The pages a report may link to: the read views of the systems it looked at. A link to a page that sends or saves
-/// (bots, REST, Client, Broker) is dropped, even pre-filled for the owner to confirm: the agent read untrusted text.
+/// (REST, Client, Broker) is dropped, even pre-filled for the owner to confirm: the agent read untrusted text.
 const LINK_PAGES: [&str; 4] = ["penguin://open/sls?", "penguin://open/grafana?", "penguin://open/jenkins?", "penguin://open/argocd?"];
 
 /// A penguin:// link to a read page, with no space, quote or control character, at most 2 KiB; anything else is dropped.

@@ -84,7 +84,6 @@ fn setup() {
     assert!(db.starts_with(std::fs::canonicalize(&root).unwrap()), "the product DB must be the fixture's: {db:?}");
     crate::rest::keychain::set_adapter_for_tests(Box::new(crate::rest::keychain::MockKeychain::new()));
     store::use_test_db(Some(root.join("bridge.sqlite3")));
-    crate::sase_gate::force_for_tests(Some(true));
     confirm::forget_all();
     registry::ensure_registered();
     set_sink(None);
@@ -136,10 +135,11 @@ fn settings_reads_allow_path_and_secrets_stay_in_the_app() {
         runtime().block_on(async {
             // Defaults before anything is stored.
             let looks = ok("settings_appearance_get", call("settings_appearance_get", json!({})).await);
-            assert_eq!(looks, json!({ "theme": "penguin", "userName": "", "language": "zh" }));
+            assert_eq!(looks, json!({ "theme": "penguin", "layout": "tako", "userName": "", "language": "zh" }));
             assert_eq!(ok("settings_broker_defaults_get", call("settings_broker_defaults_get", json!({})).await)["namespace"], "default");
 
             put("penguin-theme", json!("light"));
+            put("penguin-layout", json!("avren"));
             put("penguin-username", json!("Owner"));
             put("penguin.workbench.language", json!("en"));
             put("penguin-default-web-transport", json!("connect"));
@@ -159,7 +159,7 @@ fn settings_reads_allow_path_and_secrets_stay_in_the_app() {
             );
             crate::sites::upsert_site(&mut crate::db::open_product_db_shared().unwrap(), "CP", None).unwrap();
 
-            assert_eq!(ok("settings_appearance_get", call("settings_appearance_get", json!({})).await), json!({ "theme": "light", "userName": "Owner", "language": "en" }));
+            assert_eq!(ok("settings_appearance_get", call("settings_appearance_get", json!({})).await), json!({ "theme": "light", "layout": "avren", "userName": "Owner", "language": "en" }));
             let requests = ok("settings_requests_get", call("settings_requests_get", json!({})).await);
             assert_eq!(requests["defaultWebTransport"], "connect");
             assert_eq!(requests["clientHistorySize"], 200);
@@ -182,6 +182,8 @@ fn settings_reads_allow_path_and_secrets_stay_in_the_app() {
             assert_eq!(ok("settings_signing_list", call("settings_signing_list", json!({ "site": "NP" })).await)["total"], 0);
 
             // An invalid stored value reads as the default, as the UI reads it.
+            put("penguin-layout", json!("grid"));
+            assert_eq!(ok("settings_appearance_get", call("settings_appearance_get", json!({})).await)["layout"], "tako");
             put("penguin.broker.connectionDefaults", json!({ "tenant": "bad tenant", "namespace": "ops", "timeoutMs": 1, "tlsVerify": true }));
             assert_eq!(ok("settings_broker_defaults_get", call("settings_broker_defaults_get", json!({})).await)["tenant"], "public");
         });
@@ -201,16 +203,42 @@ fn settings_changes_go_through_the_window_after_the_owner_approves() {
             ok("settings_requests_set", call("settings_requests_set", json!({ "clientHistorySize": 1000, "defaultHeaders": { "protocol": "grpc", "set": { "x-env-tag": "uat" }, "remove": ["x-old"] } })).await);
             ok("settings_broker_defaults_set", call("settings_broker_defaults_set", json!({ "tenant": "fpms", "tlsVerify": true })).await);
             ok("settings_client_env_set", call("settings_client_env_set", json!({ "site": "CP", "env": "QAT", "set": { "X_ENV_TAG": "qat", "HMAC_PAY_SERVICE": "pay" }, "remove": ["OLD"] })).await);
+            ok("settings_appearance_set", call("settings_appearance_set", json!({ "layout": "avren" })).await);
         });
         let ops: Vec<String> = seen.lock().unwrap().iter().map(|r| r["op"].as_str().unwrap().to_string()).collect();
-        assert_eq!(ops, ["appearance", "requests", "broker_defaults", "client_env"]);
+        assert_eq!(ops, ["appearance", "requests", "broker_defaults", "client_env", "appearance"]);
+        assert_eq!(seen.lock().unwrap()[4]["args"], json!({ "layout": "avren" }), "the window applies the layout as Settings does");
         let shown = shown.shown.lock().unwrap();
-        assert_eq!(shown.len(), 4, "every change asks the owner first");
+        assert_eq!(shown.len(), 5, "every change asks the owner first");
+        let (before, after) = shown[4].summary.diff.clone().expect("a layout change shows its diff");
+        let (before, after): (Value, Value) = (serde_json::from_str(&before).unwrap(), serde_json::from_str(&after).unwrap());
+        assert_eq!((before["layout"].clone(), after["layout"].clone()), (json!("tako"), json!("avren")));
         let (before, after) = shown[0].summary.diff.clone().expect("appearance shows its diff");
         assert!(before.contains("\"dark\"") && after.contains("\"penguin\""), "{before} -> {after}");
         assert_eq!(shown[3].site.as_deref(), Some("CP"));
         assert_eq!(shown[3].env.as_deref(), Some("QAT"));
         assert_eq!(shown[3].capability, "settings.client_env_edit");
+        // The previews (the audit's shape) are the arguments exactly as before; the plain view lists what changes.
+        let headers = json!({ "clientHistorySize": 1000, "defaultHeaders": { "protocol": "grpc", "set": { "x-env-tag": "uat" }, "remove": ["x-old"] } });
+        assert_eq!(shown[1].summary.payload_preview, headers.to_string());
+        assert_eq!(shown[0].summary.payload_preview, json!({ "theme": "penguin", "language": "en" }).to_string());
+        // An object argument shows in the diff too: every header it sets is there after.
+        let (before, after) = shown[1].summary.diff.clone().expect("requests show their diff");
+        let (before, after): (Value, Value) = (serde_json::from_str(&before).unwrap(), serde_json::from_str(&after).unwrap());
+        assert_eq!(after["defaultHeaders"]["grpc"]["x-env-tag"], "uat", "{after}");
+        assert_eq!(before["defaultHeaders"]["grpc"].get("x-env-tag"), None);
+        assert_eq!((before["clientHistorySize"].clone(), after["clientHistorySize"].clone()), (json!(500), json!(1000)));
+        use crate::ai_bridge::readable::{ReadableValue, RowChange};
+        crate::ai_bridge::readable::assert_fixture("settings-requests", "settings_requests_set", &shown[1].summary);
+        let words = shown[1].summary.readable.clone().expect("settings are worded");
+        let rows: Vec<_> = words.sections.iter().flat_map(|s| s.rows.clone()).collect();
+        let header = rows.iter().find(|r| r.raw_key.as_deref() == Some("defaultHeaders.grpc.x-env-tag")).expect("the header change is listed");
+        assert_eq!((header.change, header.value.clone()), (Some(RowChange::Add), ReadableValue::Change { before: None, after: Some("uat".into()) }));
+        assert!(rows.iter().any(|r| r.raw_key.as_deref() == Some("clientHistorySize") && r.change == Some(RowChange::Change)));
+        assert!(!rows.iter().any(|r| r.raw_key.as_deref() == Some("restHistorySize")), "only what changes");
+        let env = shown[3].summary.readable.clone().unwrap();
+        assert_eq!(env.headline.zh, "修改 CP QAT 的 Client 环境变量");
+        assert!(env.sections[0].rows.iter().any(|r| r.label.zh == "OLD" && r.change == Some(RowChange::Remove)));
     });
 }
 
@@ -231,6 +259,7 @@ fn credentials_and_empty_changes_are_refused_before_the_owner_is_asked() {
             assert_eq!(code(call("settings_appearance_set", json!({})).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_appearance_set", json!({ "userName": "   " })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_appearance_set", json!({ "theme": "neon" })).await), "INVALID_ARGS");
+            assert_eq!(code(call("settings_appearance_set", json!({ "layout": "grid" })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_broker_defaults_set", json!({ "timeoutMs": 500 })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_broker_defaults_set", json!({ "tenant": "a/b" })).await), "INVALID_ARGS");
         });
@@ -322,16 +351,19 @@ fn a_signing_key_is_write_only_from_the_dialog_to_the_answer() {
         setup();
         let shown = presenter(true);
         let seen = window(Ok(()));
-        runtime().block_on(async {
+        let answer_text = runtime().block_on(async {
             let args = json!({ "site": "CP", "env": "QAT", "service": "fpms-nt-payment", "key": SIGNING_KEY_TEXT });
             let answer = ok("settings_signing_set", call("settings_signing_set", args).await);
             assert_eq!(answer, json!({ "saved": true, "site": "CP", "env": "QAT", "service": "fpms-nt-payment", "keySaved": true }));
+            let answer_text = answer.to_string();
             ok("settings_signing_set", call("settings_signing_set", json!({ "site": "CP", "env": "QAT", "service": "new-name", "renameFrom": "fpms-nt-payment" })).await);
             // Checked before the owner is asked: a key that is not one, a service no receiver can have.
             assert_eq!(code(call("settings_signing_set", json!({ "site": "CP", "env": "QAT", "service": "a", "key": "NOT-HEX" })).await), "INVALID_ARGS");
             assert_eq!(code(call("settings_signing_set", json!({ "site": "CP", "env": "QAT", "service": "has space" })).await), "INVALID_ARGS");
+            answer_text
         });
-        // The window gets the key (it writes the keychain as the Client signing dialog does); nothing else shows it.
+        // The window gets the key (it writes the keychain as the Client signing dialog does), and the owner sees it in
+        // full in the dialog's readable view (owner rule); the preview, the answer and the audit never hold it.
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!((seen[0]["op"].as_str(), seen[0]["args"]["key"].as_str()), (Some("signing"), Some(SIGNING_KEY_TEXT)));
@@ -342,7 +374,14 @@ fn a_signing_key_is_write_only_from_the_dialog_to_the_answer() {
         assert_eq!(shown[0].summary.title, "修改请求签名（含密钥）");
         assert!(shown[0].summary.payload_preview.contains("••••"), "{:?}", shown[0].summary);
         assert!(shown[1].summary.operation.contains("rename"), "{:?}", shown[1].summary);
-        assert!(!format!("{shown:?}").contains(SIGNING_KEY_TEXT));
+        let words = shown[0].summary.readable.clone().expect("signing is worded");
+        assert!(words.sections.iter().flat_map(|s| &s.rows).any(|r| r.raw_key.as_deref() == Some("key") && r.value == crate::ai_bridge::readable::code(SIGNING_KEY_TEXT)));
+        for dialog in shown.iter() {
+            let s = &dialog.summary;
+            let outside_readable = format!("{}{}{}{}{:?}{:?}", s.title, s.target, s.operation, s.payload_preview, s.diff, s.ai_reason);
+            assert!(!outside_readable.contains(SIGNING_KEY_TEXT), "{outside_readable}");
+        }
+        assert!(!answer_text.contains(SIGNING_KEY_TEXT), "{answer_text}");
         let audit: String = store::open()
             .unwrap()
             .query_row("SELECT group_concat(title||target||operation||payload_shape, '|') FROM ai_audit_log", [], |r| r.get(0))
@@ -442,6 +481,10 @@ fn a_vault_value_reaches_the_keychain_without_passing_through_the_ai() {
         let places: Vec<_> = shown.iter().map(|s| (s.site.clone().unwrap_or_default(), s.env.clone().unwrap_or_default())).collect();
         assert!(places.contains(&("NP".to_string(), "QAT".to_string())), "{places:?}");
         assert!(!format!("{shown:?}").contains(SIGNING_KEY_TEXT));
+        assert_eq!(shown[0].summary.payload_preview, json!({ "site": "CP", "env": "QAT", "mount": "kv", "path": "pay/qat", "field": "REQUEST_SIGNING.verify.requesters.fpms-nt-payment.keys[0]", "target": { "kind": "client_signing", "service": "fpms-nt-payment" } }).to_string());
+        let words = shown[0].summary.readable.clone().expect("the copy is worded");
+        assert!(words.headline.zh.contains("CP QAT"), "{:?}", words.headline);
+        assert!(words.sections.iter().flat_map(|s| &s.rows).any(|r| r.raw_key.as_deref() == Some("path") && r.value == crate::ai_bridge::readable::text("kv/pay/qat")));
     });
 }
 
@@ -617,6 +660,7 @@ fn a_key_that_replaces_a_saved_one_says_so_and_the_old_key_cannot_be_recovered()
         assert!(!replaced(2) && shown[2].summary.title == "修改请求签名（含密钥）", "PROD has no key yet: {:?}", shown[2].summary);
         assert!(replaced(3) && shown[3].summary.title.starts_with("从 Vault 复制密钥到 Penguin"), "copy into QAT: {:?}", shown[3].summary);
         assert!(!replaced(4), "copy into PROD: {:?}", shown[4].summary);
+        assert!(shown[4].summary.operation.ends_with("the value is never shown to the AI"), "the dialog shows the whole sentence, not a cut one: {}", shown[4].summary.operation);
         // The window overwrites a saved key only when the dialog said so (aiSettingsApply.ts `signing`).
         let flags: Vec<Value> = seen.lock().unwrap().iter().map(|request| request["args"]["replaceKey"].clone()).collect();
         assert_eq!(flags, [json!(true), json!(true), json!(false), json!(true), json!(false)]);
@@ -1115,6 +1159,81 @@ fn sites_tools_never_ask_sls_when_the_owner_denies_ai_sls_reads() {
             assert!(listed(&sites, "far-logs")["regionError"].as_str().is_some_and(|why| why.contains("AI permissions")), "{sites}");
             assert!(sls.requests().is_empty(), "SLS was asked: {:?}", sls.requests().iter().map(|r| r.path.clone()).collect::<Vec<_>>());
             crate::ops::set_places_for_tests(None);
+        });
+    });
+}
+
+#[test]
+fn sites_and_package_installs_are_worded_in_chinese_and_their_preview_stays_the_arguments() {
+    isolated("sites_and_package_installs_are_worded_in_chinese_and_their_preview_stays_the_arguments", || {
+        setup();
+        let shown = presenter(false);
+        runtime().block_on(async {
+            let upsert = json!({ "site": "CP", "env": "QAT", "vault_url": "http://vault.example.invalid" });
+            assert_eq!(code(call("site_env_upsert", upsert.clone()).await), "CONFIRM_REJECTED");
+            let jenkins = json!({ "url": "http://jenkins.example.invalid" });
+            assert_eq!(code(call("jenkins_url_set", jenkins.clone()).await), "CONFIRM_REJECTED");
+            let install = json!({ "protocol": "grpc-web", "packageSpec": "@snsoft/player-grpc-web@1.2.3" });
+            assert_eq!(code(call("install_package", install).await), "CONFIRM_REJECTED");
+        });
+        use crate::ai_bridge::readable::{ReadableValue, RowChange};
+        let shown = shown.shown.lock().unwrap();
+        // Unchanged: the title, the preview and the diff the audit and the raw view use.
+        assert_eq!(shown[0].summary.title, "站点设置：site_env_upsert");
+        assert_eq!(shown[0].summary.payload_preview, json!({ "site": "CP", "env": "QAT", "vault_url": "http://vault.example.invalid" }).to_string());
+        assert_eq!(shown[0].summary.diff, Some(("Vault: \nArgo CD: ".into(), "Vault: http://vault.example.invalid\nArgo CD: ".into())));
+        let words = shown[0].summary.readable.clone().unwrap();
+        assert_eq!(words.headline.zh, "新增或修改环境 CP QAT");
+        let vault = words.sections.iter().flat_map(|s| &s.rows).find(|r| r.raw_key.as_deref() == Some("vault_url")).unwrap();
+        assert_eq!((vault.change, vault.value.clone()), (Some(RowChange::Add), ReadableValue::Change { before: None, after: Some("http://vault.example.invalid".into()) }));
+        assert_eq!(shown[1].summary.diff, Some((String::new(), "http://jenkins.example.invalid".into())));
+        assert_eq!(shown[1].summary.readable.clone().unwrap().headline.zh, "修改共享的 Jenkins 地址");
+        assert_eq!(shown[2].summary.payload_preview, "");
+        assert_eq!(shown[2].summary.operation, "npm install @snsoft/player-grpc-web@1.2.3");
+        assert_eq!(shown[2].summary.readable.clone().unwrap().headline.zh, "给 Client 安装 npm 包 @snsoft/player-grpc-web@1.2.3");
+    });
+}
+
+static LOOPBACK_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+
+fn loopback_only() -> Vec<crate::sase_gate::Planned> {
+    let port = LOOPBACK_PORT.load(std::sync::atomic::Ordering::SeqCst);
+    vec![crate::sase_gate::Planned { module: "jenkins", site: None, env: None, url: format!("http://127.0.0.1:{port}") }]
+}
+
+/// The only address touched is a 127.0.0.1 listener of this test.
+#[test]
+fn network_status_recheck_runs_a_round() {
+    isolated("network_status_recheck_runs_a_round", || {
+        setup();
+        runtime().block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            LOOPBACK_PORT.store(listener.local_addr().unwrap().port(), std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                loop {
+                    let _ = listener.accept().await;
+                }
+            });
+            crate::sase_gate::add_target_provider(loopback_only);
+            let shown = presenter(false);
+            let started = std::time::Instant::now();
+            let view = ok("network_status", call("network_status", json!({ "recheck": true })).await);
+            let took = started.elapsed();
+            println!("network_status recheck against loopback: {took:?}");
+            assert!(took < Duration::from_secs(2), "{took:?}");
+            assert_eq!(view["rechecked"], true);
+            assert_eq!(view["summary"], "1/1 连得上");
+            assert_eq!(view["checks"][0]["module"], "jenkins");
+            assert_eq!(view["checks"][0]["label"], "Jenkins");
+            assert_eq!(view["checks"][0]["state"], "up");
+            assert!(view["checks"][0]["latencyMs"].is_u64());
+            assert!(view["lastRoundAt"].is_i64());
+            // A plain read answers the latest round, asks nobody, probes nothing.
+            let again = ok("network_status", call("network_status", json!({})).await);
+            assert_eq!(again["rechecked"], false);
+            assert_eq!(again["lastRoundAt"], view["lastRoundAt"]);
+            assert!(shown.shown.lock().unwrap().is_empty());
+            assert_eq!(code(call("network_status", json!({ "recheck": "yes" })).await), "INVALID_ARGS");
         });
     });
 }

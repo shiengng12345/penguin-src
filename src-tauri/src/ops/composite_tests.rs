@@ -224,6 +224,21 @@ async fn triage_finds_the_app_of_a_pod_when_none_is_named() {
     assert_eq!(out["app"], "demo-orders");
     assert_eq!(out["parts"]["argocd_app"]["status"], "ok");
     assert_eq!(fake.called("argocd_app")[0]["app"], "demo-orders", "its name is in the pod's: read first");
+    // It has the pod: the others are not read at all (each app read costs Argo CD several reads, PLAN D16b).
+    assert_eq!(fake.called("argocd_app").len(), 1);
+
+    // The app named in the pod's name does not have it: the other likeliest apps are read after it.
+    let fake = triage_fake()
+        .on("argocd_list_apps", |_| Ok(json!([{ "name": "alpha", "health": "Healthy" }, { "name": "beta", "health": "Degraded" }, { "name": "demo", "health": "Healthy" }])))
+        .on("argocd_app", |a| match a["app"].as_str() {
+            Some("beta") => Ok(app_detail()),
+            _ => Ok(json!({ "name": a["app"], "tree": [] })),
+        });
+    let out = triage(&fake, json!({ "site": "CP", "env": "UAT", "pod": POD })).await;
+    assert_eq!(out["app"], "beta");
+    let read: Vec<Value> = fake.called("argocd_app").iter().map(|a| a["app"].clone()).collect();
+    assert_eq!(read[0], "demo");
+    assert_eq!(read.len(), 3, "{read:?}");
 }
 
 #[tokio::test]
@@ -292,7 +307,7 @@ impl Gate for Gatekeeper {
             Ok(())
         }
     }
-    fn refuses(&self, _: &Capability, _: Option<&str>, _: Option<&str>) -> bool {
+    fn refuses(&self, _tool: &str, _: &Capability, _: Option<&str>, _: Option<&str>) -> bool {
         self.deny
     }
 }
@@ -314,7 +329,7 @@ async fn both_sit_on_ops_investigate_and_a_refusal_reads_nothing() {
 
 #[test]
 fn children_are_reads_only() {
-    for tool in ["argocd_sync", "argocd_rollback", "argocd_restart", "jenkins_trigger", "jenkins_abort", "vault_read", "vault_write"] {
+    for tool in ["argocd_sync", "argocd_rollback", "argocd_restart", "jenkins_trigger", "jenkins_abort", "vault_read", "vault_read_values", "vault_write", "vault_patch"] {
         assert!(!allowed(tool), "{tool}");
     }
     for tool in CHILDREN {
@@ -482,5 +497,95 @@ fn since_takes_seconds_dates_and_spans() {
     assert_eq!(since_of(Some(&json!(NOW - 60)), NOW).unwrap(), NOW - 60);
     for bad in [json!("soon"), json!("0h"), json!("31d"), json!(NOW + 1), json!(true), json!("h")] {
         assert!(since_of(Some(&bad), NOW).is_err(), "{bad}");
+    }
+}
+
+/// `changes_fake` whose history of `demo-old` never comes back; when `paced`, its read notes that a pace held it back
+/// (as Argo CD's reads do on the AI's call).
+struct LateHistory {
+    fake: Fake,
+    paced: bool,
+}
+
+#[async_trait]
+impl Children for LateHistory {
+    async fn call(&self, tool: &'static str, args: Value) -> Result<Value, BridgeError> {
+        if tool == "argocd_history" && args["app"] == "demo-old" {
+            if self.paced {
+                crate::ai_bridge::mark_paced("读得慢", "read slowly");
+            }
+            std::future::pending::<()>().await;
+        }
+        self.fake.call(tool, args).await
+    }
+}
+
+/// RECHECK N5 and N2: the answer comes back at the call's own time with what it has, says in the verdict what it lacks,
+/// and a part cut by the time says the pace is why when the call was paced.
+#[tokio::test(start_paused = true)]
+async fn env_changes_out_of_time_answers_with_what_it_has_and_says_why() {
+    for paced in [true, false] {
+        let children = LateHistory { fake: changes_fake(), paced };
+        let trace = Arc::new(crate::ai_bridge::Trace::default());
+        let started = tokio::time::Instant::now();
+        let out = crate::ai_bridge::TRACE.scope(trace, env_changes(json!({ "site": "CP", "env": "UAT" }), &children, &FakePlaces, NOW)).await.unwrap();
+        assert!(started.elapsed() <= CHANGES_DEADLINE + std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+        let failed = &out["parts"]["argocd_history"]["failed"];
+        assert_eq!(failed[0]["app"], "demo-old");
+        let (zh, en) = (failed[0]["error"]["zh"].as_str().unwrap(), failed[0]["error"]["en"].as_str().unwrap());
+        assert_eq!(failed[0]["error"]["code"], "TIMEOUT");
+        assert!(zh.starts_with("这部分没在本次调用的时限内读完") && en.starts_with("this part did not finish within the call's time"), "{zh} / {en}");
+        assert_eq!(zh.ends_with("读得慢") && en.ends_with("read slowly"), paced, "{zh} / {en}");
+        // The other apps' changes are kept; the verdict says one app's history was not read in time.
+        assert_eq!(out["apps"].as_array().unwrap().len(), 2);
+        let verdict = (out["verdict"]["zh"].as_str().unwrap(), out["verdict"]["en"].as_str().unwrap());
+        assert!(verdict.0.ends_with("另有 1 个应用的同步记录没在时限内读完，它们有没有变更未知"), "{}", verdict.0);
+        assert!(verdict.1.ends_with(". 1 more app's sync history was not read in time, so whether it changed is unknown"), "{}", verdict.1);
+    }
+}
+
+/// `triage_fake` whose pod read (held back by the pace), SLS and Grafana parts never come back; when `early`, the app's
+/// read was held back too, before SLS and Grafana started.
+struct LateTriage {
+    fake: Fake,
+    early: bool,
+}
+
+#[async_trait]
+impl Children for LateTriage {
+    async fn call(&self, tool: &'static str, args: Value) -> Result<Value, BridgeError> {
+        if tool == "argocd_app" && self.early {
+            crate::ai_bridge::mark_paced("读得慢", "read slowly");
+        }
+        if tool == "argocd_pod" {
+            crate::ai_bridge::mark_paced("读得慢", "read slowly");
+        }
+        if matches!(tool, "argocd_pod" | "sls_pod_logs" | "grafana_pod_termination") {
+            std::future::pending::<()>().await;
+        }
+        self.fake.call(tool, args).await
+    }
+}
+
+/// RECHECK-2 n5: SLS and Grafana run beside the Argo CD reads. Cut by the call's time, they say the Argo CD pace is why
+/// only when it held a read back before they started; the Argo CD part cut beside them always says it.
+#[tokio::test(start_paused = true)]
+async fn triage_blames_the_pace_only_for_parts_it_held_up() {
+    let plain = ("这部分没在本次调用的时限内读完", "this part did not finish within the call's time");
+    for early in [false, true] {
+        let children = LateTriage { fake: triage_fake(), early };
+        let trace = Arc::new(crate::ai_bridge::Trace::default());
+        let args = json!({ "site": "CP", "env": "UAT", "app": "demo-orders", "pod": POD, "datasource_uid": "prom-1" });
+        let out = crate::ai_bridge::TRACE.scope(trace, pod_triage(args, &children, &FakePlaces)).await.unwrap();
+        let said = |part: &str| (out["parts"][part]["error"]["zh"].as_str().unwrap().to_owned(), out["parts"][part]["error"]["en"].as_str().unwrap().to_owned());
+        for part in ["argocd_pod", "sls", "termination"] {
+            assert_eq!(out["parts"][part]["error"]["code"], "TIMEOUT", "{part}: {}", out["parts"][part]);
+        }
+        assert_eq!(said("argocd_pod"), (format!("{}。读得慢", plain.0), format!("{}. read slowly", plain.1)), "early {early}");
+        for part in ["sls", "termination"] {
+            let want = if early { (format!("{}。读得慢", plain.0), format!("{}. read slowly", plain.1)) } else { (plain.0.to_owned(), plain.1.to_owned()) };
+            assert_eq!(said(part), want, "{part}, early {early}");
+        }
+        assert_eq!(out["parts"]["events"]["status"], "ok", "the parts that came are kept");
     }
 }

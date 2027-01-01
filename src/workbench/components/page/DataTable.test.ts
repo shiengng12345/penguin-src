@@ -176,6 +176,7 @@ describe('the kit stays one', () => {
       'client/EnvironmentsPage.tsx': 'the Client variables, one table per site with the columns shared down the page, and the form\'s name/value grid',
       'client/ClientPage.tsx': 'the keyboard shortcuts reference in a dialog: key and description pairs, not a data list',
       'vault/grafana/GrafanaPanel.tsx': 'a Grafana stat or table panel\'s first rows inside its equal-size chart card: a fixed preview, no paging, sorting or search',
+      'ai/NetworkPopup.tsx': 'the network popup\'s few checked services (the approved mock\'s table): a fixed status grid, no paging, sorting or search',
     }
     const raw = (await sources()).filter(([path, source]) => source.includes('<table') && allowed[path] === undefined).map(([path]) => path)
     expect(raw).toEqual([])
@@ -189,15 +190,15 @@ describe('the kit stays one', () => {
     const root = join(__dirname, '../..')
     const walk = (dir: string): string[] => readdirSync(dir).flatMap((name) => { const path = join(dir, name); return statSync(path).isDirectory() ? walk(path) : [path] })
     const files = walk(root).filter((path) => /\.(tsx|css)$/.test(path) && !path.endsWith('tokens.css'))
-    const allowed = /(?<![\w-])rounded-(?:tiny|tip|control|card|round)\b/g
+    const allowed = /(?<![\w-])rounded-(?:tiny|tip|control|card|round|popup|rail|icon)\b/g
     for (const path of files) for (const line of readFileSync(path, 'utf8').split('\n')) {
       if (/^\s*(\/\/|\*|\/\*)/.test(line)) continue
       // `revert`: the engine's own radius, where the app-wide preflight's 0 never applied to the workbench.
-      expect(`${path}: ${line}`).not.toMatch(/border-radius:(?!\s*(?:var\(--radius-(?:tiny|tip|control|card|round)\)|0\b|inherit|revert\b))/)
+      expect(`${path}: ${line}`).not.toMatch(/border-radius:(?!\s*(?:var\(--radius-(?:tiny|tip|control|card|round|popup|rail|icon)\)|0\b|inherit|revert\b))/)
       if (path.endsWith('.tsx')) expect(`${path}: ${line}`).not.toMatch(/(?<![\w-])rounded(?:-[\w[\].%-]+)?(?=[\s'"`])/.test(line.replace(allowed, '')) ? /./ : /^\b$/)
     }
     const tokens = readFileSync(`${__dirname}/tokens.css`, 'utf8')
-    for (const name of ['tiny', 'tip', 'control', 'card', 'round']) expect(tokens).toContain(`--radius-${name}:`)
+    for (const name of ['tiny', 'tip', 'control', 'card', 'round', 'popup', 'rail', 'icon']) expect(tokens).toContain(`--radius-${name}:`)
   })
   it('no explanation cards, anywhere', async () => {
     for (const [path, source] of await sources()) expect(source, path).not.toMatch(/HelpCard|title="(What is|How to use|Security (tips|notes)|About)\b/)

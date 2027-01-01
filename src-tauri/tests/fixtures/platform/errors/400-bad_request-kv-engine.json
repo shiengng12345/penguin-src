@@ -1,0 +1,5 @@
+{
+  "detail": "version does not match this KV engine",
+  "error": "bad_request",
+  "ok": false
+}

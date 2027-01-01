@@ -1,8 +1,9 @@
 // P3 (owner-approved 2026-11-29): when Grafana shows no data, which of four it is — cannot connect (red), the data
 // source does not cover this place (yellow: no data proves nothing), covers it but truly nothing in this window
-// (blue), there is data (green). One line above the cards (with the place: CP · PROD), and each empty card says its
-// own. The place is the one whose Grafana labels (Settings › 站点与环境) all equal this dashboard's variables; with no
-// such place there is no line: Penguin does not guess. The check is grafana_coverage, the same Rust the AI reads.
+// (blue), there is data (green, not drawn: the charts show it; owner 2026-12-07). One line above the cards (with the
+// place: CP · PROD), and each empty card says its own. The place is the one whose Grafana labels (Settings › 站点与环境)
+// all equal this dashboard's variables; with no such place there is no line: Penguin does not guess. The check is
+// grafana_coverage, the same Rust the AI reads.
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react'
 import { LineChart } from 'lucide-react'
 
@@ -95,12 +96,13 @@ export function usePageCoverage(values: Values | null, plans: readonly PanelPlan
   return view
 }
 
-export function CoverageLine(props: { view: CoverageView; line: { state: LineState; source: CoverageSource | null }; rangeWord: string; onRetry(): void }): ReactElement {
+export function CoverageLine(props: { view: CoverageView; line: { state: LineState; source: CoverageSource | null }; rangeWord: string; onRetry(): void }): ReactElement | null {
   const { view, line } = props
+  // The green 「有数据」 case is not drawn: the charts show it (owner 2026-12-07).
+  if (line.state === 'data') return null
   const [site, env] = view.place.split(' · ')
   const sentence = line.state === 'empty' ? o('grafana.cov.text_empty', { name: line.source?.name ?? '', place: view.place, range: props.rangeWord })
-    : line.state === 'data' ? o('grafana.cov.text_data', { place: view.place })
-      : line.source ? (getLanguage() === 'en' ? line.source.en : line.source.zh) : o('grafana.cov.text_unknown', { place: view.place })
+    : line.source ? (getLanguage() === 'en' ? line.source.en : line.source.zh) : o('grafana.cov.text_unknown', { place: view.place })
   return (
     <section role="status" className="pg-ly-sheet pg-swap-in flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5" data-testid="grafana-coverage" data-state={line.state}>
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><LineChart className="h-3.5 w-3.5" aria-hidden="true" />{view.place}</span>

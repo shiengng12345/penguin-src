@@ -1,0 +1,25 @@
+{
+  "history": [
+    {
+      "deployed_at": "2026-12-21T15:38:27Z",
+      "id": 12,
+      "revision": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+      "source": {
+        "path": "apps/shop-api/qat",
+        "repo": "https://git.example.net/alpha/shop-deploy.git",
+        "target_revision": "main"
+      }
+    },
+    {
+      "deployed_at": "2026-12-15T07:27:01Z",
+      "id": 11,
+      "revision": "89abcdef0123456789abcdef0123456789abcdef",
+      "source": {
+        "path": "apps/shop-api/qat",
+        "repo": "https://git.example.net/alpha/shop-deploy.git",
+        "target_revision": "main"
+      }
+    }
+  ],
+  "ok": true
+}

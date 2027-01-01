@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { ownedContext, ownedRuntimeFile } from "@penguin/knowledge-core";
+import { ownedContext, ownedRuntimeFile } from "./owned-runtime.js";
 
 // A stdio MCP server is launched once by the client and lives for the whole
 // session. When the desktop app updates, the code on disk changes underneath
