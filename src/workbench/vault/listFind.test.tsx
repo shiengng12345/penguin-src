@@ -1,4 +1,5 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { useState, type ReactElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 // Penguin's app storage reads its values at start: none here.
@@ -6,7 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async (cmd: string) => (c
 
 import { expectPinnedIn, pinLook } from '@/test/pinned'
 import { pinnedIn } from '../components/page'
-import { ListColumn } from './parts'
+import { ListColumn, ListRow } from './parts'
 
 // Ops › Argo CD and Jenkins: the list column (owner 2026-12-06: its find box stays in sight while the list scrolls).
 // Held as ArgoPane and JenkinsPane hold it: narrow, the list sits over the page and the two scroll as one.
@@ -34,5 +35,30 @@ describe('the list column\'s find box', () => {
     render(column)
     expect(pinnedIn(screen.getByTestId('list-find'))).toBeNull()
     expect(screen.getByTestId('list').lastElementChild).toHaveClass('overflow-y-auto')
+  })
+
+  it('↑↓ light a row found and ↩ opens it, the keyboard staying in the box; nothing is lit before something is typed', () => {
+    const open = vi.fn()
+    function Apps(): ReactElement {
+      const [find, setFind] = useState('')
+      return <ListColumn testId="list" title="Apps" find={{ value: find, label: 'Find', onChange: setFind }}>{['payment', 'member', 'payment-web'].filter((one) => one.includes(find)).map((one) => <ListRow key={one} selected={false} onClick={() => open(one)} testId="row">{one}</ListRow>)}</ListColumn>
+    }
+    render(<Apps />)
+    const box = screen.getByRole('searchbox', { name: 'Find' })
+    const lit = (): Array<string | null> => screen.getAllByTestId('row').filter((row) => row.hasAttribute('data-list-at')).map((row) => row.textContent)
+    fireEvent.focus(box)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect([lit(), open.mock.calls]).toEqual([[], []])
+    fireEvent.change(box, { target: { value: 'pay' } })
+    expect(lit()).toEqual(['payment'])
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    expect(lit()).toEqual(['payment-web'])
+    expect(box.getAttribute('aria-activedescendant')).toBe(screen.getAllByTestId('row')[1]!.id)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    expect(open).toHaveBeenCalledExactlyOnceWith('payment-web')
+    fireEvent.change(box, { target: { value: 'paym' } })
+    expect(lit()).toEqual(['payment'])
+    fireEvent.blur(box)
+    expect(lit()).toEqual([])
   })
 })

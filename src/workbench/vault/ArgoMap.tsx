@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import { ChevronDown, ChevronUp, Search } from 'lucide-react'
 
-import { BELOW_PINS, SlideMark, usePinned, useThumb } from '../components/page'
+import { BELOW_PINS, SlideMark, useFindDrop, usePinned, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { ActionIcon, ArgoActionDialog, type ArgoAction } from './ArgoActions'
 import { ArgoKindSheet } from './ArgoKindSheet'
@@ -15,7 +15,7 @@ import { buildMap, keyOf, kindGroups, toneOf, type AppMap, type MapVersion, type
 import { motionWanted, OUTCOME_MS, STAGGER_CAP, useEntrance, useLeave, useLeaving, useListMotion, useMoves, useTicked, type RowMotion } from './motion'
 import type { ArgoAppDetail, ArgoTreeNode, Place } from './opsApi'
 import { tn } from '../lib/i18n'
-import { o } from './ops.strings'
+import { o, type OpsKey } from './ops.strings'
 import { usePaneShown } from './paneState'
 import { dialogOpen } from './sls/slsParts'
 import { ago, Leaving, SlowRead, Tick, useNow, useSlowRead } from './parts'
@@ -91,6 +91,8 @@ const podMotion = (pods: { row(key: string): RowMotion; dot(key: string): string
   const move = moves.of(key)
   return { className: cn(enter.className && 'pg-pod-in', pods.dot(key), move.className), style: { ...(enter.className === 'pg-item-new' ? enter.style : undefined), ...move.style } }
 }
+/** A resource's state in the find's list. */
+const NOTE: Record<Tone, string> = { ok: 'text-success', busy: 'text-warning', bad: 'text-destructive' }
 const matches = (name: string | undefined, query: string): boolean => query !== '' && (name ?? '').toLowerCase().includes(query)
 /** How long a restarted or synced card shows it is working, while the map reads again to follow it. */
 const WORKING_MS = 45_000
@@ -121,6 +123,8 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const [find, setFind] = useState('')
   // Which match the find is on, and a count of typing and find keys: each one scrolls to it (the same one again too).
   const [at, setAt] = useState(0)
+  // Which row of the find's list is lit.
+  const [namedAt, setNamedAt] = useState(0)
   const [press, setPress] = useState(0)
   const findBox = useRef<HTMLInputElement>(null)
   // With one workload or none the search and the state chips are not shown, so what was picked there does not apply.
@@ -331,11 +335,43 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
   const currentAt = hits.length === 0 ? -1 : Math.min(at, hits.length - 1)
   const currentKey = currentAt < 0 ? null : hits[currentAt]!
   currentRef.current = currentKey
-  const typeFind = (text: string): void => { typedRef.current = true; setFind(text); setAt(0); setPress((n) => n + 1) }
-  const step = (by: number): void => { if (hits.length === 0) return; setAt((currentAt + by + hits.length) % hits.length); setPress((n) => n + 1) }
+  const typeFind = (text: string): void => { typedRef.current = true; setFind(text); setAt(0); setNamedAt(0); setPress((n) => n + 1) }
+  // The find's list names each resource: a workload (its card is gone to), a pod and what the map folds into kinds
+  // (Services, ConfigMaps…), which have no card of their own: their sheet opens. `place`: the hit that holds it.
+  const named = query === '' ? [] : [
+    ...byState.workloads.flatMap((w) => {
+      const own = hits.indexOf(keyOf(w.node))
+      return [
+        ...(matches(w.node.name, query) ? [{ node: w.node, place: own, sheet: false }] : []),
+        ...w.versions.flatMap((v) => {
+          const place = own >= 0 ? own : hits.indexOf(v.key)
+          const pods = v.pods.filter((p) => matches(p.name, query))
+          return pods.length > 0 ? pods.map((p) => ({ node: p, place, sheet: true })) : v.node && matches(v.node.name, query) ? [{ node: v.node, place, sheet: false }] : []
+        }),
+      ]
+    }),
+    ...byState.others.filter((n) => matches(n.name, query)).map((n) => ({ node: n, place: -1, sheet: true })),
+  ]
+  const namedNow = Math.min(namedAt, named.length - 1)
+  const toNamed = (i: number): void => { setNamedAt(i); if (named[i]!.place >= 0) { setAt(named[i]!.place); setPress((n) => n + 1) } }
+  const step = (by: number): void => {
+    if (hits.length === 0) return
+    const next = (currentAt + by + hits.length) % hits.length
+    setAt(next); setPress((n) => n + 1); setNamedAt(Math.max(0, named.findIndex((one) => one.place === next)))
+  }
   const onAct = (action: ArgoAction, target: ArgoTreeNode): void => setActing({ action, node: target })
   const onSelect = (key: string): void => { setOpenTab(undefined); setSelected(key) }
   const onOpen = (key: string, tab: 'logs' | 'events'): void => { setOpenTab(tab); setSelected(key) }
+  const drop = useFindDrop({ query: find, total: named.length, current: namedNow, onMove: toNamed, terms: [query],
+    hit: (i) => { const { node } = named[i]!; return { lead: node.kind, text: node.name, note: node.reason || node.health ? <span className={NOTE[toneOf(node.health)]}>{node.reason || o(`argo.state_${node.health}` as OpsKey)}</span> : undefined } },
+    totalText: o('argo.map.find_named', { n: named.length }),
+    onPick: (i) => {
+      const { node, sheet } = named[i]!
+      toNamed(i)
+      if (!sheet) return
+      if (node.kind === 'Pod') onSelect(keyOf(node))
+      else setKindOpen({ kind: node.kind, at: keyOf(node) })
+    } })
   const view = { map: shown, full: map, app: props.app, selected, onSelect, onAct, onOpen, onRefresh: refresh, onSyncApp: props.onSyncApp, onKind: (kind: string) => setKindOpen({ kind, at: null }) }
   const under = (key: string, ancestor: string): boolean => {
     for (let at: string | undefined = map.parentOf.get(key), steps = 0; at !== undefined && steps <= map.byKey.size; at = map.parentOf.get(at), steps++) if (at === ancestor) return true
@@ -366,20 +402,20 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
           argo.css .pg-argo-tools. The sentence and the style switch scroll away. */}
       {filtering && (
         <div ref={tools} className="pg-argo-tools flex flex-wrap items-center gap-1.5" data-testid="argo-map-tools">
-        <div role="search" className="relative flex h-[30px] min-w-[160px] flex-1 items-center max-md:h-11 sm:max-w-[260px]" data-testid="argo-map-find">
+        <div ref={drop.anchor} role="search" className="relative flex h-[30px] min-w-[160px] flex-1 items-center max-md:h-11 sm:max-w-[260px]" data-testid="argo-map-find">
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           {/* Enter / Shift+Enter go to the next / previous one; Esc empties it and leaves. */}
-          <input ref={findBox} type="text" value={find} onChange={(event) => typeFind(event.target.value)} aria-label={o('argo.map.find')} data-testid="argo-map-find-input"
+          <input ref={findBox} {...drop.input} type="text" value={find} onChange={(event) => typeFind(event.target.value)} aria-label={o('argo.map.find')} data-testid="argo-map-find-input"
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return // an IME's Enter/Esc only ends its composition
+              if (event.nativeEvent.isComposing || drop.key(event)) return // an IME's Enter/Esc only ends its composition
               if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1) }
               if (event.key === 'Escape') { event.preventDefault(); typeFind(''); event.currentTarget.blur() }
             }}
             className={cn('h-full w-full rounded-control border border-[var(--pg-ly-line)] bg-card pl-8 text-[12.5px] outline-none transition-colors focus:border-primary', query === '' ? 'pr-3' : 'pr-[104px]')} />
           {query !== '' && (
             <span className="pg-pop-in absolute right-1 flex items-center gap-0.5">
-              <span className={cn('px-1 font-mono text-[11.5px] tabular-nums', hits.length === 0 ? 'text-destructive' : 'text-muted-foreground')} role="status" aria-live="polite" data-testid="argo-map-find-count">
-                {hits.length === 0 ? o('argo.map.find_none') : o('argo.map.find_count', { at: currentAt + 1, of: hits.length })}
+              <span className={cn('px-1 font-mono text-[11.5px] tabular-nums', named.length === 0 ? 'text-destructive' : 'text-muted-foreground')} role="status" aria-live="polite" data-testid="argo-map-find-count">
+                {named.length === 0 ? o('argo.map.find_none') : hits.length === 0 ? '' : o('argo.map.find_count', { at: currentAt + 1, of: hits.length })}
               </span>
               <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-[var(--pg-ly-line)]" />
               <button type="button" disabled={hits.length === 0} onClick={() => step(-1)} aria-label={o('argo.map.find_prev')} title={o('argo.map.find_prev')} data-testid="argo-map-find-prev"
@@ -388,6 +424,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
                 className="grid h-6 w-6 place-items-center rounded-round text-muted-foreground hover:bg-[var(--pg-ly-well)] hover:text-foreground disabled:opacity-40"><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></button>
             </span>
           )}
+          {drop.drop}
         </div>
         <div role="radiogroup" aria-label={o('argo.map.show')} className="flex flex-wrap gap-0.5" data-testid="argo-map-filter">
           {SHOWS.map((one) => (
@@ -421,7 +458,7 @@ export function ArgoMap(props: { app: ArgoAppDetail; place: Place; onResources()
           has already risen in) for when they come back. */}
       {shown.workloads.length === 0 && map.workloads.length > 0 && <p className="pg-swap-in text-sm text-muted-foreground" data-testid="argo-map-none">{o('argo.map.show_none')}</p>}
       {/* Nothing found: said once, calmly, under the box; nothing moves. */}
-      {query !== '' && hits.length === 0 && shown.workloads.length > 0 && (
+      {query !== '' && named.length === 0 && shown.workloads.length > 0 && (
         <p className="pg-swap-in -mt-2 flex items-center gap-2 text-[12.5px] text-muted-foreground" data-testid="argo-map-find-none">
           {elsewhere > 0 ? <>{o('argo.map.find_elsewhere', { show: o(`argo.map.show_${showing}`), n: elsewhere })}<button type="button" className="text-foreground underline underline-offset-[3px]" onClick={() => { setShow('all'); setAt(0); setPress((n) => n + 1) }}>{o('argo.map.find_show_all')}</button></>
             : o('argo.map.find_nothing', { q: find.trim() })}

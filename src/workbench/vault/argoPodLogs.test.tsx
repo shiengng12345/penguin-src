@@ -1,4 +1,4 @@
-import { act, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const tauri = vi.hoisted(() => ({ answer: (_cmd: string): unknown => undefined }))
@@ -70,6 +70,24 @@ describe('a pod log in Ops › Argo CD', () => {
     const box = getComputedStyle(screen.getByTestId('argo-logs-lines'))
     expect(box.getPropertyValue('--pg-argo-lines-h').replace(/\s/g, '')).toBe('calc(var(--pg-under,100vh-254px)-26px)')
     expect([box.maxHeight, box.minHeight].map((one) => one.replace(/\s/g, ''))).toEqual(['var(--pg-argo-lines-h)', 'min(240px,var(--pg-argo-lines-h))'])
+  })
+
+  it('the find goes to a line: picked from its list, or stepped to with ↩; typing alone moves nothing and following stays on', async () => {
+    render(<ArgoPodLogs place={PLACE} app="payment" pod={{ name: 'payment-1', namespace: 'apps', health: 'Healthy' }} />)
+    const lines = await screen.findAllByTestId('argo-log-line')
+    const at = (): number[] => screen.getAllByTestId('argo-log-line').flatMap((line, i) => (line.getAttribute('aria-current') === 'true' ? [i] : []))
+    const find = screen.getByTestId('argo-logs-find')
+    fireEvent.change(find, { target: { value: 'e' } })
+    const total = screen.getAllByTestId('find-drop-row').length
+    expect(total).toBe(lines.length)
+    expect([at(), screen.getByTestId('argo-logs-follow').getAttribute('aria-pressed')]).toEqual([[], 'true'])
+    fireEvent.click(screen.getAllByTestId('find-drop-row')[1]!)
+    expect(at()).toEqual([1])
+    expect(screen.getByTestId('argo-logs-count').textContent).toBe(`2/${total}`)
+    // Following would put the newest lines in their place.
+    expect(screen.getByTestId('argo-logs-follow').getAttribute('aria-pressed')).toBe('false')
+    fireEvent.keyDown(find, { key: 'Enter' })
+    expect(at()).toEqual([2 % total])
   })
 
   it('keeps the app Logs tab controls together above the scrolling lines', async () => {

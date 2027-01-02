@@ -87,6 +87,9 @@ describe('the relationship map\'s find: find and jump', () => {
     show()
     input().focus()
     type('admin')
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    expect(key('Enter')).toBe(false)
+    expect([count(), screen.queryByTestId('find-drop')]).toEqual(['1/2', null])
     expect(key('Enter')).toBe(false)
     expect([count(), found()[1]]).toEqual(['2/2', ['d2', 'current']])
     key('Enter')
@@ -105,6 +108,30 @@ describe('the relationship map\'s find: find and jump', () => {
     expect(document.activeElement).not.toBe(input())
   })
 
+  it('its list names each resource found; a workload is gone to, a pod and a Service (folded into its kind on the map) open their sheet', async () => {
+    const withService = { ...APP, tree: [...APP.tree, node('s1', 'Service', { name: 'payment-admin-svc' })] }
+    render(<ArgoMap app={withService} place={PLACE} onResources={() => undefined} onChanged={() => undefined} onSyncApp={() => undefined} />)
+    type('payment')
+    const rows = (): HTMLElement[] => screen.getAllByTestId('find-drop-row')
+    expect(rows().map((row) => row.textContent)).toEqual([expect.stringMatching(/^Deploymentpayment-admin/), expect.stringMatching(/^Podpayment-admin-5f6d-x2kqpCrashLoopBackOff/), expect.stringMatching(/^Servicepayment-admin-svc/)])
+    expect(screen.getByTestId('find-drop-total').textContent).toBe('3 resources')
+    expect(within(rows()[1]!).getByText('CrashLoopBackOff').className).toContain('text-destructive')
+    fireEvent.click(rows()[0]!)
+    expect(found()).toEqual([['d1', 'current']])
+    expect(screen.queryByTestId('argo-node-drawer')).toBeNull()
+    fireEvent.click(input())
+    fireEvent.click(rows()[2]!)
+    expect(await screen.findByTestId('argo-kind-sheet')).toBeTruthy()
+    expect(document.querySelector('[data-kind-row="s1"]')!.getAttribute('aria-current')).toBe('true')
+  })
+
+  it('only a Service has the name: the list still gives it, and nothing says nothing was found', () => {
+    render(<ArgoMap app={{ ...APP, tree: [...APP.tree, node('s1', 'Service', { name: 'gateway' })] }} place={PLACE} onResources={() => undefined} onChanged={() => undefined} onSyncApp={() => undefined} />)
+    type('gateway')
+    expect(screen.getAllByTestId('find-drop-row')).toHaveLength(1)
+    expect(screen.queryByTestId('argo-map-find-none')).toBeNull()
+  })
+
   it('a pod\'s name or a version\'s hash lands on that version\'s card; in one row a workload, on the workload\'s row; switching view stays on it', () => {
     show()
     type('x2kqp')
@@ -113,6 +140,7 @@ describe('the relationship map\'s find: find and jump', () => {
     fireEvent.click(screen.getByTestId('argo-map-style-rows'))
     expect([count(), found()]).toEqual(['1/1', [['d1', 'current']]])
     type('admin')
+    key('Enter')
     key('Enter')
     expect(found()).toEqual([['d1', 'hit'], ['d2', 'current']])
     fireEvent.click(screen.getByTestId('argo-map-style-tree'))
@@ -129,6 +157,7 @@ describe('the relationship map\'s find: find and jump', () => {
     expect(scrolled).toEqual([])
     act(() => { vi.advanceTimersByTime(20) })
     expect(scrolled).toEqual([{ key: 'd1', options: { block: 'center', inline: 'nearest', behavior: 'smooth' } }])
+    key('Enter')
     key('Enter')
     expect(scrolled.at(-1)).toEqual({ key: 'd2', options: { block: 'center', inline: 'nearest', behavior: 'smooth' } })
     wantMotion(true)
@@ -188,6 +217,7 @@ describe('the relationship map\'s find: find and jump', () => {
     // What is read once (the sentence, the style switch) scrolls away: pinned too, the rows took half of a small window.
     for (const id of ['argo-map-lead', 'argo-map-style-tree']) expect(tools.contains(screen.getByTestId(id))).toBe(false)
     type('admin')
+    key('Enter')
     key('Enter')
     // The pinned rows cover the top of the view: the place goes to the middle of what is seen below them. The page is
     // told how far down they reach (--pg-reach), and every card takes that as its scroll margin (BELOW_PINS); the page

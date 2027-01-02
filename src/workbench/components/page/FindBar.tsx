@@ -8,6 +8,8 @@ import { CaseSensitive, ChevronDown, ChevronUp, Search, WholeWord, X } from 'luc
 import { cn } from '../../features/workbench/cn'
 import { t } from '../../lib/i18n'
 import { MAX_FIND_MATCHES, findMatches } from '../../lib/textFind'
+import { useFindDrop } from './FindDrop'
+import { jsonHit, lineAt, lineStarts } from './findHits'
 import { FindBoxes, liveRange, marksOf, selectsCurrent, useFindBoxes } from './findBoxes'
 
 /** The text nodes under `root` with where each starts in its text content, to turn offsets into DOM ranges.
@@ -68,6 +70,8 @@ export function FindBar(props: {
   const [matchCase, setMatchCase] = useState(false)
   const [wholeWord, setWholeWord] = useState(false)
   const [current, setCurrent] = useState(0)
+  // One picked from the list, the current one too: gone to again, wherever the text was scrolled meanwhile.
+  const [pressed, setPressed] = useState(0)
   const matches = useMemo(() => findMatches(props.text, query, { matchCase, wholeWord }), [props.text, query, matchCase, wholeWord])
   // Typing or a toggle starts again at the first match from the top.
   useEffect(() => setCurrent(0), [matches])
@@ -91,26 +95,30 @@ export function FindBar(props: {
       const selection = window.getSelection()
       if (selected && selection && selection.rangeCount > 0 && selection.getRangeAt(0) === range) selection.removeAllRanges()
     }
-  }, [current, marks, props.scroller])
+  }, [current, marks, pressed, props.scroller])
 
   const step = (by: number): void => {
     if (matches.length === 0) return
     setCurrent((at) => (at + by + matches.length) % matches.length)
   }
   const capped = matches.length >= MAX_FIND_MATCHES
+  const starts = useMemo(() => lineStarts(props.text), [props.text])
+  const lines = useMemo(() => props.text.split('\n'), [props.text])
+  const drop = useFindDrop({ query, total: matches.length, current: matches.length === 0 ? -1 : Math.min(current, matches.length - 1), onMove: (i) => { setCurrent(i); setPressed((n) => n + 1) }, hit: (i) => jsonHit(lines, lineAt(starts, matches[i]![0])), capped })
   const count = query === '' ? '' : matches.length === 0 ? t('find.none') : t('find.position', { at: current + 1, of: capped ? `${MAX_FIND_MATCHES}+` : matches.length })
   const toggle = (on: boolean): string => cn('grid h-6 w-6 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground', on && 'bg-accent text-foreground ring-1 ring-primary/40')
   const arrow = 'grid h-6 w-6 place-items-center rounded-control text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40'
 
   return (
     // Escape closes from anywhere in the bar, a toggle or an arrow included.
-    <div className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-1" role="search" data-testid={props.testId}
+    <div ref={drop.anchor} className="flex shrink-0 items-center gap-1.5 border-b border-border px-3 py-1" role="search" data-testid={props.testId}
       onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); props.onClose() } }}>
       <FindBoxes scroller={props.scroller.current} boxes={boxes} />
       <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <input aria-label={t('resp.findText')} autoFocus value={query}
+      <input {...drop.input} aria-label={t('resp.findText')} autoFocus value={query}
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
+          if (drop.key(event)) return
           if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1) }
         }}
         className="rounded-control h-6 min-w-0 flex-1 border border-border bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-primary/40" />
@@ -120,6 +128,7 @@ export function FindBar(props: {
       <button type="button" className={arrow} disabled={matches.length === 0} aria-label={t('find.previous')} title={t('find.previous')} onClick={() => step(-1)}><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
       <button type="button" className={arrow} disabled={matches.length === 0} aria-label={t('find.next')} title={t('find.next')} onClick={() => step(1)}><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
       <button type="button" className={arrow} aria-label={t('find.close')} title={t('find.close')} onClick={props.onClose}><X className="h-4 w-4" aria-hidden="true" /></button>
+      {drop.drop}
     </div>
   )
 }

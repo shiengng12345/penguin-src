@@ -507,14 +507,16 @@ await scene('argo-history', ARGO, { more: { history: 60 }, ready: async (p) => {
 // Jenkins, the job list (浏览全部 lands its folders below the search), and the same with a word in the search. The
 // harness opens a job, so 浏览全部 (on the page with no job) is not there: its own scroll is run instead.
 const JENKINS = `${H}?s=ops-jenkins`
-await scene('jenkins-list', JENKINS, { more: { jobs: 30 }, ready: async (p) => { await p.getByTestId('jenkins-folders').waitFor(); await p.waitForTimeout(600) }, bar: LIST_FIND('jenkins-list'), scrollers: [LIST_ROWS('jenkins-list')], by: 400, typing: ['te', 'filter'],
+// Narrow, with a job open, the list is folded.
+const jobList = async (p) => { const other = p.getByTestId('jenkins-other-job'); await other.waitFor({ state: 'attached' }); if (await other.isVisible()) await other.click(); await p.getByTestId('jenkins-folders').waitFor() }
+await scene('jenkins-list', JENKINS, { more: { jobs: 30 }, ready: async (p) => { await jobList(p); await p.waitForTimeout(600) }, bar: LIST_FIND('jenkins-list'), scrollers: [LIST_ROWS('jenkins-list')], by: 400, typing: ['te', 'filter'],
   then: async (p, { shoot }) => {
     await p.evaluate(() => document.querySelector('[data-testid="jenkins-folders"]').scrollIntoView({ block: 'start' }))
     await p.waitForTimeout(600)
     await shoot('browse')
     return checked({ browseBelowFind: await below(p, LIST_FIND('jenkins-list'), '[data-testid="jenkins-folders"]') })
   } })
-await scene('jenkins-list-find', JENKINS, { more: { jobs: 30 }, ready: async (p) => { await p.getByTestId('jenkins-folders').waitFor(); await p.locator('[data-testid="jenkins-list"] input[type="search"]').fill('deploy'); await p.getByTestId('jenkins-job-row').nth(20).waitFor() },
+await scene('jenkins-list-find', JENKINS, { more: { jobs: 30 }, ready: async (p) => { await jobList(p); await p.locator('[data-testid="jenkins-list"] input[type="search"]').fill('deploy'); await p.getByTestId('jenkins-job-row').nth(20).waitFor() },
   bar: LIST_FIND('jenkins-list'), scrollers: [LIST_ROWS('jenkins-list')], by: 400 })
 
 // Ops › Vault › 结构对比: the key search and the view switch. A service chip (卷册) and a contents entry (文档) jump to a

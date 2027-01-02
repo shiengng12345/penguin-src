@@ -7,9 +7,9 @@
 // values the platform hid (`masked`) is shown as it came and can be neither edited, copied nor compared.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowLeft, ChevronRight, Copy, FileKey2, Folder, GitCompare, History, KeyRound, Plus, Search, ShieldCheck, Waves } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Copy, FileKey2, Folder, GitCompare, History, KeyRound, Plus, Search, ShieldCheck, Waves } from 'lucide-react'
 
-import { ConfirmDialog, DANGER_BUTTON, EmptyScene, FilterSelect, INPUT, LAYERED, PRIMARY_BUTTON, SlideMark, TEXT_BUTTON, Tag, notify, useThumb } from '../components/page'
+import { ConfirmDialog, DANGER_BUTTON, EmptyScene, FilterSelect, INPUT, LAYERED, PRIMARY_BUTTON, SlideMark, TEXT_BUTTON, Tag, jsonHit, notify, useThumb } from '../components/page'
 import { BodyEditor, formatJson } from '../features/workbench/BodyEditor'
 import { cn } from '../features/workbench/cn'
 import { Dropdown } from '../features/workbench/Dropdown'
@@ -157,11 +157,13 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
   const picked = useRef(false)
   const setMount = (next: string): void => { picked.current = true; setMountHere(next); writeLocal((local) => ({ ...local, vaultMount: { ...local.vaultMount, [placeId]: next } })) }
   // null: Vault has not answered yet.
-  const [mounts, setMounts] = useState<string[] | null>(seen?.mounts ?? null)
+  const [mounts, setMounts] = useState<string[] | null>(seen?.mounts.length ? seen.mounts : null)
   const [fresh, setFresh] = useState(seen === undefined)
   useStaleSignal(!fresh)
   const [mountsError, setMountsError] = useState<unknown>(null)
   const [mountDraft, setMountDraft] = useState('')
+  // None could be listed, and one is open: another is named only when asked for.
+  const [naming, setNaming] = useState(false)
   const [tree, setTree] = useState<Record<string, Entries>>(() => (seen && mount === seen.mount ? Object.fromEntries(Object.entries(seen.tree).map(([folder, names]) => [folder, { state: 'ok', names }])) : {}))
   const [find, setFind] = useState('')
   const [lane, setLane] = useState('')
@@ -264,7 +266,8 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
     setMounts(kv2)
     setMountHere((now) => ((picked.current && kv2.includes(now)) || kv2.length === 0 ? now : startMount(kv2, opening())))
     return true
-  }).catch((error: unknown) => { setMounts([]); setMountsError(error); return false }),
+    // A read that failed takes nothing away: the mounts listed before stay (and their menu).
+  }).catch((error: unknown) => { setMounts((known) => (known?.length ? known : [])); setMountsError(error); return false }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [placeKey, caps])
 
@@ -408,13 +411,13 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
           const rise = marks.row(name)
           return name.endsWith('/')
             ? (
-              <button key={name} type="button" style={rise.style} className={cn(rowClass(false), rise.className)} onClick={() => enter(path)} data-testid="vault-folder-row">
+              <button key={name} type="button" data-list-row="" style={rise.style} className={cn(rowClass(false), rise.className)} onClick={() => enter(path)} data-testid="vault-folder-row">
                 <Folder className={ROW_ICON} aria-hidden="true" /><MiddleCut text={name.slice(0, -1)} className="flex-1" />
                 <ChevronRight className={ROW_ICON} aria-hidden="true" />
               </button>
             )
             : (
-              <button key={name} type="button" style={rise.style} className={cn(rowClass(selected === path), rise.className)} aria-current={selected === path ? 'true' : undefined} onClick={() => void openSecret(path)} data-testid="vault-secret-row">
+              <button key={name} type="button" data-list-row="" style={rise.style} className={cn(rowClass(selected === path), rise.className)} aria-current={selected === path ? 'true' : undefined} onClick={() => void openSecret(path)} data-testid="vault-secret-row">
                 <KeyRound className={ROW_ICON} aria-hidden="true" /><MiddleCut text={name} className="flex-1" />
               </button>
             )
@@ -430,7 +433,7 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
           const path = `${name}/${lane}`
           const rise = marks.row(name)
           return (
-            <button key={name} type="button" style={rise.style} className={cn(rowClass(selected === path), rise.className)} aria-current={selected === path ? 'true' : undefined} onClick={() => void openSecret(path)} data-testid="vault-secret-row">
+            <button key={name} type="button" data-list-row="" style={rise.style} className={cn(rowClass(selected === path), rise.className)} aria-current={selected === path ? 'true' : undefined} onClick={() => void openSecret(path)} data-testid="vault-secret-row">
               <FileKey2 className={ROW_ICON} aria-hidden="true" /><MiddleCut text={name} className="flex-1" />
             </button>
           )
@@ -449,7 +452,7 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
           // A lane new to this read shows its count as it climbs, and rolls none: the lane itself is new.
           const count = steady.get(name)
           return (
-            <button key={name} type="button" style={rise.style} className={cn(rowClass(on), rise.className)} onClick={() => enter(name)} data-testid="vault-lane-row">
+            <button key={name} type="button" data-list-row="" style={rise.style} className={cn(rowClass(on), rise.className)} onClick={() => enter(name)} data-testid="vault-lane-row">
               {LANE_MARK}{laneName(name)}
               <span className="ml-auto flex shrink-0 items-center gap-1 font-sans text-xs font-normal tabular-nums text-[var(--pg-ink-3)]" title={o('vault.namespaces_n', { n: count ?? live })}>
                 {count === undefined ? live : <Tick value={count} />}<ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -462,7 +465,7 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
         {looseRows.map((name) => {
           const rise = marks.row(looseKey(name))
           return (
-            <button key={name} type="button" style={rise.style} className={cn(rowClass(selected === name), rise.className)} aria-current={selected === name ? 'true' : undefined} onClick={() => void openSecret(name)} data-testid="vault-secret-row">
+            <button key={name} type="button" data-list-row="" style={rise.style} className={cn(rowClass(selected === name), rise.className)} aria-current={selected === name ? 'true' : undefined} onClick={() => void openSecret(name)} data-testid="vault-secret-row">
               <KeyRound className={ROW_ICON} aria-hidden="true" /><MiddleCut text={name} className="flex-1" />
             </button>
           )
@@ -542,7 +545,13 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
         {levelName}
       </button>
     )
-    : <div className={cn(LEVEL, 'pl-3')} data-testid="vault-level">{levelName}</div>
+    : mounts?.length === 0
+      ? (
+        <button type="button" onClick={() => setNaming(!naming)} aria-expanded={naming} title={o('vault.mount_other')} className={cn(LEVEL, 'pl-3 transition-colors hover:bg-[var(--pg-hover)]')} data-testid="vault-level">
+          {levelName}<ChevronDown className={cn('h-4 w-4 shrink-0 text-muted-foreground transition-transform', naming && 'rotate-180')} aria-hidden="true" />
+        </button>
+      )
+      : <div className={cn(LEVEL, 'pl-3')} data-testid="vault-level">{levelName}</div>
   const list = (
     <ListColumn testId="vault-list"
       find={{ value: find, label: findLabel, onChange: setFind }}
@@ -550,18 +559,20 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
       action={<div className="flex shrink-0 items-center gap-0.5">
         {canNew && <button type="button" className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-tip text-muted-foreground hover:bg-[var(--pg-hover)] hover:text-foreground" aria-label={o('vault.new')} title={o('vault.new')} disabled={mount === ''}
           onClick={() => setView({ kind: 'new', path: selected ? selected.slice(0, selected.lastIndexOf('/') + 1) : '', text: '{\n  \n}' })}><Plus className="h-4 w-4" aria-hidden="true" /></button>}
-        <RefreshButton onClick={loadAll} busy={busy} />
+        {/* No mount was listed (a read that failed once): asked again too; the one open stays. */}
+        <RefreshButton onClick={() => { if (mounts?.length === 0) { picked.current = mount !== ''; void readMounts() } return loadAll() }} busy={busy} />
       </div>}>
-      {mounts?.length === 0 && (
+      {mounts?.length === 0 && (mount === '' || naming) && (
         // No mount could be listed (none, or not allowed to list): the person names one.
-        <form className={cn(formIn && 'pg-swap-in', 'flex gap-2 px-3 pb-1')} onSubmit={(event) => { event.preventDefault(); setMount(mountDraft.trim()) }} data-testid="vault-mount-form">
-          <input aria-label={o('vault.mount_type')} className="h-7 min-w-0 flex-1 rounded-control border border-input bg-card px-1.5 font-mono text-xs" spellCheck={false} autoComplete="off"
+        <form className={cn((formIn || naming) && 'pg-swap-in', 'flex flex-wrap gap-x-2 gap-y-1.5 px-2.5 pb-2 pt-3')} onSubmit={(event) => { event.preventDefault(); setNaming(false); setMount(mountDraft.trim()); setMountDraft('') }} data-testid="vault-mount-form">
+          <span aria-hidden="true" className="basis-full text-xs text-muted-foreground">{o('vault.mount_type')}</span>
+          <input aria-label={o('vault.mount_type')} className="h-[30px] min-w-0 flex-1 rounded-control border border-input bg-card px-1.5 font-mono text-xs" spellCheck={false} autoComplete="off"
             value={mountDraft} onChange={(event) => setMountDraft(event.target.value)} data-testid="vault-mount-input" />
           <button type="submit" className={TEXT_BUTTON} disabled={mountDraft.trim() === '' || mountDraft.trim() === mount}>{o('vault.mount_open')}</button>
         </form>
       )}
       {!titleAt && mountOptions && (
-        <div className={cn(pickerIn && 'pg-swap-in', 'px-1 pb-1')} data-testid="vault-mount"><FilterSelect label={o('vault.mount')} value={mount} className="h-8 w-full" onChange={setMount} footer={defaultFooter} options={mountOptions} /></div>
+        <div className={cn(pickerIn && 'pg-swap-in', 'px-1 pb-1 pt-3')} data-testid="vault-mount"><FilterSelect label={o('vault.mount')} value={mount} className="h-8 w-full" onChange={setMount} footer={defaultFooter} options={mountOptions} /></div>
       )}
       {/* A wait that ends within a moment is never seen. */}
       {listError !== null ? (selected === null
@@ -574,7 +585,7 @@ export function VaultPane(props: { place: Place; vaultUrl: string | null; /** Th
             : <>
               {failed.length > 0 && (
                 // The sentence and the note arrive side by side (one inside the other would rise twice).
-                <div className="px-1 pb-1" data-testid="vault-folders-failed">
+                <div className="px-1 pb-1 pt-3" data-testid="vault-folders-failed">
                   <Arrives><p className="px-2 pb-1 text-xs text-muted-foreground">{byFolder ? o('vault.folder_failed') : tn('ops.vault.folders_failed', failed.length)}</p></Arrives>
                   <ArrivingProblem error={(failed[0]![1] as { error: unknown }).error} place={place} onRetry={() => readAgain(failed.map(([folder]) => folder))} />
                 </div>
@@ -822,6 +833,7 @@ function EditSecret(props: { place: Place; mount: string; secret: VaultSecret; t
   const input = useRef<HTMLInputElement>(null)
   useFindKey(input)
   const matches = useMemo(() => findAll(text, search.query), [text, search.query])
+  const lines = useMemo(() => text.split('\n'), [text])
   const at = Math.min(search.at, Math.max(0, matches.length - 1))
   const found = useMemo(() => ({ matches, at, n: search.n }), [matches, at, search.n])
   return (
@@ -836,7 +848,7 @@ function EditSecret(props: { place: Place; mount: string; secret: VaultSecret; t
       <div className="flex flex-wrap items-center gap-3 text-xs" data-testid="vault-editor-toolbar">
         <button type="button" className={TEXT_BUTTON} onClick={() => { try { change(formatJson(text)) } catch { /* the line below says why */ } }}>{o('vault.format')}</button>
         <Validity text={text} />
-        <FindBar className="ml-auto" query={search.query} at={at} total={matches.length} onType={search.type} onStep={(by) => search.step(by, matches.length)} inputRef={input} />
+        <FindBar className="ml-auto" query={search.query} at={at} total={matches.length} onType={search.type} onStep={(by) => search.step(by, matches.length)} hit={(i) => jsonHit(lines, matches[i]!.line - 1)} inputRef={input} />
       </div>
       <div ref={frame} tabIndex={0} onFocus={intoEditor} onKeyDown={editorKeys} className={EDITOR_FRAME}>
         <BodyEditor key={props.secret.path} label={o('vault.editor_label')} valueOf={noVariable} value={text} onChange={change} find={found} />

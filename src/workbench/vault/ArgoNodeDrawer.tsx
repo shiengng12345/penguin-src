@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { CheckCircle2, Copy as CopyIcon, Search, WrapText, X, XCircle } from 'lucide-react'
 
-import { askToLeave, notify, SlideMark, useModalFocus, useThumb } from '../components/page'
+import { askToLeave, lineAt, notify, SlideMark, useFindDrop, useModalFocus, useThumb } from '../components/page'
 import { getLanguage, tn, tx } from '../lib/i18n'
 import { cn } from '../features/workbench/cn'
 import { ActionIcon, type ArgoAction } from './ArgoActions'
@@ -412,6 +412,8 @@ function Manifest(props: { place: Place; live: Loaded<string>; hid: { masked: bo
   const [wrap, setWrap] = useState(false)
   const [query, setQuery] = useState('')
   const [hit, setHit] = useState(0)
+  // One picked from the list, the current one too: gone to again.
+  const [pressed, setPressed] = useState(0)
   const box = useRef<HTMLPreElement>(null)
   const { place, live } = props
   const rows = live.state === 'ok' ? live.value.split('\n') : []
@@ -425,7 +427,8 @@ function Manifest(props: { place: Place; live: Loaded<string>; hid: { masked: bo
     total += hits.length
   }
   const current = total === 0 ? -1 : ((hit % total) + total) % total
-  useEffect(() => { box.current?.querySelector('mark[data-current]')?.scrollIntoView({ block: 'center' }) }, [current, query])
+  const drop = useFindDrop({ query, total, current, onMove: (i) => { setHit(i); setPressed((n) => n + 1) }, hit: (i) => { const line = lineAt(before, i); return { at: line + 1, text: rows[line]!.trim() } } })
+  useEffect(() => { box.current?.querySelector('mark[data-current]')?.scrollIntoView({ block: 'center' }) }, [current, query, pressed])
   // What was read swaps in for the loading line.
   const arrived = useEntrance(live.state)
   const part = (children: ReactNode): ReactElement => (
@@ -447,15 +450,16 @@ function Manifest(props: { place: Place; live: Loaded<string>; hid: { masked: bo
       )}
       {/* Edge to edge over the YAML that scrolls under it; -top-4 undoes the scroll area's top padding, so it sticks right under the tabs. */}
       <div className="sticky -top-4 z-10 -mx-5 flex items-center gap-2 bg-card px-5 py-2">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
+        <label ref={drop.anchor} className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setHit(0) }} aria-label={o('argo.node.find_manifest')} data-testid="argo-manifest-find"
-            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); setHit((h) => h + (event.shiftKey ? -1 : 1)) } }}
+          <input type="search" {...drop.input} value={query} onChange={(event) => { setQuery(event.target.value); setHit(0) }} aria-label={o('argo.node.find_manifest')} data-testid="argo-manifest-find"
+            onKeyDown={(event) => { if (!drop.key(event) && event.key === 'Enter') { event.preventDefault(); setHit((h) => h + (event.shiftKey ? -1 : 1)) } }}
             className="min-w-0 flex-1 bg-transparent text-xs outline-none" />
           {q && <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground" data-testid="argo-manifest-count">{total === 0 ? o('jenkins.found_none') : o('jenkins.found', { i: current + 1, n: total })}</span>}
           <button type="button" className="px-1 text-xs text-muted-foreground disabled:opacity-40" aria-label={o('jenkins.previous')} disabled={total === 0} onClick={() => setHit((h) => h - 1)}>↑</button>
           <button type="button" className="px-1 text-xs text-muted-foreground disabled:opacity-40" aria-label={o('jenkins.next')} disabled={total === 0} onClick={() => setHit((h) => h + 1)}>↓</button>
         </label>
+        {drop.drop}
         <button type="button" aria-pressed={wrap} aria-label={o('argo.logs.wrap')} title={o('argo.logs.wrap')} onClick={() => setWrap(!wrap)}
           className={cn('grid h-8 w-8 place-items-center rounded-control border [&>svg]:h-3.5 [&>svg]:w-3.5', wrap ? 'border-primary bg-primary/15' : 'border-[var(--pg-ly-line)] text-muted-foreground hover:text-foreground')}><WrapText /></button>
         <Copy text={live.value} />

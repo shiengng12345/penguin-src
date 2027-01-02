@@ -9,9 +9,9 @@
 import { useEffect, useRef, useState, type ReactElement, type RefObject } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 
-import { FindBoxes, liveRange, marksOf, reveal, selectsCurrent, textIndex, useFindBoxes } from '../../components/page'
+import { FindBoxes, useFindDrop, liveRange, type FindHit, marksOf, reveal, selectsCurrent, textIndex, useFindBoxes } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
-import { findAnyMatches } from '../../lib/textFind'
+import { MAX_FIND_MATCHES, findAnyMatches } from '../../lib/textFind'
 import { o } from '../ops.strings'
 import { findTerms } from './slsState'
 
@@ -30,6 +30,35 @@ const shown = (node: Text): boolean => {
   const parent = node.parentElement as (HTMLElement & { checkVisibility?(): boolean }) | null
   if (parent?.closest('[data-find-skip]')) return false
   return parent?.checkVisibility ? parent.checkVisibility() : true
+}
+
+/** A log's grids of names and values, two cells a line. */
+const PAIRS = '[data-testid="sls-log-fields"], [data-testid="sls-log-preview"], [data-testid="sls-log-tags"]'
+const textOf = (el: Element | null | undefined): string => el?.textContent ?? ''
+
+/** A match in the find's list: its log's number and time, and the field and the text it stands in, read from the page
+ *  (nothing else holds what is drawn). No Range is made for it: WebKit keeps every one up to date at every change. */
+function hitOf(mark: StaticRangeInit): FindHit {
+  const own = mark.startContainer.parentElement
+  const row = own?.closest<HTMLElement>(ROW) ?? null
+  const pairs = own?.closest(PAIRS) ?? null
+  let cell = own
+  while (cell && pairs && cell.parentElement !== pairs) cell = cell.parentElement
+  const at = cell && pairs ? [...pairs.children].indexOf(cell) : -1
+  const name = at >= 0 ? textOf(pairs!.children[at - (at % 2)]) : ''
+  const inName = at >= 0 && at % 2 === 0
+  // A coloured word alone says little: what holds it, while that is still a part of its value.
+  const whole = at >= 0 ? cell : row
+  let holder = own
+  while (holder && holder !== whole && holder.parentElement && holder.parentElement !== row && textOf(holder).length < 60) holder = holder.parentElement
+  let before = mark.startOffset
+  if (holder) {
+    const texts = document.createTreeWalker(holder, NodeFilter.SHOW_TEXT)
+    for (let node = texts.nextNode(); node && node !== mark.startContainer; node = texts.nextNode()) before += (node as Text).data.length
+  }
+  const from = before > 40 ? before - 28 : 0
+  const value = inName ? textOf(pairs!.children[at + 1]) : `${from > 0 ? '…' : ''}${textOf(holder).slice(from, from + 240)}`
+  return { at: textOf(row?.querySelector('[data-testid="sls-log-n"]')) || undefined, lead: textOf(row?.querySelector('[data-testid="sls-log-time"]')) || undefined, text: name ? `${name}: ${value}` : value }
 }
 
 export function SlsFind(props: {
@@ -111,23 +140,23 @@ export function SlsFind(props: {
     }
   }, [current, marks, pressed, props.scroller])
 
-  const step = (by: number): void => {
-    if (marks.length === 0) return
-    const at = (current + by + marks.length) % marks.length
+  const go = (at: number): void => {
     // In a folded part's preview: opened first, as typing opens what holds the text; scrolled to once it is found again.
     const fold = marks[at]!.startContainer.parentElement?.closest<HTMLElement>(FOLD)
     if (fold?.isConnected) fold.click()
     want(); setCurrent(at); setPressed((n) => n + 1)
   }
+  const step = (by: number): void => { if (marks.length > 0) go((current + by + marks.length) % marks.length) }
+  const drop = useFindDrop({ query, total: marks.length, current: Math.min(current, marks.length - 1), onMove: go, hit: (i) => hitOf(marks[i]!), terms: findTerms(query), capped: marks.length >= MAX_FIND_MATCHES })
   const count = query === '' ? '' : marks.length === 0 ? o('sls.find.none') : o('sls.find.count', { at: current + 1, of: marks.length })
   const arrow = 'grid h-7 w-7 place-items-center rounded-control text-white/85 hover:bg-white/15 disabled:opacity-40'
   return (
-    <div role="search" aria-label={o('sls.find.title')} data-testid="sls-find" inert={props.leaving} aria-hidden={props.leaving || undefined} onAnimationEnd={() => setArriving(false)}
+    <div ref={drop.anchor} role="search" aria-label={o('sls.find.title')} data-testid="sls-find" inert={props.leaving} aria-hidden={props.leaving || undefined} onAnimationEnd={() => setArriving(false)}
       className={cn('absolute right-4 top-2 z-30 flex w-[470px] max-w-[calc(100%-2rem)] origin-top-right items-center gap-2 rounded-card bg-[oklch(0.25_0.01_60)] py-1.5 pl-3 pr-1.5 text-white shadow-[0_10px_26px_-8px_rgb(0_0_0_/_45%)]', arriving && 'pg-ly-open', props.leaving && 'pg-leave')}
       onKeyDown={(event) => { if (event.nativeEvent.isComposing) return; if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); props.onClose() } }}>
       {!props.leaving && <FindBoxes scroller={props.scroller.current} boxes={boxes} />}
-      <input ref={input} aria-label={o('sls.find.title')} value={query} onChange={(event) => { want(); setQuery(event.target.value) }} data-testid="sls-find-input"
-        onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); step(event.shiftKey ? -1 : 1) } }}
+      <input ref={input} {...drop.input} aria-label={o('sls.find.title')} value={query} onChange={(event) => { want(); setQuery(event.target.value) }} data-testid="sls-find-input"
+        onKeyDown={(event) => { if (!drop.key(event) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); step(event.shiftKey ? -1 : 1) } }}
         className="h-7 min-w-0 flex-1 rounded-tiny border-0 bg-white/10 px-2 text-[13px] text-white outline-none focus-visible:ring-1 focus-visible:ring-white/40" />
       <span className="shrink-0 font-mono text-xs tabular-nums text-white/80" role="status" aria-live="polite" data-testid="sls-find-count">{count}</span>
       <span aria-hidden="true" className="h-5 w-px bg-white/25" />
@@ -138,6 +167,7 @@ export function SlsFind(props: {
         {o('sls.find.search_all')}
       </button>
       <button type="button" className={arrow} aria-label={o('sls.find.close')} onClick={props.onClose} data-testid="sls-find-close"><X className="h-4 w-4" aria-hidden="true" /></button>
+      {!props.leaving && drop.drop}
     </div>
   )
 }

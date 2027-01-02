@@ -279,6 +279,8 @@ describe('the lanes and namespaces on the left', () => {
     const shownLanes = (): string[] => laneRows().map((row) => row.textContent ?? '')
     render(pane())
     const open = async (name: string): Promise<void> => {
+      // One is open: another is named from its row.
+      if (screen.queryByTestId('vault-level')) fireEvent.click(screen.getByTestId('vault-level'))
       fireEvent.change(await screen.findByTestId('vault-mount-input'), { target: { value: name } })
       fireEvent.submit(screen.getByTestId('vault-mount-form'))
     }

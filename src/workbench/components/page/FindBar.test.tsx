@@ -40,6 +40,9 @@ describe('FindBar marks', () => {
       { left: TEXT.indexOf('abc') * CHAR, width: 3 * CHAR, current: true },
       { left: TEXT.indexOf('ABC') * CHAR, width: 3 * CHAR, current: false },
     ])
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(marks().map((mark) => mark.current)).toEqual([true, false])
     fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
     expect(marks().map((mark) => mark.current)).toEqual([false, true])
     fireEvent.click(screen.getByRole('button', { pressed: false, name: /case|大小写/i }))

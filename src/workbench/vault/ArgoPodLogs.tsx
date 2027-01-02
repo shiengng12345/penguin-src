@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowDownToLine, Braces, Copy, Download, Search, TriangleAlert, WrapText } from 'lucide-react'
 
-import { notify, usePinned } from '../components/page'
+import { notify, useFindDrop, usePinned } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { levelTone, readLine } from './argoLogs'
 import { isErrorLine } from './jenkinsConsole'
@@ -51,6 +51,8 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
   const [error, setError] = useState<unknown>(null)
   const [busy, setBusy] = useState(false)
   const [query, setQuery] = useState('')
+  // The line found that was gone to (-1: none yet; typing alone moves nothing, the log may be followed).
+  const [at, setAt] = useState(-1)
   const [follow, setFollow] = useState(true)
   const [pretty, setPretty] = useState(true)
   const [wrap, setWrap] = useState(false)
@@ -97,7 +99,24 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
   const isBad = (r: { raw: string; read: ReturnType<typeof readLine> }): boolean => (r.read ? levelTone(r.read.level) === 'bad' || isErrorLine(r.read.message) : isErrorLine(r.raw))
   const shown = rows.map((r, i) => ({ ...r, i })).filter((r) => !errorsOnly || isBad(r))
   const q = query.trim().toLowerCase()
-  const hits = q ? shown.filter((r) => r.raw.toLowerCase().includes(q)).length : 0
+  const found = q ? shown.filter((r) => r.raw.toLowerCase().includes(q)) : []
+  const hits = found.length
+  const current = at < hits ? at : -1
+  const go = (next: number): void => {
+    // Following would put the newest lines in their place.
+    setFollow(false)
+    setAt(next)
+    const line = found[next]!.i
+    requestAnimationFrame(() => {
+      const el = box.current
+      const row = el?.querySelector<HTMLElement>(`[data-line="${line}"]`)
+      if (el && row) el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - el.clientHeight / 2 + row.offsetHeight / 2
+    })
+  }
+  const step = (by: number): void => { if (hits > 0) go(current < 0 ? (by > 0 ? 0 : hits - 1) : (current + by + hits) % hits) }
+  const drop = useFindDrop({ query, total: hits, current, onMove: go, hit: (i) => { const r = found[i]!; return { at: r.i + 1, lead: r.read?.time || undefined, text: (r.read ? [r.read.message, r.read.rest].filter(Boolean).join(' ') : r.raw).trim(), note: r.read?.level || undefined } },
+    // Picked: opened in full, or what was found may sit past the cut.
+    onPick: (i) => { setOpened((now) => new Set(now).add(found[i]!.i)); go(i) } })
   const arrived = useEntrance(lines === null)
   // Stay at the newest line while following, unless the reader scrolled up.
   useEffect(() => {
@@ -119,11 +138,16 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
       <div ref={tools} className={cn(props.podPicker && 'pg-argo-tools flex flex-col gap-2.5')} data-testid="argo-logs-tools">
         {props.podPicker}
         <div className="flex flex-wrap items-center gap-2">
-        <label className="flex h-8 min-w-[120px] flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
+        <label ref={drop.anchor} className="flex h-8 min-w-[120px] flex-1 items-center gap-1.5 rounded-control border border-[var(--pg-ly-line)] px-2 focus-within:border-ring">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} aria-label={o('argo.logs.find')} className="min-w-0 flex-1 bg-transparent text-xs outline-none" data-testid="argo-logs-find" />
-          {q && <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground" data-testid="argo-logs-count">{tn('ops.argo.logs.hits', hits)}</span>}
+          <input type="search" {...drop.input} value={query} onChange={(event) => { setQuery(event.target.value); setAt(-1) }} aria-label={o('argo.logs.find')}
+            onKeyDown={(event) => { if (!drop.key(event) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); step(event.shiftKey ? -1 : 1) } }}
+            className="min-w-0 flex-1 bg-transparent text-xs outline-none" data-testid="argo-logs-find" />
+          {q && <span className="whitespace-nowrap text-[11.5px] tabular-nums text-muted-foreground" data-testid="argo-logs-count">{current < 0 ? tn('ops.argo.logs.hits', hits) : o('jenkins.found', { i: current + 1, n: hits })}</span>}
+          <button type="button" className="px-1 text-xs text-muted-foreground disabled:opacity-40" aria-label={o('jenkins.previous')} disabled={hits === 0} onClick={() => step(-1)}>↑</button>
+          <button type="button" className="px-1 text-xs text-muted-foreground disabled:opacity-40" aria-label={o('jenkins.next')} disabled={hits === 0} onClick={() => step(1)}>↓</button>
         </label>
+        {drop.drop}
         <div className="flex items-center gap-0.5 rounded-control bg-[var(--pg-ly-well)] p-0.5" role="group" aria-label={o('argo.logs.view')}>
           <Toggle on={follow} onChange={setFollow} icon={<ArrowDownToLine />} label={o('argo.logs.follow')} testId="argo-logs-follow" />
           <Toggle on={pretty} onChange={setPretty} icon={<Braces />} label={o('argo.logs.pretty')} testId="argo-logs-pretty" />
@@ -158,8 +182,8 @@ export function ArgoPodLogs(props: { place: Place; app: string; pod: ArgoPod; fi
               const full = wrap || bad || opened.has(r.i)
               const flip = (): void => setOpened((now) => { const next = new Set(now); if (next.has(r.i)) next.delete(r.i); else next.add(r.i); return next })
               return (
-                <div key={r.i} data-testid="argo-log-line" data-bad={bad || undefined} onClick={bad || wrap ? undefined : flip} title={full ? undefined : o('argo.logs.open_line')}
-                  className={cn('grid gap-x-2.5 px-3 hover:bg-white/[0.04]', read ? 'grid-cols-[64px_52px_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)]', full ? 'whitespace-pre-wrap break-all' : 'cursor-pointer whitespace-pre',
+                <div key={r.i} data-testid="argo-log-line" data-line={r.i} data-bad={bad || undefined} aria-current={current >= 0 && found[current]!.i === r.i ? 'true' : undefined} onClick={bad || wrap ? undefined : flip} title={full ? undefined : o('argo.logs.open_line')}
+                  className={cn('grid gap-x-2.5 px-3 hover:bg-white/[0.04] aria-[current=true]:outline aria-[current=true]:outline-1 aria-[current=true]:-outline-offset-1 aria-[current=true]:outline-yellow-400/70', read ? 'grid-cols-[64px_52px_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1fr)]', full ? 'whitespace-pre-wrap break-all' : 'cursor-pointer whitespace-pre',
                     bad && 'bg-destructive/[0.12] shadow-[inset_2px_0_0_var(--color-destructive)]')}>
                   {read ? <>
                     {/* A time that is not a clock is cut at its column (never drawn over the level); the time as written on hover. */}

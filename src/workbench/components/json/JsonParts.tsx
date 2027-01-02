@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type React
 import { ChevronDown, ChevronRight, ChevronUp, Copy, Pencil, Search } from 'lucide-react'
 
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
-import { notify } from '../page'
+import { blockText, notify, useFindDrop, type FindHit } from '../page'
 import { cn } from '../../features/workbench/cn'
 import { t, tn } from '../../lib/i18n'
 import { copyText, leafText, type CopyWhat, type Json, type Ln } from './jsonLines'
@@ -45,6 +45,12 @@ export type CodeMatches = CodeMatch[]
 
 /** A line as drawn, past its indent: the quoted key, the colon, the value and the comma (the text Edit and Review search). */
 const drawnText = (ln: Ln): string => `${ln.key !== undefined ? `"${ln.key}": ` : ''}${ln.open ?? ''}${ln.close ?? ''}${leafText(ln)}${ln.comma ? ',' : ''}`
+
+/** A line in a find's list: the keys it is under and its value. */
+export function lnHit(ln: Ln): FindHit {
+  const held = ln.node !== null && typeof ln.node === 'object' ? Object.keys(ln.node).length : 0
+  return { path: ln.at.map((step) => (typeof step === 'number' ? `[${step}]` : step)), text: ln.open ? blockText(ln.open, held) : ln.close ?? leafText(ln), unlit: ln.open !== undefined }
+}
 
 export function findCode(ln: Ln, query: string): CodeMatches {
   return findAll(drawnText(ln), query)
@@ -227,7 +233,7 @@ export function StatusBar(props: { children?: ReactNode; diff?: boolean; masked?
 // --- search and filler rows, shared by the side-by-side views and the Vault editor ---
 
 /** What is typed in a FindBar and which match is current; `n` counts every step and new query (scroll on change). */
-export function useFind(): { query: string; at: number; n: number; type(query: string): void; step(by: 1 | -1, total: number): void } {
+export function useFind(): { query: string; at: number; n: number; type(query: string): void; step(by: number, total: number): void } {
   const [state, setState] = useState({ query: '', at: 0, n: 0 })
   return {
     ...state,
@@ -260,19 +266,22 @@ export function useFindKey(input: RefObject<HTMLInputElement | null>): void {
 
 /** The search box of a toolbar, outside what it searches (scrolling the text never moves it): every match is lit
  *  there, the current one of all said, ↩ / ⇧↩ and the arrows step. An icon and a label, no hint text inside. */
-export function FindBar(props: { query: string; at: number; total: number; onType(query: string): void; onStep(by: 1 | -1): void
+export function FindBar(props: { query: string; at: number; total: number; onType(query: string): void; onStep(by: number): void
+  /** What its list says of match `index`. */ hit(index: number): FindHit
   inputRef?: RefObject<HTMLInputElement | null>; className?: string }): ReactElement {
   const arrow = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-tiny text-muted-foreground hover:bg-[var(--pg-ly-well)] disabled:opacity-40'
+  const current = Math.min(props.at, props.total - 1)
+  const drop = useFindDrop({ query: props.query, total: props.total, current, onMove: (i) => props.onStep(i - current), hit: props.hit })
   return (
-    <div role="search" data-testid="find-bar"
+    <div ref={drop.anchor} role="search" data-testid="find-bar"
       className={cn('flex h-8 shrink-0 items-center gap-1 rounded-control border border-input bg-background pl-2 pr-1 text-[13px] focus-within:border-primary', props.className)}>
       <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <input ref={props.inputRef} aria-label={t('json.find_text')} value={props.query} spellCheck={false} data-testid="find-input"
+      <input ref={props.inputRef} {...drop.input} aria-label={t('json.find_text')} value={props.query} spellCheck={false} data-testid="find-input"
         className="w-[140px] min-w-0 bg-transparent px-1 outline-none max-md:w-[92px]"
         onChange={(event) => props.onType(event.target.value)}
         onKeyDown={(event) => {
           // An IME's Enter only picks its candidate (WebKit's keydown for it says 229, not isComposing).
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return
+          if (event.nativeEvent.isComposing || event.keyCode === 229 || drop.key(event)) return
           if (event.key === 'Enter') { event.preventDefault(); props.onStep(event.shiftKey ? -1 : 1) }
           // Escape clears the search first (the sheet around it stays); in an empty box it does what it did before.
           if (event.key === 'Escape' && props.query !== '') { event.stopPropagation(); props.onType('') }
@@ -282,6 +291,7 @@ export function FindBar(props: { query: string; at: number; total: number; onTyp
       </span>
       <button type="button" className={arrow} title={t('json.find_prev')} aria-label={t('json.find_prev')} disabled={props.total === 0} onClick={() => props.onStep(-1)}><ChevronUp className="h-4 w-4" aria-hidden="true" /></button>
       <button type="button" className={arrow} title={t('json.find_next')} aria-label={t('json.find_next')} disabled={props.total === 0} onClick={() => props.onStep(1)}><ChevronDown className="h-4 w-4" aria-hidden="true" /></button>
+      {drop.drop}
     </div>
   )
 }

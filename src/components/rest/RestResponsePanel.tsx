@@ -5,7 +5,7 @@ import { ChevronDown, ChevronUp, Copy, FileDown, Search } from "lucide-react";
 import { EditorView } from "@codemirror/view";
 import { openSearchPanel } from "@codemirror/search";
 
-import { ICON_BUTTON, Segmented, StatusPill, type LayerTone } from "@/workbench/components/page";
+import { ICON_BUTTON, Segmented, StatusPill, jsonHit, useFindDrop, type LayerTone } from "@/workbench/components/page";
 import { JsonEditor } from "@/components/ui/json-editor";
 import { JsonViewer } from "@/workbench/components/json/JsonViewer";
 import type { Json } from "@/workbench/components/json/jsonLines";
@@ -80,6 +80,8 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMatch, setActiveMatch] = useState(0);
+  // One picked from the list, the current one too: gone to again.
+  const [pressed, setPressed] = useState(0);
   const bodyContainerRef = useRef<HTMLDivElement | null>(null);
   const preRef = useRef<HTMLPreElement | null>(null);
   useEffect(() => { setShowFullBody(false); }, [response.body]);
@@ -112,10 +114,11 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
   const goNextMatch = () => setActiveMatch((m) => searchMatches.length ? (m + 1) % searchMatches.length : 0);
   const goPrevMatch = () => setActiveMatch((m) => searchMatches.length ? (m - 1 + searchMatches.length) % searchMatches.length : 0);
   const currentMatch = searchMatches[activeMatch];
+  const drop = useFindDrop({ query: searchQuery, total: searchMatches.length, current: searchMatches.length ? Math.min(activeMatch, searchMatches.length - 1) : -1, onMove: (i) => { setActiveMatch(i); setPressed((n) => n + 1); }, hit: (i) => jsonHit(displayLines, searchMatches[i].line) });
   useEffect(() => {
     if (!currentMatch || !preRef.current) return;
     preRef.current.querySelector(`[data-line="${currentMatch.line}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [currentMatch]);
+  }, [currentMatch, pressed]);
   const highlightedHtml = useMemo(() => {
     if (!searching || !searchMatches.length) return null;
     return displayLines.map((line, i) => {
@@ -157,11 +160,11 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
         <button type="button" onClick={save} className={cn(ICON_BUTTON, "h-7 w-7")} aria-label={rs("resp.save")} title={rs("resp.save")}><FileDown className="h-3.5 w-3.5" /></button>
       </div>
       {searchOpen && view === "body" && (
-        <div className="flex items-center gap-2 border-y border-border bg-muted/10 px-3 py-1.5">
+        <div ref={drop.anchor} className="flex items-center gap-2 border-y border-border bg-muted/10 px-3 py-1.5">
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          <input autoFocus value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+          <input {...drop.input} autoFocus value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return;
+              if (e.nativeEvent.isComposing || drop.key(e)) return;
               if (e.key === "Enter") { e.preventDefault(); if (e.shiftKey) goPrevMatch(); else goNextMatch(); }
               else if (e.key === "Escape") { e.preventDefault(); setSearchOpen(false); }
             }}
@@ -172,6 +175,7 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
           </span>
           <button type="button" onClick={goPrevMatch} disabled={!searchMatches.length} className={cn(ICON_BUTTON, "h-5 w-5")} aria-label={rs("editor.prev_match")}><ChevronUp className="h-3.5 w-3.5" /></button>
           <button type="button" onClick={goNextMatch} disabled={!searchMatches.length} className={cn(ICON_BUTTON, "h-5 w-5")} aria-label={rs("editor.next_match")}><ChevronDown className="h-3.5 w-3.5" /></button>
+          {drop.drop}
         </div>
       )}
       {view === "body" ? (

@@ -784,7 +784,11 @@ const answers: Record<string, (args: Args) => unknown> = {
   jenkins_url_get: () => (scenario === "connections" || (scenario.startsWith("ops-") && scenario !== "ops-setup") ? "https://jenkins.example.invalid" : null),
   ops_credential_status: (a) => (scenario === "ops-setup" ? NONE : CRED[`${a.system}/${a.site ?? ""}/${a.env ?? ""}`] ?? NONE),
   // The Vault module's own calls (every command takes `{ args }`), answered with made-up services.
-  vault_mounts: () => (vaultMountsParam ? ["apps-kv", "payments-kv", "platform-kv", "secret", "shared-kv", "team-kv"] : ["secret"]).map((path) => ({ path, version: "2" })),
+  // `&mounts=down`: the mounts could not be listed.
+  vault_mounts: () => {
+    if (vaultMountsParam === "down") throw { code: "UNREACHABLE", message_zh: "连不上 Vault", message_en: "Cannot reach Vault", retryable: true };
+    return (vaultMountsParam ? ["apps-kv", "payments-kv", "platform-kv", "secret", "shared-kv", "team-kv"] : ["secret"]).map((path) => ({ path, version: "2" }));
+  },
   vault_default_mount_set: (a) => (sites = sites.map((site) => ({ ...site, environments: site.environments.map((one) => (site.key === a.site && one.env === a.env ? { ...one, vaultMount: (a.mount as string | null) ?? null } : one)) }))),
   vault_list: (a) => {
     const path = String((a.args as { path: string }).path);

@@ -9,12 +9,12 @@ import { foldable, foldedRanges, foldEffect, unfoldEffect } from '@codemirror/la
 import { EditorSelection, type StateEffect } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 
-import { PRIMARY_BUTTON, SlideMark, TEXT_BUTTON, useModalFocus, useThumb } from '../components/page'
+import { PRIMARY_BUTTON, SlideMark, TEXT_BUTTON, jsonHit, useModalFocus, useThumb } from '../components/page'
 import { findAll } from '../components/page/codeEditorBase'
 import { FillToggle, FindBar, useFillLook, useFind, useFindKey } from '../components/json/JsonParts'
 import { itemNames, pathOf, type Json } from '../components/json/jsonLines'
 import { cn } from '../features/workbench/cn'
-import { getLanguage, tx } from '../lib/i18n'
+import { getLanguage, t, tx } from '../lib/i18n'
 import { flashLine, JsonView, type FoldChange } from './JsonView'
 import { alignLines, fillersOf, hiddenLines, rowsByLine, syncScroll, type Side } from './sideBySide'
 import { useEntrance, useLeave, useSettle } from './motion'
@@ -415,6 +415,7 @@ function useSideBySide(left: string, right: string, fieldMarks: Marks | null, na
   const order = useMemo(() => (['L', 'R'] as const).flatMap((side) => found[side].map((one, k) => ({ side, k, row: rowOf[side].get(one.line) ?? 0 })))
     .sort((a, b) => a.row - b.row || (a.side === b.side ? a.k - b.k : a.side === 'L' ? -1 : 1)), [found, rowOf])
   const at = Math.min(find.at, Math.max(0, order.length - 1))
+  const lines = useMemo(() => ({ L: text.L.split('\n'), R: text.R.split('\n') }), [text])
   const here = order[at]
   // A new object only when the search moved: the view brings the current one into view each time it gets one.
   const finds = useMemo(() => ({ L: { matches: found.L, at: here?.side === 'L' ? here.k : -1 }, R: { matches: found.R, at: here?.side === 'R' ? here.k : -1 } }), [found, here?.side, here?.k, find.n]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -434,7 +435,8 @@ function useSideBySide(left: string, right: string, fieldMarks: Marks | null, na
     hatch,
     setHatch,
     jump,
-    findBar: <FindBar query={find.query} at={at} total={order.length} onType={find.type} onStep={(by) => find.step(by, order.length)} inputRef={input} />,
+    findBar: <FindBar query={find.query} at={at} total={order.length} onType={find.type} onStep={(by) => find.step(by, order.length)} inputRef={input}
+      hit={(i) => { const { side, k } = order[i]!; return { ...jsonHit(lines[side], found[side][k]!.line - 1), lead: t(side === 'L' ? 'find.left' : 'find.right') } }} />,
     view: (side: Side) => ({ marks: marks[side], spans: fieldMarks?.spans[side === 'L' ? 'left' : 'right'], fills: fills[side], hatch, find: finds[side], onFolds: folded(side), onView: (view: EditorView | null) => setViews((now) => (now[side] === view ? now : { ...now, [side]: view })) }),
   }
 }

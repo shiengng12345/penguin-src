@@ -597,6 +597,8 @@ describe('the pinned search', () => {
     const lit = () => document.querySelectorAll('[data-found]').length
     expect(lit()).toBe(total)
     expect(document.querySelectorAll('[data-found="here"]')).toHaveLength(1)
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByTestId('find-count').textContent).toBe(`2/${total}`)
     // Row order: the left's first match, then the right's on the same row.
@@ -636,6 +638,9 @@ describe('⌘F and Escape', () => {
     render(<VaultSheet label="Review" leaving={false} onDismiss={dismiss}>{reviewOf(BEFORE, AFTER)}</VaultSheet>)
     const input = screen.getByTestId('find-input') as HTMLInputElement
     fireEvent.change(input, { target: { value: 'threshold' } })
+    // The list of what was found goes first.
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect([input.value, screen.queryByTestId('find-drop')]).toEqual(['threshold', null])
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(input.value).toBe('')
     expect(dismiss).not.toHaveBeenCalled()
@@ -658,6 +663,8 @@ describe('the compare (JsonDiff)', () => {
     fireEvent.change(input, { target: { value: 'ab' } })
     expect(screen.getByTestId('find-count')).toHaveTextContent('1/5')
     expect(document.querySelectorAll('[data-diff-match]')).toHaveLength(5)
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByTestId('find-count')).toHaveTextContent('2/5')
     expect(document.querySelector('[data-diff-match="current"]')).toHaveTextContent('ab')
@@ -707,7 +714,7 @@ describe('the compare (JsonDiff)', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
     render(compareOf(BEFORE, AFTER))
     const lines = screen.getByTestId('diff-lines')
-    const selected = () => [...document.querySelectorAll('[aria-selected="true"]')]
+    const selected = () => [...lines.querySelectorAll('[aria-selected="true"]')]
     fireEvent.change(screen.getByTestId('find-input'), { target: { value: 'max_rooms' } })
     expect(selected()).toHaveLength(1)
     expect(selected()[0]!.textContent).toContain('MAX_ROOMS')
@@ -755,6 +762,8 @@ describe('the compare (JsonDiff)', () => {
     fireEvent.change(input, { target: { value: 'max_rooms' } })
     expect(screen.getByTestId('find-count').textContent).toBe('1/2')
     expect(document.querySelector('[aria-selected="true"]')?.textContent).toContain('MAX_ROOMS')
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(screen.getByTestId('find-count').textContent).toBe('2/2')
     // Values are searched too.
@@ -861,6 +870,8 @@ describe('round 2 (final check, 2026-12-07)', () => {
       fireEvent.keyDown(input, { key: 'Enter', ...ime })
       expect(screen.getByTestId('find-count').textContent).toBe('1/2')
     }
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
     fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 })
     expect(screen.getByTestId('find-count').textContent).toBe('2/2')
   })

@@ -487,6 +487,8 @@ describe('Vault', () => {
     const total = editor.querySelectorAll('[data-found]').length
     expect(total).toBeGreaterThan(1)
     expect(within(bar).getByTestId('find-count').textContent).toBe(`1/${total}`)
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(within(bar).getByTestId('find-count').textContent).toBe(`2/${total}`)
     fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
@@ -602,6 +604,28 @@ describe('Vault', () => {
     fireEvent.change(screen.getByTestId('vault-mount-input'), { target: { value: ' my-kv ' } })
     fireEvent.submit(screen.getByTestId('vault-mount-form'))
     await waitFor(() => expect(callsOf('vault_list')[0]).toEqual({ site: 'CP', env: 'UAT', mount: 'my-kv', path: '' }))
+  })
+
+  it('a mount open and the list of mounts unread: no box to name one until asked for; a refresh lists them again and the one open stays', async () => {
+    setPersistedValue(OPS_LOCAL_KEY, JSON.stringify({ vaultMount: { 'CP/UAT': 'team-kv' } }))
+    let listed = false
+    tauri.answer = (cmd, args) => {
+      if (cmd !== 'vault_mounts') return answerVault(cmd, args)
+      if (!listed) throw opsError('UNREACHABLE', 'No answer.')
+      return [{ path: 'other-kv', version: '2' }, { path: 'team-kv', version: '2' }]
+    }
+    render(<VaultPane place={CP_UAT} vaultUrl={null} onCompare={() => undefined} />)
+    await screen.findAllByTestId('vault-lane-row')
+    expect(screen.queryByTestId('vault-mount-form')).toBeNull()
+    fireEvent.click(screen.getByTestId('vault-level'))
+    expect(screen.getByTestId('vault-mount-form').textContent).toContain(EN['ops.vault.mount_type'])
+    fireEvent.click(screen.getByTestId('vault-level'))
+    expect(screen.queryByTestId('vault-mount-form')).toBeNull()
+    listed = true
+    fireEvent.click(within(screen.getByTestId('vault-list')).getByRole('button', { name: EN['ops.common.refresh'] }))
+    expect(await screen.findByTestId('vault-mount')).toBeTruthy()
+    expect(screen.getByTestId('vault-level').textContent).toBe('team-kv')
+    expect(callsOf('vault_list').every((call) => call.mount === 'team-kv')).toBe(true)
   })
 
   it('with no KV v2 mount listed, asks for one in plain words', async () => {
@@ -869,6 +893,8 @@ describe('Argo CD', () => {
     expect(screen.getAllByTestId('argo-map-node').filter((n) => n.dataset.find).map((n) => [n.dataset.key, n.dataset.find])).toEqual([['ss#pods', 'current']])
     expect(screen.getAllByTestId('argo-map-pod').filter((p) => p.dataset.match).map((p) => p.title)).toEqual(['ledger-0'])
     await waitFor(() => expect(window.HTMLElement.prototype.scrollIntoView).toHaveBeenCalled())
+    // The list of what was found goes first.
+    fireEvent.keyDown(screen.getByTestId('argo-map-find-input'), { key: 'Escape' })
     fireEvent.keyDown(screen.getByTestId('argo-map-find-input'), { key: 'Escape' })
     expect(keys()).toEqual(['dep', 'rs', 'ss', 'ss#pods'])
     expect(screen.queryByTestId('argo-map-find-count')).toBeNull()
@@ -936,6 +962,8 @@ describe('Argo CD', () => {
     expect((await within(drawer).findByTestId('argo-node-manifest')).textContent).toContain('kind: Pod')
     fireEvent.change(within(drawer).getByTestId('argo-manifest-find'), { target: { value: 'node' } })
     expect(within(drawer).getByTestId('argo-manifest-count').textContent).toBe('1/2')
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(within(drawer).getByTestId('argo-manifest-find'), { key: 'Enter' })
     fireEvent.keyDown(within(drawer).getByTestId('argo-manifest-find'), { key: 'Enter' })
     expect(within(drawer).getByTestId('argo-manifest-count').textContent).toBe('2/2')
     expect(within(drawer).getByTestId('argo-node-manifest').querySelectorAll('mark')).toHaveLength(2)
@@ -982,7 +1010,7 @@ describe('Jenkins', () => {
     try {
       render(<JenkinsPane jenkinsUrl="http://jenkins.example.invalid" />)
       const rows = await screen.findAllByTestId('jenkins-build-row')
-      expect(rows.map((r) => [r.dataset.tone, r.textContent])).toEqual([['bad', expect.stringMatching(/^#241swim-pr #27066 触发|^#241Started by swim-pr #27066/)], ['ok', expect.stringMatching(/^#240zehan/)]])
+      expect(rows.map((r) => [r.dataset.tone, r.textContent])).toEqual([['bad', expect.stringMatching(/^#241失败swim-pr #27066 触发|^#241FailedStarted by swim-pr #27066/)], ['ok', expect.stringMatching(/^#240(成功|Success)zehan/)]])
       expect(screen.getByTestId('jenkins-builds').textContent).toMatch(/Today.*#241.*#240/)
       expect(screen.queryByTestId('jenkins-console')).toBeNull()
       expect(callsOf('jenkins_builds')[0]).toEqual({ job: JOB, limit: 25 })

@@ -88,10 +88,25 @@ describe('⌘F: the find keys go to the current match', () => {
     fireEvent.change(input(), { target: { value: 'needle' } })
     expect(count()).toBe('1/3')
     expect(current()).toMatchObject({ line: 5, shown: true })
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(count()).toBe('1/3')
     const seen: Array<[string | null, number, boolean]> = []
     const press = (shiftKey = false): void => { fireEvent.keyDown(input(), { key: 'Enter', shiftKey }); seen.push([count(), current().line, current().shown]) }
     press(); press(); press(); press(true); press(true)
     expect(seen).toEqual([['2/3', 15, true], ['3/3', 25, true], ['1/3', 5, true], ['3/3', 25, true], ['2/3', 15, true]])
+  })
+
+  it('its list says each match\'s log, time and field, and makes no live range for it', () => {
+    const row = (n: number, name: string, value: string): ReactElement => <div data-log-row><span data-testid="sls-log-n">{n}</span><b data-testid="sls-log-time">10:0{n}</b><div data-testid="sls-log-fields"><span>level</span><div>INFO</div><span>{name}</span><div><i>{value.slice(0, 50)}</i>{value.slice(50)}</div></div></div>
+    render(<Logs lines={[...lines(3), row(1, 'msg', `${'x'.repeat(60)} the needle far along`), row(2, 'needle_id', '42')]} />)
+    const made = vi.spyOn(document, 'createRange')
+    fireEvent.change(input(), { target: { value: 'needle' } })
+    const rows = screen.getAllByTestId('find-drop-row').map((one) => one.textContent)
+    expect(rows[0]).toMatch(/^110:01msg: …x+ the needle far along/)
+    expect(rows[1]).toMatch(/^210:02needle_id: 42/)
+    expect(made.mock.calls.length).toBeLessThanOrEqual(2)
+    made.mockRestore()
   })
 
   it('pressed just before the folds holding the match open (they push it down): it is scrolled to again once they have', async () => {
@@ -227,6 +242,8 @@ describe('⌘F: every match is lit, the current one stronger', () => {
     fireEvent.change(input(), { target: { value: ID } })
     expect(marks().map((mark) => place(mark).width)).toEqual([ID.length * CHAR, ID.length * CHAR])
     expect(marks().map((mark) => place(mark).current)).toEqual([true, false])
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input(), { key: 'Enter' })
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(marks().map((mark) => place(mark).current)).toEqual([false, true])
     fireEvent.change(input(), { target: { value: '' } })

@@ -6,9 +6,9 @@
 // answers; what takes another's place (a job picked, a console opened, a problem) arrives once; the build form and a
 // console fade out as they close, and a read's problem once a read goes through.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ChevronRight, Play, RotateCcw, Search, Star } from 'lucide-react'
+import { ChevronDown, ChevronRight, Play, RotateCcw, Search, Star } from 'lucide-react'
 
-import { BELOW_PINS, ConfirmDialog, EmptyScene, PRIMARY_BUTTON, Tag, TEXT_BUTTON, notify, type LayerTone } from '../components/page'
+import { BELOW_PINS, ConfirmDialog, EmptyScene, PRIMARY_BUTTON, Tag, TEXT_BUTTON, notify, useFindDrop, type LayerTone } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import {
   errorText, jenkinsAbort, jenkinsBuilds, jenkinsConsole, jenkinsJobs, onJenkinsChanged,
@@ -107,6 +107,8 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
   const [selected, setSelected] = useState<string | null>(() => props.open?.job ?? readLocal().recent?.[0] ?? null)
   // Whether the person has picked a job here: the job the page opens on comes with the page.
   const [picked, setPicked] = useState(false)
+  // Narrow only: the folded job list opened to choose another.
+  const [choosing, setChoosing] = useState(false)
   // The folders' place in the list, for 浏览全部文件夹 on the empty page.
   const folders = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -139,7 +141,7 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
   const pick = (job: string): void => {
     const next = touchRecent(job)
     if (!recent.includes(job)) setRecent([job, ...recent.filter((one) => next.recent?.includes(one))])
-    setSelected(job); setLocal(next); setPicked(true)
+    setSelected(job); setLocal(next); setPicked(true); setChoosing(false)
   }
   const query = find.trim().toLowerCase()
   const matches = query === '' ? [] : all.filter((job) => job.kind === 'job' && job.fullName.toLowerCase().includes(query)).slice(0, 200)
@@ -168,25 +170,34 @@ export function JenkinsPane(props: { jenkinsUrl: string | null; open?: { job: st
   return (
     // Narrow, the list sits over the detail and the two scroll as one page: the detail is not a thin strip under the list.
     <div className="flex min-h-0 min-w-0 flex-1 max-md:flex-col max-md:overflow-y-auto">
-      <ListColumn pinFind testId="jenkins-list" title={o('jenkins.list_title')} detail={host} find={{ value: find, label: o('jenkins.find'), onChange: setFind }}
+      <ListColumn pinFind oneLine testId="jenkins-list" title={o('jenkins.list_title')} detail={host} find={{ value: find, label: o('jenkins.find'), onChange: setFind }}
         action={<RefreshButton onClick={load} busy={jobs.state === 'loading'} />}>
         {jobs.state === 'error' ? <div className="px-3 pt-2"><Problem error={jobs.error} onRetry={load} /></div>
           : query !== '' ? (matches.length === 0 ? <div className={noMatchIn.on ? 'pg-swap-in' : undefined} onAnimationEnd={noMatchIn.end}><Quiet>{o('jenkins.no_match')}</Quiet></div> : matches.map((job) => row(job.fullName, 'm')))
             : <>
-              {favourites.length === 0
-                ? <p data-testid="jenkins-star-tip" className={cn(noFavouritesIn.on && 'pg-rise-item', 'mx-1 mt-2 flex items-start gap-2 rounded-card border border-dashed border-border bg-card px-2.5 py-2 text-xs text-muted-foreground')} onAnimationEnd={noFavouritesIn.end}>
-                  <Star aria-hidden="true" className="mt-px h-3.5 w-3.5 shrink-0 text-primary" /><span>{o('jenkins.no_favourites')}</span></p>
-                : <><GroupLabel>{o('jenkins.favourites')}</GroupLabel>{favourites.map((job) => row(job, 'f'))}</>}
-              {recent.length > 0 && <><GroupLabel>{o('jenkins.recent')}</GroupLabel>{recent.map((job) => row(job, 'r'))}</>}
-              {/* Every top folder, always: a first look has something to open (no favourites yet). */}
-              <div ref={folders} className={BELOW_PINS} data-testid="jenkins-folders">
-                <GroupLabel>{o('jenkins.all_folders')}</GroupLabel>
-                {jobs.state === 'loading' ? <Skeleton kind="rows" />
-                  : <Folder parent="" childrenOf={childrenOf} open={open} selected={selected} onToggle={(folder) => setOpen((now) => ({ ...now, [folder]: !now[folder] }))} onPick={pick} />}
+              {/* Narrow, the list sits over the job: once one is open the list folds, or its builds start off the screen. */}
+              {selected !== null && (
+                <button type="button" aria-expanded={choosing} onClick={() => setChoosing(!choosing)} data-testid="jenkins-other-job"
+                  className="flex h-11 w-full items-center justify-between px-5 text-[13px] text-muted-foreground hover:text-foreground md:hidden">
+                  {o('jenkins.other_job')}<ChevronDown className={cn('h-4 w-4 transition-transform', choosing && 'rotate-180')} aria-hidden="true" />
+                </button>
+              )}
+              <div className={cn(selected !== null && !choosing && 'max-md:hidden')} data-testid="jenkins-groups">
+                {favourites.length === 0
+                  ? <p data-testid="jenkins-star-tip" className={cn(noFavouritesIn.on && 'pg-rise-item', 'mx-1 mt-2 flex items-start gap-2 rounded-card border border-dashed border-border bg-card px-2.5 py-2 text-xs text-muted-foreground')} onAnimationEnd={noFavouritesIn.end}>
+                    <Star aria-hidden="true" className="mt-px h-3.5 w-3.5 shrink-0 text-primary" /><span>{o('jenkins.no_favourites')}</span></p>
+                  : <><GroupLabel>{o('jenkins.favourites')}</GroupLabel>{favourites.map((job) => row(job, 'f'))}</>}
+                {recent.length > 0 && <><GroupLabel>{o('jenkins.recent')}</GroupLabel>{recent.map((job) => row(job, 'r'))}</>}
+                {/* Every top folder, always: a first look has something to open (no favourites yet). */}
+                <div ref={folders} className={BELOW_PINS} data-testid="jenkins-folders">
+                  <GroupLabel>{o('jenkins.all_folders')}</GroupLabel>
+                  {jobs.state === 'loading' ? <Skeleton kind="rows" />
+                    : <Folder parent="" childrenOf={childrenOf} open={open} selected={selected} onToggle={(folder) => setOpen((now) => ({ ...now, [folder]: !now[folder] }))} onPick={pick} />}
+                </div>
               </div>
             </>}
       </ListColumn>
-      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto px-8 py-6 max-md:min-h-full max-md:flex-none max-md:overflow-visible max-md:px-4">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto border-[var(--pg-ly-line)] px-8 pb-6 pt-3.5 max-md:min-h-full max-md:flex-none max-md:border-t max-md:overflow-visible max-md:px-4">
         {selected === null ? <EmptyScene testId="jenkins-pick" title={o('jenkins.pick_title')} lead={o(favourites.length === 0 ? 'jenkins.pick' : 'jenkins.pick_favs')}
             steps={[{ title: o('jenkins.step_find'), text: o('jenkins.step_find_text') },
               ...(favourites.length === 0 ? [{ title: o('jenkins.step_star'), text: o('jenkins.step_star_text') }] : []),
@@ -283,6 +294,18 @@ function whoOf(build: JenkinsBuild): string {
   const who = causeText(build.by)
   if (!build.rerunOf) return who
   return who ? o('jenkins.by_rerun', { who, n: build.rerunOf.build }) : o('jenkins.rerun_of', { n: build.rerunOf.build })
+}
+
+/** How long a build ran; one still running (Jenkins says 0) counts on, by the second. */
+function Took({ build }: { build: JenkinsBuild }): ReactElement {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!build.building) return
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [build.building])
+  const ms = build.building ? now - build.timestamp : build.durationMs
+  return <>{ms > 0 ? duration(ms) : ''}</>
 }
 
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -426,8 +449,8 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
   return (
     <>
       {/* The detail arrives in place of the one before it. The dialogs stay outside: a thing in motion would hold them. */}
-      <section className={cn(detailIn.on && 'pg-swap-in', 'flex min-h-0 flex-col gap-4')} onAnimationEnd={detailIn.end} data-testid="jenkins-job">
-        <DetailHeader
+      <section className={cn(detailIn.on && 'pg-swap-in', 'flex min-h-0 flex-col gap-3')} onAnimationEnd={detailIn.end} data-testid="jenkins-job">
+        <DetailHeader oneLine
           title={<span className="inline-flex items-center gap-2">{props.job.split('/').pop()}
             <button type="button" aria-pressed={props.favourite} aria-label={o('jenkins.favourite')} title={o('jenkins.favourite')} onClick={props.onFavourite}>
               {/* The key starts the pulse again on a second press soon after: a small mark with nothing of its own to lose. */}
@@ -464,12 +487,14 @@ function JobDetail(props: { job: string; /** Picked by the person (not the job t
                             <button type="button" onClick={() => { setBuild(b.number); setOpened(true) }} aria-current={build === b.number ? 'true' : undefined} data-testid="jenkins-build-row" data-tone={toneOf(b)}
                               aria-label={`#${b.number} ${resultLabel(b).text}`} style={look.style}
                               className={cn(look.className, b.building && WORKING, 'grid w-full items-center gap-x-2.5 rounded-control px-2.5 text-left text-sm transition-colors',
-                                open ? 'grid-cols-[16px_1fr_auto] py-1.5' : 'grid-cols-[16px_72px_1fr_auto] py-2',
+                                open ? 'grid-cols-[16px_1fr_auto] py-1.5' : 'grid-cols-[16px_60px_84px_minmax(0,1fr)_84px_74px] py-2 max-md:grid-cols-[16px_52px_70px_minmax(0,1fr)_76px_74px]',
                                 build === b.number ? 'bg-[var(--pg-sel)]' : 'group-hover:bg-[var(--pg-hover)]')}>
                               <StateMark tone={toneOf(b)} className={cn(open && 'row-span-2', motion.dot(key))} />
                               <strong className="tabular-nums">#{b.number}</strong>
+                              {!open && <span className={cn('truncate text-[12.5px]', WORD[toneOf(b)], wordLook(motion.dot(key)))}>{resultLabel(b).text}</span>}
                               <span className={cn('min-w-0 truncate text-muted-foreground', open && 'col-start-2 col-end-4 row-start-2 text-xs')}>{whoOf(b)}</span>
-                              <span className={cn('text-xs tabular-nums text-muted-foreground', open && 'col-start-3 row-start-1', job.buildable && 'transition-opacity group-focus-within:opacity-0 group-hover:opacity-0')}>{clock(b.timestamp)}</span>
+                              {!open && <span className="whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground"><Took build={b} /></span>}
+                              <span className={cn('whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground', open && 'col-start-3 row-start-1', job.buildable && 'transition-opacity group-focus-within:opacity-0 group-hover:opacity-0')}>{clock(b.timestamp)}</span>
                             </button>
                             {job.buildable && (
                               <button type="button" onClick={() => setRerun({ build: b, follow: false })} aria-label={o('jenkins.rerun_row', { n: b.number })} data-testid="jenkins-rerun-row"
@@ -526,6 +551,12 @@ function AbortDialog(props: { job: string; build: number; onClose(): void; onCon
 const ROW_PX = 22
 const MARGIN_ROWS = 40
 const MIN_VIEW_ROWS = 60
+
+/** A build's result in words, in its row: only what needs a look has a colour. */
+const WORD: Record<Tone, string> = {
+  ok: 'text-muted-foreground', bad: 'font-semibold text-destructive', warn: 'font-semibold text-warning',
+  run: 'font-semibold text-sky-500', stop: 'text-muted-foreground', skip: 'text-muted-foreground',
+}
 
 const PILL: Record<Tone, string> = {
   ok: 'bg-success/15 text-success', bad: 'bg-destructive/15 text-destructive', warn: 'bg-warning/15 text-warning',
@@ -651,9 +682,7 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
       setView({ top: el.scrollTop, height: el.clientHeight })
     })
   }
-  const step = (by: number): void => {
-    if (hits.length === 0) return
-    const next = (hit + by + hits.length) % hits.length
+  const go = (next: number): void => {
     setHit(next)
     reveal(hits[next]!)
   }
@@ -678,9 +707,12 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
     return () => { stopped = true }
   }, [ended, props.job, build.number])
   const meta = [whoOf(build), clock(build.timestamp), build.building ? o('jenkins.running') : o('jenkins.took', { t: duration(build.durationMs) })].filter(Boolean).join('，')
+  const step = (by: number): void => { if (hits.length > 0) go((hit + by + hits.length) % hits.length) }
   const currentHit = hits[hit]
+  const drop = useFindDrop({ query, total: hits.length, current: Math.min(hit, hits.length - 1), onMove: go,
+    hit: (i) => ({ at: log.dropped + hits[i]! + 1, text: (lines[hits[i]!] ?? '').trim(), note: stages[stageOfLine(stages, hits[i]!)]?.name || undefined }) })
   return (
-    <div ref={root} inert={props.leaving} className={cn(consoleIn.on && 'pg-swap-in', props.leaving && 'pg-leave', 'flex min-w-0 flex-col overflow-hidden rounded-card bg-[#121317] text-[#d7dae0] shadow-[inset_0_0_0_1px_rgb(255_255_255_/_6%)]')} onAnimationEnd={consoleIn.end} data-testid="jenkins-console">
+    <div ref={root} inert={props.leaving} className={cn(consoleIn.on && 'pg-swap-in', props.leaving && 'pg-leave', '@container flex min-w-0 flex-col overflow-hidden rounded-card bg-[#121317] text-[#d7dae0] shadow-[inset_0_0_0_1px_rgb(255_255_255_/_6%)]')} onAnimationEnd={consoleIn.end} data-testid="jenkins-console">
       <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-b border-white/[0.08] px-3.5 py-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2.5">
@@ -691,16 +723,19 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
           </div>
           <p className="mt-0.5 truncate text-xs text-[#9aa0aa]">{meta}</p>
         </div>
-        {tab === 'console' && firstError >= 0 && <button type="button" className={cn(firstErrorIn.on ? 'pg-item-new' : tabIn.on && 'pg-swap-in', 'rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5')}
-          onAnimationEnd={(event) => { firstErrorIn.end(event); tabIn.end(event) }} onClick={() => reveal(firstError)} data-testid="jenkins-first-error">{o('jenkins.first_error')}</button>}
-        {/* Not `disabled`: greyed, it still shows why on hover. Narrow, it says 再跑. */}
-        <button type="button" className="inline-flex items-center gap-1.5 rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
-          aria-disabled={!props.buildable || undefined} title={props.buildable ? undefined : o('jenkins.rerun_off')} aria-label={o('jenkins.rerun')} onClick={() => { if (props.buildable) props.onRerun() }} data-testid="jenkins-rerun">
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /><span className="max-md:hidden">{o('jenkins.rerun')}</span><span className="md:hidden">{o('jenkins.rerun_short')}</span>
-        </button>
-        {build.building && <button type="button" className="rounded-tip border border-white/15 px-2.5 py-1 text-xs text-[#ff8f80] hover:bg-white/5" onClick={props.onAbort} data-testid="jenkins-abort">{o('jenkins.abort')}</button>}
+        {/* Not wide enough for both: these go under the build's name, which they would cover. */}
+        <div className="flex flex-wrap items-center gap-2 @max-3xl:order-1 @max-3xl:basis-full">
+          {tab === 'console' && firstError >= 0 && <button type="button" className={cn(firstErrorIn.on ? 'pg-item-new' : tabIn.on && 'pg-swap-in', 'rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5')}
+            onAnimationEnd={(event) => { firstErrorIn.end(event); tabIn.end(event) }} onClick={() => reveal(firstError)} data-testid="jenkins-first-error">{o('jenkins.first_error')}</button>}
+          {/* Not `disabled`: greyed, it still shows why on hover. Narrow, it says 再跑. */}
+          <button type="button" className="inline-flex items-center gap-1.5 rounded-tip border border-white/15 px-2.5 py-1 text-xs hover:bg-white/5 aria-disabled:cursor-default aria-disabled:opacity-40 aria-disabled:hover:bg-transparent"
+            aria-disabled={!props.buildable || undefined} title={props.buildable ? undefined : o('jenkins.rerun_off')} aria-label={o('jenkins.rerun')} onClick={() => { if (props.buildable) props.onRerun() }} data-testid="jenkins-rerun">
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /><span className="max-md:hidden">{o('jenkins.rerun')}</span><span className="md:hidden">{o('jenkins.rerun_short')}</span>
+          </button>
+          {build.building && <button type="button" className="rounded-tip border border-white/15 px-2.5 py-1 text-xs text-[#ff8f80] hover:bg-white/5" onClick={props.onAbort} data-testid="jenkins-abort">{o('jenkins.abort')}</button>}
+        </div>
         <button type="button" className="px-1 text-lg leading-none text-[#9aa0aa] hover:text-white" aria-label={o('jenkins.close_console')} onClick={props.onClose} data-testid="jenkins-console-close">×</button>
-        <div role="tablist" className="flex basis-full gap-1">
+        <div role="tablist" className="order-2 flex basis-full gap-1">
           {(['console', 'params'] as const).map((one) => (
             <button key={one} type="button" role="tab" aria-selected={tab === one} onClick={() => setTab(one)} data-testid={`jenkins-tab-${one}`}
               className={cn('rounded-tip px-2.5 py-1 text-xs font-medium transition-colors', tab === one ? 'bg-white/10 text-white' : 'text-[#9aa0aa] hover:text-white')}>
@@ -708,15 +743,16 @@ function Console(props: { job: string; build: JenkinsBuild; params: JenkinsParam
             </button>
           ))}
         </div>
-        {tab === 'console' && <label className={cn(tabIn.on && 'pg-swap-in', 'flex basis-full items-center gap-1.5 rounded-tip border border-white/15 px-2 py-1 focus-within:border-sky-400')} onAnimationEnd={tabIn.end}>
+        {tab === 'console' && <label ref={drop.anchor} className={cn(tabIn.on && 'pg-swap-in', 'order-2 flex basis-full items-center gap-1.5 rounded-tip border border-white/15 px-2 py-1 focus-within:border-sky-400')} onAnimationEnd={tabIn.end}>
           <Search className="h-3.5 w-3.5 shrink-0 text-[#9aa0aa]" aria-hidden="true" />
-          <input type="search" aria-label={o('jenkins.find_console')} value={query} className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none" data-testid="jenkins-find"
+          <input type="search" {...drop.input} aria-label={o('jenkins.find_console')} value={query} className="min-w-0 flex-1 bg-transparent text-xs text-white outline-none" data-testid="jenkins-find"
             onChange={(event) => { setQuery(event.target.value); setHit(0); setLanded(null); const first = matchLines(lines, event.target.value, stages)[0]; if (first !== undefined) reveal(first) }}
-            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1) } }} />
+            onKeyDown={(event) => { if (!drop.key(event) && event.key === 'Enter') { event.preventDefault(); step(event.shiftKey ? -1 : 1) } }} />
           {query.trim() !== '' && <span className="text-[11.5px] tabular-nums text-[#9aa0aa]" data-testid="jenkins-find-count">{hits.length === 0 ? o('jenkins.found_none') : o('jenkins.found', { i: hit + 1, n: hits.length })}</span>}
           <button type="button" className="px-1 text-xs text-[#c0c4cc] disabled:opacity-40" aria-label={o('jenkins.previous')} disabled={hits.length === 0} onClick={() => step(-1)}>↑</button>
           <button type="button" className="px-1 text-xs text-[#c0c4cc] disabled:opacity-40" aria-label={o('jenkins.next')} disabled={hits.length === 0} onClick={() => step(1)}>↓</button>
         </label>}
+        {tab === 'console' && drop.drop}
       </div>
       {/* A tab's content arrives in place of the other's (the log's rows do the same when it is shown again). */}
       {tab === 'params' && <div className={paramsIn.on ? 'pg-swap-in' : undefined} onAnimationEnd={paramsIn.end}><BuildParams params={props.params} values={build.parameters} /></div>}

@@ -41,6 +41,8 @@ describe('the Argo CD details popup', () => {
     expect(manifest.textContent).toContain('kind: ReplicaSet')
     fireEvent.change(within(sheet).getByTestId('argo-manifest-find'), { target: { value: 'node' } })
     expect(within(sheet).getByTestId('argo-manifest-count').textContent).toBe('1/2')
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(within(sheet).getByTestId('argo-manifest-find'), { key: 'Enter' })
     fireEvent.keyDown(within(sheet).getByTestId('argo-manifest-find'), { key: 'Enter' })
     expect(within(sheet).getByTestId('argo-manifest-count').textContent).toBe('2/2')
     expect(manifest.querySelectorAll('mark')).toHaveLength(2)

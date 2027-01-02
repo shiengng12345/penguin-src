@@ -90,3 +90,30 @@ describe('a finished build says how each step went', () => {
     expect(screen.getByTestId('jenkins-child').textContent).toBe('子任务 TEAM/deploy-child：已请求调度，子任务结果未知')
   })
 })
+
+describe('the build list', () => {
+  it('says each result in words and how long it ran; a build still running counts on', async () => {
+    const running: JenkinsBuild = { ...build(1642, ''), result: null, building: true, timestamp: Date.now() - 65_000, durationMs: 0 }
+    tauri.answer = (cmd) => cmd === 'jenkins_list_jobs' ? [] : cmd === 'jenkins_builds' ? { ...detail(), builds: [running, build(1641, 'SUCCESS'), build(1640, 'FAILURE')] } : undefined
+    render(<JenkinsPane jenkinsUrl={null} />)
+    await waitFor(() => expect(screen.getAllByTestId('jenkins-build-row')).toHaveLength(3))
+    const cells = (n: number): string[] => [...buildRow(n).children].slice(2, 5).map((cell) => cell.textContent ?? '')
+    expect(cells(1641)).toEqual(['成功', 'someone', '1 分 00 秒'])
+    expect(cells(1640)[0]).toBe('失败')
+    expect(buildRow(1640).children[2]!.className).toContain('text-destructive')
+    const before = cells(1642)[2]
+    expect(before).toMatch(/^1 分 \d\d 秒$/)
+    await waitFor(() => expect(cells(1642)[2]).not.toBe(before), { timeout: 3000 })
+  })
+
+  it('folds the job list in a narrow window while a job is open, and opens it to choose another', async () => {
+    render(<JenkinsPane jenkinsUrl={null} />)
+    const other = await screen.findByTestId('jenkins-other-job')
+    const folded = (): boolean => screen.getByTestId('jenkins-groups').className.includes('max-md:hidden')
+    expect([other.getAttribute('aria-expanded'), folded()]).toEqual(['false', true])
+    fireEvent.click(other)
+    expect([other.getAttribute('aria-expanded'), folded()]).toEqual(['true', false])
+    fireEvent.click(screen.getAllByTestId('jenkins-job-row')[0]!)
+    expect(folded()).toBe(true)
+  })
+})

@@ -22,6 +22,9 @@ describe('REST response body in the JSON viewer', () => {
     const find = screen.getAllByRole('textbox').at(-1)!
     fireEvent.change(find, { target: { value: 'A1' } })
     expect(screen.getByText('1/1')).toBeTruthy()
+    // The list of what was found goes first, then the find.
+    fireEvent.keyDown(find, { key: 'Escape' })
+    expect(screen.queryByTestId('rest-resp-json')).toBeNull()
     fireEvent.keyDown(find, { key: 'Escape' })
     expect(screen.getByTestId('rest-resp-json')).toBeTruthy()
   })

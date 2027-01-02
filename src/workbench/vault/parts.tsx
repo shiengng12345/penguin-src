@@ -1,11 +1,12 @@
 // Small pieces every Vault / Argo CD / Jenkins pane uses: the one-sentence problem note (with the way to fix it),
 // the list column frame, quiet empty states, a name cut in its middle, and "open in browser" (through the workbench's
 // leave check).
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { ExternalLink, RefreshCw, RotateCw, Search } from 'lucide-react'
 
 import { askToLeave, PRIMARY_BUTTON, TEXT_BUTTON, usePinned } from '../components/page'
 import { cn } from '../features/workbench/cn'
+import { wrapIndex } from '../features/workbench/useComboList'
 import { settingsRouteHash } from '../settings/settingsRoute'
 import { useAutoRetry } from './autoRetry'
 import { fixableHere } from './ConnectHere'
@@ -121,11 +122,43 @@ export function ListColumn(props: { title?: string; detail?: ReactNode; find?: {
   oneLine?: boolean }): ReactElement {
   const pin = usePinned<HTMLDivElement>(props.find?.value)
   const titled = props.title !== undefined
+  // The rows found stand right under the box: ↑↓ light one and ↩ opens it, the keyboard staying in the box.
+  const rows = useRef<HTMLDivElement>(null)
+  const [typing, setTyping] = useState(false)
+  const [at, setAt] = useState(0)
+  const [lit, setLit] = useState<string | undefined>(undefined)
+  const id = useId()
+  const finding = typing && (props.find?.value.trim() ?? '') !== ''
+  const found = (): HTMLElement[] => [...(rows.current?.querySelectorAll<HTMLElement>('[data-list-row]') ?? [])]
+  useLayoutEffect(() => setAt(0), [props.find?.value])
+  // The rows are the page's own, drawn by it: the lit one is marked on them after each drawing.
+  useLayoutEffect(() => {
+    let now: string | undefined
+    found().forEach((row, i, all) => {
+      const on = finding && i === Math.min(at, all.length - 1)
+      row.toggleAttribute('data-list-at', on)
+      if (on) { row.id ||= `${id}-${i}`; now = row.id }
+    })
+    setLit(now)
+  })
+  const keys = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (!finding || event.nativeEvent.isComposing || event.keyCode === 229) return
+    const all = found()
+    const current = Math.min(at, all.length - 1)
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const next = wrapIndex(current, all.length, event.key === 'ArrowDown' ? 1 : -1)
+      if (next < 0) return
+      setAt(next)
+      all[next]!.scrollIntoView?.({ block: 'nearest' })
+    } else if (event.key === 'Enter' && all[current]) { event.preventDefault(); all[current].click() }
+  }
   const find = props.find && (
     <div className={cn('flex items-center gap-1.5 px-3', titled ? 'mb-2' : 'pb-1.5 pt-2.5')}>
       <label className="relative block min-w-0 flex-1">
         <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--pg-ink-3)]" />
-        <input type="search" aria-label={props.find.label} value={props.find.value} onChange={(event) => props.find?.onChange(event.target.value)}
+        <input type="search" aria-label={props.find.label} value={props.find.value} onChange={(event) => { setTyping(true); props.find?.onChange(event.target.value) }}
+          onFocus={() => setTyping(true)} onBlur={() => setTyping(false)} onKeyDown={keys} aria-activedescendant={lit}
           className="h-[30px] w-full rounded-control border border-solid border-border bg-background pl-8 pr-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/30" />
       </label>
       {props.findExtra}
@@ -137,7 +170,7 @@ export function ListColumn(props: { title?: string; detail?: ReactNode; find?: {
       {titled && (
         <div className={cn('flex gap-2 px-4 pb-2 pt-4', props.oneLine ? 'items-center' : 'items-start')}>
           <div className={cn('min-w-0 flex-1', props.oneLine && 'flex items-baseline gap-2')}>
-            <h2 className="truncate text-[14.5px] font-[650]">{props.title}</h2>
+            <h2 className={cn('truncate text-[14.5px] font-[650]', props.oneLine && 'max-w-full shrink-0')}>{props.title}</h2>
             {props.detail && <p className={cn('truncate text-xs text-muted-foreground', !props.oneLine && 'mt-0.5')}>{props.detail}</p>}
           </div>
           {props.action}
@@ -145,7 +178,7 @@ export function ListColumn(props: { title?: string; detail?: ReactNode; find?: {
       )}
       {props.pinFind ? <div ref={pin} className={cn('max-md:bg-background max-md:sticky max-md:top-0 max-md:z-10', titled && 'max-md:-mt-2 max-md:pt-2')} data-testid="list-find">{find}</div> : find}
       {props.under}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">{props.children}</div>
+      <div ref={rows} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 [&_[data-list-at]]:bg-[var(--pg-sel)] [&_[data-list-at]]:after:shrink-0 [&_[data-list-at]]:after:text-xs [&_[data-list-at]]:after:text-muted-foreground [&_[data-list-at]]:after:content-['↩']">{props.children}</div>
     </aside>
   )
 }
@@ -156,7 +189,7 @@ export function GroupLabel(props: { children: ReactNode }): ReactElement {
 
 export function ListRow(props: { selected: boolean; onClick(): void; children: ReactNode; trailing?: ReactNode; indent?: number; testId?: string; title?: string; /** Its list's marks (motion.ts). */ motion?: RowMotion }): ReactElement {
   return (
-    <button type="button" onClick={props.onClick} data-testid={props.testId} title={props.title} aria-current={props.selected ? 'true' : undefined}
+    <button type="button" data-list-row="" onClick={props.onClick} data-testid={props.testId} title={props.title} aria-current={props.selected ? 'true' : undefined}
       style={props.indent || props.motion?.style ? { ...props.motion?.style, ...(props.indent ? { paddingLeft: 10 + props.indent * 14 } : {}) } : undefined}
       className={cn(props.motion?.className, 'mt-px flex min-h-8 w-full items-center gap-2 rounded-control px-2.5 py-1.5 text-left text-[13px] transition-colors',
         props.selected ? 'bg-[var(--pg-sel)] font-semibold' : 'hover:bg-[var(--pg-hover)]')}>
@@ -194,16 +227,18 @@ export function Skeleton(props: { kind: 'rows' | 'detail'; count?: number; testI
 
 /** A detail's head (RULES.md: flat, no mark): the name on one line (18/650) with `badge` beside it (a version), where it
  *  is on the line under, and its actions. */
-export function DetailHeader(props: { title: ReactNode; badge?: ReactNode; where?: ReactNode; actions?: ReactNode }): ReactElement {
+export function DetailHeader(props: { title: ReactNode; badge?: ReactNode; where?: ReactNode; actions?: ReactNode
+  /** `where` stands beside the title, and goes under it only where there is no room. */
+  oneLine?: boolean }): ReactElement {
   return (
     <header className="flex flex-wrap items-start gap-x-4 gap-y-2">
       {/* At least 320 px for the name (or the whole row): the actions go under it before a long name is cut to a stub. */}
-      <div className="min-w-[min(100%,320px)] flex-1">
+      <div className={cn('min-w-[min(100%,320px)] flex-1', props.oneLine && 'flex flex-wrap items-baseline gap-x-3')}>
         <div className="flex min-w-0 items-baseline gap-2.5">
           <h1 className="min-w-0 truncate text-[18px] font-[650] leading-[1.35] tracking-[-0.005em]">{props.title}</h1>
           {props.badge !== undefined && <span className="shrink-0 text-[12.5px] font-medium text-muted-foreground">{props.badge}</span>}
         </div>
-        {props.where && <p className="mt-1 flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px] text-[var(--pg-ink-3)]">{props.where}</p>}
+        {props.where && <p className={cn(!props.oneLine && 'mt-1', 'flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[12.5px] text-[var(--pg-ink-3)]')}>{props.where}</p>}
       </div>
       {props.actions && <div className="flex flex-wrap items-center gap-2">{props.actions}</div>}
     </header>

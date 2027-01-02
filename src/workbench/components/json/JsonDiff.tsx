@@ -9,7 +9,7 @@ import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, ChevronUp, WrapText }
 import { getPersistedValue, setPersistedValue } from '@/lib/app-persistence'
 import { cn } from '../../features/workbench/cn'
 import { t, tn } from '../../lib/i18n'
-import { Code, copyRow, FillToggle, findCode, FindBar, FoldMark, Num, ROW_TEXT, LineMenu, RowTools, scrollToLine, StatusBar, useFillLook, useFind, useFindKey, type MenuAt, type MenuItem } from './JsonParts'
+import { Code, copyRow, FillToggle, findCode, FindBar, FoldMark, Num, ROW_TEXT, LineMenu, lnHit, RowTools, scrollToLine, StatusBar, useFillLook, useFind, useFindKey, type MenuAt, type MenuItem } from './JsonParts'
 import { alignJson, changedMark, foldSame, hunkStarts, jsonLines, onlyRuns, pathOf, type Json, type Ln, type Pair, type Side, type Step } from './jsonLines'
 import { TOOL, TOOL_ON } from './JsonViewer'
 
@@ -314,6 +314,7 @@ export function JsonDiff(props: { left: Json; right: Json; heads: [ReactNode, Re
             <button type="button" title={t('json.next')} aria-label={t('json.next')} disabled={hunks.length === 0} className={cn(TOOL, 'px-1.5')} onClick={() => goHunk(hunk + 1)}><ChevronDown className="h-4 w-4" /></button>
           </span>
           <FindBar className="ml-auto" query={query} at={foundAt} total={found.length} onStep={(by) => find.step(by, found.length)}
+            hit={(at) => { const { i, side } = found[at]!; return { ...lnHit(pairs[i]![side]!), at: side === 'L' ? nums[i]!.ln : nums[i]!.rn, lead: t(side === 'L' ? 'find.left' : 'find.right') } }}
             inputRef={findInput} onType={find.type} />
           <span className="relative flex items-center gap-1">{props.toolbarEnd}</span>
         </div>

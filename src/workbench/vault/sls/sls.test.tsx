@@ -429,6 +429,8 @@ describe('Ops › 日志', () => {
     const rows = within(view).getAllByTestId('sls-log')
     expect(rows[0]!.hasAttribute('data-find-current')).toBe(true)
     expect(window.getSelection()?.toString()).toBe('creditAlert')
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(within(find).getByTestId('sls-find-count').textContent).toBe('2/3')
     expect(rows[2]!.hasAttribute('data-find-current')).toBe(true)
@@ -595,6 +597,8 @@ describe('Ops › 日志: a log that holds JSON', () => {
     fireEvent.change(input, { target: { value: 'rate' } })
     await waitFor(() => expect(count()).toBe('1/1'))
     expect(button(a, 'Fold cardList').getAttribute('aria-expanded')).toBe('true')
+    // The list of what was found goes first, then the box.
+    fireEvent.keyDown(input, { key: 'Escape' })
     fireEvent.keyDown(input, { key: 'Escape' })
     // 原文 is the text as it always was (its first lines, 展开全部 for the rest), and copy copies all of it.
     fireEvent.click(within(within(b).getByTestId('sls-object-mode')).getByRole('radio', { name: 'Original text' }))
@@ -629,6 +633,8 @@ describe('Ops › 日志: a log that holds JSON', () => {
     await waitFor(() => expect(count()).toBe('1/1'))
     expect(button(rows()[5]!, 'Fold app log 6').getAttribute('aria-expanded')).toBe('true')
     expect(within(rows()[5]!).getAllByTestId('sls-object-inner-label').map((one) => one.textContent)).toContain('/auth.FrontendAuthService/PlayerLoginOrRegisterWithSMS')
+    // The list of what was found goes first, then the box.
+    fireEvent.keyDown(input, { key: 'Escape' })
     fireEvent.keyDown(input, { key: 'Escape' })
     // The switch changes how they show, here and in 显示设置, and is kept.
     fireEvent.click(within(within(batch).getByTestId('sls-app-logs-view')).getByRole('radio', { name: 'Timeline' }))
@@ -687,6 +693,8 @@ describe('Ops › 日志: a log that holds JSON', () => {
     fireEvent.change(input, { target: { value: 'timeout' } })
     await waitFor(() => expect(within(row).getByTestId('sls-object-lines').textContent).toBe('Show the other 2 lines'))
     await waitFor(() => expect(count()).toBe('1/3'))
+    // The first ↩ goes to the one lit in the list and closes it; the next ones step on.
+    fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(count()).toBe('2/3')
     expect(window.getSelection()?.anchorNode?.parentElement?.closest('[data-testid="sls-object-value"]')?.textContent).toBe('"timeout"')

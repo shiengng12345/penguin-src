@@ -8,7 +8,8 @@ import { ChevronsDownUp, ChevronsUpDown, Search, WrapText } from 'lucide-react'
 
 import { cn } from '../../features/workbench/cn'
 import { t, tn } from '../../lib/i18n'
-import { Code, copyRow, FoldMark, Num, ROW_TEXT, LineMenu, RowTools, scrollToLine, StatusBar, type MenuAt } from './JsonParts'
+import { useFindDrop } from '../page'
+import { Code, copyRow, FoldMark, lnHit, Num, ROW_TEXT, LineMenu, RowTools, scrollToLine, StatusBar, type MenuAt } from './JsonParts'
 import { jsonLines, type Json, type Ln, type Step } from './jsonLines'
 
 export const TOOL = 'inline-flex h-[30px] items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-[var(--pg-hover)] hover:text-foreground'
@@ -79,21 +80,23 @@ export function JsonViewer(props: { value: Json; label: string; onEdit?(at: Step
     }
   }
   const allFolded = folded.size > 0
+  const drop = useFindDrop({ query: find, total: found.length, current: selected === null ? -1 : found.indexOf(selected), onMove: (i) => reveal(found[i]!), hit: (i) => ({ ...lnHit(lines[found[i]!]!), at: found[i]! + 1, unlit: true }) })
 
   return (
     <div className={cn('flex min-h-0 flex-col', !props.edge && 'gap-2.5', props.className)} data-testid={props.testId}>
       <div className={cn('flex flex-wrap items-center gap-1.5', props.edge && 'border-b border-solid border-border px-6 pb-2.5 pt-3 max-md:px-4')}>
-        <label className="flex h-7 w-[220px] items-center gap-2 rounded-control border border-solid border-border bg-background px-2.5 text-[13px] focus-within:border-[var(--pg-ink-3)] max-md:w-[160px]">
+        <label ref={drop.anchor} className="flex h-7 w-[220px] items-center gap-2 rounded-control border border-solid border-border bg-background px-2.5 text-[13px] focus-within:border-[var(--pg-ink-3)] max-md:w-[160px]">
           <Search className="h-3.5 w-3.5 shrink-0 text-[var(--pg-ink-3)]" aria-hidden="true" />
-          <input aria-label={t('json.find')} value={find} spellCheck={false} className="min-w-0 flex-1 bg-transparent outline-none"
+          <input {...drop.input} aria-label={t('json.find')} value={find} spellCheck={false} className="min-w-0 flex-1 bg-transparent outline-none"
             onChange={(event) => setFind(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.key !== 'Enter' || found.length === 0) return
+              if (drop.key(event) || event.nativeEvent.isComposing || event.key !== 'Enter' || found.length === 0) return
               const after = found.find((i) => selected === null || i > selected) ?? found[0]!
               reveal(after)
             }} />
           {query !== '' && <span className="shrink-0 text-[11.5px] tabular-nums text-muted-foreground">{found.length}</span>}
         </label>
+        {drop.drop}
         <button type="button" aria-pressed={wrap} className={cn(TOOL, wrap && TOOL_ON)} onClick={() => setWrap(!wrap)}><WrapText className="h-4 w-4" aria-hidden="true" />{t('json.wrap')}</button>
         <button type="button" className={TOOL} onClick={() => setFolded(allFolded ? new Set() : new Set(lines.flatMap((ln, i) => (ln.open && ln.depth === 1 ? [i] : []))))}>
           {allFolded ? <ChevronsUpDown className="h-4 w-4" aria-hidden="true" /> : <ChevronsDownUp className="h-4 w-4" aria-hidden="true" />}{t(allFolded ? 'json.unfold_all' : 'json.fold_all')}
