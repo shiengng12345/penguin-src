@@ -5,7 +5,6 @@ import type { RestRequestRecord } from "./rest-types";
 import {
   METHOD_TONE,
   envDiff,
-  envTone,
   highlight,
   isUnnamed,
   pastedKind,
@@ -107,12 +106,6 @@ describe("finding requests", () => {
 describe("colours", () => {
   it("methods: GET green, POST orange, PUT blue, PATCH purple, DELETE red", () => {
     expect([METHOD_TONE.GET, METHOD_TONE.POST, METHOD_TONE.PUT, METHOD_TONE.PATCH, METHOD_TONE.DELETE]).toEqual(["ok", "warn", "info", "violet", "bad"]);
-  });
-
-  it("an environment's colour comes from its place in the list, never its name; no environment is grey", () => {
-    expect(envTone(null)).toBe("neutral");
-    expect([0, 1, 2].map(envTone)).toEqual(["ok", "warn", "violet"]);
-    expect(envTone(6)).toBe(envTone(1));
   });
 });
 

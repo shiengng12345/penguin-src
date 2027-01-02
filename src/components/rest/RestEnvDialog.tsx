@@ -8,7 +8,7 @@ import { ICON_BUTTON, TEXT_BUTTON, Tag } from "@/workbench/components/page";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { rs } from "./rest.strings";
-import { envDiff, envTone } from "./rest-home";
+import { envDiff } from "./rest-home";
 import { resolveSecretPlain } from "./rest-keychain";
 import { EnvDot } from "./RestBits";
 import { RestPopup } from "./RestPopup";
@@ -55,15 +55,15 @@ export function RestEnvDialog(props: RestEnvDialogProps): ReactElement {
     <RestPopup title={rs("env.title")} width={980} testId="rest-env-popup" onClose={props.onClose}
       footer={<><button type="button" className={TEXT_BUTTON} onClick={props.onNew}><Plus />{rs("sidebar.new_environment")}</button><span className="flex-1" /><span className="text-[12px] text-muted-foreground">{rs("env.diff_note", { name: currentName })}</span></>}>
       <div className="grid grid-cols-4 gap-2.5 max-[1100px]:grid-cols-2 max-md:grid-cols-1">
-        <EnvCard name={rs("top.no_env")} tone="neutral" current={props.envId === null} count={0} onSelect={() => props.onSelect(null)}>
+        <EnvCard name={rs("top.no_env")} env={null} current={props.envId === null} count={0} onSelect={() => props.onSelect(null)}>
           <span className="text-[12px] text-muted-foreground">{rs("env.none_note")}</span>
         </EnvCard>
-        {props.environments.map((env, i) => {
+        {props.environments.map((env) => {
           const on = env.id === props.envId;
           const vars = varsOf(env.id);
           const diff = envDiff(current, mapOf(env.id));
           return (
-            <EnvCard key={env.id} name={env.name} tone={envTone(i)} current={on} count={vars.length} onSelect={() => props.onSelect(env.id)}
+            <EnvCard key={env.id} name={env.name} env={env.name} current={on} count={vars.length} onSelect={() => props.onSelect(env.id)}
               actions={<>
                 <button type="button" className={cn(ICON_BUTTON, "h-6 w-6")} aria-label={rs("top.rename_named", { name: env.name })} onClick={() => props.onRename(env)}><Pencil className="h-3 w-3" /></button>
                 <button type="button" className={cn(ICON_BUTTON, "h-6 w-6 hover:text-destructive")} aria-label={rs("top.delete_named", { name: env.name })} onClick={() => props.onDelete(env)}><Trash2 className="h-3 w-3" /></button>
@@ -97,13 +97,13 @@ export function RestEnvDialog(props: RestEnvDialogProps): ReactElement {
   );
 }
 
-function EnvCard(props: { name: string; tone: ReturnType<typeof envTone>; current: boolean; count: number; onSelect(): void; actions?: ReactElement; children: ReactElement | ReactElement[] }): ReactElement {
+function EnvCard(props: { name: string; env: string | null; current: boolean; count: number; onSelect(): void; actions?: ReactElement; children: ReactElement | ReactElement[] }): ReactElement {
   return (
     // The one in use is edited here: twice as wide, so its values show in full.
     <div className={cn("flex min-w-0 flex-col gap-2 rounded-card border p-3", props.current ? "col-span-2 border-primary bg-[var(--pg-ly-accent-soft)] max-md:col-span-1" : "border-border hover:bg-accent/40")}>
       <div className="flex items-center gap-2">
         <button type="button" onClick={props.onSelect} aria-pressed={props.current} className="flex min-w-0 flex-1 items-center gap-2 text-left text-[14px] font-semibold">
-          <EnvDot tone={props.tone} className="h-2.5 w-2.5" /><span className="truncate">{props.name}</span>
+          <EnvDot name={props.env} className="h-2.5 w-2.5" /><span className="truncate">{props.name}</span>
         </button>
         {props.current ? <Tag tone="accent">{rs("env.current")}</Tag> : <span className="shrink-0 text-[11.5px] text-muted-foreground">{rs("env.var_count", { count: props.count })}</span>}
         {props.actions}

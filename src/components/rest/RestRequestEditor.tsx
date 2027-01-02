@@ -299,15 +299,15 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
   }, []);
 
   // ---- Render ----
-  const sectionHead = "flex items-center justify-between bg-muted/20 px-3 py-1.5";
-  const sectionLabel = "text-[11px] font-semibold text-muted-foreground";
+  const sectionHead = "flex min-h-[38px] items-center justify-between px-4";
+  const sectionLabel = "text-[12px] font-semibold text-muted-foreground";
   return (
-    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto p-3 max-md:p-2" data-testid="rest-open-request">
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto pt-2" data-testid="rest-open-request">
       {/* Name, collection, 收藏, cURL, save */}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-4">
         <input value={request.name} onChange={(e) => patch({ name: e.target.value })} aria-label={rs("editor.request_name")} spellCheck={false}
           style={{ width: `${nameWidthEm(request.name)}em` }}
-          className="h-8 min-w-[120px] max-w-[min(420px,100%)] rounded-control border border-transparent bg-transparent px-1.5 text-[16px] font-bold outline-none hover:border-border focus:border-ring" />
+          className={cn("-ml-1.5 h-8 max-w-[min(420px,100%)] rounded-control border border-transparent bg-transparent px-1.5 text-[16px] font-bold outline-none hover:border-border focus:border-ring", !request.name && "min-w-[120px]")} />
         {isUnnamed(request.name) && <Tag className="h-[18px] px-1 text-[10.5px]">{rs("page.untitled")}</Tag>}
         {isUnnamed(request.name) && pathOf(request.url) && (
           <button type="button" className={ROW_BUTTON} onClick={() => patch({ name: pathOf(request.url) })} data-testid="rest-name-by-path">{rs("editor.name_by_path", { path: pathOf(request.url) })}</button>
@@ -328,7 +328,7 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
       </div>
 
       {/* URL bar: method in its colour, the URL with {{variables}} tinted behind a clear input */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-2 px-4">
         <div className="flex h-[38px] min-w-0 flex-1 items-center rounded-control border border-input bg-card focus-within:border-ring">
           <Select value={request.method} onChange={(e) => patch({ method: e.target.value as RestMethod })} options={METHOD_OPTIONS}
             className={cn("h-full w-[96px] shrink-0 border-r border-[var(--pg-ly-line-soft)] font-mono font-bold [&>button]:rounded-none [&>button]:border-0 [&>button]:text-[12.5px]", SELECT_TONE[METHOD_TONE[request.method]])} />
@@ -375,13 +375,12 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
         )}
       </div>
       {curlPasteFlash && (
-        <div className="shrink-0 rounded-control bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">{curlPasteFlash}</div>
+        <div className="mx-4 shrink-0 rounded-control bg-emerald-500/10 px-3 py-1 text-[11px] text-emerald-700 dark:text-emerald-300">{curlPasteFlash}</div>
       )}
 
-      {/* Request and response: side by side when there is room, one above the other when not */}
-      <div className="grid shrink-0 grid-cols-1 gap-3 @[860px]:min-h-0 @[860px]:flex-1 @[860px]:shrink @[860px]:grid-cols-2" data-testid="rest-split">
-        <section className="pg-ly-sheet flex min-h-[440px] min-w-0 flex-col overflow-hidden @[860px]:min-h-[300px]" data-testid="rest-request">
-          <div className="flex shrink-0 items-center border-b border-[var(--pg-ly-line-soft)] px-3 py-2"><b className="text-[13px]">{rs("editor.request")}</b></div>
+      {/* Request and response: side by side when there is room, one above the other when not; one line between, no boxes */}
+      <div className="grid shrink-0 grid-cols-1 border-t border-[var(--pg-ly-line-soft)] @[860px]:min-h-0 @[860px]:flex-1 @[860px]:shrink @[860px]:grid-cols-2" data-testid="rest-split">
+        <section aria-label={rs("editor.request")} className="flex min-h-[440px] min-w-0 flex-col overflow-hidden @[860px]:min-h-[300px]" data-testid="rest-request">
           <div className="flex min-h-0 flex-1 flex-col overflow-auto">
             <KeyValueRows title={rs("editor.params")} rows={request.queryParams} onAdd={handleAddParam} onUpdate={handleUpdateParam} onRemove={handleRemoveParam} headClass={sectionHead} labelClass={sectionLabel} />
             <KeyValueRows title={rs("editor.headers")} rows={request.headers} onAdd={handleAddHeader} onUpdate={handleUpdateHeader} onRemove={handleRemoveHeader} headClass={sectionHead} labelClass={sectionLabel} />
@@ -398,7 +397,7 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
                 {authOpen ? <ChevronUp className="h-3 w-3 opacity-60" /> : <ChevronDown className="h-3 w-3 opacity-60" />}
               </button>
               {authOpen && (
-                <div className="px-3 py-2">
+                <div className="px-4 py-2">
                   <RestAuthorizationPanel request={request} onChange={onChange} />
                 </div>
               )}
@@ -412,7 +411,7 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
                   <div className="flex items-center gap-0.5 rounded border border-border p-0.5">
                     {([["json", "JSON"], ["key-value", rs("editor.mode.key_value")], ["raw", rs("editor.mode.raw")], ["binary", rs("editor.mode.binary")], ["none", rs("editor.mode.none")]] as const).map(([m, label]) => (
                       <button key={m} type="button" onClick={() => switchBodyMode(m)}
-                        className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors", bodyMode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
+                        className={cn("rounded px-1.5 py-0.5 text-[12px] font-medium transition-colors", bodyMode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
                         {label}
                       </button>
                     ))}
@@ -422,7 +421,7 @@ export function RestRequestEditor({ request, onChange, envVars = {}, envId = nul
                       {/* i18n-ignore: encodings */}
                       {(["hex", "base64", "utf8"] as const).map((enc) => (
                         <button key={enc} type="button" onClick={() => setBinaryEncoding(enc)}
-                          className={cn("rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors", binaryEncoding === enc ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
+                          className={cn("rounded px-1.5 py-0.5 text-[12px] font-medium transition-colors", binaryEncoding === enc ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent hover:text-accent-foreground")}>
                           {enc}
                         </button>
                       ))}
@@ -480,14 +479,14 @@ function KeyValueRows(props: { title: string; rows: RestHeader[]; onAdd(): void;
     <div className="border-b border-border">
       <div className={props.headClass}>
         <span className={props.labelClass}>{props.title}{props.rows.length > 0 && <span className="ml-1 font-normal">{props.rows.length}</span>}</span>
-        <button type="button" className="inline-flex h-5 items-center rounded px-1.5 text-[10px] font-medium hover:bg-accent" onClick={props.onAdd}>
+        <button type="button" className="inline-flex h-5 items-center rounded px-1.5 text-[12px] font-medium hover:bg-accent" onClick={props.onAdd}>
           <Plus className="mr-1 h-3 w-3" />{rs("editor.add")}
         </button>
       </div>
       {props.rows.length > 0 && (
-        <div className="divide-y divide-border text-left">
+        <div className="pb-1 text-left">
           {props.rows.map((h, i) => (
-            <div key={i} className="group flex items-center gap-1.5 px-3 py-1">
+            <div key={i} className="group flex items-center gap-1.5 px-4 py-px">
               <input type="checkbox" checked={h.enabled} aria-label={rs("editor.row_on")} onChange={(e) => props.onUpdate(i, { enabled: e.target.checked })}
                 className="h-3.5 w-3.5 shrink-0 rounded border-border accent-primary" />
               <input value={h.key} onChange={(e) => props.onUpdate(i, { key: e.target.value })} aria-label={rs("editor.key")} autoCorrect="off" autoCapitalize="off" spellCheck={false}

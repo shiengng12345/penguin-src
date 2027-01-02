@@ -40,27 +40,24 @@ export function RestResponsePanel(props: RestResponsePanelProps): ReactElement {
   // The newest send is the answer shown only when they agree (an AI call's stored answer, opened here, wrote no send).
   const first = props.runs[0];
   const latest = first && (props.response ? first.status === props.response.status && first.elapsedMs === props.response.elapsedMs : props.sendError ? first.status === 0 : false) ? first : undefined;
-  const previous = latest ? props.runs[1] : props.runs[0];
   return (
-    <section className="pg-ly-sheet flex min-h-[440px] min-w-0 flex-col overflow-hidden @[860px]:min-h-[300px]" data-testid="rest-response">
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--pg-ly-line-soft)] px-3 py-2">
+    <section className="flex min-h-[440px] min-w-0 flex-col overflow-hidden border-t border-[var(--pg-ly-line-soft)] @[860px]:min-h-[300px] @[860px]:border-l @[860px]:border-t-0" data-testid="rest-response">
+      <div className="flex min-h-[38px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--pg-ly-line-soft)] px-4">
         <b className="text-[13px]">{rs("resp.title")}</b>
         {props.response && <>
           <StatusPill tone={statusTone(props.response.status)} dot>{props.response.status > 0 ? `${props.response.status}${statusText(props.response.status) ? ` ${statusText(props.response.status)}` : ""}` : "—"}</StatusPill>
           <span className="text-[12px] text-muted-foreground">{rs("home.ms", { ms: props.response.elapsedMs })}</span>
           <span className="text-[12px] text-muted-foreground">{formatBytes(props.response.bodyBytes)}</span>
-          {latest && <span className="text-[12px] text-muted-foreground">{rs("resp.at", { time: timeOf(latest.timestamp) })}</span>}
+          {latest && <span className="text-[12px] text-muted-foreground">{timeOf(latest.timestamp)}</span>}
           <span className="text-[12px] text-muted-foreground">{props.envName}</span>
           {props.response.truncated && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">{rs("editor.truncated")}</span>}
         </>}
-        <span className="flex-1" />
-        {previous && <span className="text-[11.5px] text-muted-foreground" data-testid="rest-previous">{rs("resp.previous", { time: timeOf(previous.timestamp), status: previous.status || "—", ms: previous.elapsedMs })}</span>}
       </div>
       {props.response
         ? isProtoLensResponse(props.response) ? <GrpcWebResponseView response={props.response} /> : <BodyPanel response={props.response} />
         : props.sendError ? <ErrorResponsePanel error={props.sendError} url={props.url} /> : <ResponseEmptyState sending={props.sending} />}
       {props.runs.length > 0 && (
-        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--pg-ly-line-soft)] px-3 py-2 text-[11.5px]" data-testid="rest-runs">
+        <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-[var(--pg-ly-line-soft)] px-4 py-2 text-[11.5px]" data-testid="rest-runs">
           <span className="shrink-0 text-muted-foreground">{rs("resp.recent_runs")}</span>
           {props.runs.map((h, i) => (
             <span key={h.id} className={cn("flex shrink-0 items-center gap-1 rounded-round px-2 py-0.5", i === 0 && latest ? "bg-accent" : "bg-[var(--pg-ly-well)]")}>
@@ -148,7 +145,7 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 py-2">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-2">
         <Segmented<View> label={rs("resp.view")} value={view} onChange={setView} testId="rest-resp-view"
           options={[{ value: "body", label: rs("resp.body") }, { value: "headers", label: rs("resp.headers", { count: response.headers.length }) }, { value: "cookies", label: rs("resp.cookies", { count: cookies.length }) }]} />
         <span className="flex-1" />
@@ -178,9 +175,9 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
         </div>
       )}
       {view === "body" ? (
-        <div ref={bodyContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden px-3 pb-3">
-          {asViewer && !searchOpen ? <JsonViewer value={parsedBody.parsed as Json} label={rs("resp.body")} fill className="min-w-0 flex-1" testId="rest-resp-json" /> : (
-          <div className="flex w-full min-w-0 max-w-full flex-1 min-h-0 overflow-hidden rounded border border-border/60 bg-background">
+        <div ref={bodyContainerRef} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          {asViewer && !searchOpen ? <JsonViewer value={parsedBody.parsed as Json} label={rs("resp.body")} fill edge className="min-w-0 flex-1 [&>div:first-child]:px-4 [&>div:first-child]:pt-2" testId="rest-resp-json" /> : (
+          <div className="flex w-full min-w-0 max-w-full flex-1 min-h-0 overflow-hidden px-2 pt-2">
             {asEditor && !asViewer
               ? <JsonEditor value={display} onChange={() => {}} readOnly />
               : highlightedHtml
@@ -190,7 +187,7 @@ function BodyPanel({ response }: { response: RestResponse }): ReactElement {
           )}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto px-3 pb-3 font-mono text-[12px]" data-testid={`rest-resp-${view}`}>
+        <div className="min-h-0 flex-1 overflow-auto px-4 pb-3 pt-2 font-mono text-[12px]" data-testid={`rest-resp-${view}`}>
           {view === "headers"
             ? <KeyValues rows={response.headers.map((h) => [h.key, h.value])} head={[rs("resp.name"), rs("common.value")]} />
             : cookies.length === 0 ? <p className="py-3 font-sans text-[12px] text-muted-foreground">{rs("resp.no_cookies")}</p>

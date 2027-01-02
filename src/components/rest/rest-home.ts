@@ -97,13 +97,6 @@ export function pastedKind(text: string): "curl" | "url" | null {
   return null;
 }
 
-const ENV_TONES: LayerTone[] = ["ok", "warn", "violet", "info", "accent"];
-
-/** An environment's colour, from its place in the project's list (never its name); none is grey. Only a colour. */
-export function envTone(index: number | null): LayerTone {
-  return index === null || index < 0 ? "neutral" : ENV_TONES[index % ENV_TONES.length]!;
-}
-
 /** Variables whose value differs between two environments, or that only one of them has. */
 export function envDiff(current: Record<string, string>, other: Record<string, string>): Set<string> {
   const keys = new Set([...Object.keys(current), ...Object.keys(other)]);

@@ -2,10 +2,13 @@
 import type { ReactElement } from "react";
 
 import { TONE_TEXT, Tag, type LayerTone } from "@/workbench/components/page";
+import { envDotColour } from "@/workbench/sites/envColour";
 import { cn } from "@/lib/utils";
 import { rs } from "./rest.strings";
 import { METHOD_TONE, highlight, type RequestLabel } from "./rest-home";
 import type { RestMethod } from "./rest-types";
+
+export const envInk = (name: string | null) => (name === null ? undefined : { backgroundColor: envDotColour(name) });
 
 export function MethodText(props: { method: RestMethod; className?: string }): ReactElement {
   // i18n-ignore: HTTP methods
@@ -36,8 +39,9 @@ export function StatusCode(props: { status: number }): ReactElement {
   return <span className={cn("shrink-0 font-mono text-[12px] font-bold", TONE_TEXT[tone])}>{props.status || "—"}</span>;
 }
 
-export function EnvDot(props: { tone: LayerTone; className?: string }): ReactElement {
-  return <span aria-hidden="true" className={cn("inline-block h-2 w-2 shrink-0 rounded-full bg-current", TONE_TEXT[props.tone], props.className)} />;
+/** An environment's dot, in the colour its name has on every page; grey for none. */
+export function EnvDot(props: { name: string | null; className?: string }): ReactElement {
+  return <span aria-hidden="true" style={envInk(props.name)} className={cn("inline-block h-2 w-2 shrink-0 rounded-full bg-muted-foreground", props.className)} />;
 }
 
 /** The URL with its {{variables}} tinted. */

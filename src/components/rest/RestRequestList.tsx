@@ -36,20 +36,21 @@ export function RestRequestList(props: RestRequestListProps): ReactElement {
   });
   if (!props.hasProject) return <p className="p-4 text-center text-[12px] text-muted-foreground">{rs("sidebar.select_project")}</p>;
   const row = (r: RestRequestRecord, star = false) => (
-    <div key={`${star ? "fav-" : ""}${r.id}`} className={cn("group flex h-[30px] items-center gap-1.5 rounded-control px-2", r.id === props.activeId ? "bg-card font-semibold shadow-[inset_2px_0_0_var(--primary)]" : "hover:bg-card/70")}>
+    <div key={`${star ? "fav-" : ""}${r.id}`} className={cn("group flex h-[30px] items-center gap-1.5 rounded-control px-2", r.id === props.activeId ? "bg-[var(--pg-ly-tree-on)] font-semibold" : "hover:bg-[var(--pg-ly-tree-hover)]")}>
       <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-[13px]" data-testid="rest-list-row" {...opener(r.id)}>
-        <MethodText method={r.method} className="w-[38px]" /><span className="min-w-0 flex-1"><RequestName label={props.labels.get(r.id)} /></span>
+        <MethodText method={r.method} className="w-[38px]" /><span className="min-w-0 flex-1"><RequestName label={props.labels.get(r.id)} tag={false} /></span>
       </button>
+      {/* 删除 takes room only when reached: names keep their width, stars one column. */}
+      {!star && <button type="button" className={cn(ICON_BUTTON, "h-6 w-0 overflow-hidden opacity-0 hover:text-destructive group-hover:w-6 group-hover:opacity-100 focus-visible:w-6 focus-visible:opacity-100")} aria-label={rs("tree.delete_request")} onClick={() => props.onDeleteRequest(r)}><Trash2 className="h-3 w-3" /></button>}
       {r.favorite && <Star aria-label={rs("list.favorite")} className="h-3.5 w-3.5 shrink-0 fill-[var(--pg-ly-gold)] text-[var(--pg-ly-gold)]" />}
-      {!star && <button type="button" className={cn(ICON_BUTTON, "h-6 w-6 opacity-0 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100")} aria-label={rs("tree.delete_request")} onClick={() => props.onDeleteRequest(r)}><Trash2 className="h-3 w-3" /></button>}
     </div>
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 py-2" data-testid="rest-request-list">
       {props.unnamedCount > 0 && (
-        <div className="mx-2 flex items-start gap-2 rounded-control bg-[var(--pg-ly-info-soft)] px-2.5 py-2 text-[11.5px] leading-[17px]" data-testid="rest-unnamed-note">
-          <span className="min-w-0 flex-1">{rs("list.unnamed_note", { count: props.unnamedCount })}</span>
-          <button type="button" className="shrink-0 font-semibold text-[var(--pg-ly-info)]" onClick={props.onNameByPath}>{rs("list.name_by_path")}</button>
+        <div className="flex items-center gap-2 px-3 text-[12px] text-muted-foreground" data-testid="rest-unnamed-note">
+          <span className="min-w-0 flex-1 truncate">{rs("list.unnamed_note", { count: props.unnamedCount })}</span>
+          <button type="button" className="shrink-0 font-medium text-foreground hover:underline" onClick={props.onNameByPath}>{rs("list.name_by_path")}</button>
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto px-1 text-[13px]">
@@ -57,7 +58,7 @@ export function RestRequestList(props: RestRequestListProps): ReactElement {
           <>
             <p className="px-2 pb-1 pt-1 text-[11.5px] text-muted-foreground">{rs("list.unsaved")}</p>
             {props.drafts.map((d) => (
-              <div key={d.id} className={cn("flex h-[30px] items-center gap-1.5 rounded-control px-2", d.id === props.activeId ? "bg-card font-semibold shadow-[inset_2px_0_0_var(--primary)]" : "hover:bg-card/70")}>
+              <div key={d.id} className={cn("flex h-[30px] items-center gap-1.5 rounded-control px-2", d.id === props.activeId ? "bg-[var(--pg-ly-tree-on)] font-semibold" : "hover:bg-[var(--pg-ly-tree-hover)]")}>
                 <button type="button" className="flex min-w-0 flex-1 items-center gap-1.5 text-left" {...opener(d.id)}>
                   <MethodText method={d.method} className="w-[38px]" /><span className="min-w-0 flex-1"><RequestName label={props.labels.get(d.id)} tag={false} /></span>
                 </button>

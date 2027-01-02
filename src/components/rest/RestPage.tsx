@@ -477,7 +477,7 @@ export function RestPage({ onClose }: RestPageProps): ReactElement {
                 runs={recentRuns(history, activeRequest, RUNS)} onSent={() => setHistory(loadHistory())} sendSignal={resend?.id === activeRequest.id ? resend.n : 0} />
             </TabBody>
           ) : (
-            <RestHome recent={recent} requests={projectRequests} favorites={favorites} collections={scopeCollections} allCollections={collections} environments={projectEnvs}
+            <RestHome recent={recent} requests={projectRequests} favorites={favorites} collections={scopeCollections} allCollections={collections}
               labels={labels} onOpenHistory={(h) => openFromHistory(h)} onResend={(h) => openFromHistory(h, true)} onOpen={(id, background) => openRequest(id, undefined, background)}
               onNewRequest={() => (project ? setNewRequestOpen(true) : newProject())} onCurl={() => setCurlImportOpen(true)} onNewCollection={newCollection}
               onShowCollection={showCollection} onAllHistory={() => setHistoryOpen(true)} />

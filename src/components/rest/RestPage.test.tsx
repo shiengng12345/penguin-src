@@ -147,6 +147,7 @@ describe("the redesigned REST page (2026-11-29)", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("创建订单");
     expect(rows[0].textContent).toContain("订单 · /v1/orders");
+    expect(rows[0].textContent!.split("/v1/orders"), "the path is said once").toHaveLength(2);
     expect(rows[0].textContent).toContain("QAT");
     expect(rows[0].textContent).toContain("201");
     expect(rows[0].textContent).toContain("142 ms");
@@ -179,7 +180,7 @@ describe("the redesigned REST page (2026-11-29)", () => {
     await vi.waitFor(() => expect(ipc.calls.filter(([cmd]) => cmd === "rest_send_request")).toHaveLength(1));
     const sent = ipc.calls.find(([cmd]) => cmd === "rest_send_request")![1] as { payload: { req: { url: string } } };
     expect(sent.payload.req.url).toBe("https://orders.qat.example.invalid/v1/orders");
-    expect(screen.getByTestId("rest-env-strip").getAttribute("data-tone")).toBe("ok");
+    expect(screen.getByTestId("rest-env-strip").getAttribute("data-env")).toBe("QAT");
   });
 
   it("「再发一次」 of a request deleted since opens it unsaved in the row's environment too", async () => {
@@ -219,21 +220,21 @@ describe("the redesigned REST page (2026-11-29)", () => {
     expect(screen.queryAllByTestId("rest-tab")).toHaveLength(0);
   });
 
-  it("an open request shows this request's last sends and the previous one", () => {
+  it("an open request shows this request's last sends, the one before among them", () => {
     useAppStore.getState().setRestWorkspace({ activeTabId: "r1" });
     render(<RestPage onClose={() => undefined} />);
     expect(screen.getByTestId("rest-runs").textContent).toContain("500");
-    expect(screen.getByTestId("rest-previous").textContent).toContain("201");
+    expect(screen.getByTestId("rest-runs").textContent).toContain("201");
   });
 
-  it("unnamed requests show their path and 未命名; twins get 第 1 个 / 第 2 个; 「用路径命名」 asks, then renames", async () => {
+  it("unnamed requests show their path, in full; twins get 第 1 个 / 第 2 个; 「用路径命名」 asks, then renames", async () => {
     render(<RestPage onClose={() => undefined} />);
     const list = screen.getByTestId("rest-request-list");
     expect(within(list).getByText("/v1/orders/search")).toBeInTheDocument();
-    expect(within(list).getAllByText("未命名").length).toBeGreaterThan(0);
+    expect(within(list).queryByText("未命名"), "a tag would cut the path short; the line above counts them").toBeNull();
     expect(within(list).getByText("· 第 1 个")).toBeInTheDocument();
     expect(within(list).getByText("· 第 2 个")).toBeInTheDocument();
-    expect(screen.getByTestId("rest-unnamed-note").textContent).toContain("3 个请求");
+    expect(screen.getByTestId("rest-unnamed-note").textContent).toContain("3 个没起名");
     fireEvent.click(within(screen.getByTestId("rest-unnamed-note")).getByText("用路径命名"));
     expect(screen.getByTestId("rest-rename-plan").textContent).toContain("/v1/orders/search");
     expect(applied().filter((c) => c.kind === "requests")).toEqual([]);
@@ -269,9 +270,11 @@ describe("the redesigned REST page (2026-11-29)", () => {
     render(<RestPage onClose={() => undefined} />);
     const dots = screen.getByTestId("rest-env-dots");
     expect(within(dots).getAllByRole("radio").map((b) => b.textContent)).toEqual(["不分环境", "QAT", "UAT"]);
-    expect(screen.getByTestId("rest-env-strip").getAttribute("data-tone")).toBe("ok");
+    // The colour a name has on every other page, not its place in the list.
+    expect(within(dots).getAllByRole("radio").map((b) => b.querySelector("span")!.style.backgroundColor)).toEqual(["", "var(--pg-env-qat)", "var(--pg-env-uat)"]);
+    expect(screen.getByTestId("rest-env-strip").getAttribute("data-env")).toBe("QAT");
     fireEvent.click(within(dots).getByRole("radio", { name: "UAT" }));
-    expect(screen.getByTestId("rest-env-strip").getAttribute("data-tone")).toBe("warn");
+    expect(screen.getByTestId("rest-env-strip").getAttribute("data-env")).toBe("UAT");
     expect(within(screen.getByTestId("rest-request-list")).getAllByText("会员资料").length).toBe(2);
     fireEvent.click(screen.getByTestId("rest-env-open"));
     const popup = screen.getByTestId("rest-env-popup");

@@ -3,11 +3,10 @@
 import { useState, type ReactElement } from "react";
 import { ChevronDown, List, Pencil, Plus, Search, Terminal, Trash2 } from "lucide-react";
 
-import { ICON_BUTTON, Monogram, PRIMARY_BUTTON, ROW_BUTTON, TEXT_BUTTON, TONE_TEXT } from "@/workbench/components/page";
+import { ICON_BUTTON, Monogram, PRIMARY_BUTTON, ROW_BUTTON, TEXT_BUTTON } from "@/workbench/components/page";
 import { cn } from "@/lib/utils";
 import { rs } from "./rest.strings";
-import { envTone } from "./rest-home";
-import { EnvDot } from "./RestBits";
+import { EnvDot, envInk } from "./RestBits";
 import type { RestEnvironment, RestProject } from "./rest-types";
 
 export interface RestTopBarProps {
@@ -30,20 +29,16 @@ export interface RestTopBarProps {
 
 export function RestTopBar(props: RestTopBarProps): ReactElement {
   const [menu, setMenu] = useState(false);
-  const index = props.environments.findIndex((e) => e.id === props.envId);
-  const tone = envTone(props.envId === null ? null : index);
-  const envs: Array<{ id: string | null; name: string; tone: ReturnType<typeof envTone> }> = [
-    { id: null, name: rs("top.no_env"), tone: "neutral" },
-    ...props.environments.map((e, i) => ({ id: e.id, name: e.name, tone: envTone(i) })),
-  ];
+  const current = props.environments.find((e) => e.id === props.envId)?.name ?? null;
+  const envs: Array<{ id: string | null; name: string }> = [{ id: null, name: rs("top.no_env") }, ...props.environments];
   return (
     <div className="shrink-0">
-      <div data-testid="rest-env-strip" data-tone={tone} className={cn("h-1 bg-current", TONE_TEXT[tone])} />
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-nav)] px-3 py-1.5">
+      <div data-testid="rest-env-strip" data-env={current ?? ""} style={envInk(current)} className="h-0.5 bg-muted-foreground" />
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-nav)] px-3 py-1.5 max-md:flex-nowrap max-md:gap-1 max-md:px-2">
         <button type="button" className={cn(ICON_BUTTON, "md:hidden")} aria-label={rs("list.title")} onClick={props.onList}><List className="h-4 w-4" /></button>
-        <div className="relative" onKeyDown={(e) => { if (menu && e.key === "Escape") { e.preventDefault(); setMenu(false); } }}>
+        <div className="relative min-w-0" onKeyDown={(e) => { if (menu && e.key === "Escape") { e.preventDefault(); setMenu(false); } }}>
           <button type="button" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)} data-testid="rest-project-menu"
-            className="flex h-9 max-w-[220px] items-center gap-2 rounded-control px-1.5 hover:bg-accent">
+            className="flex h-9 w-full max-w-[220px] items-center gap-2 rounded-control px-1.5 hover:bg-accent">
             {props.project && <Monogram name={[...props.project.name][0] ?? ""} size="xs" />}
             <span className="truncate text-[14px] font-semibold">{props.project?.name ?? rs("sidebar.projects")}</span>
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -70,23 +65,23 @@ export function RestTopBar(props: RestTopBarProps): ReactElement {
           )}
         </div>
         <button type="button" onClick={props.onFind} aria-label={rs("find.label")} data-testid="rest-find-open" aria-keyshortcuts={"Meta+K" /* i18n-ignore: a key name */}
-          className="mx-auto flex h-9 min-w-[140px] max-w-[520px] flex-1 items-center gap-2 rounded-control border border-input bg-card px-2.5 text-muted-foreground hover:border-ring/60">
-          <Search className="h-4 w-4 shrink-0" /><span className="flex-1" /><kbd className="rounded border border-border px-1 text-[10.5px]">⌘K</kbd>
+          className="mx-auto flex h-9 min-w-[140px] max-w-[520px] flex-1 items-center gap-2 rounded-control border border-input bg-card px-2.5 text-muted-foreground hover:border-ring/60 max-md:mr-0 max-md:min-w-0 max-md:flex-none max-md:border-0 max-md:bg-transparent">
+          <Search className="h-4 w-4 shrink-0" /><span className="flex-1 max-md:hidden" /><kbd className="rounded border border-border px-1 text-[10.5px] max-md:hidden">⌘K</kbd>
         </button>
-        <div className="flex flex-wrap items-center gap-1" role="radiogroup" aria-label={rs("sidebar.environments")} data-testid="rest-env-dots">
+        <div className="flex flex-wrap items-center gap-1 max-md:min-w-0 max-md:flex-nowrap max-md:gap-0 max-md:overflow-x-auto max-md:p-px" role="radiogroup" aria-label={rs("sidebar.environments")} data-testid="rest-env-dots">
           {envs.map((e) => {
             const on = e.id === props.envId;
             return (
               <button key={e.id ?? "none"} type="button" role="radio" aria-checked={on} onClick={() => props.onSelectEnv(e.id)}
-                className={cn("flex h-7 max-w-[140px] items-center gap-1.5 rounded-round px-2.5 text-[12.5px] font-medium transition-colors", on ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:bg-accent")}>
-                <EnvDot tone={e.tone} className="h-1.5 w-1.5" /><span className="truncate">{e.name}</span>
+                className={cn("flex h-7 max-w-[140px] shrink-0 items-center gap-1.5 rounded-round px-2.5 max-md:px-2 text-[12.5px] font-medium transition-colors", on ? "bg-card text-foreground shadow-sm ring-1 ring-border" : "text-muted-foreground hover:bg-accent")}>
+                <EnvDot name={e.id === null ? null : e.name} className="h-1.5 w-1.5" /><span className="truncate">{e.name}</span>
               </button>
             );
           })}
-          <button type="button" className={cn(ROW_BUTTON, "ml-1")} onClick={props.onOpenEnvs} data-testid="rest-env-open">{rs("top.vars", { count: props.varCount })}</button>
         </div>
+        <button type="button" className={cn(ROW_BUTTON, "shrink-0")} onClick={props.onOpenEnvs} data-testid="rest-env-open">{rs("top.vars", { count: props.varCount })}</button>
         <button type="button" className={cn(TEXT_BUTTON, "h-8 max-md:hidden")} onClick={props.onCurl}><Terminal />{rs("top.import_curl")}</button>
-        <button type="button" className={cn(PRIMARY_BUTTON, "h-8")} onClick={props.onNew} aria-label={rs("page.new")}><Plus /><span className="max-md:hidden">{rs("page.new")}</span></button>
+        <button type="button" className={cn(PRIMARY_BUTTON, "h-8 shrink-0")} onClick={props.onNew} aria-label={rs("page.new")}><Plus /><span className="max-md:hidden">{rs("page.new")}</span></button>
       </div>
     </div>
   );
