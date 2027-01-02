@@ -1,23 +1,23 @@
 // 通用: appearance and updates, connections and credentials, requests and history, AI access (MCP), the AI bridge's
 // panels, data and cache, keyboard shortcuts.
-import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type CSSProperties, type ReactElement, type RefObject } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ComponentType, type CSSProperties, type ReactElement, type ReactNode, type RefObject } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
-import { ArrowDownToLine, ArrowUpFromLine, Check, FileCheck2, Coffee, Copy, FileJson, History, Info, Keyboard, Languages, Laptop, ListPlus, Palette, PanelLeft, Plug, Plus, RefreshCw, Search, ShieldCheck, Orbit, SlidersHorizontal, Sparkle, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Check, FileCheck2, Coffee, Copy, FileJson, History, Languages, Laptop, ListPlus, Palette, PanelLeft, Plug, Plus, RefreshCw, Search, ShieldCheck, Orbit, SlidersHorizontal, Sparkle, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react'
 
 import { useAppStore, type MetadataEntry, type VisibleProtocolTab } from '@/lib/store'
 import { LAYOUTS, THEMES, type AppLayout, type AppTheme } from '@/lib/theme'
 import { useAppUpdate } from '../../update/updateApi'
 import { REST_HISTORY_SIZES, loadHistory as loadRestHistory, restHistoryMax, setRestHistoryMax } from '@/components/rest/rest-history'
 import { deriveMcpStatusView, type McpHealthSnapshot, type McpStatusSnapshot } from '@/components/settings/mcp-status'
-import { CodeSlab, ICON_BUTTON, INPUT, PageHead, PRIMARY_BUTTON, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, SectionCard, Segmented, Sheet, SheetHead, StatusPill, Switch, TEXT_BUTTON, Tile, DANGER_BUTTON, Wire, notify, usePinned, type LayerTone } from '../../components/page'
+import { CodeSlab, ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, SectionCard, Segmented, Sheet, SheetHead, StatusPill, Switch, TEXT_BUTTON, Tile, DANGER_BUTTON, Wire, notify, usePinned, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { JsonEditor } from '@/components/ui/json-editor'
 import { currentPlatform, isMacPlatform, shortcutSections } from '../../client/clientShortcuts'
 import { PREVENT_SLEEP_SHORTCUT_KEY, comboOf, keyName, keysLabel, preventSleepShortcut, reservedCombo, setRecordingShortcut, type KeyPress } from '../../shell/preventSleep'
 import { setPersistedValue } from '@/lib/app-persistence'
 import { formatDate, getLanguage, setLanguage, t, tOr } from '../../lib/i18n'
-import { ErrorNote } from '../parts'
+import { ErrorNote, SettingsHead } from '../parts'
 import { s } from '../settings.strings'
 import { useSettingsPanels, type SettingsPanels } from '../settingsPanels'
 import { UnsitedEnvironments } from './UnsitedEnvironments'
@@ -159,43 +159,39 @@ export function AppearanceSection(): ReactElement {
     <div data-testid="settings-appearance">
       <Sheet label={s('appearance.theme')} testId="settings-themes">
         <SheetHead icon={<Palette />} tone="neutral" title={s('appearance.theme')} sub={s('appearance.theme_help')} />
-        <div role="radiogroup" aria-label={s('appearance.theme')} className="grid grid-cols-3 gap-3 px-4 pb-4 max-md:grid-cols-1">
+        <div role="radiogroup" aria-label={s('appearance.theme')} className="grid grid-cols-3 gap-3 pb-4 max-md:grid-cols-1">
           {THEMES.map((option) => <ThemeCard key={option.id} id={option.id} on={theme === option.id} onPick={() => setTheme(option.id)} />)}
         </div>
       </Sheet>
 
       <Sheet label={s('appearance.layout')} testId="settings-layout">
         <SheetHead icon={<PanelLeft />} tone="neutral" title={s('appearance.layout')} sub={s('appearance.layout_help')} />
-        <div role="radiogroup" aria-label={s('appearance.layout')} className="grid grid-cols-3 gap-3 px-4 pb-4 max-md:grid-cols-1">
+        <div role="radiogroup" aria-label={s('appearance.layout')} className="grid grid-cols-3 gap-3 pb-4 max-md:grid-cols-1">
           {LAYOUTS.map((id) => <LayoutCard key={id} id={id} theme={theme} on={layout === id} onPick={() => setLayout(id)} />)}
         </div>
       </Sheet>
 
-      <div className="grid grid-cols-2 gap-x-3.5 max-md:grid-cols-1">
-        <Sheet label={s('appearance.language')} testId="settings-language">
-          <SheetHead icon={<Languages />} tone="neutral" title={s('appearance.language')} sub={s('appearance.language_help')} />
-          <div className="px-4 pb-4">
-            <Segmented<'zh' | 'en'> label={s('appearance.language')} value={language} onChange={(next) => setLanguage(next)}
-              options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} />
-          </div>
-        </Sheet>
-        <Sheet label={s('appearance.name')} testId="settings-name">
-          <SheetHead icon={<UserRound />} tone="neutral" title={s('appearance.name')} sub={s('appearance.name_help')} />
-          <form className="flex gap-2 px-4 pb-4" onSubmit={(event) => { event.preventDefault(); if (name.trim()) { setUserName(name.trim()); notify('success', s('common.saved')) } }}>
-            <input className={cn(INPUT, 'h-8 min-w-0 flex-1 bg-card')} aria-label={s('appearance.name')} autoComplete="off" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
+      <Sheet label={s('appearance.language')} testId="settings-language">
+        <SheetHead icon={<Languages />} tone="neutral" title={s('appearance.language')} sub={s('appearance.language_help')}>
+          <Segmented<'zh' | 'en'> label={s('appearance.language')} value={language} onChange={(next) => setLanguage(next)}
+            options={[{ value: 'zh', label: '中文' }, { value: 'en', label: 'English' }]} />
+        </SheetHead>
+      </Sheet>
+      <Sheet label={s('appearance.name')} testId="settings-name">
+        <SheetHead icon={<UserRound />} tone="neutral" title={s('appearance.name')} sub={s('appearance.name_help')}>
+          <form className="flex gap-2" onSubmit={(event) => { event.preventDefault(); if (name.trim()) { setUserName(name.trim()); notify('success', s('common.saved')) } }}>
+            <input className={cn(INPUT, 'h-7 w-[220px] bg-card')} aria-label={s('appearance.name')} autoComplete="off" value={name} maxLength={80} onChange={(event) => setName(event.target.value)} />
             <button type="submit" className={ROW_PRIMARY_BUTTON} disabled={!name.trim() || name.trim() === userName}>{s('common.save')}</button>
           </form>
-        </Sheet>
-      </div>
+        </SheetHead>
+      </Sheet>
 
       <Sheet label={s('updates.title')} testId="settings-updates-card">
         <SheetHead icon={<RefreshCw />} tone="neutral" title={s('updates.title')} sub={version ? s('updates.version', { version }) : undefined}>
           {state && <StatusPill tone={state.tone} dot live={update.checking} testId="settings-update-state">{state.word}</StatusPill>}
           {update.enabled && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={update.checking} onClick={() => void update.checkNow()} data-testid="settings-update-check">{s('updates.check')}</button>}
         </SheetHead>
-        <p className="flex items-start gap-2.5 border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-sm text-muted-foreground" data-testid="settings-updates">
-          <Info aria-hidden="true" className="mt-px h-4 w-4 shrink-0" /><span>{note}</span>
-        </p>
+        <p className="pb-3 text-[12.5px] text-muted-foreground" data-testid="settings-updates">{note}</p>
       </Sheet>
     </div>
   )
@@ -220,10 +216,10 @@ const CLIENT_HISTORY_SIZES = [100, 200, 500, 1000]
 function HistoryRow(props: { label: string; help: string; count: number; max: number; sizes: readonly number[]; onPick(size: number): void; testId: string }): ReactElement {
   const full = props.count >= props.max
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,220px)_auto] items-center gap-x-5 gap-y-2 border-t border-[var(--pg-ly-line-soft)] px-4 py-3 max-md:grid-cols-1" data-testid={props.testId}>
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{props.label}</div>
-        <div className="mt-px text-xs text-muted-foreground">{props.help}</div>
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,220px)_auto] items-center gap-x-5 gap-y-2 border-t border-[var(--pg-ly-line-soft)] py-2 max-md:grid-cols-1" data-testid={props.testId}>
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+        <span className="text-sm font-medium">{props.label}</span>
+        <span className="text-[12.5px] text-muted-foreground">{props.help}</span>
       </div>
       <div>
         <div className="h-1.5 overflow-hidden rounded-round bg-[var(--pg-ly-line)]" role="img" aria-label={s('requests.kept', { count: props.count, max: props.max })}>
@@ -256,7 +252,7 @@ export function RequestsSection(): ReactElement {
           <Segmented<VisibleProtocolTab> label={s('requests.headers_of')} value={protocol} onChange={setProtocol} testId="settings-headers-protocol"
             options={PROTOCOLS.map((one) => ({ value: one.id, label: <>{one.label}{(defaultHeaders[one.id]?.length ?? 0) > 0 && <span className="ml-1.5 text-muted-foreground">{defaultHeaders[one.id]!.length}</span>}</> }))} />
         </SheetHead>
-        <div className="flex flex-col gap-2 px-4 pb-4">
+        <div className="flex flex-col gap-2 pb-4">
           {headers.length === 0 && <p className="text-[12.5px] text-muted-foreground" data-testid="settings-headers-none">{s('requests.no_headers')}</p>}
           {headers.map((header, index) => (
             <div key={index} className="grid grid-cols-[auto_minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-2">
@@ -383,7 +379,7 @@ export function AiSection(): ReactElement {
   const pill: LayerTone = tone === 'ok' ? 'ok' : tone === 'problem' ? 'bad' : 'neutral'
   return (
     <div data-testid="settings-ai">
-      <PageHead icon={<Sparkles />} title={s('nav.ai')} lead={s('ai.help')}>
+      <SettingsHead title={s('nav.ai')} lead={s('ai.help')}>
         {/* Penguin and the tools it is wired to: the line flows while MCP answers. */}
         <div className="flex shrink-0 items-center max-md:hidden" data-testid="ai-scene">
           {/* This computer, in the colour of how MCP stands (RULES.md: no penguin on a page with content). */}
@@ -391,7 +387,7 @@ export function AiSection(): ReactElement {
           <Wire live={tone === 'ok'} className="w-16 flex-none" />
           <span className="flex">{AI_TOOLS.map((tool, index) => <ToolMark key={tool.id} logo={tool.logo} dim={status?.[tool.id] !== true} className={cn('ring-2 ring-[var(--pg-ly-canvas)]', index > 0 && '-ml-1')} />)}</span>
         </div>
-      </PageHead>
+      </SettingsHead>
 
       <Sheet label={s('ai.tools')} testId="ai-tools">
         <SheetHead icon={<Plug />} tone={pill} title={s('ai.tools')} sub={status ? s('ai.tools_ready', { count: set }) : undefined}>
@@ -399,26 +395,23 @@ export function AiSection(): ReactElement {
           <button type="button" className={cn(allSet && tone === 'ok' ? ROW_BUTTON : ROW_PRIMARY_BUTTON, 'pg-ly-press')} disabled={installing} onClick={() => void install()}>{installing ? s('ai.installing') : s(allSet && set > 0 ? 'ai.reinstall' : 'ai.install')}</button>
         </SheetHead>
         {/* The state in one sentence where it is not simply "ready": what is wrong, or what to do next. */}
-        {tone === 'problem' ? <div className="px-4 pb-3"><ErrorNote sentence={sentence} error={healthError ?? undefined} onRetry={() => void refresh()} /></div>
-          : tone !== 'ok' && <p className="px-4 pb-3 text-sm text-muted-foreground" data-testid="mcp-sentence">{sentence}</p>}
-        {installError !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={installError} /></div>}
-        <div className="grid grid-cols-3 gap-2.5 px-4 pb-4 max-md:grid-cols-2">
-          {AI_TOOLS.map((tool) => {
-            const state = status === null ? null : aiToolState(status, tool.id)
-            const on = state === 'on'
-            return (
-              <div key={tool.id} className="pg-ly-lift flex min-h-[148px] flex-col gap-2 rounded-control border border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] p-3.5" data-testid={`ai-tool-${tool.mark}`}>
-                <ToolMark logo={tool.logo} dim={!on} />
-                <span><b className="block text-sm font-semibold">{tool.name}</b><span className="text-xs text-muted-foreground">{s(tool.kind)}</span></span>
-                <StatusPill tone={on ? 'ok' : 'neutral'} icon={on ? <Check /> : undefined} className={cn('mt-auto self-start', !on && 'bg-card')}>{state === null ? '…' : s(state === 'on' ? 'ai.tool_on' : state === 'off' ? 'ai.tool_off' : 'ai.tool_absent')}</StatusPill>
-              </div>
-            )
-          })}
-          <div className="flex min-h-[148px] flex-col gap-2 rounded-control border border-dashed border-muted-foreground/40 p-3.5 text-muted-foreground">
-            <span aria-hidden="true" className="inline-grid h-[38px] w-[38px] place-items-center rounded-control border border-dashed border-muted-foreground/40"><Plus className="h-4 w-4" /></span>
-            <b className="text-sm font-semibold text-foreground">{s('ai.other')}</b>
-            <span className="mt-auto text-xs">{s('ai.other_help')}</span>
-          </div>
+        {tone === 'problem' ? <div className="pb-3"><ErrorNote sentence={sentence} error={healthError ?? undefined} onRetry={() => void refresh()} /></div>
+          : tone !== 'ok' && <p className="pb-3 text-sm text-muted-foreground" data-testid="mcp-sentence">{sentence}</p>}
+        {installError !== null && <div className="pb-3"><ErrorNote sentence={s('error.generic')} error={installError} /></div>}
+        {AI_TOOLS.map((tool) => {
+          const state = status === null ? null : aiToolState(status, tool.id)
+          const on = state === 'on'
+          return (
+            <div key={tool.id} className="flex min-h-[42px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] text-sm" data-testid={`ai-tool-${tool.mark}`}>
+              <ToolMark logo={tool.logo} dim={!on} className="h-7 w-7 [&>img]:h-[18px] [&>img]:w-[18px] [&>svg]:h-[18px] [&>svg]:w-[18px]" />
+              <b className="font-medium">{tool.name}</b><span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">{s(tool.kind)}</span>
+              <StatusPill tone={on ? 'ok' : 'neutral'} icon={on ? <Check /> : undefined}>{state === null ? '…' : s(state === 'on' ? 'ai.tool_on' : state === 'off' ? 'ai.tool_off' : 'ai.tool_absent')}</StatusPill>
+            </div>
+          )
+        })}
+        <div className="flex min-h-[42px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] text-sm">
+          <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center text-muted-foreground"><Plus className="h-4 w-4" /></span>
+          <b className="font-medium">{s('ai.other')}</b><span className="text-[12.5px] text-muted-foreground">{s('ai.other_help')}</span>
         </div>
       </Sheet>
 
@@ -433,7 +426,7 @@ export function AiSection(): ReactElement {
           <Segmented<SnippetTab> label={s('ai.manual')} value={tab} onChange={setTab} testId="ai-manual-tabs"
             options={[{ value: 'file', label: s('ai.tab_file') }, { value: 'claude', label: 'Claude Code' }, { value: 'codex', label: 'Codex' }, { value: 'gemini', label: 'Gemini' }, { value: 'antigravity', label: 'Antigravity' }]} />{/* i18n-ignore: product names */}
         </SheetHead>
-        <div className="px-4 pb-4">
+        <div className="pb-4">
           <CodeSlab key={tab} className="pg-ly-open" code={snippets[tab]} json={tab === 'file' || tab === 'gemini' || tab === 'antigravity'} copyLabel={s('ai.copy_snippet')} testId="ai-snippet" />
           {(tab === 'gemini' || tab === 'antigravity') && <p className="mt-2 text-xs text-muted-foreground" data-testid="ai-snippet-path">{s('ai.paste_into', { path: tab === 'gemini' ? '~/.gemini/settings.json' : '~/.gemini/antigravity/mcp_config.json' })}</p>}{/* i18n-ignore: file paths */}
           {/* A snippet names the launcher: copied before it is there, it would point an AI tool at nothing. */}
@@ -441,8 +434,8 @@ export function AiSection(): ReactElement {
         </div>
       </Sheet>
 
-      <div className="pg-ly-sheet flex flex-wrap items-center gap-3 px-4 py-3 text-sm">
-        <Tile icon={<ShieldCheck />} tone="accent" />
+      <div className="pg-ly-sheet flex min-h-[52px] flex-wrap items-center gap-3 py-2 text-sm">
+        <Tile icon={<ShieldCheck />} tone="neutral" />
         <span className="min-w-0 flex-1">{s('ai.permissions_note')}</span>
         <a className={cn(ROW_BUTTON, 'no-underline')} href="#settings/ai-permissions">{s('ai.open_permissions')}</a>
       </div>
@@ -460,13 +453,13 @@ export function IntroAndTermsRows(): ReactElement {
   const record = terms?.record ?? null
   return (
     <>
-      <div className="pg-ly-sheet mt-3 flex flex-wrap items-center gap-3 px-4 py-3 text-sm" data-testid="settings-mcp-intro">
-        <Tile icon={<Sparkles />} tone="accent" />
+      <div className="pg-ly-sheet flex min-h-[52px] flex-wrap items-center gap-3 py-2 text-sm" data-testid="settings-mcp-intro">
+        <Tile icon={<Sparkles />} tone="neutral" />
         <span className="min-w-0 flex-1"><b className="block font-semibold">{t('mcpIntro.replay')}</b><span className="text-xs text-muted-foreground">{t('mcpIntro.replay_hint')}</span></span>
         <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} onClick={() => setIntro(true)} data-testid="settings-mcp-intro-open">{t('mcpIntro.replay_open')}</button>
       </div>
-      <div className="pg-ly-sheet mt-3 flex flex-wrap items-center gap-3 px-4 py-3 text-sm" data-testid="settings-terms">
-        <Tile icon={<FileCheck2 />} tone={record ? 'ok' : 'accent'} />
+      <div className="pg-ly-sheet flex min-h-[52px] flex-wrap items-center gap-3 py-2 text-sm" data-testid="settings-terms">
+        <Tile icon={<FileCheck2 />} tone="neutral" />
         <span className="min-w-0 flex-1">
           <b className="block font-semibold">{t('terms.settings_label')}</b>
           <span className="text-xs text-muted-foreground" data-testid="settings-terms-line">
@@ -607,6 +600,16 @@ function ExportChecklist(props: { leftOut: ReadonlySet<ExportChoice>; disabled: 
   )
 }
 
+/** A long text folded behind the question it answers. */
+function More(props: { question: string; children: ReactNode }): ReactElement {
+  return (
+    <details className="pb-3 pl-7 text-[12.5px]">
+      <summary className="w-fit cursor-pointer select-none text-muted-foreground hover:text-foreground">{props.question}</summary>
+      <div className="mt-1.5 flex max-w-[78ch] flex-col gap-1.5 leading-[1.6] text-muted-foreground">{props.children}</div>
+    </details>
+  )
+}
+
 export function DataSection(): ReactElement {
   const [exportStep, setExportStep] = useState<'idle' | 'confirm' | 'busy'>('idle')
   const exportWarning = useId()
@@ -731,19 +734,18 @@ export function DataSection(): ReactElement {
   const undoAt = backup?.at
   const undoTime = undoAt ? formatDate(new Date(undoAt), { dateStyle: 'medium', timeStyle: 'short' }) : '?'
   const PANEL = 'pg-ly-open flex flex-col gap-3 border-t border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] px-4 py-3'
-  const HELP = 'max-w-[78ch] px-4 pb-3 text-[12.5px] leading-[1.6] text-muted-foreground'
   return (
     <div data-testid="settings-data">
       {/* What this page is for, drawn: these settings go into one file, and from the file into another Penguin. A leg
           flows while that is happening. */}
-      <div role="img" aria-label={s('data.scene')} className="pg-ly-sheet mb-3.5 grid grid-cols-[auto_minmax(24px,1fr)_auto_minmax(24px,1fr)_auto] items-center px-[18px] py-4 max-md:hidden" data-testid="settings-data-scene">
+      <div role="img" aria-label={s('data.scene')} className="grid grid-cols-[auto_minmax(24px,1fr)_auto_minmax(24px,1fr)_auto] items-center pb-5 pt-2 max-md:hidden" data-testid="settings-data-scene">
         <div className="flex items-center gap-2.5">
-          <span aria-hidden="true" className="grid h-11 w-11 shrink-0 place-items-center rounded-card border border-solid border-border text-muted-foreground"><Laptop className="h-[22px] w-[22px]" /></span>
+          <span aria-hidden="true" className="shrink-0 text-muted-foreground"><Laptop className="h-[22px] w-[22px]" /></span>
           <div><div className="text-sm font-semibold">{s('data.scene_here')}</div><div className="text-xs text-muted-foreground">{s('data.scene_here_sub')}</div></div>
         </div>
         <Wire live={exportStep === 'busy'} still={exportStep !== 'busy'} />
         <div className="flex items-center gap-2.5">
-          <Tile icon={<FileJson />} tone="accent" className="h-11 w-11 [&>svg]:h-[22px] [&>svg]:w-[22px]" />
+          <FileJson aria-hidden="true" className="h-[22px] w-[22px] shrink-0 text-muted-foreground" />
           <div><div className="text-sm font-semibold">{s('data.scene_file')}</div><div className="text-xs text-muted-foreground">{s('data.scene_file_sub')}</div></div>
         </div>
         <span className="relative flex min-w-6 items-center self-stretch">
@@ -754,7 +756,7 @@ export function DataSection(): ReactElement {
           <div className="text-right"><div className="text-sm font-semibold">{s('data.scene_there')}</div><div className="text-xs text-muted-foreground">{s('data.scene_there_sub')}</div></div>
           <span className="relative shrink-0">
             {/* The other Penguin: green once the file has landed (a state colour). */}
-            <span aria-hidden="true" data-testid="settings-data-there" className={cn('grid h-11 w-11 place-items-center rounded-card border border-solid border-border', landed ? 'text-[var(--pg-ok)]' : 'text-muted-foreground')}><Laptop className="h-[22px] w-[22px]" /></span>
+            <span aria-hidden="true" data-testid="settings-data-there" className={cn('block', landed ? 'text-[var(--pg-ok)]' : 'text-muted-foreground')}><Laptop className="h-[22px] w-[22px]" /></span>
             {landed && [['-left-2 -top-1', '1.45s'], ['-right-2 top-0', '1.55s'], ['-right-1 bottom-1', '1.65s']].map(([at, delay]) => (
               <Sparkle key={at} aria-hidden="true" style={{ animationDelay: delay }} className={cn('pg-ly-spark pointer-events-none absolute h-3.5 w-3.5 fill-current text-[var(--pg-ly-gold)] opacity-0', at)} />
             ))}
@@ -763,12 +765,11 @@ export function DataSection(): ReactElement {
       </div>
 
       <Sheet label={s('data.export')} testId="settings-export-card">
-        <SheetHead icon={<ArrowUpFromLine />} tone="neutral" title={s('data.export')} sub={s('data.export_sub')}>
+        <SheetHead icon={<ArrowUpFromLine />} tone="neutral" title={s('data.export')} sub={<>{s('data.export_line')} <b className="font-semibold text-[var(--pg-ly-warn-ink)]">{s('data.export_secrets')}</b></>} className="[&_h3]:basis-full">
           {/* Never while an import or undo is writing: the file would hold settings only half replaced. */}
           {exportStep === 'idle' && <button ref={exportTrigger} type="button" className={cn(ROW_PRIMARY_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => { setLeftOut(new Set()); setCopied(null); setExportStep('confirm') }}>{s('data.export_button')}</button>}
         </SheetHead>
-        <p className={HELP}>{s('data.export_help')}</p>
-        <p className={HELP} data-testid="settings-export-lark">{s('data.export_lark')}</p>
+        <More question={s('data.export_more')}><p>{s('data.export_help')}</p><p data-testid="settings-export-lark">{s('data.export_lark')}</p></More>
         {exportStep !== 'idle' && (
           <div role="alertdialog" aria-label={s('data.export')} aria-describedby={exportWarning} className={PANEL} data-testid="settings-export-confirm"
             onKeyDown={(event) => { if (event.key === 'Escape' && exportStep !== 'busy') { event.stopPropagation(); cancelExport() } }}>
@@ -795,15 +796,15 @@ export function DataSection(): ReactElement {
             )}
           </div>
         )}
-        {exportError !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={exportError} /></div>}
+        {exportError !== null && <div className="pb-3"><ErrorNote sentence={s('error.generic')} error={exportError} /></div>}
       </Sheet>
 
       <Sheet label={s('data.import')} testId="settings-import-card" className="overflow-clip">
-        <SheetHead icon={<ArrowDownToLine />} tone="neutral" title={s('data.import')} sub={s('data.import_sub')}>
+        <SheetHead icon={<ArrowDownToLine />} tone="neutral" title={s('data.import')} sub={s('data.import_line')} className="[&_h3]:basis-full">
           {!picked && !pasting && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => { setPasted(''); setPasting(true) }} data-testid="settings-import-paste">{s('data.paste_json')}</button>}
           {!picked && <button ref={importTrigger} type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={importBusy !== null} onClick={() => void pick()}>{s('data.import_button')}</button>}
         </SheetHead>
-        <p className={HELP}>{s('data.import_help')}</p>
+        <More question={s('data.import_more')}><p>{s('data.import_help')}</p></More>
         {pasting && !picked && (
           <div className={PANEL} data-testid="settings-import-paste-panel" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setPasting(false) } }}>
             <div className="h-[300px] resize-y overflow-hidden rounded-control border border-[var(--pg-ly-line-soft)] focus-within:border-ring" role="group" aria-label={s('data.paste_label')}
@@ -877,7 +878,7 @@ export function DataSection(): ReactElement {
           </div>
         )}
         {undoId && (
-          <div className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5" data-testid="settings-import-undo">
+          <div className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-2.5" data-testid="settings-import-undo">
             <Undo2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1 text-xs text-muted-foreground">{s('data.undo_help', { time: undoTime })}</span>
             {!undoConfirm && <button ref={undoTrigger} type="button" className={ROW_BUTTON} disabled={importBusy !== null} onClick={() => setUndoConfirm(true)}>{importBusy === 'undo' ? s('data.undoing') : s('data.undo')}</button>}
@@ -894,11 +895,11 @@ export function DataSection(): ReactElement {
             )}
           </div>
         )}
-        {importError !== null && <div className="px-4 pb-3"><ErrorNote sentence={importErrorSentence(importError, undoFailed)} error={importError} /></div>}
+        {importError !== null && <div className="pb-3"><ErrorNote sentence={importErrorSentence(importError, undoFailed)} error={importError} /></div>}
       </Sheet>
 
       <Sheet label={s('data.cache')} testId="settings-cache-card">
-        <SheetHead icon={<Trash2 />} tone="neutral" title={s('data.cache')} sub={s('data.cache_help')}>
+        <SheetHead icon={<Trash2 />} tone="neutral" title={s('data.cache')} sub={s('data.cache_help')} className="[&_h3]:basis-full">
           {clearing === 'done' && <StatusPill tone="ok" icon={<Check />} testId="settings-cache-done">{s('data.cleared')}</StatusPill>}
           {/* Asked once, in place: one click must not delete every installed package. */}
           {clearing === 'ask' ? (
@@ -906,9 +907,9 @@ export function DataSection(): ReactElement {
               <button type="button" className={ROW_BUTTON} autoFocus onClick={() => setClearing('idle')}>{s('common.cancel')}</button>
               <button type="button" className={cn(ROW_PRIMARY_BUTTON, 'bg-destructive text-destructive-foreground hover:bg-destructive/90')} onClick={() => void clear()} data-testid="settings-cache-confirm">{s('data.clear_confirm')}</button>
             </>
-          ) : <button type="button" className={ROW_DANGER_BUTTON} disabled={clearing === 'busy'} onClick={() => setClearing('ask')} data-testid="settings-cache-clear">{clearing === 'busy' ? s('data.clearing') : s('data.clear')}</button>}
+          ) : <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} disabled={clearing === 'busy'} onClick={() => setClearing('ask')} data-testid="settings-cache-clear">{clearing === 'busy' ? s('data.clearing') : s('data.clear')}</button>}
         </SheetHead>
-        {clearError !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={clearError} /></div>}
+        {clearError !== null && <div className="pb-3"><ErrorNote sentence={s('error.generic')} error={clearError} /></div>}
       </Sheet>
       {/* Only while there are any: environments an earlier Penguin kept without a site. */}
       <UnsitedEnvironments />
@@ -922,7 +923,7 @@ const KEYCAP = 'inline-flex h-6 min-w-6 items-center justify-center rounded-tip 
 function Keys(props: { keys: string; big?: boolean }): ReactElement {
   return (
     <span className="flex shrink-0 items-center gap-1">
-      {props.keys.split(' + ').map((key, index) => <kbd key={index} className={cn(KEYCAP, props.big && 'pg-ly-chip h-8 min-w-8 px-2 text-sm')}>{key}</kbd>)}
+      {props.keys.split(' + ').map((key, index) => <kbd key={index} className={cn(KEYCAP, props.big && 'pg-ly-chip')}>{key}</kbd>)}
     </span>
   )
 }
@@ -973,7 +974,7 @@ function SleepShortcutCard(props: { mac: boolean; combo: string | null; onChange
   return (
     <Sheet label={s('sleep.title')} testId="sleep-shortcut">
       <SheetHead icon={<Coffee />} tone="neutral" title={s('sleep.title')} sub={s('sleep.sub')} />
-      <div className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-sm">
+      <div className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-2.5 text-sm">
         <span className="min-w-0 flex-1">{s('sleep.toggle')}</span>
         {recording
           ? <span className="inline-flex h-7 items-center rounded-control border border-dashed border-primary px-3 text-xs text-primary">{s('sleep.listening')}</span>
@@ -981,8 +982,8 @@ function SleepShortcutCard(props: { mac: boolean; combo: string | null; onChange
         <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} onClick={() => setRecording((on) => !on)}>{s(recording ? 'common.cancel' : 'sleep.change')}</button>
         {!recording && combo !== null && <button type="button" className={cn(ROW_BUTTON, 'pg-ly-press')} onClick={clear}>{s('sleep.clear')}</button>}
       </div>
-      {problem !== null && <p role="alert" className="border-t border-[var(--pg-ly-line-soft)] px-4 py-2 text-xs text-destructive">{problem}</p>}
-      <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-xs text-muted-foreground">{s('sleep.startup')}</p>
+      {problem !== null && <p role="alert" className="border-t border-[var(--pg-ly-line-soft)] py-2 text-xs text-destructive">{problem}</p>}
+      <p className="border-t border-[var(--pg-ly-line-soft)] py-2.5 text-xs text-muted-foreground">{s('sleep.startup')}</p>
     </Sheet>
   )
 }
@@ -1005,13 +1006,15 @@ export function ShortcutsSection(): ReactElement {
     window.addEventListener('keydown', seen)
     return () => window.removeEventListener('keydown', seen)
   }, [mac])
+  const everywhere = [
+    { keys: `${mod} + ,`, description: s('shortcuts.open_settings'), alternative: undefined as string | undefined },
+    { keys: `${mod} + /`, description: s('shortcuts.cheat_sheet'), alternative: undefined },
+    { keys: `${mod} + I`, description: s('shortcuts.network'), alternative: undefined },
+  ]
   const sections = [
-    { category: s('shortcuts.global'), items: [
-      { keys: `${mod} + ,`, description: s('shortcuts.open_settings'), alternative: undefined as string | undefined },
-      { keys: `${mod} + /`, description: s('shortcuts.cheat_sheet'), alternative: undefined },
-      { keys: `${mod} + I`, description: s('shortcuts.network'), alternative: undefined },
-    ] },
-    ...shortcutSections(mac).map((section) => ({ category: `${s('shortcuts.client')} · ${section.category}`, items: section.items.map((item) => ({ keys: item.keys, description: item.description, alternative: item.alternative })) })),
+    { category: s('shortcuts.global'), items: everywhere },
+    // What works everywhere is listed there, not again under the Client.
+    ...shortcutSections(mac).map((section) => ({ category: `${s('shortcuts.client')} · ${section.category}`, items: section.items.filter((item) => !everywhere.some((one) => one.keys === item.keys)).map((item) => ({ keys: item.keys, description: item.description, alternative: item.alternative })) })),
   ]
   // Every other shortcut: a new prevent-sleep shortcut may not take one of these.
   const others: ShortcutList = sections.map((section) => ({ ...section, items: [...section.items] }))
@@ -1022,9 +1025,9 @@ export function ShortcutsSection(): ReactElement {
   const known = pressed !== null && sections.some((section) => section.items.some((item) => item.keys === pressed || item.alternative === pressed))
   return (
     <div data-testid="settings-shortcuts">
-      <PageHead icon={<Keyboard />} title={s('nav.shortcuts')} lead={s('lead.shortcuts')}>
+      <SettingsHead title={s('nav.shortcuts')} lead={s('lead.shortcuts')}>
         {/* Press one and see it: the page answers with the keys it heard, and marks the row that is theirs. */}
-        <div className="flex min-h-[58px] w-[232px] shrink-0 flex-col items-center justify-center gap-1.5 rounded-card border border-dashed border-muted-foreground/40 px-3 py-2 max-md:hidden" data-testid="shortcut-pressed" aria-live="polite">
+        <div className="flex h-8 shrink-0 items-center justify-end gap-2.5 max-md:hidden" data-testid="shortcut-pressed" aria-live="polite">
           {pressed === null ? <span className="text-xs text-muted-foreground">{s('shortcuts.try')}</span> : (
             <>
               <Keys key={pressed} keys={pressed} big />
@@ -1032,7 +1035,7 @@ export function ShortcutsSection(): ReactElement {
             </>
           )}
         </div>
-      </PageHead>
+      </SettingsHead>
       <SleepShortcutCard mac={mac} combo={sleepCombo} onChange={setSleepCombo} others={others} />
       {/* Pinned at the top of the page as the list scrolls under it (owner 2026-12-06). */}
       <div ref={searchBar} className="sticky top-0 z-10 -mx-7 -mt-2 mb-1.5 bg-[var(--pg-ly-canvas)] px-7 py-2 max-md:-mx-4 max-md:px-4" data-testid="shortcut-search-bar">
@@ -1044,21 +1047,21 @@ export function ShortcutsSection(): ReactElement {
       </label>
       </div>
       <Sheet label={s('nav.shortcuts')} testId="shortcut-list">
-        <header className="flex items-center gap-2 px-4 py-3">
-          <h3 className="flex-1 text-[14.5px] font-semibold">{s('shortcuts.all')}</h3>
+        <header className="flex items-center gap-2">
+          <h3 className="text-[14.5px] font-semibold">{s('shortcuts.all')}</h3>
           <span className="text-xs text-muted-foreground">{s('shortcuts.count', { count: total })}</span>
         </header>
-        {shown.length === 0 && <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3 text-[12.5px] text-muted-foreground" data-testid="shortcut-none">{s('shortcuts.none_match')}</p>}
+        {shown.length === 0 && <p className="border-t border-[var(--pg-ly-line-soft)] py-3 text-[12.5px] text-muted-foreground" data-testid="shortcut-none">{s('shortcuts.none_match')}</p>}
         {shown.map((section) => (
           <section key={section.category} aria-label={section.category}>
-            <h4 className="border-t border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] px-4 py-1.5 text-xs font-semibold text-muted-foreground">{section.category}</h4>
-            <div className="grid grid-cols-2 gap-x-8 px-4 max-md:grid-cols-1">
+            <h4 className="pb-1 pt-3 text-xs font-semibold text-muted-foreground">{section.category}</h4>
+            <div className="grid grid-cols-2 gap-x-10 max-md:grid-cols-1">
               {section.items.map((item) => {
                 const hit = pressed !== null && (item.keys === pressed || item.alternative === pressed)
                 return (
                   // Keyed by the press, so pressing the same keys again marks the row again.
                   <div key={`${item.keys}${hit ? pressed : ''}`} data-testid="shortcut-row" data-hit={hit || undefined}
-                    className={cn('-mx-2 flex min-h-[40px] items-center gap-2.5 rounded-control px-2 text-sm', hit && 'pg-ly-arrive bg-[var(--pg-ly-accent-soft)]')}>
+                    className={cn('-mx-2 flex min-h-[36px] items-center gap-2.5 rounded-control px-2 text-sm', hit && 'pg-ly-arrive bg-[var(--pg-ly-accent-soft)]')}>
                     <span className="min-w-0 flex-1">{item.description}</span>
                     <Keys keys={item.keys} />
                     {item.alternative && <><span className="text-xs text-muted-foreground">{s('shortcuts.or')}</span><Keys keys={item.alternative} /></>}

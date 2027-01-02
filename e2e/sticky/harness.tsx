@@ -1158,6 +1158,14 @@ async function mount(): Promise<void> {
   const { registerSettingsPanels } = await import("@/workbench/settings/settingsPanels");
   const { OpsCredentials } = await import("@/workbench/vault/OpsCredentials");
   registerSettingsPanels({ opsCredentials: OpsCredentials });
+  // `&login=1`: signed in to Lark, as Rust would say it (a made-up person), for Settings › Lark sign-in.
+  if (new URLSearchParams(location.search).get("login") === "1") {
+    const value = (text: string) => ({ state: "value" as const, value: text });
+    const scopes = ["offline_access", "contact:contact.base:readonly", "contact:user.base:readonly", "contact:user.email:readonly", "contact:user.phone:readonly", "contact:user.employee:readonly", "contact:user.department:readonly", "contact:user.department_path:readonly"];
+    (await import("@/workbench/login/loginApi")).setLarkLoginForTests({ phase: "signed_in", tenantTail: "a1b2", validUntil: Date.now() + 40 * 3_600_000, nextCheckAt: Date.now() + 1_800_000, reason: null, transientCode: null, flow: null, requestedScopes: scopes, addedByLark: "auth:user.id:read",
+      identity: { name: "Zhang San", enName: null, avatar: null, scope: [...scopes, "auth:user.id:read"].join(" "), missingScopes: [], statusMessage: null, signedInAt: Date.now() - 86_400_000, verifiedAt: Date.now() - 1_800_000,
+        profile: { email: value("zhang.san@example.invalid"), enterpriseEmail: { state: "empty" }, employeeNo: value("100231"), mobile: value("+60 12 000 0000"), department: value("Payments / Backend"), departmentIds: ["od-1"], jobTitle: value("Engineer"), manager: value("Li Si"), fetchedAt: Date.now(), contactCode: null } } } as never);
+  }
   await import("@/workbench/ai"); // the AI bridge's panels: AI permissions, AI activity, the SASE check
   const { SettingsPage } = await import("@/workbench/settings/SettingsPage");
   const { Notifications } = await import("@/workbench/components/page/Notifications");

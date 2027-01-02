@@ -9,11 +9,12 @@ import type { BrokerConnection as PenguinConnection } from '@penguin/broker-cont
 import { listConnections } from '@/lib/broker-client'
 import { restVariablesFor } from '@/components/rest/rest-storage'
 import { onRestStoreChange } from '@/components/rest/rest-store'
-import { ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, TEXT_BUTTON, ConfirmDialog, DANGER_BUTTON, EmptyScene, Monogram, StatusPill, Tile, notify, usePinned } from '../../components/page'
+import { ICON_BUTTON, INPUT, PRIMARY_BUTTON, ROW_BUTTON, ROW_PRIMARY_BUTTON, TEXT_BUTTON, ConfirmDialog, DANGER_BUTTON, EmptyScene, StatusPill, Tile, notify, usePinned } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { pulsarMoreHref } from '../../broker/brokerRoutes'
 import { environmentValues, listedEnvironments, listedFor } from '../../client/penguinEnvironments'
 import { useEnvironmentLists } from '../../client/siteLists'
+import { envDotColour } from '../../sites/envColour'
 import { removeSite, removeSiteEnv, renameSite, saveSiteEnv } from '../../sites/siteCascade'
 import {
   CODE, envProblems, findEnv, findSite, isPulsarProblem, problemFirst, reorderSiteEnvs, reorderSites, sameKey, upsertSite, useSites,
@@ -112,7 +113,7 @@ function Menu(props: { label: string; items: MenuItem[]; testId: string; large?:
   return (
     <div className="relative shrink-0">
       <button ref={trigger} type="button" aria-label={props.label} aria-haspopup="menu" aria-expanded={open} onClick={toggle} data-testid={props.testId}
-        className={cn(ICON_BUTTON, props.large ? 'h-8 w-8 bg-card shadow-[var(--pg-ly-shadow)]' : 'h-6 w-6', open ? 'bg-[var(--pg-ly-tree-on)] text-foreground' : !props.large && 'opacity-60 hover:opacity-100')}>
+        className={cn(ICON_BUTTON, props.large ? 'h-8 w-8' : 'h-6 w-6', open ? 'bg-[var(--pg-ly-tree-on)] text-foreground' : !props.large && 'opacity-60 hover:opacity-100')}>
         <MoreHorizontal className={props.large ? 'h-4 w-4' : 'h-3.5 w-3.5'} aria-hidden="true" />
       </button>
       {/* On document.body, outside the page's scope: the scope's class again, so the menu is the same raised card. */}
@@ -276,8 +277,7 @@ function SiteList(props: {
     return next
   })
   return (
-    <aside className="pg-ly-tree flex w-[236px] shrink-0 flex-col border-r border-border px-2.5 pb-3 pt-4 max-md:w-full max-md:border-b max-md:border-r-0" aria-label={s('nav.sites')}>
-      <h2 className="pg-ly-display mx-2 mb-2.5 mt-0.5 text-[15px] font-bold">{s('nav.sites')}</h2>
+    <aside className="pg-ly-tree flex w-[236px] shrink-0 flex-col border-r border-border px-2.5 pb-2 pt-3 max-md:w-full max-md:border-b max-md:border-r-0" aria-label={s('nav.sites')}>
       {searchable && (
         // Narrow, the tree scrolls with the page: the search stays at the top while the tree is in view (owner 2026-12-06).
         <div ref={searchBar} className="max-md:sticky max-md:top-0 max-md:z-10 max-md:-mx-2.5 max-md:-mt-2 max-md:bg-[var(--pg-ly-tree)] max-md:px-2.5 max-md:pt-2" data-testid="env-search-bar">
@@ -306,9 +306,8 @@ function SiteList(props: {
                   <button type="button" aria-expanded={open} aria-disabled={needle !== '' || undefined} onClick={() => { if (!needle) toggle(site.key) }} data-testid={`site-${site.key}`}
                     className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-control pl-1 pr-1.5 text-left text-sm font-semibold hover:bg-[var(--pg-ly-tree-hover)]">
                     <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', !open && '-rotate-90')} />
-                    <Monogram name={site.key} />
                     <span className="truncate">{site.key}</span>
-                    {site.environments.length > 0 && <span className="whitespace-nowrap text-xs font-normal text-muted-foreground" data-testid="site-count">{s('sites.envs_count', { count: site.environments.length })}</span>}
+                    {site.environments.length > 0 && <span className="whitespace-nowrap text-xs font-normal text-muted-foreground" title={s('sites.envs_count', { count: site.environments.length })} data-testid="site-count">{site.environments.length}</span>}
                     {problems > 0 && <><span aria-hidden="true" className={cn(DOT, 'bg-destructive')} /><span className="sr-only">{s('sites.problems', { env: site.key, count: problems })}</span></>}
                   </button>
                   <Menu label={s('sites.site_menu', { site: site.key })} testId={`site-menu-${site.key}`} items={[
@@ -318,8 +317,7 @@ function SiteList(props: {
                   ]} />
                 </div>
                 {open && (
-                  // The line down the left ties the environments to their site.
-                  <div className={cn('ml-[13px] border-l border-[var(--pg-ly-line)] pl-2', unfolded === site.key && 'pg-ly-open')}>
+                  <div className={cn('pl-[21px]', unfolded === site.key && 'pg-ly-open')}>
                     {site.environments.length === 0 && (
                       <>
                         <p className="px-2.5 pb-1 pt-1 text-[12.5px] text-muted-foreground">{s('sites.no_envs')}</p>
@@ -339,13 +337,12 @@ function SiteList(props: {
                           onDragOver={(event) => { if (!mine) return; event.preventDefault(); event.stopPropagation(); setOver({ key: here, after: half(event) }) }}
                           onDrop={(event) => { if (!mine || drag?.kind !== 'env') return; event.preventDefault(); event.stopPropagation(); moveEnv(site, drag.env, one.env, half(event)); end() }}>
                         {over?.key === here && mine && drag?.kind === 'env' && drag.env !== one.env && <span className={cn(DROP_LINE, over.after ? '-bottom-px' : 'top-0')} data-testid="env-drop-line" />}
-                        {draggable && <span className="absolute -left-[14px] top-1.5"><Grip label={s('sites.move', { name: one.env })} onStart={() => setDrag({ kind: 'env', site: site.key, env: one.env })} onEnd={end} onStep={(by) => stepEnv(site, one.env, by)} testId={`env-grip-${site.key}-${one.env}`} /></span>}
+                        {draggable && <span className="absolute -left-[13px] top-1.5"><Grip label={s('sites.move', { name: one.env })} onStart={() => setDrag({ kind: 'env', site: site.key, env: one.env })} onEnd={end} onStep={(by) => stepEnv(site, one.env, by)} testId={`env-grip-${site.key}-${one.env}`} /></span>}
                         <button type="button" aria-current={current ? 'true' : undefined} onClick={() => props.onEnv(site.key, one.env)} data-testid={`env-${site.key}-${one.env}`}
                           className={cn(TREE_ROW, 'mt-0.5', current ? 'bg-[var(--pg-sel)] font-semibold' : 'hover:bg-[var(--pg-hover)]')}>
+                          <span aria-hidden="true" className="h-[7px] w-[7px] shrink-0 rounded-round" style={{ backgroundColor: envDotColour(one.env) }} data-testid="place-dot" />
                           <span className="min-w-0 flex-1 truncate">{one.env}{nameOf(site.key, one.env) !== null && <span className="ml-1.5 font-normal text-muted-foreground" data-testid="env-list-name">{nameOf(site.key, one.env)}</span>}</span>
-                          {count > 0
-                            ? <><span aria-hidden="true" className={cn(DOT, 'bg-destructive')} data-testid="env-problem-dot" /><span className="sr-only">{s('sites.problems', { env: one.env, count })}</span></>
-                            : one.pulsars.length > 0 && <><span aria-hidden="true" className={cn(DOT, 'bg-success')} /><span className="sr-only">{s('sites.sum_bound')}</span></>}
+                          {count > 0 && <><span aria-hidden="true" className={cn(DOT, 'bg-destructive')} data-testid="env-problem-dot" /><span className="sr-only">{s('sites.problems', { env: one.env, count })}</span></>}
                         </button>
                         </div>
                       )
@@ -359,11 +356,11 @@ function SiteList(props: {
         </nav>
         {more && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-b from-transparent to-[var(--pg-ly-tree)]" data-testid="site-list-fade" />}
       </div>
-      <div className="mt-auto pt-2.5">
+      <div className="-mx-2.5 mt-auto border-t border-border px-2.5 pt-2">
         {adding
           ? <AddSiteForm compact sites={props.sites} onDone={(key) => { setAdding(false); refocusAdd.current = true; if (key) props.onSiteAdded(key) }} />
           : (
-            <button ref={addButton} type="button" className="flex h-9 w-full items-center justify-center gap-1.5 rounded-control border border-dashed border-muted-foreground/45 text-[12.5px] text-muted-foreground transition-colors hover:border-muted-foreground hover:bg-card/60 hover:text-foreground" onClick={() => setAdding(true)} data-testid="site-add">
+            <button ref={addButton} type="button" className="flex h-8 w-full items-center gap-1.5 rounded-control px-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-[var(--pg-ly-tree-hover)] hover:text-foreground" onClick={() => setAdding(true)} data-testid="site-add">
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />{s('sites.add')}
             </button>
           )}
@@ -372,7 +369,7 @@ function SiteList(props: {
   )
 }
 
-const FORM_CARD = 'pg-ly-sheet pg-ly-open mb-3.5 flex max-w-[420px] flex-col gap-2 p-4 text-left'
+const FORM_CARD = 'pg-ly-open mb-3.5 flex max-w-[420px] flex-col gap-2 rounded-control bg-[var(--pg-ly-well)] p-4 text-left'
 
 /** Add or rename an environment of a site. */
 function EnvForm(props: { site: Site; env?: SiteEnv; onDone(env: string | null): void }): ReactElement {
@@ -441,7 +438,7 @@ function FixLink(props: { problem: Problem; site: string; env: string }): ReactE
   return <a className="shrink-0 font-semibold text-destructive underline-offset-2 hover:underline" href={href}>{s(label)}</a>
 }
 
-/** One environment: its site and name, how it stands in a few words, the problem sentence, then its cards. */
+/** One environment: its site and name, how it stands, the problem sentence, then a part for each thing it can have. */
 function EnvDetail(props: { site: Site; env: SiteEnv; sites: readonly Site[]; pulsars: readonly PenguinConnection[]; form: ReactNode; onRename(): void; onDelete(): void }): ReactElement {
   const lists = useEnvironmentLists()
   const listed = listedFor(lists, { site: props.site.key, environment: props.env.env })
@@ -454,26 +451,20 @@ function EnvDetail(props: { site: Site; env: SiteEnv; sites: readonly Site[]; pu
   const problems = problemsOf(props.site.key, props.env, props.pulsars)
   const first = problems[0]
   const bound = props.env.pulsars.length > 0
-  const slsCount = props.env.slsLogstores?.length ?? 0
   const restVariables = projects.reduce((sum, one) => sum + one.variables.length + one.secrets.length, 0)
-  // Orange only for the one thing missing: Client values first, then a Pulsar.
-  const clientMissing = values.length === 0
-  const nothing = clientMissing && restVariables === 0 && !bound
+  const nothing = values.length === 0 && restVariables === 0 && !bound
   return (
     <>
-      <header className="mb-[18px] flex items-center gap-3.5">
-        <Monogram name={props.site.key} size="lg" />
-        <div className="min-w-0 flex-1">
-          <div className="text-xs text-muted-foreground">{s('sites.crumb', { site: props.site.key })}</div>
-          <h1 className="pg-ly-display break-all text-2xl font-bold leading-tight">{props.env.env}
-            {listed && listed.name !== props.env.env && <span className="ml-2 text-[15px] font-normal text-muted-foreground" data-testid="env-name">{listed.name}</span>}</h1>
-          <p className="mt-0.5 text-xs text-muted-foreground" data-testid="env-summary">
-            {[s('sites.sum_client', { count: values.length }), restVariables === 0 ? s('sites.sum_rest_none') : s('sites.sum_rest', { total: restVariables }), bound ? s('sites.sum_bound') : s('sites.sum_unbound'), ...(slsCount > 0 ? [s('sites.sum_sls', { count: slsCount })] : [])].join(' · ')}
-          </p>
+      <header className="flex min-h-[56px] items-center gap-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[19px] font-[650] leading-tight">
+          <span>{props.site.key} /</span>
+          <h1 className="break-all">{props.env.env}
+            {listed && listed.name !== props.env.env && <span className="ml-2 text-[13px] font-normal text-muted-foreground" data-testid="env-name">{listed.name}</span>}</h1>
         </div>
         <StatusPill testId="env-pill" tone={problems.length > 0 ? 'bad' : nothing ? 'neutral' : 'ok'} live={problems.length === 0 && !nothing} dot>
           {problems.length > 0 ? s('sites.pill_problems', { count: problems.length }) : s(nothing ? 'sites.pill_empty' : 'sites.pill_ok')}
         </StatusPill>
+        <span className="flex-1" />
         <Menu large label={s('sites.env_menu')} testId="env-menu" items={[
           { label: s('sites.rename_env'), onSelect: props.onRename, testId: 'env-menu-rename' },
           { label: s('sites.delete_env_item'), onSelect: props.onDelete, danger: true, testId: 'env-menu-delete' },
@@ -499,7 +490,7 @@ function EnvDetail(props: { site: Site; env: SiteEnv; sites: readonly Site[]; pu
       )}
       <ClientCards site={props.site.key} env={props.env.env} values={values} />
       <RestCard site={props.site.key} env={props.env.env} projects={projects} onSaved={() => setRestTick((value) => value + 1)} />
-      <PulsarCard site={props.site} env={props.env} pulsars={props.pulsars} sites={props.sites} missing={!clientMissing && !bound} />
+      <PulsarCard site={props.site} env={props.env} pulsars={props.pulsars} sites={props.sites} />
       <SiteSlsCard site={props.site} env={props.env} />
       <SiteGrafanaCard site={props.site} env={props.env} />
     </>
@@ -608,7 +599,7 @@ export function SitesSection(props: { site: string | null; env: string | null; o
         <main className={DETAIL} data-testid="site-env-view">
           {/* Keyed so an open editor never carries one environment's rows into another's save, and so the page
               arrives with a short rise when another environment is picked. */}
-          <div key={`${site.key}\u0000${env.env}`} className="pg-ly-page w-full px-7 pb-10 pt-6 max-md:px-4">
+          <div key={`${site.key}\u0000${env.env}`} className="pg-ly-page pg-flat w-full px-7 pb-10 max-md:px-4">
             <EnvDetail site={site} env={env} sites={sites} pulsars={pulsars} form={formView}
               onRename={() => open({ kind: 'renameEnv', site: site.key, env: env.env })}
               onDelete={() => { setDeleteError(null); setDeleting({ site: site.key, env: env.env }) }} />

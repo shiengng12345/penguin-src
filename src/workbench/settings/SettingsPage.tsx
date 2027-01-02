@@ -5,13 +5,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Activity, Database, Globe, History, Keyboard, Layers, Package, Palette, PenLine, Plug, RadioTower, ShieldCheck, Sparkles, UserRoundCheck, type LucideIcon } from 'lucide-react'
 
-import { LAYERED, PageHead, SlideMark, useThumb } from '../components/page'
+import { LAYERED, SlideMark, useThumb } from '../components/page'
 import { cn } from '../features/workbench/cn'
 import { useSiteLists } from '../client/siteLists'
 import { AiSection, AppearanceSection, ConnectionsSection, DataSection, RequestsSection, ShortcutsSection, SlotSection } from './sections/GeneralSections'
 import { BrokerDefaultsSection, ClientRequestsSection, ClientSigningSection } from './sections/ModuleSections'
 import { SitesSection } from './sections/SitesSection'
 import { LarkLoginSection } from '../login/LarkLoginSection'
+import { SettingsHead } from './parts'
 import { s, useSettingsLanguage, type SettingsKey } from './settings.strings'
 import { parseSettingsRoute, settingsRouteHash, type SettingsRoute, type SettingsSection } from './settingsRoute'
 import { motionWanted } from '../vault/motion'
@@ -40,9 +41,10 @@ function useRoute(): SettingsRoute {
 
 /** A section's page: it scrolls by itself, keeps a readable width, and arrives with a short rise after a click. */
 function Page(props: { section: SettingsSection; arrived: boolean; children: ReactNode }): ReactElement {
+  // 连接与凭据 keeps the cards the owner approved (2026-11-25); every other page is flat.
   return (
     <main className="min-w-0 flex-1 overflow-y-auto" data-testid={`settings-page-${props.section}`}>
-      <div key={props.section} className={cn('w-full px-7 pb-10 pt-6 max-md:px-4', props.arrived && 'pg-ly-page')}>{props.children}</div>
+      <div key={props.section} className={cn('w-full px-7 pb-10 max-md:px-4', props.section === 'connections' ? 'pt-6' : 'pg-flat', props.arrived && 'pg-ly-page')}>{props.children}</div>
     </main>
   )
 }
@@ -50,11 +52,10 @@ function Page(props: { section: SettingsSection; arrived: boolean; children: Rea
 function Section(props: { route: SettingsRoute; arrived: boolean }): ReactElement {
   const { route } = props
   const item = ITEMS.find(([section]) => section === route.section)!
-  const Icon = item[2]
-  /** The plain head: the section's icon, its name and one sentence. A section with a scene of its own draws its head. */
+  /** The plain head: the section's name and one sentence. A section with more to say there draws its own. */
   const titled = (lead: SettingsKey, body: ReactElement): ReactElement => (
     <Page section={route.section} arrived={props.arrived}>
-      <PageHead icon={<Icon />} title={s(item[1])} lead={s(lead)} />
+      <SettingsHead title={s(item[1])} lead={s(lead)} />
       {body}
     </Page>
   )
@@ -97,7 +98,7 @@ export function SettingsPage(): ReactElement {
     <div className={cn(LAYERED, 'pg-ly-canvas flex min-h-0 min-w-0 flex-1 max-md:flex-col')} data-testid="settings-page" aria-labelledby="settings-title">
       {/* The frame's second column (Tako's sites column, its width in both layouts): side surface, 30 px rows. Below md
           the menu is one scrolling row, so the section keeps the height of the window. */}
-      <nav ref={nav} className="pg-ly-nav relative flex w-[var(--pg-col2-w,208px)] shrink-0 flex-col overflow-y-auto border-r border-border px-[10px] pb-3 max-md:w-full max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:py-1.5" aria-label={s('title')} data-testid="settings-nav">
+      <nav ref={nav} className="pg-ly-nav relative flex w-[var(--pg-col2-w,208px)] min-w-[208px] shrink-0 flex-col overflow-y-auto border-r border-border px-[10px] pb-3 max-md:w-full max-md:min-w-0 max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:py-1.5" aria-label={s('title')} data-testid="settings-nav">
         <SlideMark thumb={thumb} testId="settings-nav-mark" className="pointer-events-none absolute inset-x-[10px] top-0 rounded-control bg-[var(--pg-sel)] max-md:hidden" />
         <h2 id="settings-title" className="flex h-[var(--pg-head-h,56px)] shrink-0 items-center whitespace-nowrap px-[10px] text-[19px] font-[650] max-md:h-auto">{s('title')}</h2>
         {MENU.map((group, index) => (

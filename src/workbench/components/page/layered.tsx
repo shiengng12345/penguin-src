@@ -34,7 +34,7 @@ export const TONE_TEXT: Record<LayerTone, string> = {
 export function Tile(props: { icon: ReactNode; tone?: LayerTone; size?: 'sm' | 'md' | 'lg'; className?: string }): ReactElement {
   const size = props.size ?? 'md'
   return (
-    <span aria-hidden="true" className={cn('inline-flex shrink-0 items-center justify-center', TINT[props.tone ?? 'neutral'],
+    <span aria-hidden="true" className={cn('pg-ly-tile inline-flex shrink-0 items-center justify-center', TINT[props.tone ?? 'neutral'],
       size === 'lg' ? 'h-14 w-14 rounded-card shadow-[var(--pg-ly-shadow)] [&>svg]:h-[26px] [&>svg]:w-[26px]' : size === 'sm' ? 'h-6 w-6 rounded-tip [&>svg]:h-3.5 [&>svg]:w-3.5' : 'h-[30px] w-[30px] rounded-control [&>svg]:h-4 [&>svg]:w-4', props.className)}>
       {props.icon}
     </span>
@@ -50,7 +50,7 @@ export function Beacon(props: { live?: boolean; className?: string }): ReactElem
 export function StatusPill(props: { tone?: LayerTone; live?: boolean; dot?: boolean; icon?: ReactNode; children: ReactNode; testId?: string; className?: string }): ReactElement {
   return (
     <span data-testid={props.testId} data-tone={props.tone ?? 'neutral'}
-      className={cn('inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-round px-2.5 text-xs font-semibold [&>svg]:h-3 [&>svg]:w-3', TINT[props.tone ?? 'neutral'], props.className)}>
+      className={cn('pg-ly-pill inline-flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-round px-2.5 text-xs font-semibold [&>svg]:h-3 [&>svg]:w-3', TINT[props.tone ?? 'neutral'], props.className)}>
       {(props.dot || props.live) && <Beacon live={props.live} />}{props.icon}{props.children}
     </span>
   )

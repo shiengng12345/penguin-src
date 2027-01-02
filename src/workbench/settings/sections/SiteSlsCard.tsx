@@ -16,8 +16,9 @@ import { envName, envOf, envTabs } from '../../vault/sls/SlsTabs'
 import { FIND, narrow } from '../../vault/sls/slsParts'
 import { ErrorNote, saveFailed } from '../parts'
 import { s } from '../settings.strings'
+import { CARD_HEAD } from './EnvCards'
 
-const LINE = 'group flex min-h-[44px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-1.5 text-[12.5px]'
+const LINE = 'group flex min-h-[44px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-1.5 text-[12.5px]'
 const keyOf = (one: Pick<SiteSlsLogstore, 'project' | 'logstore'>): string => `${one.project}/${one.logstore}`
 
 export function SiteSlsCard(props: { site: Site; env: SiteEnv }): ReactElement | null {
@@ -49,13 +50,10 @@ export function SiteSlsCard(props: { site: Site; env: SiteEnv }): ReactElement |
   if (connected == null && list.length === 0) return null
   return (
     <Sheet label={s('sls_block.title')} testId="sls-block">
-      <SheetHead icon={<ScrollText />} tone="neutral" title={s('sls_block.title')} sub={list.length > 0 ? s('sls_block.count', { count: list.length, projects }) : undefined}>
+      <SheetHead icon={<ScrollText />} tone="neutral" title={s('sls_block.title')} sub={list.length > 0 ? s('sls_block.count', { count: list.length, projects }) : <span data-testid="sls-block-empty">{s('sls_block.empty')}</span>} className={CARD_HEAD}>
         {list.length > 0 && <button type="button" className={ROW_BUTTON} onClick={() => openTarget({ module: 'sls', site: props.site.key, env: props.env.env })} data-testid="sls-block-open">{s('sls_block.open')}</button>}
-        {connected != null && <button type="button" className={ROW_BUTTON} onClick={() => setPicking(true)} data-testid="sls-block-add">{s('sls_block.add')}</button>}
+        {connected != null && <button type="button" className={ROW_BUTTON} aria-label={s('sls_block.add')} title={s('sls_block.add')} onClick={() => setPicking(true)} data-testid="sls-block-add">{s('common.add')}</button>}
       </SheetHead>
-      {list.length === 0 && (
-        <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3 text-[12.5px] leading-[1.6] text-muted-foreground" data-testid="sls-block-empty">{s('sls_block.empty', { place })}</p>
-      )}
       {list.map((one, index) => {
         const elsewhere = connected?.region != null && one.region != null && one.region !== connected.region
         const moves = motion.row(keyOf(one))
@@ -76,7 +74,7 @@ export function SiteSlsCard(props: { site: Site; env: SiteEnv }): ReactElement |
           </div>
         )
       })}
-      {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3"><ErrorNote sentence={saveFailed(error)} /></div>}
+      {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] py-3"><ErrorNote sentence={saveFailed(error)} /></div>}
       {pickerLeave.shown && (
         <SiteSlsPicker place={place} env={props.env.env} have={list} leaving={pickerLeave.leaving} onClose={() => setPicking(false)}
           onAdd={(added) => { setPicking(false); void run(() => addSiteSls(at, added)) }} />

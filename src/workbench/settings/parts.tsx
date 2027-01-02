@@ -8,6 +8,17 @@ import { cn } from '../features/workbench/cn'
 import { redactedDetail } from './redact'
 import { s } from './settings.strings'
 
+/** A settings page's head: its name and its sentence on one line (they wrap when narrow), then a status or an action. */
+export function SettingsHead(props: { title: string; lead?: ReactNode; children?: ReactNode }): ReactElement {
+  return (
+    <header className="mb-1 flex min-h-[56px] flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <h1 className="whitespace-nowrap text-[19px] font-[650] leading-tight">{props.title}</h1>
+      <div className="min-w-[240px] flex-1 text-[13px] leading-[1.45] text-muted-foreground">{props.lead}</div>
+      {props.children}
+    </header>
+  )
+}
+
 /** One sentence; the technical part folded underneath, redacted. */
 export function ErrorNote(props: { sentence: string; error?: unknown; onRetry?(): void }): ReactElement {
   const detail = props.error === undefined ? '' : redactedDetail(props.error)

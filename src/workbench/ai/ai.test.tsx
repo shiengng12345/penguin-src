@@ -717,7 +717,8 @@ describe('AI activity', () => {
     render(<AiAuditPanel />)
     const items = await screen.findAllByTestId('ai-audit-row')
     expect(items.map((i) => i.dataset.problem)).toEqual(['false', 'true', 'true'])
-    expect(items[0]!.textContent).toContain('完成')
+    // Done is the quiet case: only a refusal or a failure is said on its row.
+    expect(items[0]!.textContent).not.toMatch(/完成|失败|禁止/)
     expect(items[1]!.textContent).toContain('权限禁止')
     // A call stopped before it ran is refused, not failed, although Rust ends both with the outcome `error`.
     expect(items[1]!.textContent).not.toContain('失败')

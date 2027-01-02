@@ -50,7 +50,7 @@ describe('the 「Grafana」 card of an environment', () => {
   it('is empty until filled, says why to fill it, and the popup opens with empty inputs and no hint text', () => {
     const one = site([])
     render(<SiteGrafanaCard site={one} env={one.environments[0]!} />)
-    expect(screen.getByTestId('site-grafana-empty').textContent).toContain('CP · PROD')
+    expect(screen.getByTestId('site-grafana-empty').textContent).toContain('分清')
     fireEvent.click(screen.getByTestId('site-grafana-edit'))
     const popup = screen.getByTestId('site-grafana-popup')
     expect(popup.getAttribute('role')).toBe('dialog')

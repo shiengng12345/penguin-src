@@ -65,8 +65,8 @@ describe('the SLS 日志 card', () => {
   it('empty: one sentence on what it is for, and 添加 logstore as a plain button', async () => {
     render(<SiteSlsCard site={site} env={qat([])} />)
     const empty = await screen.findByTestId('sls-block-empty')
-    expect(empty.textContent).toContain('CP · QAT')
-    expect(empty.textContent).toContain('Ops › 日志')
+    expect(empty.textContent).toBe('还没有 logstore。加了以后，日志页和 AI 先看这里。')
+    expect(screen.getByRole('button', { name: '添加 logstore' }).textContent).toBe('添加')
     expect(screen.queryByTestId('sls-block-open')).toBeNull()
     expect(screen.getByTestId('sls-block-add').className).not.toContain('bg-primary')
   })

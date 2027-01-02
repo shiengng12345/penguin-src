@@ -192,6 +192,13 @@ describe('Settings › 键盘快捷键', () => {
     expect(pressed.textContent).toBe('CtrlQThese keys do nothing here')
   })
 
+  it('lists each shortcut once: what works everywhere is not repeated under the Client', () => {
+    render(<ShortcutsSection />)
+    const rows = screen.getAllByTestId('shortcut-row').map((row) => row.textContent)
+    expect(new Set(rows).size).toBe(rows.length)
+    for (const name of ['Keyboard shortcuts', 'Network check']) expect(rows.filter((row) => row?.startsWith(name)), name).toHaveLength(1)
+  })
+
   it('the search narrows the list to what matches, by what a shortcut does or by its keys', () => {
     pinLook()
     const page = render(<ShortcutsSection />).container

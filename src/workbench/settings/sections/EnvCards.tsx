@@ -8,7 +8,7 @@ import type { BrokerConnection as PenguinConnection } from '@penguin/broker-cont
 
 import { resolveSecretPlain } from '@/components/rest/rest-keychain'
 import { restVariablesFor, saveRestVariables } from '@/components/rest/rest-storage'
-import { CopyId, FilterSelect, ICON_BUTTON, INPUT, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, Sheet, SheetHead, StatusPill, Tag, TEXT_BUTTON, notify, untrustedNodes, type LayerTone } from '../../components/page'
+import { CopyId, FilterSelect, ICON_BUTTON, INPUT, ROW_BUTTON, ROW_DANGER_BUTTON, ROW_PRIMARY_BUTTON, Sheet, SheetHead, StatusPill, TONE_TEXT, Tag, TEXT_BUTTON, notify, untrustedNodes, type LayerTone } from '../../components/page'
 import { cn } from '../../features/workbench/cn'
 import { addPulsarHref } from '../../broker/brokerRoutes'
 import { clientApi, environmentLists } from '../../client/penguinClientApi'
@@ -112,17 +112,20 @@ const escapes = (cancel: () => void) => (event: KeyboardEvent<HTMLElement>): voi
   if (event.key === 'Escape') { event.preventDefault(); cancel() }
 }
 
+/** The names of an environment's parts in one column, so what is missing is read down the page. */
+export const CARD_HEAD = '[&_h3]:w-[168px] max-md:[&_h3]:w-auto'
+
 /** A card of the environment: its mark, its name, one line under it, its one action, then its rows. */
 function Card(props: { icon: ReactNode; tone: LayerTone; title: string; sub?: ReactNode; action?: ReactNode; children?: ReactNode; testId: string }): ReactElement {
   return (
     <Sheet label={props.title} testId={props.testId}>
-      <SheetHead icon={props.icon} tone={props.tone} title={props.title} sub={props.sub}>{props.action}</SheetHead>
+      <SheetHead icon={props.icon} tone={props.tone} title={props.title} sub={props.sub} className={CARD_HEAD}>{props.action}</SheetHead>
       {props.children}
     </Sheet>
   )
 }
 
-const LINE = 'grid grid-cols-[minmax(0,184px)_minmax(0,1fr)_auto] items-start gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-2 text-[12.5px] max-md:grid-cols-[minmax(0,104px)_minmax(0,1fr)_auto]'
+const LINE = 'grid grid-cols-[minmax(0,184px)_minmax(0,1fr)_auto] min-h-[44px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-1.5 text-[12.5px] max-md:grid-cols-[minmax(0,104px)_minmax(0,1fr)_auto]'
 
 /** One named value: its name, the value in full (it wraps, it is never cut), then a copy button or what belongs at its
  *  end. `what`: what the copy button says it copies. */
@@ -130,16 +133,15 @@ function ValueLine(props: { name: ReactNode; what: string; value: string | null 
   const has = props.value != null && props.value !== ''
   return (
     <div className={LINE} data-testid={props.testId}>
-      <span className="break-all pt-1 font-mono text-muted-foreground">{props.name}</span>
-      {props.value === undefined ? <span className="pt-1 text-muted-foreground">…</span>
-        : has ? <span className="min-w-0 pt-1"><bdi className="break-all font-mono leading-[1.5]">{untrustedNodes(props.value!, false)}</bdi>{props.note}</span>
-        : <span className="pt-1 text-muted-foreground">{props.empty}</span>}
+      <span className="break-all font-mono text-muted-foreground">{props.name}</span>
+      {props.value === undefined ? <span className="text-muted-foreground">…</span>
+        : has ? <span className="min-w-0"><bdi className="break-all font-mono leading-[1.5]">{untrustedNodes(props.value!, false)}</bdi>{props.note}</span>
+        : <span className="text-muted-foreground">{props.empty}</span>}
       <span className="flex min-h-[26px] items-center gap-1.5">{has && <CopyId iconOnly value={props.value!} label={s('common.copy_what', { what: props.what })} />}{props.end}</span>
     </div>
   )
 }
 
-const Quiet = (props: { children: ReactNode; testId?: string }): ReactElement => <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3 text-[12.5px] text-muted-foreground" data-testid={props.testId}>{props.children}</p>
 const FORM = 'pg-ly-open flex flex-col gap-2.5 border-t border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] px-4 py-3'
 const FIELD = cn(INPUT, 'h-8 bg-card font-mono text-[12.5px]')
 
@@ -175,18 +177,18 @@ function useClientSave(props: ClientProps): { open(): void; busy: boolean; error
 }
 
 /** A heading inside a card: 默认地址, 其他. */
-const Part = (props: { children: ReactNode; testId?: string }): ReactElement => <div className="border-t border-[var(--pg-ly-line-soft)] px-4 pb-1 pt-2.5 text-[11.5px] font-semibold text-muted-foreground" data-testid={props.testId}>{props.children}</div>
+const Part = (props: { children: ReactNode; testId?: string }): ReactElement => <div className="border-t border-[var(--pg-ly-line-soft)] pb-1 pt-2.5 text-[11.5px] font-semibold text-muted-foreground" data-testid={props.testId}>{props.children}</div>
 
 /** The address's variable and its protocol, side by side (they wrap under each other when the column is narrow). */
 const AddressName = (props: { variable: string; protocol: string; tone: LayerTone }): ReactElement => (
-  <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">{props.variable}<Tag tone={props.tone} className="font-sans">{props.protocol}</Tag></span>
+  <span className="flex flex-wrap items-center gap-x-3"><span className="min-w-[72px] text-foreground">{props.variable}</span><span className={cn('font-sans text-xs', TONE_TEXT[props.tone])}>{props.protocol}</span></span>
 )
 
 /**
- * 地址与变量: 默认地址 (the address of each protocol, its variable beside its protocol, filled in or not), then 其他 (every
- * value that is neither an address nor part of a signing identity). One 编辑 opens both; one 保存 writes the row once.
+ * 地址与变量: the address of each protocol (its variable beside its protocol, filled in or not), then every value that is
+ * neither an address nor part of a signing identity. One 编辑 opens both; one 保存 writes the row once.
  */
-function AddressesCard(props: ClientProps & { missing: boolean }): ReactElement {
+function AddressesCard(props: ClientProps): ReactElement {
   // The row as it was when the editor opened (null: none yet); undefined while the editor is closed.
   const [seen, setSeen] = useState<SeenRow | null | undefined>(undefined)
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -228,12 +230,15 @@ function AddressesCard(props: ClientProps & { missing: boolean }): ReactElement 
   }
   const web = valueOf('URL')
   return (
-    <Card icon={<ArrowUpRight />} tone="neutral" title={s('client.addresses')} sub={s('client.addresses_sub')} testId="client-addresses"
-      action={seen === undefined && <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('common.edit')}</button>}>
+    <Card icon={<ArrowUpRight />} tone="neutral" title={s('client.addresses')} testId="client-addresses"
+      action={seen === undefined && <>
+        {(others.length > 0 || ADDRESSES.some((one) => valueOf(one.variable) !== '')) && <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('common.edit')}</button>}
+        <button type="button" className={ROW_BUTTON} aria-label={s('client.add_row')} title={s('client.add_row')} disabled={!ready} onClick={() => edit(true)} data-testid="client-add-row"><Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{s('common.add')}</button>
+      </>}>
       {seen !== undefined ? (
-        <form ref={form} className="pg-ly-open bg-[var(--pg-ly-well)]" onSubmit={(event) => event.preventDefault()} onKeyDown={escapes(close)} data-testid="client-addresses-form">
+        <form ref={form} className="pg-ly-open" onSubmit={(event) => event.preventDefault()} onKeyDown={escapes(close)} data-testid="client-addresses-form">
           <Part>{s('client.defaults')}</Part>
-          <div className="flex flex-col gap-2 px-4 pb-3 pt-1">
+          <div className="flex flex-col gap-2 pb-3 pt-1">
             {ADDRESSES.map((one, index) => (
               <label key={one.variable} className="grid grid-cols-[minmax(0,168px)_minmax(0,1fr)] items-center gap-3 font-mono text-xs text-muted-foreground max-md:grid-cols-[minmax(0,104px)_minmax(0,1fr)]">
                 <AddressName {...one} />
@@ -242,13 +247,12 @@ function AddressesCard(props: ClientProps & { missing: boolean }): ReactElement 
             ))}
           </div>
           <Part>{s('client.others_head')}</Part>
-          <div className="px-4 pb-3 pt-1">
+          <div className="pb-3 pt-1">
             <VariablesEditor label={s('client.others')} initial={[...others.map((one) => ({ key: one.key, value: shownValue(one, props.keys) ?? '' })), ...(adding ? [{ key: '', value: '' }] : [])]} onSave={save} onCancel={close} />
           </div>
         </form>
       ) : (
         <>
-          <Part testId="client-addresses-defaults">{s('client.defaults')}</Part>
           {ADDRESSES.map((one) => {
             const value = valueOf(one.variable)
             // The JS-SDK calls the web address when it has none of its own.
@@ -256,16 +260,11 @@ function AddressesCard(props: ClientProps & { missing: boolean }): ReactElement 
             return (
               <ValueLine key={one.variable} testId={`client-address-${one.variable}`} what={s('client.address_of', { protocol: one.protocol })} name={<AddressName {...one} />} value={shared ? web : value} empty={s('client.not_filled')}
                 note={shared && <span className="ml-2 whitespace-nowrap text-xs text-muted-foreground">{s('client.sdk_same')}</span>}
-                end={value === '' && !shared && <button type="button" className={props.missing && one.variable === 'URL' ? ROW_PRIMARY_BUTTON : ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('client.fill')}</button>} />
+                end={value === '' && !shared && <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('client.fill')}</button>} />
             )
           })}
-          <Part testId="client-addresses-others">{s('client.others_head')}</Part>
-          {others.length === 0 ? <Quiet testId="client-others-none">{s('client.others_none')}</Quiet>
-            : others.map((one) => <ValueLine key={one.key} name={one.key} what={one.key} value={shownValue(one, props.keys)} empty={s(one.value === SIGNING_KEY_SET ? 'client.key_unreadable' : 'client.not_filled')} testId={`client-value-${one.key}`} />)}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5">
-            <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(true)} data-testid="client-add-row"><Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{s('client.add_row')}</button>
-            <span className="min-w-0 flex-1 text-xs text-muted-foreground">{s('client.vars_hint')}</span>
-          </div>
+          {others.map((one) => <ValueLine key={one.key} name={one.key} what={one.key} value={shownValue(one, props.keys)} empty={s(one.value === SIGNING_KEY_SET ? 'client.key_unreadable' : 'client.not_filled')} testId={`client-value-${one.key}`} />)}
+          <p className="border-t border-[var(--pg-ly-line-soft)] pb-4 pt-2.5 text-[12.5px] text-muted-foreground">{s('client.vars_hint')}</p>
         </>
       )}
     </Card>
@@ -308,10 +307,10 @@ function SigningCard(props: ClientProps): ReactElement {
     if (await saving.save(next)) setRows(null)
   }
   return (
-    <Card icon={<PenLine />} tone="neutral" title={s('client.signing')} sub={identities.length > 0 ? s('client.signing_sub', { count: identities.length }) : undefined} testId="client-signing"
+    <Card icon={<PenLine />} tone="neutral" title={s('client.signing')} sub={identities.length > 0 ? s('client.signing_sub', { count: identities.length }) : <span data-testid="client-signing-none">{s('client.signing_none')}</span>} testId="client-signing"
       action={rows === null && (identities.length > 0
         ? <button type="button" className={ROW_BUTTON} disabled={!ready} onClick={() => edit(false)}>{s('common.edit')}</button>
-        : <button type="button" className={ROW_BUTTON} onClick={() => edit(true)}>{s('client.signing_add')}</button>)}>
+        : <button type="button" className={ROW_BUTTON} aria-label={s('client.signing_add')} title={s('client.signing_add')} onClick={() => edit(true)}>{s('common.add')}</button>)}>
       {rows !== null ? (
         <form className={FORM} onSubmit={(event) => { event.preventDefault(); void save() }} onKeyDown={escapes(() => setRows(null))} data-testid="client-signing-form">
           {rows.map((row, index) => (
@@ -336,8 +335,7 @@ function SigningCard(props: ClientProps): ReactElement {
             <button type="button" className={ROW_BUTTON} onClick={() => setRows([...rows, { id: Math.max(-1, ...rows.map((row) => row.id)) + 1, alias: '', service: '', key: '', from: null }])}><Plus className="mr-1 h-3.5 w-3.5" aria-hidden="true" />{s('client.signing_add')}</button>
           </FormFoot>
         </form>
-      ) : identities.length === 0 ? <Quiet testId="client-signing-none">{s('client.signing_none')}</Quiet>
-        : identities.map((one) => {
+      ) : identities.map((one) => {
           const key = keyOf(one)
           return (
             <ValueLine key={one.alias} testId={`client-identity-${one.alias}`} what={s('client.key_of', { alias: one.alias })} value={key} empty={s(one.hasKey ? 'client.key_unreadable' : 'client.no_key')}
@@ -355,7 +353,7 @@ export function ClientCards(props: { site: string; env: string; values: readonly
   const shared: ClientProps = { ...props, keys, onSaved: () => setSaved((value) => value + 1) }
   return (
     <>
-      <AddressesCard {...shared} missing={props.values.length === 0} />
+      <AddressesCard {...shared} />
       <SigningCard {...shared} />
     </>
   )
@@ -409,8 +407,9 @@ export function RestCard(props: { site: string; env: string; projects: RestProje
     else setChoosing(true)
   }
   return (
-    <Card icon={<Link2 />} tone="neutral" title={s('rest.title')} sub={shown.length > 0 ? s('rest.sub') : undefined} testId="rest-block"
-      action={empty.length > 0 && editing === null && !choosing && <button type="button" className={ROW_BUTTON} onClick={add} data-testid="rest-add">{s('common.add_vars')}</button>}>
+    <Card icon={<Link2 />} tone="neutral" title={s('rest.title')} sub={shown.length > 0 ? s('rest.sub') : props.projects.length === 0 ? <span data-testid="rest-empty">{s('rest.no_projects')}</span> : <span data-testid="rest-none-here">{s('rest.none_here')}</span>} testId="rest-block"
+      action={props.projects.length === 0 ? <a className={cn(ROW_BUTTON, 'no-underline')} href="#rest" data-testid="rest-open">{s('rest.open')}</a>
+        : empty.length > 0 && editing === null && !choosing && <button type="button" className={ROW_BUTTON} onClick={add} data-testid="rest-add">{s('common.add_vars')}</button>}>
       {choosing && (
         <div className={cn(FORM, 'flex-row flex-wrap items-center')} data-testid="rest-choose">
           <FilterSelect label={s('rest.add_to')} searchLabel={s('rest.add_to')} value="" className="h-8 w-72"
@@ -419,11 +418,9 @@ export function RestCard(props: { site: string; env: string; projects: RestProje
           <button type="button" className={TEXT_BUTTON} onClick={() => setChoosing(false)}>{s('common.cancel')}</button>
         </div>
       )}
-      {props.projects.length === 0 && <Quiet testId="rest-empty">{s('rest.no_projects')} <a className="whitespace-nowrap text-xs font-semibold text-primary hover:underline" href="#rest" data-testid="rest-open">{s('rest.open')}</a></Quiet>}
-      {props.projects.length > 0 && shown.length === 0 && !choosing && <Quiet testId="rest-none-here">{s('rest.none_here')}</Quiet>}
       {shown.map((one) => (
         <div key={one.project.id} data-testid={`rest-project-${one.project.id}`}>
-          <div className="flex min-h-[38px] items-center gap-2 border-t border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] px-4 py-1.5 text-sm">
+          <div className="flex min-h-[40px] items-center gap-2 border-t border-[var(--pg-ly-line-soft)] py-1.5 text-sm">
             <b className="min-w-0 truncate font-semibold">{one.project.name}</b>
             <span className="whitespace-nowrap text-xs text-muted-foreground">{s('rest.count', { count: countOf(one) })}</span>
             <span className="flex-1" />
@@ -447,7 +444,7 @@ export function RestCard(props: { site: string; env: string; projects: RestProje
 }
 
 /** Pulsar 连接: the connections bound to this environment, how each stands, and binding another. */
-export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly PenguinConnection[]; sites: readonly Site[]; missing: boolean }): ReactElement {
+export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly PenguinConnection[]; sites: readonly Site[] }): ReactElement {
   const [choosing, setChoosing] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const placeOf = (id: string): string | null => {
@@ -460,8 +457,8 @@ export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly 
   }
   const offered = props.pulsars.filter((one) => !props.env.pulsars.includes(one.id))
   return (
-    <Card icon={<RadioTower />} tone="neutral" title={s('pulsar.title')} sub={bound.length > 0 ? s('pulsar.count', { count: bound.length }) : undefined} testId="pulsar-block"
-      action={!choosing && <button type="button" className={props.missing ? ROW_PRIMARY_BUTTON : ROW_BUTTON} onClick={() => setChoosing(true)}>{s('pulsar.bind')}</button>}>
+    <Card icon={<RadioTower />} tone="neutral" title={s('pulsar.title')} sub={bound.length > 0 ? s('pulsar.count', { count: bound.length }) : <span data-testid="pulsar-none">{s('pulsar.none')}</span>} testId="pulsar-block"
+      action={!choosing && <button type="button" className={ROW_BUTTON} aria-label={s('pulsar.bind')} title={s('pulsar.bind')} onClick={() => setChoosing(true)}>{s('pulsar.bind_short')}</button>}>
       {choosing && (
         <div className={cn(FORM, 'flex-row flex-wrap items-center')}>
           <FilterSelect label={s('pulsar.bind_label')} searchLabel={s('pulsar.choose')} value="" className="h-8 w-72"
@@ -474,11 +471,10 @@ export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly 
           <button type="button" className={TEXT_BUTTON} onClick={() => setChoosing(false)}>{s('common.cancel')}</button>
         </div>
       )}
-      {bound.length === 0 && !choosing && <Quiet testId="pulsar-none">{s('pulsar.none')}</Quiet>}
       {bound.map((one) => {
         const problem = isPulsarProblem(one.lastStatus)
         return (
-          <div key={one.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--pg-ly-line-soft)] px-4 py-2 text-sm" data-testid={`pulsar-row-${one.id}`}>
+          <div key={one.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--pg-ly-line-soft)] py-2 text-sm" data-testid={`pulsar-row-${one.id}`}>
             <b className="shrink-0 font-semibold">{one.name}</b>
             <bdi className="min-w-0 flex-1 break-all font-mono text-[12.5px] text-muted-foreground">{untrustedNodes(one.brokerUrl, false)}</bdi>
             {one.readOnly && <Tag>{s('pulsar.read_only')}</Tag>}
@@ -487,7 +483,7 @@ export function PulsarCard(props: { site: Site; env: SiteEnv; pulsars: readonly 
           </div>
         )
       })}
-      {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3"><ErrorNote sentence={saveFailed(error)} /></div>}
+      {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] py-3"><ErrorNote sentence={saveFailed(error)} /></div>}
     </Card>
   )
 }

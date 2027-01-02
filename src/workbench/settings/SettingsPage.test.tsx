@@ -538,20 +538,20 @@ describe('Settings › 站点与环境', () => {
   })
 
 
-  it('an environment with SLS 日志 says how many on its summary line and shows them on their card, after Pulsar', async () => {
+  it('an environment with SLS 日志 shows them on their card, after Pulsar; one without says so there', async () => {
     sites[2]!.environments[0]!.slsLogstores = [{ project: 'demo-qat-logs', logstore: 'api-qat', region: null }, { project: 'gw-qat-logs', logstore: 'edge-qat', region: null }]
     ipc.handlers.set('sls_settings_get', () => ({ endpoint: 'ap-southeast-1.log.aliyuncs.com', region: 'ap-southeast-1', defaultProject: null }))
     render(<SettingsPage />)
-    await waitFor(() => expect(screen.getByTestId('env-summary').textContent).toBe('2 Client variables · No REST variables · Pulsar bound · 2 SLS logstores'))
     const card = await screen.findByTestId('sls-block')
     expect(card.textContent).toContain('SLS logs')
+    expect(card.textContent).toContain('2 logstores')
     expect(screen.getAllByTestId('sls-block-row').map((row) => row.textContent)).toEqual([expect.stringContaining('api-qat'), expect.stringContaining('edge-qat')])
     // After the Pulsar card.
     expect(screen.getByTestId('pulsar-block').compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // Another environment with none: no word on its summary line.
+    // Another environment with none: said beside the name.
     fireEvent.click(screen.getByTestId('env-CP-UAT'))
     await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('UAT'))
-    expect(screen.getByTestId('env-summary').textContent).not.toContain('SLS')
+    expect((await screen.findByTestId('sls-block-empty')).textContent).toContain('No logstore yet')
   })
 
   it('opens on the site with a problem, says it in one sentence, and shows that site × environment\'s whole configuration', async () => {
@@ -560,17 +560,17 @@ describe('Settings › 站点与环境', () => {
     // One column: sites are group headers in the owner's own order (dragged here, never re-sorted); environments under them, as stored.
     await waitFor(() => expect([...list.querySelectorAll('[data-testid^="site-group-"]')].map((group) => (group as HTMLElement).dataset.testid)).toEqual(['site-group-HOME', 'site-group-NP', 'site-group-CP']))
     const header = within(screen.getByTestId('site-group-CP')).getByTestId('site-CP')
-    expect(within(header).getByTestId('site-count').textContent).toBe('2 environments')
+    expect(within(header).getByTestId('site-count').textContent).toBe('2')
+    expect(within(header).getByTestId('site-count').title).toBe('2 environments')
     expect(header.textContent).toContain('CP: 1 to fix')
-    expect([...screen.getByTestId('site-group-CP').querySelectorAll('[data-testid^="env-CP-"]')].map((button) => button.firstElementChild!.textContent)).toEqual(['QAT', 'UAT'])
+    expect([...screen.getByTestId('site-group-CP').querySelectorAll('[data-testid^="env-CP-"]')].map((button) => [button.textContent!.slice(0, 3), within(button as HTMLElement).getByTestId('place-dot').style.backgroundColor])).toEqual([['QAT', 'var(--pg-env-qat)'], ['UAT', 'var(--pg-env-uat)']])
     expect(screen.getByTestId('env-CP-QAT').getAttribute('aria-current')).toBe('true')
     // The dots are said in words to a screen reader, not hidden in a title.
     expect(within(screen.getByTestId('env-CP-QAT')).getByTestId('env-problem-dot').getAttribute('aria-hidden')).toBe('true')
     expect(screen.getByTestId('env-CP-QAT').textContent).toBe('QATQAT: 1 to fix')
     expect(screen.getByTestId('env-CP-UAT').textContent).toBe('UAT')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('QAT')
-    expect(screen.getByTestId('site-env-view').textContent).toContain('Site CP')
-    expect(screen.getByTestId('env-summary').textContent).toBe('2 Client variables · No REST variables · Pulsar bound')
+    expect(screen.getByTestId('site-env-view').textContent).toMatch(/^CP \/QAT/)
     expect(screen.getByTestId('env-pill').textContent).toBe('1 to fix')
     expect(screen.getByTestId('site-env-alert').textContent).toContain('Argo CD rejected the login. Update the CP / QAT credentials.')
     // A standing status line, not an interruption each time the environment is shown again.
@@ -580,9 +580,6 @@ describe('Settings › 站点与环境', () => {
     expect(screen.getByTestId('site-env-view').textContent).not.toContain('https://local-qat')
     expect(screen.getByTestId('client-value-TENANT').textContent).toBe('TENANTcp')
     expect(screen.getByTestId('pulsar-block').textContent).toContain('FPMS main')
-    // Nothing is missing here, so nothing is orange.
-    expect(within(screen.getByTestId('pulsar-block')).getByRole('button', { name: 'Bind connection' }).className).not.toContain('bg-primary')
-    expect(screen.queryByRole('button', { name: 'Fill in' })?.className ?? '').not.toContain('bg-primary')
     // Vault, Argo CD and Jenkins live in 连接与凭据, not here.
     expect(screen.queryByText('Vault')).toBeNull()
   })
@@ -763,15 +760,15 @@ describe('Settings › 站点与环境', () => {
     expect(screen.queryByTestId('unsited-envs')).toBeNull()
   })
 
-  it('the one thing missing is the only orange button: an unbound Pulsar', async () => {
+  it('every button of an environment has the same quiet look, also where something is missing', async () => {
     window.location.hash = '#settings/sites/CP/UAT'
     ipc.handlers.set('signing_key_value', ({ envId, variable }) => `key-of-${envId}-${variable}`)
     useAppStore.setState({ grpcWebEnvironments: [{ id: 'w3', name: 'UAT', color: 'green', variables: [{ key: 'URL', value: 'https://cp-uat' }, { key: 'HMAC_CP_KEY', value: "(set: in this machine's keychain)" }], site: 'CP' } as never] })
     render(<SettingsPage />)
     const pulsar = await screen.findByTestId('pulsar-block')
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('UAT')
-    expect(within(pulsar).getByRole('button', { name: 'Bind connection' }).className).toContain('bg-primary')
-    expect(screen.getByTestId('env-summary').textContent).toContain('No Pulsar bound')
+    expect(within(pulsar).getByTestId('pulsar-none').textContent).toBe('None bound')
+    for (const button of within(screen.getByTestId('site-env-view')).getAllByRole('button')) expect(button.className).not.toMatch(/bg-primary(?!\/)/)
     // A stored key is shown in full, with a copy button (the owner's decision): never the marker the list holds.
     const identity = await screen.findByTestId('client-identity-CP')
     await waitFor(() => expect(identity.textContent).toContain('key-of-w3-HMAC_CP_KEY'))
@@ -1301,16 +1298,14 @@ describe('Settings › 站点与环境 editing', () => {
     expect(stored.variables).toEqual([{ key: 'URL', value: 'https://cp-uat' }, { key: 'ACCESS_TOKEN', value: 'abc123' }, { key: 'REGION', value: 'cn' }])
   })
 
-  it('地址与变量 shows 默认地址 and 其他 from the same values; one 编辑 saves both, and 加一个地址或变量 adds a row in 其他', async () => {
+  it('地址与变量 shows the addresses, then the other values; one 编辑 saves both, and 加一个地址或变量 adds a row in 其他', async () => {
     window.location.hash = '#settings/sites/CP/UAT'
     useAppStore.setState({ grpcWebEnvironments: [{ id: 'w3', name: 'UAT', color: 'green', variables: [{ key: 'URL', value: 'https://cp-uat' }, { key: 'ADMIN_GRPC_URL', value: 'admin.cp-uat:80' }, { key: 'HMAC_CP_SERVICE', value: 'cp-service' }], site: 'CP' } as never], grpcEnvironments: [], sdkEnvironments: [] })
     render(<SettingsPage />)
     const card = await screen.findByTestId('client-addresses')
     expect(screen.queryByTestId('client-others')).toBeNull()
     expect(within(card).getByRole('heading').textContent).toContain('Addresses & variables')
-    expect(within(card).getByTestId('client-addresses-defaults').textContent).toBe('Default addresses')
     expect(within(card).getByTestId('client-address-URL').textContent).toBe('URLgRPC-Webhttps://cp-uat')
-    expect(within(card).getByTestId('client-addresses-others').textContent).toBe('Other')
     expect(within(card).getByTestId('client-value-ADMIN_GRPC_URL').textContent).toBe('ADMIN_GRPC_URLadmin.cp-uat:80')
     // A signing name stays in its own card.
     expect(within(card).queryByTestId('client-value-HMAC_CP_SERVICE')).toBeNull()
@@ -1337,7 +1332,7 @@ describe('Settings › 站点与环境 editing', () => {
     render(<SettingsPage />)
     const block = await screen.findByTestId('rest-block')
     // No REST project at all: one plain line says what to do first.
-    expect(within(block).getByTestId('rest-empty').textContent).toBe('No REST project yet. Create one in REST first Open REST…')
+    expect(within(block).getByTestId('rest-empty').textContent).toBe('No REST project yet')
     ipc.handlers.set('rest_store_load', () => ({
       projects: [{ id: 'proj1', name: 'Orders', createdAt: 1 }],
       environments: [{ id: 'renv1', projectId: 'proj1', name: 'QAT', site: 'CP' }],
@@ -1426,7 +1421,6 @@ describe('Settings › 站点与环境 editing', () => {
     // The owner's rule: a project with no variables in this environment is not listed (and says nothing here).
     expect(within(block).queryByTestId('rest-project-proj2')).toBeNull()
     expect(block.textContent).not.toContain('Billing')
-    expect(screen.getByTestId('env-summary').textContent).toContain('1 REST variables')
     // Two projects have none: 添加变量 asks which one.
     fireEvent.click(within(block).getByTestId('rest-add'))
     fireEvent.click(within(within(block).getByTestId('rest-choose')).getByRole('button', { name: /Which project/ }))
@@ -1454,7 +1448,7 @@ describe('Settings › 站点与环境 editing', () => {
     await act(async () => { await hydrateRestStore() })
     render(<SettingsPage />)
     const block = await screen.findByTestId('rest-block')
-    expect(within(block).getByTestId('rest-none-here').textContent).toBe('This environment has no REST variables yet.')
+    expect(within(block).getByTestId('rest-none-here').textContent).toBe('No variable yet')
     expect(within(block).queryByTestId('rest-empty')).toBeNull()
     fireEvent.click(within(block).getByTestId('rest-add'))
     expect(within(screen.getByTestId('rest-project-proj1')).getByTestId('variables-editor')).toBeTruthy()
@@ -1463,8 +1457,8 @@ describe('Settings › 站点与环境 editing', () => {
 
   it('with no REST project, the empty REST block links to REST', async () => {
     render(<SettingsPage />)
-    const empty = await screen.findByTestId('rest-empty')
-    expect(within(empty).getByRole('link', { name: 'Open REST…' }).getAttribute('href')).toBe('#rest')
+    await screen.findByTestId('rest-empty')
+    expect(within(screen.getByTestId('rest-block')).getByRole('link', { name: 'Open REST' }).getAttribute('href')).toBe('#rest')
   })
 
   it('a double click on 确认删除 deletes once: both buttons wait while it runs', async () => {
@@ -1495,7 +1489,7 @@ describe('Settings › 站点与环境 editing', () => {
     ])
     render(<SettingsPage />)
     const block = await screen.findByTestId('pulsar-block')
-    expect(within(block).getByTestId('pulsar-none').textContent).toContain('No Pulsar is bound to this environment yet')
+    expect(within(block).getByTestId('pulsar-none').textContent).toBe('None bound')
     fireEvent.click(within(block).getByRole('button', { name: 'Bind connection' }))
     fireEvent.click(within(block).getByRole('button', { name: /Pulsar to bind/ }))
     await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Spare/ })) })

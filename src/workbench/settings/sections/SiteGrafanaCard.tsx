@@ -16,8 +16,9 @@ import { grafanaCoverage, takeGrafanaCardWish, type Coverage, type CoverageSourc
 import { ErrorNote, saveFailed } from '../parts'
 import { redactedDetail } from '../redact'
 import { s } from '../settings.strings'
+import { CARD_HEAD } from './EnvCards'
 
-const LINE = 'flex min-h-[44px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] px-4 py-1.5 text-[12.5px]'
+const LINE = 'flex min-h-[44px] items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-1.5 text-[12.5px]'
 const STATE_TONE: Record<CoverageSource['state'], LayerTone> = { covered: 'ok', not_covered: 'neutral', by_logstore: 'info', down: 'bad', unknown: 'neutral' }
 const pairs = (labels: readonly GrafanaLabel[]): string => labels.map((l) => `${l.name}=${l.value}`).join(getLanguage() === 'en' ? ', ' : '、')
 
@@ -73,22 +74,20 @@ export function SiteGrafanaCard(props: { site: Site; env: SiteEnv }): ReactEleme
   return (
     <div ref={card} className={BELOW_PINS}>
       <Sheet label={s('grafana_block.title')} testId="site-grafana">
-        <SheetHead icon={<LineChart />} tone="neutral" title={s('grafana_block.title')} sub={labels.length > 0 ? s('grafana_block.count', { count: labels.length, place }) : undefined}>
+        <SheetHead icon={<LineChart />} tone="neutral" title={s('grafana_block.title')} sub={labels.length > 0 ? s('grafana_block.count', { count: labels.length, place }) : <span data-testid="site-grafana-empty">{s('grafana_block.empty')}</span>} className={CARD_HEAD}>
           <button type="button" className={ROW_BUTTON} onClick={() => setEditing(true)} data-testid="site-grafana-edit">{s(labels.length > 0 ? 'grafana_block.change' : 'grafana_block.fill')}</button>
         </SheetHead>
-        {labels.length === 0 ? (
-          <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3 text-[12.5px] leading-[1.6] text-muted-foreground" data-testid="site-grafana-empty">{s('grafana_block.empty', { place })}</p>
-        ) : <>
+        {labels.length > 0 && <>
           {labels.map((one) => (
             <div key={one.name} className={LINE} data-testid="site-grafana-row">
               <b className="break-all font-mono font-semibold">{one.name}</b><span className="text-muted-foreground">=</span><span className="break-all font-mono">{one.value}</span>
             </div>
           ))}
-          {checked && <Checked result={checked} labels={labels} className="border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5" />}
-          <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-xs text-muted-foreground">{s('grafana_block.sls_note')}</p>
+          {checked && <Checked result={checked} labels={labels} className="border-t border-[var(--pg-ly-line-soft)] py-2.5" />}
+          <p className="border-t border-[var(--pg-ly-line-soft)] py-2.5 text-xs text-muted-foreground">{s('grafana_block.sls_note')}</p>
         </>}
         {/* Saved; only the check after it failed. */}
-        {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] px-4 py-3"><ErrorNote sentence={s('grafana_block.check_failed', { reason: redactedDetail(error, 160) })} /></div>}
+        {error !== null && <div className="border-t border-[var(--pg-ly-line-soft)] py-3"><ErrorNote sentence={s('grafana_block.check_failed', { reason: redactedDetail(error, 160) })} /></div>}
         {popupLeave.shown && <GrafanaLabelsPopup place={place} at={at} start={labels} leaving={popupLeave.leaving} onClose={() => setEditing(false)} onSaved={saved} />}
       </Sheet>
     </div>

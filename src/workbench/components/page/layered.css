@@ -78,6 +78,13 @@
 .pg-ly-canvas { background-color: var(--pg-ly-canvas); }
 .pg-ly-sheet { background: var(--pg-ly-sheet); border: 1px solid var(--pg-ly-line); border-radius: var(--radius-card); }
 .pg-ly-well { background: var(--pg-ly-well); }
+/* Settings' pages (owner 2027-01-02): lines instead of boxes. A card is a part of the page under a 1 px line, its mark a
+   plain icon, its sentence beside its name, a status a dot and a word. */
+.pg-flat .pg-ly-sheet { background: transparent; border-width: 1px 0 0; border-radius: 0; margin-bottom: 0; }
+.pg-flat .pg-ly-sheet > header { min-height: 52px; padding: 8px 0; }
+.pg-flat .pg-ly-sheet > header > div:has(> h3) { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; }
+.pg-flat .pg-ly-tile { width: auto; height: auto; background: transparent; }
+.pg-flat .pg-ly-pill { padding-inline: 0; background: transparent; font-weight: 500; }
 .pg-ly-rule { border-color: var(--pg-ly-line-soft); }
 .pg-ly-raised { background: var(--pg-ly-sheet); }
 /* Titles and numbers: the body face (the new look has no rounded display face). */

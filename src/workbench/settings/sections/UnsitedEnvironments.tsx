@@ -37,7 +37,7 @@ function UnsitedRow(props: { protocol: ClientProtocol; stored: StoredEnvironment
   }
   const names = props.stored.variables.map((one) => one.key.trim()).filter(Boolean)
   return (
-    <li className="flex flex-col gap-1.5 border-t border-[var(--pg-ly-line-soft)] px-4 py-2" data-testid={`unsited-${props.protocol}-${props.stored.id}`}>
+    <li className="flex flex-col gap-1.5 border-t border-[var(--pg-ly-line-soft)] py-2" data-testid={`unsited-${props.protocol}-${props.stored.id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[13px] font-semibold">{name}</span>
         <Tag>{PROTOCOL_NAMES[props.protocol]}</Tag>

@@ -45,13 +45,13 @@ export function SkillSheet(): ReactElement {
   return (
     <Sheet label={s('ai.skill_title')} testId="ai-skill">
       <SheetHead icon={<BookOpenCheck />} tone="neutral" title={s('ai.skill_title')} sub={s('ai.skill_sub')} />
-      {error !== null && <div className="px-4 pb-3"><ErrorNote sentence={s('error.generic')} error={error} onRetry={() => void read()} /></div>}
-      <div className="px-4">
+      {error !== null && <div className="pb-3"><ErrorNote sentence={s('error.generic')} error={error} onRetry={() => void read()} /></div>}
+      <div>
         {(rows ?? []).map((row) => (
-          <div key={row.client} className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-2.5" data-testid={`ai-skill-${row.client}`}>
-            <span className="min-w-0 flex-1">
-              <b className="block text-sm font-semibold">{row.label}</b>
-              <span className="block truncate font-mono text-xs text-muted-foreground" title={row.path}>{row.path}</span>
+          <div key={row.client} className="flex flex-wrap items-center gap-3 border-t border-[var(--pg-ly-line-soft)] py-1.5" data-testid={`ai-skill-${row.client}`}>
+            <span className="flex min-w-[240px] flex-1 flex-wrap items-baseline gap-x-3">
+              <b className="text-sm font-medium">{row.label}</b>
+              <span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={row.path}>{row.path}</span>
             </span>
             <StatusPill tone={row.installed && !row.outOfDate ? 'ok' : row.conflict ? 'warn' : 'neutral'} testId="ai-skill-state">
               {row.installed ? s(row.outOfDate ? 'ai.skill_out_of_date' : 'ai.skill_installed', { v: versionOf(row.installedVersion) })
@@ -64,7 +64,7 @@ export function SkillSheet(): ReactElement {
           </div>
         ))}
       </div>
-      <p className="border-t border-[var(--pg-ly-line-soft)] px-4 py-2.5 text-xs text-muted-foreground">{s('ai.skill_note')}</p>
+      <p className="border-t border-[var(--pg-ly-line-soft)] py-2.5 text-xs text-muted-foreground">{s('ai.skill_note')}</p>
       {asking && (
         <ConfirmDialog title={s('ai.skill_overwrite_title')} onClose={() => setAsking(null)}
           footer={<><button type="button" className={TEXT_BUTTON} onClick={() => setAsking(null)}>{s('common.cancel')}</button>

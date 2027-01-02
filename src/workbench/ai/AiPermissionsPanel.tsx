@@ -3,19 +3,20 @@
 // to its per-site and per-site × environment settings (the nearest one wins). A choice that is not the default is
 // marked, with the way back. Only this page changes them: the AI reads them (ai_permissions_read) and cannot write.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
-import { Activity, ArrowUpRight, ChevronDown, Landmark, Layers, Link2, RadioTower, Rocket, RotateCcw, Search, ShieldCheck, SlidersHorizontal, Sparkles, Wrench, X } from 'lucide-react'
+import { Activity, ArrowUpRight, ChevronDown, Landmark, Layers, Link2, RadioTower, Rocket, RotateCcw, Search, SlidersHorizontal, Sparkles, Wrench, X } from 'lucide-react'
 
-import { FilterSelect, ICON_BUTTON, Monogram, PageHead, ROW_BUTTON, Segmented, Sheet, SheetHead, Tag, usePinned } from '../components/page'
+import { FOCUS, FilterSelect, ICON_BUTTON, ROW_BUTTON, Segmented, Sheet, usePinned } from '../components/page'
 import { t } from '../lib/i18n'
 import { cn } from '../features/workbench/cn'
 import { useSites } from '../sites/sitesApi'
+import { SettingsHead } from '../settings/parts'
 import { a, capabilityLabel, moduleLabel, useAiLanguage } from './ai.strings'
 import { listPermissions, resetPermission, setPermission, type CapabilityRow, type Perm } from './aiApi'
 
 const PERMS: Perm[] = ['deny', 'ask', 'allow']
 const WORD = { deny: 'perm.deny', ask: 'perm.ask', allow: 'perm.allow' } as const
-/** The colour each choice keeps wherever it is drawn: the thumb of a switch, the bar at the top, a count. */
-const FILL: Record<Perm, string> = { deny: 'bg-muted-foreground/70', ask: 'bg-warning', allow: 'bg-success' }
+/** The colour each choice keeps wherever it is drawn: a quiet tint behind the chosen one, its word, a count. */
+const FILL: Record<Perm, string> = { deny: 'bg-[var(--pg-sel)]', ask: 'bg-[var(--pg-ly-warn-soft)]', allow: 'bg-[var(--pg-ly-ok-soft)]' }
 const INK: Record<Perm, string> = { deny: 'text-foreground', ask: 'text-[var(--pg-ly-warn-ink)]', allow: 'text-[var(--pg-ly-ok-ink)]' }
 
 const MODULE_MARK: Record<string, ReactElement> = {
@@ -24,7 +25,7 @@ const MODULE_MARK: Record<string, ReactElement> = {
 }
 
 /** 禁止 / 先问我 / 允许, the chosen one on a thumb of its own colour that slides to it. */
-export function PermSwitch(props: { value: Perm; label: string; onChange(next: Perm): void; disabled?: boolean; testId?: string; compact?: boolean }): ReactElement {
+export function PermSwitch(props: { value: Perm; label: string; onChange(next: Perm): void; disabled?: boolean; testId?: string }): ReactElement {
   const ref = useRef<HTMLDivElement>(null)
   const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null)
   useLayoutEffect(() => {
@@ -33,13 +34,13 @@ export function PermSwitch(props: { value: Perm; label: string; onChange(next: P
   }, [props.value])
   return (
     <div ref={ref} role="radiogroup" aria-label={props.label} data-testid={props.testId}
-      className={cn('relative flex max-w-full shrink-0 rounded-control border border-[var(--pg-ly-line-soft)] bg-[var(--pg-ly-well)] p-[3px]', props.compact ? 'w-[228px]' : 'w-[264px]')}>
-      {thumb && <span aria-hidden="true" className={cn('pg-ly-slide absolute bottom-[3px] left-0 top-[3px] rounded-tip', FILL[props.value])} style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }} />}
+      className={cn('relative flex w-[216px] max-w-full shrink-0')}>
+      {thumb && <span aria-hidden="true" className={cn('pg-ly-slide absolute inset-y-0 left-0 rounded-control', FILL[props.value])} style={{ width: thumb.width, transform: `translateX(${thumb.left}px)` }} />}
       {PERMS.map((perm) => {
         const on = props.value === perm
         return (
           <button key={perm} type="button" role="radio" aria-checked={on} disabled={props.disabled} data-perm={perm} onClick={() => { if (!on) props.onChange(perm) }}
-            className={cn('relative z-[1] flex-1 rounded-tip py-1 text-xs font-medium transition-colors disabled:opacity-50', on ? cn('text-white', !thumb && FILL[perm]) : 'text-muted-foreground hover:text-foreground')}>
+            className={cn('relative z-[1] h-[26px] flex-1 rounded-control text-[12.5px] transition-colors disabled:opacity-50', on ? cn('font-semibold', INK[perm], !thumb && FILL[perm]) : 'text-muted-foreground hover:text-foreground')}>
             {a(WORD[perm])}
           </button>
         )
@@ -66,17 +67,12 @@ function OverrideAdder(props: { row: CapabilityRow; onAdd(site: string, env: str
 
 type Show = 'all' | Perm | 'changed'
 
-/** How the whole table stands: one bar in the three colours, and the count of each. */
+/** How the whole table stands: the count of each, in its colour. */
 function Standing(props: { rows: readonly CapabilityRow[] }): ReactElement {
   const count = (perm: Perm): number => props.rows.filter((row) => row.perm === perm).length
   return (
-    <div className="w-[236px] shrink-0 max-md:hidden" data-testid="ai-perm-standing">
-      <div className="flex h-2.5 overflow-hidden rounded-round bg-[var(--pg-ly-line)]" aria-hidden="true">
-        {PERMS.map((perm) => <span key={perm} className={cn('transition-[flex-grow] duration-300 motion-reduce:transition-none', FILL[perm])} style={{ flexGrow: count(perm), flexBasis: 0 }} />)}
-      </div>
-      <div className="mt-1.5 flex justify-between text-xs">
-        {PERMS.map((perm) => <span key={perm} className="text-muted-foreground" data-testid={`ai-perm-count-${perm}`}><b className={cn('pg-ly-display mr-1 text-[15px] font-bold', INK[perm])}>{count(perm)}</b>{a(WORD[perm])}</span>)}
-      </div>
+    <div className="flex shrink-0 gap-3 text-[13px]" data-testid="ai-perm-standing">
+      {PERMS.map((perm) => <span key={perm} className={perm === 'deny' ? 'text-muted-foreground' : INK[perm]} data-testid={`ai-perm-count-${perm}`}><b className="mr-1 font-semibold">{count(perm)}</b>{a(WORD[perm])}</span>)}
     </div>
   )
 }
@@ -113,7 +109,7 @@ export function AiPermissionsPanel(): ReactElement {
   if (loadFailed) {
     return (
       <div data-testid="ai-permissions-failed">
-        <PageHead icon={<ShieldCheck />} title={a('perm.title')} lead={a('perm.intro')} />
+        <SettingsHead title={a('perm.title')} lead={a('perm.intro')} />
         <div role="alert" className="pg-ly-sheet flex items-center gap-3 px-4 py-3 text-sm text-destructive">
           <span className="flex-1">{a('perm.load_failed')}</span>
           <button type="button" className={ROW_BUTTON} onClick={() => void load()}>{t('common.retry')}</button>
@@ -132,7 +128,7 @@ export function AiPermissionsPanel(): ReactElement {
   const modules = [...new Set(rows.map((row) => row.module))].map((module) => ({ module, shown: rows.filter((row) => row.module === module && matches(row)) })).filter((group) => group.shown.length > 0)
   return (
     <div data-testid="ai-permissions">
-      <PageHead icon={<ShieldCheck />} title={a('perm.title')} lead={a('perm.intro')}><Standing rows={rows} /></PageHead>
+      <SettingsHead title={a('perm.title')} lead={a('perm.intro')}><Standing rows={rows} /></SettingsHead>
       {/* Pinned at the top of the page as the list scrolls under it (owner 2026-12-06). A save that failed is said in
           it: the row pressed may be far down the page, and this bar is what stays in sight. */}
       <div ref={tools} className="sticky top-0 z-10 -mx-7 -mt-2 mb-1.5 flex flex-wrap items-center gap-2.5 bg-[var(--pg-ly-canvas)] px-7 py-2 max-md:-mx-4 max-md:px-4" data-testid="ai-perm-tools">
@@ -150,10 +146,9 @@ export function AiPermissionsPanel(): ReactElement {
       {modules.map(({ module, shown }) => {
         const mark = MODULE_MARK[module] ?? <Activity />
         return (
-          <Sheet key={module} label={moduleLabel(module)} testId={`ai-perm-module-${module}`}>
-            <SheetHead icon={mark} title={moduleLabel(module)} sub={a('perm.ops', { count: shown.length })}>
-              <span className="flex gap-1" aria-hidden="true">{shown.map((row) => <i key={row.op} className={cn('h-2 w-2 rounded-round', FILL[row.perm])} />)}</span>
-            </SheetHead>
+          <section key={module} aria-label={moduleLabel(module)} data-testid={`ai-perm-module-${module}`} className="mb-4">
+            <h3 className="flex h-[38px] items-center gap-[9px] text-sm font-semibold [&>svg]:h-4 [&>svg]:w-4 [&>svg]:text-muted-foreground">{mark}{moduleLabel(module)}
+              <span className="text-[12.5px] font-normal text-muted-foreground">{a('perm.ops', { count: shown.length })}</span></h3>
             {shown.map((row) => {
               const id = `${row.module}.${row.op}`
               const { label, hint } = capabilityLabel(id)
@@ -161,24 +156,24 @@ export function AiPermissionsPanel(): ReactElement {
               const expanded = open === id
               return (
                 <div key={id} className="border-t border-[var(--pg-ly-line-soft)]" data-testid={`ai-perm-${id}`}>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2 text-sm font-medium">{label}
-                        {changed && <Tag tone="accent" title={a('perm.default_is', { perm: a(WORD[row.default]) })}>{a('perm.changed')}</Tag>}
-                      </div>
-                      {hint && <div className="mt-px text-xs text-muted-foreground">{hint}</div>}
-                      {row.invalid && <div role="alert" className="mt-px text-xs text-destructive">{a('perm.invalid')}</div>}
+                  <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 py-1">
+                    {/* The hint beside the name; it drops under it where there is no room, and is never cut. */}
+                    <div className="flex min-w-[200px] flex-1 flex-wrap items-baseline gap-x-3">
+                      <span className="text-sm font-medium">{label}</span>
+                      {changed && <span className="rounded-tip border border-border px-1.5 text-[11.5px] leading-[18px] text-muted-foreground" title={a('perm.default_is', { perm: a(WORD[row.default]) })}>{a('perm.changed')}</span>}
+                      {hint && <span className="text-[12.5px] text-muted-foreground">{hint}</span>}
+                      {row.invalid && <span role="alert" className="basis-full text-xs text-destructive">{a('perm.invalid')}</span>}
                     </div>
                     {changed && <button type="button" className={ICON_BUTTON} aria-label={a('perm.reset', { op: label, perm: a(WORD[row.default]) })} title={a('perm.reset', { op: label, perm: a(WORD[row.default]) })} onClick={() => void save(() => resetPermission(row.module, row.op))} data-testid={`ai-perm-reset-${id}`}><RotateCcw className="h-4 w-4" aria-hidden="true" /></button>}
                     <PermSwitch value={row.perm} label={label} testId={`ai-perm-switch-${id}`} onChange={(perm) => void save(() => setPermission(row.module, row.op, perm))} />
                     <button type="button" aria-expanded={expanded} aria-label={a('perm.more', { op: label })} onClick={() => setOpen(expanded ? null : id)} data-testid={`ai-perm-open-${id}`}
-                      className={cn(ROW_BUTTON, 'w-[92px] justify-between gap-1 px-2', row.overrides.length > 0 && 'border-primary/40 text-[var(--pg-ly-accent-ink)]')}>
+                      className={cn('inline-flex h-7 w-[104px] shrink-0 items-center justify-end gap-1 whitespace-nowrap rounded-control text-[12.5px] hover:text-foreground', FOCUS, row.overrides.length > 0 ? 'font-medium text-foreground' : 'text-muted-foreground')}>
                       {row.needsSite ? (row.overrides.length > 0 ? a('perm.by_site_count', { count: row.overrides.length }) : a('perm.by_site')) : a('perm.details')}
                       <ChevronDown aria-hidden="true" className={cn('h-3.5 w-3.5 transition-transform motion-reduce:transition-none', expanded && 'rotate-180')} />
                     </button>
                   </div>
                   {expanded && (
-                    <div className="pg-ly-open flex flex-col gap-2 border-t border-dashed border-[var(--pg-ly-line)] bg-[var(--pg-ly-well)] px-4 py-3" data-testid={`ai-perm-detail-${id}`}>
+                    <div className="pg-ly-open flex flex-col gap-2 mb-2 rounded-control bg-[var(--pg-ly-well)] px-4 py-3" data-testid={`ai-perm-detail-${id}`}>
                       <p className="text-xs text-muted-foreground">{a('perm.default_is', { perm: a(WORD[row.default]) })}<span className="mx-2">·</span>{a('perm.tools', { list: row.tools.join('、') })}</p>
                       {row.needsSite && (
                         <>
@@ -186,10 +181,9 @@ export function AiPermissionsPanel(): ReactElement {
                           {row.overrides.map((one) => {
                             const place = one.env ? `${one.site} × ${one.env}` : one.site
                             return (
-                              <div key={place} className="flex flex-wrap items-center gap-2 rounded-control border border-[var(--pg-ly-line-soft)] bg-card px-2.5 py-1.5" data-testid={`ai-perm-override-${id}-${place}`}>
-                                <Monogram name={one.site} size="xs" />
+                              <div key={place} className="flex flex-wrap items-center gap-2" data-testid={`ai-perm-override-${id}-${place}`}>
                                 <span className="min-w-0 flex-1 text-sm font-medium">{a('perm.override_for', { place })}</span>
-                                <PermSwitch compact value={one.perm} label={`${label} ${place}`} onChange={(perm) => void save(() => setPermission(row.module, row.op, perm, one.site, one.env))} />
+                                <PermSwitch value={one.perm} label={`${label} ${place}`} onChange={(perm) => void save(() => setPermission(row.module, row.op, perm, one.site, one.env))} />
                                 <button type="button" className={ICON_BUTTON} aria-label={a('perm.remove_for', { place })} title={a('perm.remove_for', { place })} onClick={() => void save(() => resetPermission(row.module, row.op, one.site, one.env))}><X className="h-4 w-4" aria-hidden="true" /></button>
                               </div>
                             )
@@ -202,7 +196,7 @@ export function AiPermissionsPanel(): ReactElement {
                 </div>
               )
             })}
-          </Sheet>
+          </section>
         )
       })}
     </div>
